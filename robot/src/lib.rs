@@ -284,6 +284,12 @@ pub struct GameState<C> {
 
     #[serde(skip)]
     pub last_action: Option<std::time::Instant>,
+    /// How many times the server has asked the robot what to do at this
+    /// table.  The robot sends the number back with its answer, so that the
+    /// server can ignore an answer to an earlier question: the same position
+    /// asked about again, or the deal before a redeal.
+    #[serde(default)]
+    pub robot_asked: u64,
 
     /// The bidding system the robots play and the bid descriptions explain.
     #[serde(default)]
@@ -331,6 +337,7 @@ impl<C> GameState<C> {
             shown_out: no_cards(),
             tricks: Vec::new(),
             last_action: Some(std::time::Instant::now()),
+            robot_asked: 0,
             system: BiddingSystem::default(),
         }
     }
@@ -355,6 +362,7 @@ impl<C> GameState<C> {
             shown_out: self.shown_out,
             tricks: self.tricks.clone(),
             last_action: None,
+            robot_asked: self.robot_asked,
             system: self.system,
         }
     }
@@ -461,6 +469,9 @@ impl<C> GameState<C> {
         let connections = std::mem::take(&mut self.connections);
         let count_for_me = self.count_for_me;
         let system = self.system;
+        // The questions keep counting, so that an answer about the old deal
+        // is not taken for one about the new.
+        let robot_asked = self.robot_asked;
         *self = Self {
             names,
             dealer,
@@ -468,6 +479,7 @@ impl<C> GameState<C> {
             ai,
             count_for_me,
             system,
+            robot_asked,
             ..GameState::new()
         }
     }
