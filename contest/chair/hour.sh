@@ -9,7 +9,7 @@
 # by free-energy self-play (learn_the_free_energy) on SAYC deals -- for
 # notrump only notrump contracts, for trumps only suit contracts -- for
 # TRAIN seconds (3400), at a rate of 0.05 cooling as √(1000/(1000 + n)),
-# and the snapshots of the last FRACTION (0.1) of its rounds are averaged
+# and the snapshots of the last FRACTION (0.3) of its rounds are averaged
 # into OUT/ROLE-SHAPE.txt (SHAPE v2-big).
 set -e
 role=$1
@@ -45,7 +45,7 @@ timeout $train env PLAY_SELF_STRAIN=$strain PLAY_SELF_SYSTEM=sayc \
 cd $work/snap
 [ -n "$(ls)" ] || { echo "no snapshots"; exit 1; }
 last=$(ls | sed 's/round-0*\([0-9]*\)-.*/\1/' | sort -n | tail -1)
-from=$(python3 -c "print(int($last * (1 - ${FRACTION:-0.1})))")
+from=$(python3 -c "print(int($last * (1 - ${FRACTION:-0.3})))")
 files=$(ls | awk -F- -v from=$from '$2 + 0 >= from')
 echo "$(date): averaging $(echo $files | wc -w) snapshots from round $from to $last"
 python3 -I $top/contest/chair/average.py $out/$role-$shape.txt $files
