@@ -387,7 +387,8 @@ mod tests {
     #[test]
     fn models_play_the_same_when_scrambled() {
         let mut rng = StdRng::seed_from_u64(4);
-        let shapes = ["v2-big", "v2-trumps-history-later2", "v2-trumps-history-later2-roles"];
+        let _ = super::super::LOCATIONS.set(super::super::walls_only());
+        let shapes = ["v2-big", "v2-trumps-history-later2", "v2-trumps-history-later2-roles", "act-v8", "act-0"];
         let models: Vec<Model> =
             shapes.iter().enumerate().map(|(k, name)| Model::new(super::super::Shape::named(name).unwrap(), 10 + k as u64)).collect();
         let mut differ = 0;

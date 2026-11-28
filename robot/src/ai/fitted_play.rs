@@ -204,10 +204,15 @@ pub(crate) enum Table {
     /// Voiding a suit to ruff it later, for a lead or a discard of a card
     /// that is not a trump in a suit contract: the role, lead or discard,
     /// how many cards of its suit the player keeps (none, one, or more), how
-    /// many trumps the player holds (none, one, two, or three or more), and
-    /// how many cards of the suit the other hands still hold (none, one or
-    /// two, or three or more), which is how likely the suit is to be led
-    /// again for the player to ruff.  It has no entry for any other card.
+    /// many trumps the player holds (none, one, two, or three or more), which
+    /// hand it is for the declarer's side (a defender's, the hand with no
+    /// more trumps than the other in sight, where a ruff gains a trick, the
+    /// hand with more trumps, where it does not, or the hand with more trumps
+    /// when there is a crossruff, the other hand being short, at most a
+    /// singleton, in a side suit of which this hand has two or more), and how
+    /// many cards of the suit the other hands still hold (none, one or two,
+    /// or three or more), which is how likely the suit is to be led again for
+    /// the player to ruff.  It has no entry for any other card.
     Void,
     /// The strength that the player's side keeps after the card, against
     /// the most that any card it could play keeps: the role, the play, and
@@ -290,7 +295,7 @@ impl Table {
             Table::Bids => 4 * PLAYS * 16,
             Table::TrickWin => 4 * PLAYS * 2 * 3,
             Table::TrickWinner => 4 * PLAYS * 2 * 4 * 3,
-            Table::Void => 4 * 2 * 3 * 4 * 3,
+            Table::Void => 4 * 2 * 3 * 4 * 4 * 3,
             Table::Strength => 4 * PLAYS * 4,
             Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
             Table::EstablishDefence => 2 * 2 * 4 * 4 * 2,
@@ -447,11 +452,12 @@ impl Table {
             }
             Table::Strength => format!("{}, strength {} below the most, at the knot", role_play(index / 4), index % 4),
             Table::Void => format!(
-                "{} {}, keeps {} of the suit, holds {} trumps, others hold {} of it",
-                ["declarer", "dummy", "left defender", "right defender"][index / 72],
-                ["leads", "discards"][index / 36 % 2],
-                ["none", "one", "more"][index / 12 % 3],
-                ["no", "one", "two", "3+"][index / 3 % 4],
+                "{} {}, keeps {} of the suit, holds {} trumps, {}, others hold {} of it",
+                ["declarer", "dummy", "left defender", "right defender"][index / 288],
+                ["leads", "discards"][index / 144 % 2],
+                ["none", "one", "more"][index / 48 % 3],
+                ["no", "one", "two", "3+"][index / 12 % 4],
+                ["a defender", "the short trump hand", "the long trump hand", "the long trump hand with a crossruff"][index / 3 % 4],
                 ["none", "1-2", "3+"][index % 3]
             ),
             Table::TrickWinner => format!(
@@ -993,6 +999,28 @@ pub(crate) const ACT_4: Shape = Shape { name: "act-4", tables: ACT_TABLES, layer
 pub(crate) const ACT_8: Shape = Shape { name: "act-8", tables: ACT_TABLES, layers: &[8], heads: Heads::One };
 pub(crate) const ACT_16: Shape = Shape { name: "act-16", tables: ACT_TABLES, layers: &[16], heads: Heads::One };
 
+/// The tables of [`ACT_TABLES`] and [`Table::Void`] and [`Table::TrickWinner`],
+/// which the screens of the contest's practice corpora found worth a little
+/// in the defence of suit contracts and no worse elsewhere.
+const ACT_V_TABLES: &[Table] = &[
+    Table::Trick,
+    Table::Above,
+    Table::Rank,
+    Table::Lengths,
+    Table::Contract,
+    Table::Trumps,
+    Table::History,
+    Table::Later2,
+    Table::TrickWin,
+    Table::SuitPlay,
+    Table::RunPlan,
+    Table::Void,
+    Table::TrickWinner,
+];
+/// The entry "leads"'s shape: [`ACT_V_TABLES`] with one hidden layer of 8.
+pub(crate) const ACT_V8: Shape = Shape { name: "act-v8", tables: ACT_V_TABLES, layers: &[8], heads: Heads::One };
+pub(crate) const ACT_V16: Shape = Shape { name: "act-v16", tables: ACT_V_TABLES, layers: &[16], heads: Heads::One };
+
 /// Every shape there is.
 pub(crate) const SHAPES: &[&Shape] = &[
     &V1,
@@ -1032,6 +1060,8 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &ACT_4,
     &ACT_8,
     &ACT_16,
+    &ACT_V8,
+    &ACT_V16,
 ];
 
 impl Shape {
@@ -3090,7 +3120,17 @@ impl View {
                         1..=2 => 1,
                         _ => 2,
                     };
-                    (((role * 2 + usize::from(how == 3)) * 3 + keeps) * 4 + trumps) * 3 + others
+                    let hand = if role >= 2 {
+                        0
+                    } else if self.mine.in_suit(trump).len() <= self.other.in_suit(trump).len() {
+                        1
+                    } else {
+                        let crossruff = Suit::ALL.into_iter().any(|s| {
+                            s != trump && s != suit && self.other.in_suit(s).len() <= 1 && self.mine.in_suit(s).len() >= 2
+                        });
+                        2 + usize::from(crossruff && !self.other.in_suit(trump).is_empty())
+                    };
+                    ((((role * 2 + usize::from(how == 3)) * 3 + keeps) * 4 + trumps) * 4 + hand) * 3 + others
                 }
                 _ => NO_ENTRY,
             },

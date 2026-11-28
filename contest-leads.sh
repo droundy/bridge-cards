@@ -2,9 +2,9 @@
 # The entry "leads" of the fast-training contest (see robot::contest).
 #
 #   ./contest-leads.sh build      # before the hours: builds the trainer and the player
-#   ./contest-leads.sh declarer   # the first hour
-#   ./contest-leads.sh notrump    # the second, with the declarer's model frozen
-#   ./contest-leads.sh trumps     # the third, with the declarer's model frozen
+#   ./contest-leads.sh notrump    # the first hour: the defence of notrump
+#   ./contest-leads.sh trumps     # the second: the defence of suit contracts
+#   ./contest-leads.sh declarer   # the third, with both defences' models frozen
 #
 # Each hour is `contest_hour` in robot/src/ai/fitted_play.rs: it collects a
 # corpus of its own kind of situation, valued double dummy, and fits the act
@@ -43,20 +43,21 @@ model() {
 case "$1" in
 build)
     bin=$(cargo test -p robot --release --lib --no-run --message-format=json \
-        | grep '"executable":"[^"]' | grep '"kind":\["lib"\]' | sed 's/.*"executable":"\([^"]*\)".*/\1/' | tail -1)
+        | grep '"executable":"[^"]*/robot-[0-9a-f]*"' | grep '"src_path":"[^"]*/robot/src/lib.rs"' \
+        | sed 's/.*"executable":"\([^"]*\)".*/\1/' | tail -1)
     mkdir -p target/contest
     cp "$bin" "$trainer"
     cargo build -p robot --release --bin contest-player
     echo "built $trainer and target/release/contest-player"
     ;;
-declarer)
-    hour declarer 401 act-8 0.001 ""
-    ;;
 notrump)
-    hour notrump 402 act-8 0.001 "declarer=$(model declarer)"
+    hour notrump 401 act-v8 0.0003,0.0001 ""
     ;;
 trumps)
-    hour trumps 403 act-8 0.001 "declarer=$(model declarer)"
+    hour trumps 402 act-v8 0.0003,0.0001 ""
+    ;;
+declarer)
+    hour declarer 403 act-v8 0.0003,0.0001 "notrump=$(model notrump),trumps=$(model trumps)"
     ;;
 *)
     echo "usage: $0 build | declarer | notrump | trumps" >&2
