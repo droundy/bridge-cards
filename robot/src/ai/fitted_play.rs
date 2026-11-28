@@ -4513,7 +4513,7 @@ mod tests {
     /// One hour of the fast-training contest for the model of
     /// `CONTEST_ROLE` (`declarer`, `nt` or `suit`), which it leaves in
     /// `CONTEST_OUT` (whose name must end with `-SHAPE.txt`, for the shape
-    /// `CONTEST_SHAPE`, `v2-trumps-history-later2`), starting from nothing:
+    /// `CONTEST_SHAPE`, `v2-trumps-history-later2-wide`), starting from nothing:
     /// it collects situations of the role valued double dummy (see
     /// [`dd_corpus`]) with the cards chosen by their values, until
     /// `CONTEST_A` (0.25) of `CONTEST_SECONDS` (3480); fits a model to them
@@ -4534,7 +4534,7 @@ mod tests {
         let role = var("CONTEST_ROLE", "declarer");
         assert!(["declarer", "nt", "suit"].contains(&role.as_str()), "CONTEST_ROLE is declarer, nt or suit");
         let out = std::env::var("CONTEST_OUT").expect("CONTEST_OUT");
-        let shape = Shape::named(&var("CONTEST_SHAPE", "v2-trumps-history-later2")).expect("CONTEST_SHAPE names a shape");
+        let shape = Shape::named(&var("CONTEST_SHAPE", "v2-trumps-history-later2-wide")).expect("CONTEST_SHAPE names a shape");
         assert!(out.ends_with(&format!("-{}.txt", shape.name)), "CONTEST_OUT must end with -{}.txt", shape.name);
         let work = std::env::var("CONTEST_WORK").expect("CONTEST_WORK");
         std::fs::create_dir_all(&work).unwrap();
@@ -4569,7 +4569,9 @@ mod tests {
             let situations = read_situations(paths, shape);
             let choices: Vec<_> = situations.iter().map(|s| &s.choice).collect();
             say(&format!("fitting {} situations", choices.len()));
-            let (network, how) = fitting::fit_converged_until(&choices, network, penalty, 1e-9, 1_000_000, threads, Some(until));
+            // Only the time stops it: a flat stretch near the random start
+            // must not look like the top.
+            let (network, how) = fitting::fit_converged_until(&choices, network, penalty, 0.0, 1_000_000, threads, Some(until));
             say(&format!("fitted: {how:?}"));
             Model { shape, network }
         };

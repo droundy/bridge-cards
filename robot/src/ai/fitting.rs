@@ -697,7 +697,15 @@ pub(crate) fn fit_converged_until<E: Lookups>(
                 break None;
             }
         };
-        let Some((trial, v, g)) = found else { break };
+        let Some((trial, v, g)) = found else {
+            // No rise along the remembered curvature: try again from the
+            // gradient alone, and stop only if that finds none either.
+            if memory.is_empty() {
+                break;
+            }
+            memory.clear();
+            continue;
+        };
         let s: Vec<f64> = q.iter().map(|d| step * d).collect();
         // y is the change of the gradient of what is minimized, -objective.
         let y: Vec<f64> = gradient.iter().zip(&g).map(|(old, new)| old - new).collect();
