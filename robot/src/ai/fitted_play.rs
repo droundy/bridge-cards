@@ -171,6 +171,13 @@ pub(crate) enum Table {
     /// notrump.  For setting up a long suit, as the defence at notrump does.
     #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
     Establish,
+    /// [`Table::Establish`] made coarse, for the defence's leads and discards
+    /// alone: the defender (left or right), lead or discard, the side's length
+    /// in the card's suit, how many of its cards are left above the side's
+    /// best, and whether the contract is in notrump; and one entry for every
+    /// other card.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
+    EstablishDefence,
     /// The role, the play, and which seats bid the card's suit.
     Bids,
     /// The place, and whether each of the three cards just above is the
@@ -235,6 +242,7 @@ impl Table {
             Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => 4 * PLAYS * 5,
             Table::Bids => 4 * PLAYS * 16,
             Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
+            Table::EstablishDefence => 1 + 2 * 2 * 4 * 4 * 2,
             Table::AboveSplit | Table::BelowSplit => 4 * 125,
             Table::Trick1 => 4 * 4 * 4 * 2 * 2,
             Table::Above1 | Table::Below1 => 4 * 125,
@@ -399,6 +407,18 @@ impl Table {
                 ["0", "1", "2+"][index / 2 % 3],
                 if index & 1 == 1 { "notrump" } else { "suit" }
             ),
+            Table::EstablishDefence if index == 0 => "not a defender's lead or discard".to_string(),
+            Table::EstablishDefence => {
+                let index = index - 1;
+                format!(
+                    "{} {}, side's length {}, {} above its best, {}",
+                    ["left defender", "right defender"][index / 64],
+                    ["leads", "discards"][index / 32 % 2],
+                    ["4-", "5", "6", "7+"][index / 8 % 4],
+                    three(index / 2 % 4),
+                    if index & 1 == 1 { "notrump" } else { "suit" }
+                )
+            }
             table => format!("{table:?} entry {index}"),
         }
     }
@@ -1990,9 +2010,9 @@ impl View {
         }
     }
 
-    /// The entry of [`Table::Establish`] for a card of `suit`, without the
-    /// role and the play.
-    fn establish(&self, suit: Suit) -> usize {
+    /// What [`Table::Establish`] says of a card of `suit`: the side's length
+    /// (0 to 3), the cards above its best (0 to 3), and its entries (0 to 2).
+    fn establish(&self, suit: Suit) -> (usize, usize, usize) {
         let defender = self.role >= 2;
         let side = if defender { self.mine } else { self.mine + self.other };
         let partner = if defender {
@@ -2010,7 +2030,7 @@ impl View {
             .into_iter()
             .filter(|&s| s != suit && self.left.in_suit(s).max().is_some_and(|top| side.contains(top)))
             .count();
-        ((length * 4 + above.min(3)) * 3 + entries.min(2)) * 2 + usize::from(self.trump.is_none())
+        (length, above.min(3), entries.min(2))
     }
 
 
@@ -2821,7 +2841,17 @@ impl View {
             Table::Later2 => (role * PLAYS + play) * 16 + self.later2(card),
             Table::SuitPlay => (role * PLAYS + play) * 16 + self.suit_play(card),
             Table::Bids => (role * PLAYS + play) * 16 + self.bid_by[suit as usize],
-            Table::Establish => (role * PLAYS + play) * 4 * 4 * 3 * 2 + self.establish(suit),
+            Table::Establish => {
+                let (length, above, entries) = self.establish(suit);
+                (((role * PLAYS + play) * 4 + length) * 4 + above) * 3 * 2 + entries * 2 + usize::from(self.trump.is_none())
+            }
+            Table::EstablishDefence => match (role, how) {
+                (2..=3, 0 | 3) => {
+                    let (length, above, _) = self.establish(suit);
+                    1 + (((((role - 2) * 2 + usize::from(how == 3)) * 4 + length) * 4 + above) * 2 + usize::from(self.trump.is_none()))
+                }
+                _ => 0,
+            },
             Table::Trick1 => ((role * 4 + place) * 4 + how) * 4 + trick,
             Table::Above1 => place * 125 + above3,
             Table::Below1 => place * 125 + below3,
@@ -3727,8 +3757,9 @@ mod tests {
 
     /// The tables that a shape written out by [`shape_spec`] can name: every
     /// one but those of [`V1`].
-    const NAMED_TABLES: [Table; 27] = [
+    const NAMED_TABLES: [Table; 28] = [
         Table::Establish,
+        Table::EstablishDefence,
         Table::Trick,
         Table::Above,
         Table::Below,
