@@ -636,6 +636,14 @@ pub(crate) const V2_TRUMPS_HISTORY_LATER2_ROLES: Shape =
 /// notrump.
 pub(crate) const V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT: Shape =
     Shape { name: "v2-trumps-history-later2-defence-nt", heads: Heads::DefenceAtNotrump, ..V2_TRUMPS_HISTORY_LATER2 };
+/// [`V2_TRUMPS_HISTORY_LATER2`] with layers of 32 and 16 units.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_WIDE: Shape =
+    Shape { name: "v2-trumps-history-later2-wide", layers: &[32, 16], ..V2_TRUMPS_HISTORY_LATER2 };
+/// [`V2_TRUMPS_HISTORY_LATER2`] with [`Table::SuitPlay`].
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_SUITPLAY: Shape = v2_and(
+    "v2-trumps-history-later2-suitplay",
+    v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::SuitPlay),
+);
 
 /// [`V2_TRUMPS`] reading the player's beliefs about where the hidden cards
 /// lie: [`Table::AboveSplit`] and [`Table::BelowSplit`] in place of
@@ -900,6 +908,8 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &V2_TRUMPS_HISTORY_LATER2_DEFENDERS,
     &V2_TRUMPS_HISTORY_LATER2_ROLES,
     &V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT,
+    &V2_TRUMPS_HISTORY_LATER2_WIDE,
+    &V2_TRUMPS_HISTORY_LATER2_SUITPLAY,
     &V2_TRUMPS_BELIEFS,
     &V2_TRUMPS_HISTORY_LATER3,
     &V2_TRUMPS_HISTORY_LATER3_KNOTS,
