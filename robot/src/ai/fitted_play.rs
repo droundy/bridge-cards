@@ -3843,7 +3843,8 @@ mod tests {
     /// `PLAY_STEPS` steps on `PLAY_THREADS` (1) threads, printing how each fit
     /// ended; and with `PLAY_WARM=1` as well, a shape whose tables begin with
     /// the first shape's tables and that has its layers starts from the first
-    /// shape's fit, with the entries that it adds at 0), and
+    /// shape's fit, with the entries that it adds at 0, or with
+    /// `PLAY_WARM=start` from the first shape's random start), and
     /// prints the tricks a play its choices lose to the ensemble's best card
     /// on the data in `PLAY_TEST`, with the standard error, and how many more
     /// than the first fit's they are, with the standard error of that paired
@@ -3866,11 +3867,14 @@ mod tests {
         let penalties: Vec<f64> = var("PLAY_PENALTIES", "0.01").split(',').map(|p| p.trim().parse().unwrap()).collect();
         let steps = number("PLAY_STEPS", 300);
         // Fits to convergence (see fitting::fit_converged), and from the first
-        // shape's fits, when the first shape's tables begin the shape's.
+        // shape's fits (or its random starts), when the first shape's tables
+        // begin the shape's.
         let converge: Option<f64> = std::env::var("PLAY_CONVERGE").ok().map(|t| t.parse().unwrap());
-        let warm = var("PLAY_WARM", "0") == "1";
+        let warm = var("PLAY_WARM", "0");
+        assert!(["0", "1", "start"].contains(&warm.as_str()), "PLAY_WARM is 0, 1 or start");
         let threads = number("PLAY_THREADS", 1);
-        let mut bases: std::collections::HashMap<String, (&'static Shape, Vec<Network>)> = std::collections::HashMap::new();
+        type Base = (&'static Shape, Vec<Network>, Vec<Network>);
+        let mut bases: std::collections::HashMap<String, Base> = std::collections::HashMap::new();
         let mut first: Option<Vec<f64>> = None;
         let error = |values: &[f64]| {
             let n = values.len() as f64;
@@ -3894,22 +3898,26 @@ mod tests {
                         _ => panic!("PLAY_SPLITS: {split} is not 1, 2, 4 or r with or without s"),
                     };
                     let key = format!("{split} {penalty}");
-                    let from = bases.get(&key).filter(|(base, _)| {
-                        warm && base.layers == shape.layers && shape.tables.starts_with(base.tables) && base.heads == shape.heads
+                    let from = bases.get(&key).filter(|(base, _, _)| {
+                        warm != "0" && base.layers == shape.layers && shape.tables.starts_with(base.tables) && base.heads == shape.heads
                     });
+                    let starts: Vec<Network> = (0..count)
+                        .map(|f| match from {
+                            Some((base, fits, starts)) => {
+                                let network = if warm == "start" { &starts[f] } else { &fits[f] };
+                                let moved: Vec<Option<usize>> = (0..base.entries()).map(Some).collect();
+                                let params = network.with_entries_moved(&network.params, &moved, shape.entries());
+                                Network::with_params(shape.entries(), shape.layers, 1, params)
+                            }
+                            None => Model::new(shape, number("PLAY_INIT_SEED", 1) as u64).network,
+                        })
+                        .collect();
                     let mut reports = Vec::new();
                     let fits: Vec<Network> = (0..count)
                         .map(|f| {
                             let choices: Vec<_> = train.iter().filter(|s| way(s) == f).map(|s| &s.choice).collect();
                             let penalty = if scaled { penalty * train.len() as f64 / choices.len() as f64 } else { penalty };
-                            let start = match from {
-                                Some((base, fits)) => {
-                                    let moved: Vec<Option<usize>> = (0..base.entries()).map(Some).collect();
-                                    let params = fits[f].with_entries_moved(&fits[f].params, &moved, shape.entries());
-                                    Network::with_params(shape.entries(), shape.layers, 1, params)
-                                }
-                                None => Model::new(shape, number("PLAY_INIT_SEED", 1) as u64).network,
-                            };
+                            let start = starts[f].clone();
                             match converge {
                                 Some(tolerance) => {
                                     let (network, how) = fitting::fit_converged(&choices, start, penalty, tolerance, steps, threads);
@@ -3921,7 +3929,7 @@ mod tests {
                         })
                         .collect();
                     let warmed = from.is_some();
-                    bases.entry(key).or_insert_with(|| (shape, fits.clone()));
+                    bases.entry(key).or_insert_with(|| (shape, fits.clone(), starts.clone()));
                     let network = &fits[0];
                     let losses: Vec<f64> = test
                         .iter()
@@ -3949,7 +3957,11 @@ mod tests {
                     for (f, how) in reports.iter().enumerate() {
                         println!(
                             "    fit {f}{}: objective {:.6} to {:.6}, largest gradient {:.1e}, last change {:.1e}, {} steps, {} evaluations",
-                            if warmed { " from the first shape's" } else { "" },
+                            match (warmed, warm.as_str()) {
+                                (false, _) => "",
+                                (true, "start") => " from the first shape's start",
+                                (true, _) => " from the first shape's fit",
+                            },
                             how.start,
                             how.end,
                             how.gradient,
