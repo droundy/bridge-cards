@@ -4867,7 +4867,11 @@ mod tests {
         let mut game = crate::ai::playout::copy_of(game);
         let mut rng = StdRng::seed_from_u64(seed);
         game.play(card);
+        let solved = dd_tricks_left();
         while !game.hand_done {
+            if current_trick(&game).is_empty() && 13 - game.tricks.len() <= solved {
+                return tricks_with_best_play(&game);
+            }
             let seat = game.lead.unwrap() + current_trick(&game).len();
             let model = match players[chooser(&game, seat) as usize] {
                 Player::Learning(learner) => &learners[learner],
@@ -4885,6 +4889,28 @@ mod tests {
             game.play(card_at_quality(&game, &view, model, temperature, quality));
         }
         [game.ns_tricks, game.ew_tricks]
+    }
+
+    /// How many tricks left a playout plays by best play with every hand
+    /// known, in place of the players: `PLAY_SELF_DD_TRICKS` (0, none).
+    fn dd_tricks_left() -> usize {
+        static TRICKS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        *TRICKS.get_or_init(|| number("PLAY_SELF_DD_TRICKS", 0))
+    }
+
+    /// The tricks that north and south and that east and west end with in
+    /// `game`, at the start of a trick, when the rest is played by best play
+    /// with every hand known.
+    fn tricks_with_best_play(game: &GameState<()>) -> [usize; 2] {
+        let lead = game.lead.unwrap();
+        let hands: [Cards; 4] = std::array::from_fn(|i| game.hands[lead + i]);
+        let left = 13 - game.tricks.len();
+        let won = bridge_solver::DoubleDummy::new(super::super::ensemble::trump_of(game)).tricks(hands);
+        if matches!(lead, Seat::North | Seat::South) {
+            [game.ns_tricks + won, game.ew_tricks + left - won]
+        } else {
+            [game.ns_tricks + left - won, game.ew_tricks + won]
+        }
     }
 
     /// The seat that `seat` becomes when the table is reflected through the
@@ -6647,6 +6673,26 @@ mod tests {
         }
     }
 
+    /// Whether self-play should play `game`: with `PLAY_SELF_STRAIN` set to
+    /// `nt` or `suit`, only deals bid to a contract of that kind, and with
+    /// `PLAY_SELF_SYSTEM` set to `sayc`, `sheets` or `two-over-one`, only
+    /// deals bid by that system.
+    fn wanted_deal(game: &GameState<()>) -> bool {
+        static WANTED: std::sync::OnceLock<(Option<String>, Option<String>)> = std::sync::OnceLock::new();
+        let (strain, system) = WANTED.get_or_init(|| (std::env::var("PLAY_SELF_STRAIN").ok(), std::env::var("PLAY_SELF_SYSTEM").ok()));
+        let notrump = matches!(game.highest_contract_bid(), Some(Bid::NT(_)));
+        let strain_ok = match strain.as_deref() {
+            Some("nt") => notrump,
+            Some("suit") => !notrump,
+            _ => true,
+        };
+        let system_ok = match system.as_deref() {
+            Some(name) => game.system.slug() == name,
+            None => true,
+        };
+        strain_ok && system_ok
+    }
+
     /// A new deal that the robot bid, whose opening lead is next, from
     /// `dealer`: a generator, the random numbers it deals with, and the index
     /// of the next situation, which picks the bidding system in turn.
@@ -6658,7 +6704,7 @@ mod tests {
             *index += 16;
             if let Some(json) = found {
                 let game: GameState<()> = serde_json::from_str(&json).unwrap();
-                if game.played.is_empty() {
+                if game.played.is_empty() && wanted_deal(&game) {
                     return json;
                 }
             }
