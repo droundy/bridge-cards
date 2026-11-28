@@ -4482,14 +4482,117 @@ mod tests {
     #[ignore]
     fn collect_dd_corpus() {
         let path = std::env::var("PLAY_CORPUS").expect("PLAY_CORPUS");
-        let seed = number("PLAY_SEED", 1) as u64;
         let seconds = number("PLAY_SECONDS", 3000) as f64;
         let real = |name: &str, default: f64| var(name, &default.to_string()).parse::<f64>().unwrap();
-        let (temperature, random) = (real("PLAY_DD_T", 0.5), real("PLAY_DD_RANDOM", 0.05));
-        let player = std::env::var("PLAY_DD_MODEL").ok().map(|path| read_model(&path));
-        let player_temperature = real("PLAY_DD_MODEL_T", 0.1);
-        let (ensemble, ensemble_stage) = (number("PLAY_DD_ENSEMBLE", 8), number("PLAY_DD_ENSEMBLE_STAGE", 0));
-        let roles: Vec<String> = var("PLAY_ROLES", "declarer,nt,suit").split(',').map(|r| r.trim().to_string()).collect();
+        let settings = DdSettings {
+            seed: number("PLAY_SEED", 1) as u64,
+            temperature: real("PLAY_DD_T", 0.5),
+            random: real("PLAY_DD_RANDOM", 0.05),
+            player: std::env::var("PLAY_DD_MODEL").ok().map(|path| read_model(&path)),
+            player_temperature: real("PLAY_DD_MODEL_T", 0.1),
+            ensemble: number("PLAY_DD_ENSEMBLE", 8),
+            ensemble_stage: number("PLAY_DD_ENSEMBLE_STAGE", 0),
+            roles: var("PLAY_ROLES", "declarer,nt,suit").split(',').map(|r| r.trim().to_string()).collect(),
+            threads: number("PLAY_THREADS", 2),
+        };
+        let lines = dd_corpus(&settings, std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds));
+        let text: String = lines.into_iter().map(|line| line + "\n").collect();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// One hour of the fast-training contest for the model of
+    /// `CONTEST_ROLE` (`declarer`, `nt` or `suit`), which it leaves in
+    /// `CONTEST_OUT` (whose name must end with `-SHAPE.txt`, for the shape
+    /// `CONTEST_SHAPE`, `v2-trumps-history-later2`), starting from nothing:
+    /// it collects situations of the role valued double dummy (see
+    /// [`dd_corpus`]) with the cards chosen by their values, until
+    /// `CONTEST_A` (0.25) of `CONTEST_SECONDS` (3480); fits a model to them
+    /// from the random start of `CONTEST_SEED` (1) by [`fitting::fit_converged_until`]
+    /// until `CONTEST_FIT_A` (0.37), and writes it; collects more with that
+    /// model playing every card until `CONTEST_B` (0.8); and fits again to all
+    /// of them, from the first fit, until `CONTEST_END` (0.96), and writes
+    /// that.  The penalty is `CONTEST_PENALTY` (0.001), the ensemble values go
+    /// back to `CONTEST_ENSEMBLE_STAGE` (0) tricks left, and the situations are
+    /// kept in the directory `CONTEST_WORK`.  It uses `PLAY_THREADS` (16).
+    #[test]
+    #[ignore]
+    fn contest_hour() {
+        let start = std::time::Instant::now();
+        let real = |name: &str, default: f64| var(name, &default.to_string()).parse::<f64>().unwrap();
+        let total = real("CONTEST_SECONDS", 3480.0);
+        let at = |share: f64| start + std::time::Duration::from_secs_f64(total * share);
+        let role = var("CONTEST_ROLE", "declarer");
+        assert!(["declarer", "nt", "suit"].contains(&role.as_str()), "CONTEST_ROLE is declarer, nt or suit");
+        let out = std::env::var("CONTEST_OUT").expect("CONTEST_OUT");
+        let shape = Shape::named(&var("CONTEST_SHAPE", "v2-trumps-history-later2")).expect("CONTEST_SHAPE names a shape");
+        assert!(out.ends_with(&format!("-{}.txt", shape.name)), "CONTEST_OUT must end with -{}.txt", shape.name);
+        let work = std::env::var("CONTEST_WORK").expect("CONTEST_WORK");
+        std::fs::create_dir_all(&work).unwrap();
+        let threads = number("PLAY_THREADS", 16);
+        let seed = number("CONTEST_SEED", 1) as u64;
+        let penalty = real("CONTEST_PENALTY", 0.001);
+        let say = |what: &str| println!("{:7.1} s: {what}", start.elapsed().as_secs_f64());
+        let write = |model: &Model| {
+            let temporary = format!("{out}.part");
+            model.network.write(&temporary);
+            std::fs::rename(&temporary, &out).unwrap();
+            say(&format!("wrote {out}"));
+        };
+        let mut settings = DdSettings {
+            seed,
+            temperature: 0.5,
+            random: 0.05,
+            player: None,
+            player_temperature: 0.1,
+            ensemble: 8,
+            ensemble_stage: number("CONTEST_ENSEMBLE_STAGE", 0),
+            roles: vec![role.clone()],
+            threads,
+        };
+        let collect = |settings: &DdSettings, name: &str, until: std::time::Instant| -> String {
+            let lines = dd_corpus(settings, until);
+            let path = format!("{work}/{name}.jsonl");
+            std::fs::write(&path, lines.into_iter().map(|line| line + "\n").collect::<String>()).unwrap();
+            path
+        };
+        let fit = |paths: &str, network: Network, until: std::time::Instant| -> Model {
+            let situations = read_situations(paths, shape);
+            let choices: Vec<_> = situations.iter().map(|s| &s.choice).collect();
+            say(&format!("fitting {} situations", choices.len()));
+            let (network, how) = fitting::fit_converged_until(&choices, network, penalty, 1e-9, 1_000_000, threads, Some(until));
+            say(&format!("fitted: {how:?}"));
+            Model { shape, network }
+        };
+        let first = collect(&settings, "a", at(real("CONTEST_A", 0.25)));
+        say("collected a");
+        let model = fit(&first, Model::new(shape, seed).network, at(real("CONTEST_FIT_A", 0.37)));
+        write(&model);
+        settings.seed = seed + 1;
+        settings.player = Some(model.clone());
+        let second = collect(&settings, "b", at(real("CONTEST_B", 0.8)));
+        say("collected b");
+        let model = fit(&format!("{first},{second}"), model.network, at(real("CONTEST_END", 0.96)));
+        write(&model);
+    }
+
+    /// How [`dd_corpus`] collects (see [`collect_dd_corpus`]).
+    struct DdSettings {
+        seed: u64,
+        temperature: f64,
+        random: f64,
+        player: Option<Model>,
+        player_temperature: f64,
+        ensemble: usize,
+        ensemble_stage: usize,
+        roles: Vec<String>,
+        threads: usize,
+    }
+
+    /// The situations that [`collect_dd_corpus`] writes, as its lines, from
+    /// the deals that it starts before the time `until`.
+    fn dd_corpus(settings: &DdSettings, until: std::time::Instant) -> Vec<String> {
+        let DdSettings { seed, temperature, random, ref player, player_temperature, ensemble, ensemble_stage, ref roles, threads } =
+            *settings;
         let keeps = |role: usize, notrump: bool| match role {
             0 | 1 => roles.iter().any(|r| r == "declarer"),
             _ => roles.iter().any(|r| r == if notrump { "nt" } else { "suit" }),
@@ -4499,10 +4602,10 @@ mod tests {
         let lines = std::sync::Mutex::new(Vec::new());
         let started = std::time::Instant::now();
         std::thread::scope(|scope| {
-            for _ in 0..number("PLAY_THREADS", 2) {
+            for _ in 0..threads {
                 scope.spawn(|| {
                     let mut conventions = std::collections::HashMap::new();
-                    while started.elapsed().as_secs_f64() < seconds {
+                    while std::time::Instant::now() < until {
                         let (json, i) = {
                             let mut dealer = dealer.lock().unwrap();
                             let (generator, rng, index, count) = &mut *dealer;
@@ -4598,8 +4701,7 @@ mod tests {
         let mut lines = lines.into_inner().unwrap();
         lines.sort();
         println!("{} situations in {:.0} s", lines.len(), started.elapsed().as_secs_f64());
-        let text: String = lines.into_iter().map(|(_, line)| line + "\n").collect();
-        std::fs::write(path, text).unwrap();
+        lines.into_iter().map(|(_, line)| line).collect()
     }
 
     /// The double-dummy tricks of the side that led the trick, after each

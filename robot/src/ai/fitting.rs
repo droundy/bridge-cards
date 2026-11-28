@@ -628,11 +628,25 @@ pub(crate) struct Converged {
 #[cfg(test)]
 pub(crate) fn fit_converged<E: Lookups>(
     choices: &[&Vec<(E, f64)>],
+    network: Network,
+    penalty: f64,
+    tolerance: f64,
+    most: usize,
+    threads: usize,
+) -> (Network, Converged) {
+    fit_converged_until(choices, network, penalty, tolerance, most, threads, None)
+}
+
+/// [`fit_converged`], which also stops at the time `until`, if it is given.
+#[cfg(test)]
+pub(crate) fn fit_converged_until<E: Lookups>(
+    choices: &[&Vec<(E, f64)>],
     mut network: Network,
     penalty: f64,
     tolerance: f64,
     most: usize,
     threads: usize,
+    until: Option<std::time::Instant>,
 ) -> (Network, Converged) {
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let largest = |g: &[f64]| g.iter().fold(0.0f64, |m, x| m.max(x.abs()));
@@ -641,7 +655,7 @@ pub(crate) fn fit_converged<E: Lookups>(
     let mut evaluations = 1;
     let mut memory: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = std::collections::VecDeque::new();
     let (mut change, mut quiet, mut steps) = (f64::INFINITY, 0, 0);
-    while steps < most && largest(&gradient) >= tolerance && quiet < 5 {
+    while steps < most && largest(&gradient) >= tolerance && quiet < 5 && until.is_none_or(|u| std::time::Instant::now() < u) {
         steps += 1;
         // The direction, by the two loops of L-BFGS on what is minimized,
         // -objective, whose gradient is -gradient; q ends as the step up.
