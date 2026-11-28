@@ -6701,7 +6701,10 @@ mod tests {
         loop {
             // The tenth of each sixteen situations is the defender on lead.
             let found = generator.situation(rng, *index, 13);
-            *index += 16;
+            // Bidding by SAYC alone, every situation is SAYC's: the index
+            // starts at 10, which is SAYC's in the systems' order, and 48 is
+            // a whole number of rounds of both the systems and the roles.
+            *index += if std::env::var("PLAY_SELF_SYSTEM").as_deref() == Ok("sayc") { 48 } else { 16 };
             if let Some(json) = found {
                 let game: GameState<()> = serde_json::from_str(&json).unwrap();
                 if game.played.is_empty() && wanted_deal(&game) {
