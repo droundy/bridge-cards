@@ -6015,9 +6015,13 @@ mod tests {
         let mut noise: Vec<(Vec<f64>, Vec<f64>, usize)> = Vec::new();
         let cooling = number("PLAY_SELF_COOLING", 0) as f64;
         let cooling_start = number("PLAY_SELF_COOLING_START", first_round);
+        let cooling_power: f64 = var("PLAY_SELF_COOLING_POWER", "0.5").parse().unwrap();
         let cooled = |round: usize| {
             if cooling > 0.0 {
-                (cooling / (cooling + round.saturating_sub(cooling_start) as f64)).sqrt()
+                // `PLAY_SELF_COOLING_POWER` (0.5): the rate cools as this
+                // power of t0/(t0 + n), 1 for the 1/n of stochastic
+                // approximation.
+                (cooling / (cooling + round.saturating_sub(cooling_start) as f64)).powf(cooling_power)
             } else {
                 1.0
             }
