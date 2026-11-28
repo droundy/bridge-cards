@@ -201,6 +201,26 @@ pub(crate) enum Table {
     /// functions.  So the declarer can see which hand will lead next, and a
     /// defender which opponent will be on lead.
     TrickWinner,
+    /// Voiding a suit to ruff it later, for a lead or a discard of a card
+    /// that is not a trump in a suit contract: the role, lead or discard,
+    /// how many cards of its suit the player keeps (none, one, or more), how
+    /// many trumps the player holds (none, one, two, or three or more), and
+    /// how many cards of the suit the other hands still hold (none, one or
+    /// two, or three or more), which is how likely the suit is to be led
+    /// again for the player to ruff.  It has no entry for any other card.
+    Void,
+    /// The strength that the player's side keeps after the card, against
+    /// the most that any card it could play keeps: the role, the play, and
+    /// how many tricks of strength less (0 to 3), by the hat functions of
+    /// that at 0, 1, 2 and 3.  The strength is a count of tricks: in each
+    /// suit, the top cards still out that the side holds in a run from the
+    /// top, as many as the longer of its hands in sight has of the suit; and
+    /// in a suit contract, the ruffs of the hand that has more of them, a
+    /// hand having two for each suit it is void in and one for each
+    /// singleton, of the suits that others still hold, as many as its trumps
+    /// that were not counted as top cards.  With [`Table::TrickWin`] it plays
+    /// by itself: the chance of this trick, and the strength for the rest.
+    Strength,
     /// The role, the play, and which seats bid the card's suit.
     Bids,
     /// The place, and whether each of the three cards just above is the
@@ -270,6 +290,8 @@ impl Table {
             Table::Bids => 4 * PLAYS * 16,
             Table::TrickWin => 4 * PLAYS * 2 * 3,
             Table::TrickWinner => 4 * PLAYS * 2 * 4 * 3,
+            Table::Void => 4 * 2 * 3 * 4 * 3,
+            Table::Strength => 4 * PLAYS * 4,
             Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
             Table::EstablishDefence => 2 * 2 * 4 * 4 * 2,
             Table::AboveSplit | Table::BelowSplit => 4 * 125,
@@ -423,6 +445,15 @@ impl Table {
             Table::SuitPlay => {
                 format!("{}, tricks fewer at the worst split: {}, at the best: {}", role_play(index / 16), index / 4 % 4, index % 4)
             }
+            Table::Strength => format!("{}, strength {} below the most, at the knot", role_play(index / 4), index % 4),
+            Table::Void => format!(
+                "{} {}, keeps {} of the suit, holds {} trumps, others hold {} of it",
+                ["declarer", "dummy", "left defender", "right defender"][index / 72],
+                ["leads", "discards"][index / 36 % 2],
+                ["none", "one", "more"][index / 12 % 3],
+                ["no", "one", "two", "3+"][index / 3 % 4],
+                ["none", "1-2", "3+"][index % 3]
+            ),
             Table::TrickWinner => format!(
                 "{}, {}, {} wins at the chance {}",
                 role_play(index / 24),
@@ -2462,6 +2493,57 @@ impl View {
         wins
     }
 
+    /// What [`Table::Strength`] says of `card`: how many tricks of strength
+    /// less the side keeps after it than after the card that keeps the most.
+    fn strength_lost(&self, card: Card) -> f64 {
+        let after = |c: Card| self.strength(self.mine - Cards::singleton(c));
+        let most = self.legal().map(after).fold(f64::MIN, f64::max);
+        most - after(card)
+    }
+
+    /// The strength of the player's side, with `mine` the player's hand (see
+    /// [`Table::Strength`]).
+    fn strength(&self, mine: Cards) -> f64 {
+        let defender = self.role >= 2;
+        let other = if defender { Cards::EMPTY } else { self.other };
+        let side = mine + other;
+        let mut winners = 0;
+        let mut top_trumps = [0, 0];
+        for suit in Suit::ALL {
+            let left = (self.left - (self.mine - mine)).in_suit(suit);
+            let longest = mine.in_suit(suit).len().max(other.in_suit(suit).len());
+            let mut run = 0;
+            for c in left.rev() {
+                if !side.contains(c) {
+                    break;
+                }
+                run += 1;
+                if self.trump == Some(suit) {
+                    top_trumps[usize::from(other.contains(c))] += 1;
+                }
+            }
+            winners += run.min(longest);
+        }
+        let ruffs = match self.trump {
+            None => 0,
+            Some(trump) => [mine, other]
+                .iter()
+                .zip(top_trumps)
+                .map(|(&hand, top)| {
+                    let spare = hand.in_suit(trump).len().saturating_sub(top);
+                    let short: usize = Suit::ALL
+                        .into_iter()
+                        .filter(|&s| s != trump && !(self.left - side).in_suit(s).is_empty())
+                        .map(|s| 2usize.saturating_sub(hand.in_suit(s).len()))
+                        .sum();
+                    spare.min(short)
+                })
+                .max()
+                .unwrap_or(0),
+        };
+        (winners + ruffs) as f64
+    }
+
     /// The card that a hand plays when it does not mean to win: its lowest
     /// card that is not a trump, or its lowest trump.
     fn cheapest_of(&self, cards: Cards) -> Option<Card> {
@@ -2999,6 +3081,19 @@ impl View {
             Table::Later2 => (role * PLAYS + play) * 16 + self.later2(card),
             Table::SuitPlay => (role * PLAYS + play) * 16 + self.suit_play(card),
             Table::Bids => (role * PLAYS + play) * 16 + self.bid_by[suit as usize],
+            Table::Void => match (self.trump, how) {
+                (Some(trump), 0 | 3) if trump != suit => {
+                    let keeps = (mine.len() - 1).min(2);
+                    let trumps = self.mine.in_suit(trump).len().min(3);
+                    let others = match (self.left - self.mine).in_suit(suit).len() {
+                        0 => 0,
+                        1..=2 => 1,
+                        _ => 2,
+                    };
+                    (((role * 2 + usize::from(how == 3)) * 3 + keeps) * 4 + trumps) * 3 + others
+                }
+                _ => NO_ENTRY,
+            },
             Table::Establish => {
                 let (length, above, entries) = self.establish(suit);
                 (((role * PLAYS + play) * 4 + length) * 4 + above) * 3 * 2 + entries * 2 + usize::from(self.trump.is_none())
@@ -3018,7 +3113,7 @@ impl View {
             Table::Contract1 => ((role * 4 + place) * 4 + how) * 6 + self.contract,
             Table::FirstLength1 => (place * 4 + how) * 20 + self.shown[0].length_index(suit),
             Table::SecondLength1 => (place * 4 + how) * 20 + self.shown[1].length_index(suit),
-            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin | Table::TrickWinner => {
+            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin | Table::TrickWinner | Table::Strength => {
                 panic!("{table:?} reads the player's beliefs, which only self-play keeps")
             }
         };
@@ -3080,6 +3175,15 @@ impl View {
                 Table::RunOdds => {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.extend(self.run_odds(card).0.into_iter().enumerate().filter(|&(_, p)| p > 0.0).map(|(k, p)| (start + k, p)));
+                }
+                Table::Strength => {
+                    let lost = self.strength_lost(card).min(3.0);
+                    let start = offset + (role * PLAYS + play) * 4;
+                    let (k, f) = (lost.floor() as usize, lost - lost.floor());
+                    weighted.push((start + k, 1.0 - f));
+                    if f > 0.0 {
+                        weighted.push((start + k + 1, f));
+                    }
                 }
                 Table::TrickWinner => {
                     let (winners, cheapest) = self.trick_winners(card);
@@ -3923,7 +4027,7 @@ mod tests {
 
     /// The tables that a shape written out by [`shape_spec`] can name: every
     /// one but those of [`V1`].
-    const NAMED_TABLES: [Table; 30] = [
+    const NAMED_TABLES: [Table; 32] = [
         Table::Establish,
         Table::EstablishDefence,
         Table::Trick,
@@ -3954,6 +4058,8 @@ mod tests {
         Table::RunPlan,
         Table::TrickWin,
         Table::TrickWinner,
+        Table::Void,
+        Table::Strength,
     ];
 
     /// The shape that `spec` names: a shape's name, or tables joined by `+`
