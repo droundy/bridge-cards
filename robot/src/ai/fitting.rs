@@ -560,6 +560,148 @@ pub(crate) fn fit<E: Lookups>(
     network
 }
 
+/// The objective that the fits climb, and its gradient: the mean value over
+/// `choices` of the candidate that `network` picks at random by the odds of
+/// its scores, less `penalty` over 2 times the sum of the squares of the
+/// parameters (so that the gradient is the one [`fit`] climbs).  The choices
+/// are shared out over `threads`.
+#[cfg(test)]
+pub(crate) fn objective<E: Lookups>(choices: &[&Vec<(E, f64)>], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
+    let chunk = choices.len().div_ceil(threads.max(1)).max(1);
+    let parts: Vec<(f64, Vec<f64>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = choices
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    let mut gradient = vec![0.0; network.params.len()];
+                    let mut value = 0.0;
+                    for candidates in part {
+                        let scores: Vec<f64> = candidates.iter().map(|(e, _)| e.score_in(network)).collect();
+                        let most = scores.iter().copied().fold(f64::MIN, f64::max);
+                        let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
+                        let sum: f64 = odds.iter().sum();
+                        let mean: f64 = odds.iter().zip(*candidates).map(|(p, c)| p * c.1).sum::<f64>() / sum;
+                        value += mean;
+                        for ((entries, value), p) in candidates.iter().zip(&odds) {
+                            let g = p / sum * (value - mean) / choices.len() as f64;
+                            entries.add_gradient_in(network, g, &mut gradient);
+                        }
+                    }
+                    (value / choices.len() as f64, gradient)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut value = -0.5 * penalty * network.params.iter().map(|w| w * w).sum::<f64>();
+    let mut gradient: Vec<f64> = network.params.iter().map(|w| -penalty * w).collect();
+    for (v, g) in parts {
+        value += v;
+        gradient.iter_mut().zip(g).for_each(|(a, b)| *a += b);
+    }
+    (value, gradient)
+}
+
+/// How a fit by [`fit_converged`] ended.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Converged {
+    /// The objective (see [`objective`]) at the start and at the end.
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+    /// The largest part of the gradient at the end.
+    pub(crate) gradient: f64,
+    /// The objective's change over the last step, relative to its size.
+    pub(crate) change: f64,
+    /// The steps taken, and the times that the objective was worked out.
+    pub(crate) steps: usize,
+    pub(crate) evaluations: usize,
+}
+
+/// `network` fitted to `choices` until the objective of [`objective`] stops
+/// rising: by L-BFGS (remembering the last 10 steps), each step searched back
+/// from the full step until the objective rises by at least a ten-thousandth
+/// of what the slope promises.  It stops when the largest part of the
+/// gradient is below `tolerance`, or when the objective rises by less than
+/// `tolerance` of its size in each of 5 steps in a row, or when a step finds
+/// no rise at all, or after `most` steps.
+#[cfg(test)]
+pub(crate) fn fit_converged<E: Lookups>(
+    choices: &[&Vec<(E, f64)>],
+    mut network: Network,
+    penalty: f64,
+    tolerance: f64,
+    most: usize,
+    threads: usize,
+) -> (Network, Converged) {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let largest = |g: &[f64]| g.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    let (mut value, mut gradient) = objective(choices, &network, penalty, threads);
+    let start = value;
+    let mut evaluations = 1;
+    let mut memory: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = std::collections::VecDeque::new();
+    let (mut change, mut quiet, mut steps) = (f64::INFINITY, 0, 0);
+    while steps < most && largest(&gradient) >= tolerance && quiet < 5 {
+        steps += 1;
+        // The direction, by the two loops of L-BFGS on what is minimized,
+        // -objective, whose gradient is -gradient; q ends as the step up.
+        let mut q: Vec<f64> = gradient.iter().map(|g| -g).collect();
+        let mut alphas = Vec::with_capacity(memory.len());
+        for (s, y, rho) in memory.iter().rev() {
+            let alpha = rho * dot(s, &q);
+            q.iter_mut().zip(y).for_each(|(a, b)| *a -= alpha * b);
+            alphas.push(alpha);
+        }
+        let scale = match memory.back() {
+            Some((s, y, _)) => dot(s, y) / dot(y, y),
+            None => 0.01 / largest(&gradient).max(1e-12),
+        };
+        q.iter_mut().for_each(|a| *a *= scale);
+        for ((s, y, rho), alpha) in memory.iter().zip(alphas.into_iter().rev()) {
+            let beta = rho * dot(y, &q);
+            q.iter_mut().zip(s).for_each(|(a, b)| *a += (alpha - beta) * b);
+        }
+        q.iter_mut().for_each(|a| *a = -*a);
+        let mut slope = dot(&gradient, &q);
+        if slope <= 0.0 {
+            // Not uphill: start the memory again from the gradient.
+            memory.clear();
+            q = gradient.iter().map(|g| g / largest(&gradient).max(1e-12) * 0.01).collect();
+            slope = dot(&gradient, &q);
+        }
+        let mut step = 1.0;
+        let found = loop {
+            let mut trial = network.clone();
+            trial.params.iter_mut().zip(&q).for_each(|(w, d)| *w += step * d);
+            let (v, g) = objective(choices, &trial, penalty, threads);
+            evaluations += 1;
+            if v >= value + 1e-4 * step * slope {
+                break Some((trial, v, g));
+            }
+            step *= 0.5;
+            if step < 1e-10 {
+                break None;
+            }
+        };
+        let Some((trial, v, g)) = found else { break };
+        let s: Vec<f64> = q.iter().map(|d| step * d).collect();
+        // y is the change of the gradient of what is minimized, -objective.
+        let y: Vec<f64> = gradient.iter().zip(&g).map(|(old, new)| old - new).collect();
+        let sy = dot(&s, &y);
+        if sy > 1e-12 {
+            memory.push_back((s, y, 1.0 / sy));
+            if memory.len() > 10 {
+                memory.pop_front();
+            }
+        }
+        change = (v - value) / value.abs().max(1e-12);
+        quiet = if change < tolerance { quiet + 1 } else { 0 };
+        (network, value, gradient) = (trial, v, g);
+    }
+    let gradient = largest(&gradient);
+    (network, Converged { start, end: value, gradient, change, steps, evaluations })
+}
+
 /// The penalty of `penalties` whose fits of the network that `start` makes
 /// choose best on held-out choices, by five-fold cross-validation, the folds
 /// running at once, with the mean value held out that each gives.  The
@@ -713,4 +855,72 @@ fn a_grown_network_scores_as_it_did() {
         assert!(outputs.iter().any(|&g| g != 0.0), "{old:?} to {new:?}: {outputs:?}");
     }
     assert!(!grows(&[3, 2], &[3, 1, 2]) && !grows(&[3, 2], &[3]) && !grows(&[3, 2], &[3, 2, 1]));
+}
+
+/// Random choices of three to five candidates, each looking up three of the
+/// first `used` entries, with values from 0 to 2.
+#[cfg(test)]
+fn random_choices(count: usize, used: usize, seed: u64) -> Choices {
+    let mut rng = StdRng::seed_from_u64(seed);
+    (0..count)
+        .map(|_| {
+            (0..rng.gen_range(3..=5))
+                .map(|_| ((0..3).map(|_| rng.gen_range(0..used)).collect(), rng.gen_range(0..3) as f64))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_objective_climbs_by_its_gradient() {
+    let choices = random_choices(20, 8, 7);
+    let choices: Vec<&Vec<(Vec<usize>, f64)>> = choices.iter().collect();
+    for layers in TRIED {
+        let mut network = Network::new(8, layers, 1);
+        let mut rng = StdRng::seed_from_u64(8);
+        network.params.iter_mut().for_each(|p| *p += rng.gen_range(-0.5..0.5));
+        let (_, gradient) = objective(&choices, &network, 0.01, 3);
+        for j in 0..network.params.len() {
+            let (mut up, mut down) = (network.clone(), network.clone());
+            up.params[j] += 1e-6;
+            down.params[j] -= 1e-6;
+            let slope = (objective(&choices, &up, 0.01, 1).0 - objective(&choices, &down, 0.01, 1).0) / 2e-6;
+            assert!((slope - gradient[j]).abs() < 1e-5, "{layers:?}, parameter {j}: {slope} and {}", gradient[j]);
+        }
+    }
+}
+
+#[test]
+fn a_converged_fit_ends_at_the_top() {
+    let choices = random_choices(200, 10, 9);
+    let choices: Vec<&Vec<(Vec<usize>, f64)>> = choices.iter().collect();
+    for layers in TRIED {
+        let (network, how) = fit_converged(&choices, Network::new(10, layers, 1), 0.01, 1e-9, 5000, 2);
+        assert!(how.end > how.start && how.steps < 5000, "{layers:?}: {how:?}");
+        // It is at least as high as the fit by Adam, and no step from it climbs.
+        let adam = fit(&choices, Network::new(10, layers, 1), 0.01, 300);
+        assert!(how.end >= objective(&choices, &adam, 0.01, 1).0 - 1e-6, "{layers:?}: {how:?}");
+        let (value, gradient) = objective(&choices, &network, 0.01, 1);
+        let mut moved = network.clone();
+        moved.params.iter_mut().zip(&gradient).for_each(|(w, g)| *w += 1e-3 * g);
+        assert!(objective(&choices, &moved, 0.01, 1).0 <= value + 1e-6, "{layers:?}: {how:?}");
+    }
+}
+
+/// Entries that no candidate looks up, added at 0 to a network fitted to
+/// convergence, stay at 0, and the fit started from it ends where it started.
+#[test]
+fn entries_nothing_looks_up_change_nothing() {
+    let choices = random_choices(200, 8, 10);
+    let choices: Vec<&Vec<(Vec<usize>, f64)>> = choices.iter().collect();
+    for layers in [&[3][..], &[3, 2]] {
+        let (base, how) = fit_converged(&choices, Network::new(8, layers, 1), 0.01, 1e-12, 20000, 2);
+        let moved: Vec<Option<usize>> = (0..8).map(Some).collect();
+        let params = base.with_entries_moved(&base.params, &moved, 11);
+        let grown = Network::with_params(11, layers, 1, params);
+        let (again, after) = fit_converged(&choices, grown.clone(), 0.01, 1e-12, 20000, 2);
+        assert!((after.start - how.end).abs() < 1e-12 && (after.end - how.end).abs() < 1e-9, "{how:?}, {after:?}");
+        let most = again.params.iter().zip(&grown.params).fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(most < 1e-6, "{layers:?}: moved by {most}, {how:?}, {after:?}");
+    }
 }
