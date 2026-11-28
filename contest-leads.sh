@@ -14,7 +14,7 @@
 #   target/release/contest-player DECLARER NOTRUMP TRUMPS
 set -e
 cd "$(dirname "$0")"
-dir=target/contest/leads
+dir=${LEADS_DIR:-target/contest/leads}
 trainer=target/contest/leads-trainer
 seconds=${LEADS_SECONDS:-3570}
 
