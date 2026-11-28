@@ -13,7 +13,9 @@
 //! ordered pair of entries, one declaring and one defending.  An entry whose
 //! name starts with `~` is a guest, such as people playing through
 //! `contest-seat`: it plays only against the entry `--host`, declaring and
-//! defending, and is scored against every result at those tables.  A player
+//! defending (or only declaring, or only defending, with `--guests declare`
+//! or `--guests defend`), and is scored against every result at those
+//! tables.  A player
 //! that gives a card that is not legal, or no card, has the lowest legal card
 //! played for it, which is counted as a foul.  With `--out`, the tricks of
 //! every table are written to `FILE`, a line for each deal, and with
@@ -78,6 +80,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut entries_file = None;
     let (mut count, mut seed, mut workers, mut out, mut plays, mut host) = (2000, 1u64, 8, None, None, "big".to_string());
+    let mut guests_play = "both".to_string();
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
         match arg.as_str() {
@@ -87,6 +90,7 @@ fn main() {
             "--out" => out = Some(value()),
             "--plays" => plays = Some(value()),
             "--host" => host = value(),
+            "--guests" => guests_play = value(),
             _ => entries_file = Some(arg),
         }
     }
@@ -105,7 +109,10 @@ fn main() {
     let host = entries.iter().position(|e| e.0 == host);
     assert!(host.is_some() || !guest.contains(&true), "guests need a host");
     // Whether entry a declares against entry b.
-    let plays_at = |a: usize, b: usize| (!guest[a] && !guest[b]) || (guest[a] && Some(b) == host) || (guest[b] && Some(a) == host);
+    let (declare, defend) = (guests_play != "defend", guests_play != "declare");
+    let plays_at = |a: usize, b: usize| {
+        (!guest[a] && !guest[b]) || (declare && guest[a] && Some(b) == host) || (defend && guest[b] && Some(a) == host)
+    };
     if guest.contains(&true) && workers > 1 {
         eprintln!("guests play at one worker, so that their seats see one question at a time");
         workers = 1;
