@@ -161,6 +161,16 @@ pub(crate) enum Table {
     /// row over every way of lying that the player's beliefs allow at all,
     /// which is every way that the cards seen and the suits shown out allow.
     RunSure,
+    /// The role, the play, and the race to set up the card's suit: the
+    /// side's length in it (the player's and the other hand's in sight, or for
+    /// a defender the fewest that partner is shown to hold, 4 or fewer, 5, 6, 7
+    /// or more), how many of its cards are left above the side's best that
+    /// the player can see (none, one, two, or more: how often it must be
+    /// knocked out), how many other suits the side holds the best card left of
+    /// (none, one, or more: the entries), and whether the contract is in
+    /// notrump.  For setting up a long suit, as the defence at notrump does.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
+    Establish,
     /// The role, the play, and which seats bid the card's suit.
     Bids,
     /// The place, and whether each of the three cards just above is the
@@ -224,6 +234,7 @@ impl Table {
             Table::SuitPlay => 4 * PLAYS * 4 * 4,
             Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => 4 * PLAYS * 5,
             Table::Bids => 4 * PLAYS * 16,
+            Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
             Table::AboveSplit | Table::BelowSplit => 4 * 125,
             Table::Trick1 => 4 * 4 * 4 * 2 * 2,
             Table::Above1 | Table::Below1 => 4 * 125,
@@ -380,6 +391,14 @@ impl Table {
                     ["me", "left", "partner", "right"].into_iter().enumerate().filter(|(k, _)| ((index % 16) >> k) & 1 == 1).map(|(_, s)| s).collect();
                 format!("{}, suit bid by {}", role_play(index / 16), if bidders.is_empty() { "nobody".to_string() } else { bidders.join(", ") })
             }
+            Table::Establish => format!(
+                "{}, side's length {}, {} above its best, entries {}, {}",
+                role_play(index / 96),
+                ["4-", "5", "6", "7+"][index / 24 % 4],
+                three(index / 6 % 4),
+                ["0", "1", "2+"][index / 2 % 3],
+                if index & 1 == 1 { "notrump" } else { "suit" }
+            ),
             table => format!("{table:?} entry {index}"),
         }
     }
@@ -1971,6 +1990,30 @@ impl View {
         }
     }
 
+    /// The entry of [`Table::Establish`] for a card of `suit`, without the
+    /// role and the play.
+    fn establish(&self, suit: Suit) -> usize {
+        let defender = self.role >= 2;
+        let side = if defender { self.mine } else { self.mine + self.other };
+        let partner = if defender {
+            (0..2).find(|&k| self.hidden_partner[k]).map_or(0, |k| self.shown[k].length[suit as usize].0)
+        } else {
+            self.other.in_suit(suit).len()
+        };
+        let length = (self.mine.in_suit(suit).len() + partner).saturating_sub(4).min(3);
+        let left = self.left.in_suit(suit);
+        let above = match side.in_suit(suit).max() {
+            Some(best) => (left & Cards::higher_than(best)).len(),
+            None => left.len(),
+        };
+        let entries = Suit::ALL
+            .into_iter()
+            .filter(|&s| s != suit && self.left.in_suit(s).max().is_some_and(|top| side.contains(top)))
+            .count();
+        ((length * 4 + above.min(3)) * 3 + entries.min(2)) * 2 + usize::from(self.trump.is_none())
+    }
+
+
     /// What [`Table::Later2`] says of playing `card`: 4 times the opponents'
     /// value and then the partner's.  Of the cards that a later hidden hand
     /// could hold (it may have a card of a suit if the auction and the play
@@ -2778,6 +2821,7 @@ impl View {
             Table::Later2 => (role * PLAYS + play) * 16 + self.later2(card),
             Table::SuitPlay => (role * PLAYS + play) * 16 + self.suit_play(card),
             Table::Bids => (role * PLAYS + play) * 16 + self.bid_by[suit as usize],
+            Table::Establish => (role * PLAYS + play) * 4 * 4 * 3 * 2 + self.establish(suit),
             Table::Trick1 => ((role * 4 + place) * 4 + how) * 4 + trick,
             Table::Above1 => place * 125 + above3,
             Table::Below1 => place * 125 + below3,
@@ -3683,7 +3727,8 @@ mod tests {
 
     /// The tables that a shape written out by [`shape_spec`] can name: every
     /// one but those of [`V1`].
-    const NAMED_TABLES: [Table; 26] = [
+    const NAMED_TABLES: [Table; 27] = [
+        Table::Establish,
         Table::Trick,
         Table::Above,
         Table::Below,
