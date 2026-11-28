@@ -194,6 +194,13 @@ pub(crate) enum Table {
     /// reasonably with this table alone: win the trick if it can, as
     /// cheaply as it can, and otherwise play low.
     TrickWin,
+    /// [`Table::TrickWin`] told apart by who wins the trick: the role, the
+    /// play, whether the card is the cheapest of its suit that wins as
+    /// often, and for each of the four hands (the player, the next, partner
+    /// and the last), the chance that it wins the trick, by the same hat
+    /// functions.  So the declarer can see which hand will lead next, and a
+    /// defender which opponent will be on lead.
+    TrickWinner,
     /// The role, the play, and which seats bid the card's suit.
     Bids,
     /// The place, and whether each of the three cards just above is the
@@ -262,6 +269,7 @@ impl Table {
             Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => 4 * PLAYS * 5,
             Table::Bids => 4 * PLAYS * 16,
             Table::TrickWin => 4 * PLAYS * 2 * 3,
+            Table::TrickWinner => 4 * PLAYS * 2 * 4 * 3,
             Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
             Table::EstablishDefence => 2 * 2 * 4 * 4 * 2,
             Table::AboveSplit | Table::BelowSplit => 4 * 125,
@@ -415,6 +423,13 @@ impl Table {
             Table::SuitPlay => {
                 format!("{}, tricks fewer at the worst split: {}, at the best: {}", role_play(index / 16), index / 4 % 4, index % 4)
             }
+            Table::TrickWinner => format!(
+                "{}, {}, {} wins at the chance {}",
+                role_play(index / 24),
+                if index / 12 % 2 == 1 { "cheapest" } else { "not cheapest" },
+                ["the player", "the next hand", "partner", "the last hand"][index / 3 % 4],
+                ["0", "1/2", "1"][index % 3]
+            ),
             Table::TrickWin => format!(
                 "{}, {}, the trick's chance at {}",
                 role_play(index / 6),
@@ -927,6 +942,26 @@ pub(crate) const ACT: Shape = Shape {
     heads: Heads::Roles,
 };
 
+/// The tables of [`ACT`] as one head with one hidden layer, of 8 units (or
+/// 0, 4 or 16, to say which pays in the contest's hours).
+const ACT_TABLES: &[Table] = &[
+    Table::Trick,
+    Table::Above,
+    Table::Rank,
+    Table::Lengths,
+    Table::Contract,
+    Table::Trumps,
+    Table::History,
+    Table::Later2,
+    Table::TrickWin,
+    Table::SuitPlay,
+    Table::RunPlan,
+];
+pub(crate) const ACT_0: Shape = Shape { name: "act-0", tables: ACT_TABLES, layers: &[], heads: Heads::One };
+pub(crate) const ACT_4: Shape = Shape { name: "act-4", tables: ACT_TABLES, layers: &[4], heads: Heads::One };
+pub(crate) const ACT_8: Shape = Shape { name: "act-8", tables: ACT_TABLES, layers: &[8], heads: Heads::One };
+pub(crate) const ACT_16: Shape = Shape { name: "act-16", tables: ACT_TABLES, layers: &[16], heads: Heads::One };
+
 /// Every shape there is.
 pub(crate) const SHAPES: &[&Shape] = &[
     &V1,
@@ -962,6 +997,10 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &V2_LEAN_RUN_PLAN,
     &V2_LEAN_RUN_ODDS,
     &ACT,
+    &ACT_0,
+    &ACT_4,
+    &ACT_8,
+    &ACT_16,
 ];
 
 impl Shape {
@@ -984,7 +1023,7 @@ impl Shape {
     /// Whether it reads the players' beliefs about where the hidden cards
     /// lie, which a view keeps only when [`LOCATIONS`] is set.
     pub(crate) fn reads_beliefs(&self) -> bool {
-        self.tables.iter().any(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin))
+        self.tables.iter().any(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin | Table::TrickWinner))
     }
 
     /// How many weights a model of this shape has.
@@ -1355,7 +1394,7 @@ pub(crate) struct View {
     /// On how many of the deals of [`Seen::run_deals`] the player's side wins
     /// the trick after each card (see [`Table::TrickWin`]), by its offset,
     /// worked out the first time that it is asked for.
-    trick_wins: std::cell::OnceCell<[u8; 64]>,
+    trick_wins: std::cell::OnceCell<[[u8; 4]; 64]>,
     /// Which hand plays `n` places after the player, for each `n`: 0 the
     /// player's, 1 the other in sight, 2 the first hidden hand, 3 the second.
     order: [usize; 4],
@@ -2355,22 +2394,34 @@ impl View {
     /// side wins the trick after it, and whether it is the cheapest card of
     /// its suit that wins as often.
     fn trick_win(&self, card: Card) -> (f64, bool) {
-        let wins = self.trick_wins.get_or_init(|| self.all_trick_wins());
-        let samples = self.beliefs.as_ref().and_then(|seen| seen.run_deals.get()).map_or(1, |deals| deals.len().max(1));
-        let at = |c: Card| wins[c.suit() as usize * 16 + c.rank() as usize];
-        let mine = at(card);
-        let cheapest = !self.legal().in_suit(card.suit()).any(|c| c.rank() < card.rank() && at(c) >= mine);
-        (f64::from(mine) / samples as f64, cheapest)
+        let (winners, cheapest) = self.trick_winners(card);
+        (winners[0] + winners[2], cheapest)
     }
 
-    /// On how many of the deals of [`Seen::run_deals`] the player's side
-    /// wins the trick after each legal card, by its offset.
-    fn all_trick_wins(&self) -> [u8; 64] {
+    /// What [`Table::TrickWinner`] says of `card`: the chance that each hand
+    /// wins the trick after it, counting from the player, and whether it is
+    /// the cheapest card of its suit with which the side wins as often.
+    fn trick_winners(&self, card: Card) -> ([f64; 4], bool) {
+        let wins = self.trick_wins.get_or_init(|| self.all_trick_wins());
+        let samples = self.beliefs.as_ref().and_then(|seen| seen.run_deals.get()).map_or(1, |deals| deals.len().max(1));
+        let ours = |c: Card| {
+            let w = wins[c.suit() as usize * 16 + c.rank() as usize];
+            w[0] + w[2]
+        };
+        let mine = ours(card);
+        let cheapest = !self.legal().in_suit(card.suit()).any(|c| c.rank() < card.rank() && ours(c) >= mine);
+        let w = wins[card.suit() as usize * 16 + card.rank() as usize];
+        (w.map(|n| f64::from(n) / samples as f64), cheapest)
+    }
+
+    /// On how many of the deals of [`Seen::run_deals`] each hand, counting
+    /// from the player, wins the trick after each legal card, by its offset.
+    fn all_trick_wins(&self) -> [[u8; 4]; 64] {
         let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
         // The same deals as `run_runs` uses.
         let deals = self.run_runs_deals(seen);
         let place = self.place;
-        let mut wins = [0u8; 64];
+        let mut wins = [[0u8; 4]; 64];
         let legal: Vec<Card> = self.legal().collect();
         for &first in deals {
             let holdings = [self.mine, self.other, first, self.hidden - first];
@@ -2403,8 +2454,8 @@ impl View {
                     };
                     play(choice, n, &mut top);
                 }
-                if top.is_some_and(|(_, owner)| owner % 2 == 0) {
-                    wins[card.suit() as usize * 16 + card.rank() as usize] += 1;
+                if let Some((_, owner)) = top {
+                    wins[card.suit() as usize * 16 + card.rank() as usize][owner] += 1;
                 }
             }
         }
@@ -2967,7 +3018,7 @@ impl View {
             Table::Contract1 => ((role * 4 + place) * 4 + how) * 6 + self.contract,
             Table::FirstLength1 => (place * 4 + how) * 20 + self.shown[0].length_index(suit),
             Table::SecondLength1 => (place * 4 + how) * 20 + self.shown[1].length_index(suit),
-            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin => {
+            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin | Table::TrickWinner => {
                 panic!("{table:?} reads the player's beliefs, which only self-play keeps")
             }
         };
@@ -3029,6 +3080,14 @@ impl View {
                 Table::RunOdds => {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.extend(self.run_odds(card).0.into_iter().enumerate().filter(|&(_, p)| p > 0.0).map(|(k, p)| (start + k, p)));
+                }
+                Table::TrickWinner => {
+                    let (winners, cheapest) = self.trick_winners(card);
+                    for (n, &chance) in winners.iter().enumerate() {
+                        let start = offset + (((role * PLAYS + play) * 2 + usize::from(cheapest)) * 4 + n) * 3;
+                        let hats = [(1.0 - 2.0 * chance).max(0.0), 1.0 - (2.0 * chance - 1.0).abs(), (2.0 * chance - 1.0).max(0.0)];
+                        weighted.extend(hats.into_iter().enumerate().filter(|&(_, h)| h > 0.0).map(|(k, h)| (start + k, h)));
+                    }
                 }
                 Table::TrickWin => {
                     let (wins, cheapest) = self.trick_win(card);
@@ -3864,7 +3923,7 @@ mod tests {
 
     /// The tables that a shape written out by [`shape_spec`] can name: every
     /// one but those of [`V1`].
-    const NAMED_TABLES: [Table; 29] = [
+    const NAMED_TABLES: [Table; 30] = [
         Table::Establish,
         Table::EstablishDefence,
         Table::Trick,
@@ -3894,6 +3953,7 @@ mod tests {
         Table::RunSure,
         Table::RunPlan,
         Table::TrickWin,
+        Table::TrickWinner,
     ];
 
     /// The shape that `spec` names: a shape's name, or tables joined by `+`
@@ -4379,6 +4439,282 @@ mod tests {
                 .sum();
             println!("temperature {temperature}: mean log chance of a best card {:.4}", total / test.len() as f64);
         }
+    }
+
+    /// One hour of the fast-training contest (see [`contest`]) for one of an
+    /// entry's three models, from nothing: it collects a corpus of its own
+    /// kind of situation and fits models to it, the corpus and the fits all
+    /// made within the hour.
+    ///
+    /// `CONTEST_KIND` is `declarer` (the declarer's play from either hand),
+    /// `notrump` (the defence of notrump contracts) or `trumps` (the defence
+    /// of suit contracts).  Fresh deals are bid by SAYC as the contest's are
+    /// (see [`contest::deals`]), from `CONTEST_SEED` (1), and only those of
+    /// the kind's contracts are kept; each is opened by
+    /// `likely_opening_leads` and played on, and a share `CONTEST_SHARE`
+    /// (0.3) of the choices of the kind that have more than one run of
+    /// touching cards are kept, each card valued by its double-dummy tricks
+    /// on `CONTEST_DEALS` (6) deals of the hidden hands that replay the
+    /// auction, as [`collect_play_data`] values them.  Until the first fit
+    /// the cards are played at random; after it, by the chosen model, but at
+    /// random with the chance `CONTEST_EXPLORE` (0.15), so that the corpus
+    /// comes to hold the situations that the model meets.  The choices of
+    /// the other kinds are made by the models of earlier hours, frozen, if
+    /// `CONTEST_PLAYERS` names them (as `KIND=FILE` joined by commas, the
+    /// file named as [`read_model`] reads it), and otherwise as this kind's.
+    ///
+    /// After a share `CONTEST_FIRST` (0.4) of the `CONTEST_SECONDS` (3600),
+    /// it fits a model of each of the shapes `CONTEST_SHAPES` (act-0, act-4,
+    /// act-8, act-16, which must share their tables) with each of the
+    /// penalties `CONTEST_PENALTIES` (0.01, 0.003, 0.001) on the weights, all
+    /// at once, to the deals not numbered 0 mod 10, by
+    /// [`fitting::fit_converged`] to 1e-7 in at most `CONTEST_STEPS` (1500)
+    /// steps, and keeps the one that loses the fewest tricks on the rest. It
+    /// collects on until the time left is what fitting every situation
+    /// should take, twice over and a minute more, and then fits every
+    /// situation from the chosen model.  The model is written to
+    /// `CONTEST_DIR` (`target/contest`) as `KIND-SHAPE.txt` (once there,
+    /// other files `KIND-*.txt` are removed, so that the hour leaves one),
+    /// first after the first fit and then after the last, and the first
+    /// fit's also to `first/KIND-SHAPE.txt` there.  The beliefs are those of
+    /// the auction and the play alone ([`walls_only`]).  With `CONTEST_SAVE`
+    /// naming a file, the corpus is also written there at the end, as
+    /// [`collect_play_data`] writes its situations, to screen shapes on.
+    #[test]
+    #[ignore]
+    fn contest_hour() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let started = std::time::Instant::now();
+        let real = |name: &str, default: f64| var(name, &default.to_string()).parse::<f64>().unwrap();
+        let budget = real("CONTEST_SECONDS", 3600.0);
+        let kind = var("CONTEST_KIND", "declarer");
+        assert!(["declarer", "notrump", "trumps"].contains(&kind.as_str()), "CONTEST_KIND is declarer, notrump or trumps");
+        let shapes: Vec<&'static Shape> = var("CONTEST_SHAPES", "act-0,act-4,act-8,act-16")
+            .split(',')
+            .map(|name| Shape::named(name.trim()).unwrap_or_else(|| panic!("no shape {name}")))
+            .collect();
+        assert!(shapes.iter().all(|s| s.tables == shapes[0].tables && s.heads == Heads::One), "CONTEST_SHAPES share their tables and have one head");
+        let dir = var("CONTEST_DIR", "target/contest");
+        std::fs::create_dir_all(format!("{dir}/first")).unwrap();
+        let seed = number("CONTEST_SEED", 1) as u64;
+        let share = real("CONTEST_SHARE", 0.3);
+        let deals = number("CONTEST_DEALS", 6);
+        let explore = real("CONTEST_EXPLORE", 0.15);
+        let first_at = real("CONTEST_FIRST", 0.4) * budget;
+        let penalties: Vec<f64> = var("CONTEST_PENALTIES", "0.01,0.003,0.001").split(',').map(|p| p.trim().parse().unwrap()).collect();
+        let steps = number("CONTEST_STEPS", 1500);
+        let threads = number("PLAY_THREADS", std::thread::available_parallelism().map_or(4, |n| n.get()));
+        let _ = LOCATIONS.set(walls_only());
+        let frozen: Vec<(String, Model)> = var("CONTEST_PLAYERS", "")
+            .split(',')
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| {
+                let (k, file) = p.trim().split_once('=').expect("CONTEST_PLAYERS is KIND=FILE,...");
+                (k.to_string(), read_model(file))
+            })
+            .collect();
+        let kind_of = |view: &View| match (view.role < 2, view.trump.is_none()) {
+            (true, _) => "declarer",
+            (false, true) => "notrump",
+            (false, false) => "trumps",
+        };
+        for (k, m) in &frozen {
+            println!("the {k} choices are made by a frozen model of shape {}", m.shape.name);
+        }
+        let elapsed = || started.elapsed().as_secs_f64();
+        let names: Vec<&str> = shapes.iter().map(|s| s.name).collect();
+        println!("contest hour: {kind}, shapes {names:?}, penalties {penalties:?}, {budget} s, seed {seed}, {threads} threads, to {dir}");
+
+        // The situations, each with the number of its deal.
+        let corpus: std::sync::Mutex<Vec<(usize, Situation)>> = Default::default();
+        let save = std::env::var("CONTEST_SAVE").ok();
+        let lines: std::sync::Mutex<Vec<String>> = Default::default();
+        let player: std::sync::RwLock<Option<Model>> = Default::default();
+        let stop = AtomicBool::new(false);
+        let dealt = AtomicUsize::new(0);
+        let fits_kind = |view: &View| match kind.as_str() {
+            "declarer" => view.role < 2,
+            "notrump" => view.role >= 2 && view.trump.is_none(),
+            _ => view.role >= 2 && view.trump.is_some(),
+        };
+        let collect = |thread: usize| {
+            let mut rng = StdRng::seed_from_u64(seed * 1_000_003 + thread as u64);
+            let mut batch = 0u64;
+            let mut convention = None;
+            let lead_model = random_model(0);
+            while !stop.load(Ordering::Relaxed) {
+                batch += 1;
+                for mut game in super::contest::deals(seed * 1_000_000_007 + thread as u64 * 1_000_000 + batch, 4) {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let notrump = matches!(game.highest_contract_bid(), Some(Bid::NT(_)));
+                    if (kind == "notrump" && !notrump) || (kind == "trumps" && notrump) {
+                        continue;
+                    }
+                    let number = dealt.fetch_add(1, Ordering::Relaxed);
+                    let convention: &Convention = convention.get_or_insert_with(|| game.system.convention());
+                    let model = player.read().unwrap().clone();
+                    while !game.hand_done && !stop.load(Ordering::Relaxed) {
+                        let Some(view) = View::new(&game, convention) else {
+                            // The opening lead, as the contest makes it.
+                            game.play(model_card(&lead_model, &game, convention));
+                            continue;
+                        };
+                        let legal: Vec<Card> = game.could_be_played().collect();
+                        if fits_kind(&view) && runs_of(&game, &legal).1 > 1 && rng.gen_bool(share) {
+                            if let Some(values) = ensemble_values(&game, convention, deals, &mut rng) {
+                                let leaders = plays_for_the_leaders(&game);
+                                let choice = legal
+                                    .iter()
+                                    .zip(&values)
+                                    .map(|(&card, v)| {
+                                        let mean = v.iter().sum::<f64>() / v.len() as f64;
+                                        (view.entries(card, shapes[0]), if leaders { mean } else { -mean })
+                                    })
+                                    .collect();
+                                let situation = Situation {
+                                    stage: 13 - game.tricks.len(),
+                                    group: 2 * usize::from(view.role >= 2) + usize::from(view.trump.is_none()),
+                                    role: 2 * view.role + usize::from(view.trump.is_none()),
+                                    choice,
+                                };
+                                corpus.lock().unwrap().push((number, situation));
+                                if save.is_some() {
+                                    let line = serde_json::json!({
+                                        "stage": 13 - game.tricks.len(),
+                                        "situation": serde_json::to_string(&game).unwrap(),
+                                        "leaders": leaders,
+                                        "values": legal.iter().map(|&c| pair(c)).zip(&values).collect::<Vec<_>>(),
+                                    });
+                                    lines.lock().unwrap().push(line.to_string());
+                                }
+                            }
+                        }
+                        let other = frozen.iter().find(|(k, _)| k != &kind && k == kind_of(&view)).map(|(_, m)| m);
+                        let card = match (other, &model) {
+                            (Some(frozen), _) => view.best(frozen),
+                            (None, Some(model)) if !rng.gen_bool(explore) => view.best(model),
+                            _ => legal[rng.gen_range(0..legal.len())],
+                        };
+                        game.play(card);
+                    }
+                }
+            }
+        };
+        let error = |values: &[f64]| {
+            let n = values.len() as f64;
+            let mean = values.iter().sum::<f64>() / n;
+            (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0) / n).sqrt())
+        };
+        let loss = |network: &Network, situations: &[&Situation]| {
+            let losses: Vec<f64> = situations
+                .iter()
+                .map(|s| {
+                    let best = s.choice.iter().map(|c| c.1).fold(f64::MIN, f64::max);
+                    best - s.choice[network.choice(&s.choice)].1
+                })
+                .collect();
+            error(&losses)
+        };
+        // Writes the model, the only `KIND-*.txt` in the directory.
+        let write = |model: &Model, first: bool| {
+            let name = format!("{kind}-{}.txt", model.shape.name);
+            if first {
+                model.network.write(&format!("{dir}/first/{name}"));
+            }
+            let temporary = format!("{dir}/{name}.partial");
+            model.network.write(&temporary);
+            std::fs::rename(&temporary, format!("{dir}/{name}")).unwrap();
+            for other in &shapes {
+                if other.name != model.shape.name {
+                    let _ = std::fs::remove_file(format!("{dir}/{kind}-{}.txt", other.name));
+                }
+            }
+            println!("{:.0} s: wrote {dir}/{name}", elapsed());
+        };
+        let mut chosen: Option<(Model, f64)> = None;
+        std::thread::scope(|scope| {
+            for thread in 0..threads {
+                let collect = &collect;
+                scope.spawn(move || collect(thread));
+            }
+            while elapsed() < first_at {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            // The first fits, every shape with every penalty at once, chosen
+            // between on held-out deals.
+            let (count, train, held) = {
+                let all = corpus.lock().unwrap();
+                let train: Vec<Vec<(Entries, f64)>> = all.iter().filter(|(d, _)| d % 10 != 0).map(|(_, s)| s.choice.clone()).collect();
+                let held: Vec<Situation> = all
+                    .iter()
+                    .filter(|(d, _)| d % 10 == 0)
+                    .map(|(_, s)| Situation { stage: s.stage, group: s.group, role: s.role, choice: s.choice.clone() })
+                    .collect();
+                (all.len(), train, held)
+            };
+            println!("{:.0} s: {count} situations of {} deals, {} held out", elapsed(), dealt.load(Ordering::Relaxed), held.len());
+            let train: Vec<&Vec<(Entries, f64)>> = train.iter().collect();
+            let held: Vec<&Situation> = held.iter().collect();
+            let candidates: Vec<(&'static Shape, f64)> = shapes.iter().flat_map(|&s| penalties.iter().map(move |&p| (s, p))).collect();
+            let each = (threads / candidates.len()).max(1);
+            let results: Vec<(Model, f64, f64, f64)> = std::thread::scope(|fits| {
+                let handles: Vec<_> = candidates
+                    .iter()
+                    .map(|&(shape, penalty)| {
+                        let (train, held, loss) = (&train, &held, &loss);
+                        fits.spawn(move || {
+                            let begun = std::time::Instant::now();
+                            let (network, how) = fitting::fit_converged(train, Model::new(shape, seed).network, penalty, 1e-7, steps, each);
+                            let (lost, spread) = loss(&network, held);
+                            println!(
+                                "    {} penalty {penalty}: loses {lost:.4} ({spread:.4}) tricks a play held out, {} steps, {:.0} s",
+                                shape.name,
+                                how.steps,
+                                begun.elapsed().as_secs_f64()
+                            );
+                            (Model { shape, network }, penalty, lost, begun.elapsed().as_secs_f64())
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let (model, penalty, lost, took) = results.into_iter().min_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+            println!("{:.0} s: chose {} with penalty {penalty}, which loses {lost:.4} held out", elapsed(), model.shape.name);
+            write(&model, true);
+            *player.write().unwrap() = Some(model.clone());
+            // The last fit uses every thread, and starts from this model.
+            let per_situation = took * each as f64 / threads as f64 / count.max(1) as f64;
+            chosen = Some((model, penalty));
+            loop {
+                let n = corpus.lock().unwrap().len();
+                if elapsed() + 2.0 * per_situation * n as f64 + 60.0 >= budget {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        let (model, penalty) = chosen.unwrap();
+        if let Some(path) = &save {
+            let text: String = lines.into_inner().unwrap().into_iter().map(|line| line + "\n").collect();
+            std::fs::write(path, text).unwrap();
+        }
+        let all = corpus.into_inner().unwrap();
+        let held: Vec<&Situation> = all.iter().filter(|(d, _)| d % 10 == 0).map(|(_, s)| s).collect();
+        let choices: Vec<&Vec<(Entries, f64)>> = all.iter().map(|(_, s)| &s.choice).collect();
+        println!("{:.0} s: {} situations of {} deals; the last fit", elapsed(), all.len(), dealt.load(Ordering::Relaxed));
+        let (network, how) = fitting::fit_converged(&choices, model.network, penalty, 1e-7, steps, threads);
+        let (lost, spread) = loss(&network, &held);
+        let last = Model { shape: model.shape, network };
+        write(&last, false);
+        println!(
+            "{:.0} s: {} steps, objective {:.5}; loses {lost:.4} ({spread:.4}) tricks a play on the deals once held out",
+            elapsed(),
+            how.steps,
+            how.end
+        );
     }
 
     /// Writes situations of the play, with the double-dummy value of each
