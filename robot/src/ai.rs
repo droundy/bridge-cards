@@ -525,7 +525,7 @@ pub(crate) mod ensemble;
 pub(crate) mod opening_lead;
 mod fitting;
 pub(crate) mod fitted_play;
-#[cfg(test)]
+#[cfg_attr(not(test), expect(dead_code, reason = "play reads only the beliefs, not how they are learned"))]
 mod locations;
 pub use ensemble::EnsemblePlay;
 mod playout;

@@ -179,6 +179,21 @@ pub(crate) enum Table {
     /// other card, which it leaves as it would be without the table.
     #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
     EstablishDefence,
+    /// The role, the play, whether the card is the cheapest of its suit
+    /// that wins the trick as often, and the chance that the player's side
+    /// wins the trick if it is played, by the hat functions of that chance
+    /// at 0, ½ and 1, so that the score can be any function of the chance
+    /// that is linear between those knots.  The chance is over the deals of
+    /// the hidden hands that the player's beliefs give (as [`Table::Run`]
+    /// deals them), with the rest of the trick played by each later hand
+    /// thus: if its side is winning the trick, its lowest card (a discard
+    /// before a ruff); if not, its lowest card that wins the trick so far,
+    /// if it has one, ruffing if it cannot follow; and if it has none, its
+    /// lowest.  A card is the cheapest if no lower card of its suit that the
+    /// player could play wins on as many deals.  So a model can play
+    /// reasonably with this table alone: win the trick if it can, as
+    /// cheaply as it can, and otherwise play low.
+    TrickWin,
     /// The role, the play, and which seats bid the card's suit.
     Bids,
     /// The place, and whether each of the three cards just above is the
@@ -246,6 +261,7 @@ impl Table {
             Table::SuitPlay => 4 * PLAYS * 4 * 4,
             Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => 4 * PLAYS * 5,
             Table::Bids => 4 * PLAYS * 16,
+            Table::TrickWin => 4 * PLAYS * 2 * 3,
             Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
             Table::EstablishDefence => 2 * 2 * 4 * 4 * 2,
             Table::AboveSplit | Table::BelowSplit => 4 * 125,
@@ -399,6 +415,12 @@ impl Table {
             Table::SuitPlay => {
                 format!("{}, tricks fewer at the worst split: {}, at the best: {}", role_play(index / 16), index / 4 % 4, index % 4)
             }
+            Table::TrickWin => format!(
+                "{}, {}, the trick's chance at {}",
+                role_play(index / 6),
+                if index / 3 % 2 == 1 { "cheapest" } else { "not cheapest" },
+                ["0", "1/2", "1"][index % 3]
+            ),
             Table::Bids => {
                 let bidders: Vec<&str> =
                     ["me", "left", "partner", "right"].into_iter().enumerate().filter(|(k, _)| ((index % 16) >> k) & 1 == 1).map(|(_, s)| s).collect();
@@ -878,6 +900,33 @@ pub(crate) const V2_TRUMPS_HISTORY_LATER2_SUIT_TRICKS: Shape =
 pub(crate) const V2_TRUMPS_HISTORY_LATER2_SUIT_PLAY: Shape =
     v2_and("v2-trumps-history-later2-suit-play", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::SuitPlay));
 
+/// The contest's shape of actionable tables: each says nearly which card
+/// to play by itself, so that a model has little to learn of how to put
+/// them together.  [`Table::TrickWin`] (win the trick cheaply),
+/// [`Table::SuitPlay`] (what the card costs its suit), [`Table::RunPlan`]
+/// (the tricks that the side can take in a row), [`Table::Contract`] (how
+/// much the tricks matter now), and the plainer tables that [`V2_LEAN`]
+/// found worth their weights.  The beliefs are those of the auction and the
+/// play alone ([`walls_only`]).  A head for each role.
+pub(crate) const ACT: Shape = Shape {
+    name: "act",
+    tables: &[
+        Table::Trick,
+        Table::Above,
+        Table::Rank,
+        Table::Lengths,
+        Table::Contract,
+        Table::Trumps,
+        Table::History,
+        Table::Later2,
+        Table::SuitPlay,
+        Table::TrickWin,
+        Table::RunPlan,
+    ],
+    layers: &[16, 8],
+    heads: Heads::Roles,
+};
+
 /// Every shape there is.
 pub(crate) const SHAPES: &[&Shape] = &[
     &V1,
@@ -912,6 +961,7 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &V2_LEAN,
     &V2_LEAN_RUN_PLAN,
     &V2_LEAN_RUN_ODDS,
+    &ACT,
 ];
 
 impl Shape {
@@ -932,10 +982,9 @@ impl Shape {
     }
 
     /// Whether it reads the players' beliefs about where the hidden cards
-    /// lie, which only self-play keeps.
-    #[cfg(test)]
+    /// lie, which a view keeps only when [`LOCATIONS`] is set.
     pub(crate) fn reads_beliefs(&self) -> bool {
-        self.tables.iter().any(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan))
+        self.tables.iter().any(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin))
     }
 
     /// How many weights a model of this shape has.
@@ -1303,46 +1352,42 @@ pub(crate) struct View {
     /// What [`Table::SuitPlay`] says of each card, by its offset, worked out
     /// the first time that it is asked for.
     suit_play: std::cell::OnceCell<[u8; 64]>,
+    /// On how many of the deals of [`Seen::run_deals`] the player's side wins
+    /// the trick after each card (see [`Table::TrickWin`]), by its offset,
+    /// worked out the first time that it is asked for.
+    trick_wins: std::cell::OnceCell<[u8; 64]>,
     /// Which hand plays `n` places after the player, for each `n`: 0 the
     /// player's, 1 the other in sight, 2 the first hidden hand, 3 the second.
-    #[cfg(test)]
     order: [usize; 4],
     /// What the player believes of where the hidden cards lie, when
     /// [`LOCATIONS`] is set.
-    #[cfg(test)]
     beliefs: Option<std::sync::Arc<Seen>>,
 }
 
 /// The most tricks in a row that [`Table::Run`] counts.
-#[cfg(test)]
 const RUN_MOST: usize = 4;
 
 /// One way that the cards of a suit could lie: the ranks (as bits) that each
 /// hand holds, the player's, the other in sight, the first hidden and the
 /// second, and its chance.
-#[cfg(test)]
 type SuitSplit = ([u16; 4], f64);
 
 /// The ways of lying of the trump suit that give the hidden hands the same
 /// trump states (see `View::run_odds`): the states, their chance, and the
 /// ways.
-#[cfg(test)]
 type TrumpGroup = ([u8; 2], f64, Vec<(usize, SuitSplit)>);
 
 /// The most cards of a suit whose place is not known whose ways of lying
 /// [`Table::RunOdds`] tells apart; the lower ones of a longer suit go to the
 /// hidden hands in turn.
-#[cfg(test)]
 const RUN_ODDS_MOST_FREE: usize = 8;
 
 /// The highest rank of `bits`, or 0.
-#[cfg(test)]
 fn top_rank(bits: u16) -> u8 {
     if bits == 0 { 0 } else { 15 - bits.leading_zeros() as u8 }
 }
 
 /// `bits` without their lowest.
-#[cfg(test)]
 fn without_lowest(bits: u16) -> u16 {
     bits & bits.wrapping_sub(1)
 }
@@ -1352,7 +1397,6 @@ fn without_lowest(bits: u16) -> u16 {
 /// round the side's highest card wins unless an opponent holds a higher
 /// one, or holds none of the suit and `ruffs`, the side's other hand and
 /// the opponents playing their lowest.
-#[cfg(test)]
 fn cash(mut hands: [u16; 4], ours: [usize; 2], opponents: [usize; 2], ruffs: [bool; 2]) -> usize {
     let mut run = 0;
     while run < RUN_MOST {
@@ -1380,7 +1424,6 @@ fn cash(mut hands: [u16; 4], ours: [usize; 2], opponents: [usize; 2], ruffs: [bo
 }
 
 /// Where a run of [`Table::RunPlan`] stands between suits.
-#[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct RunState {
     /// The tricks taken in a row so far, at most [`RUN_MOST`].
@@ -1400,7 +1443,6 @@ struct RunState {
 /// `hands` (by the four hands, as rank bits): the side's two hands are
 /// `side`, the player's first, and the opponents `opponents`; the suit is
 /// trumps if `is_trump`, and there are trumps if `trumps`.
-#[cfg(test)]
 fn plan_step(mut hands: [u16; 4], mut state: RunState, side: [usize; 2], opponents: [usize; 2], is_trump: bool, trumps: bool) -> RunState {
     if is_trump {
         for (i, &h) in side.iter().enumerate() {
@@ -1449,7 +1491,6 @@ fn plan_step(mut hands: [u16; 4], mut state: RunState, side: [usize; 2], opponen
 }
 
 /// The top card of a trick, as (whether it is a trump, its rank, its hand).
-#[cfg(test)]
 type TrickTop = Option<(bool, u8, usize)>;
 
 /// Plays out the rest of a trick whose top card so far is `top`, by the
@@ -1465,7 +1506,6 @@ type TrickTop = Option<(bool, u8, usize)>;
 /// and its side is not winning, or is winning with a card that a later
 /// opponent can beat.  Gives the top card at the end, the hands'
 /// cards of the suit led after the trick, and which hands ruffed.
-#[cfg(test)]
 fn play_out_trick(hands: [u16; 4], mut top: TrickTop, later: &[usize], side: [usize; 2], trump_led: bool, ruffs: impl Fn(usize) -> bool) -> (TrickTop, [u16; 4], [u8; 4]) {
     let mut after = hands;
     let mut ruffed = [0u8; 4];
@@ -1514,7 +1554,6 @@ fn play_out_trick(hands: [u16; 4], mut top: TrickTop, later: &[usize], side: [us
 /// which it chooses knowing all that the state says (the run so far, the
 /// hand on lead, the trumps) and nothing of how the suits lie.  `known`
 /// keeps what has been worked out.
-#[cfg(test)]
 fn best_rest(
     state: RunState,
     remaining: u8,
@@ -1558,18 +1597,15 @@ fn best_rest(
 
 /// What [`best_rest`] has worked out, by the state and the suits left (a
 /// list, since it is short and a hash costs more than looking through it).
-#[cfg(test)]
 type RunMemo = Vec<((RunState, u8), [f64; RUN_MOST + 1])>;
 
 /// The [`RunMemo`]s of a view: one for each way of the trump states, suit
 /// led and card that leaves another suit, since those are what the rest of
 /// the plan after the trick depends on.
-#[cfg(test)]
 type RunMemos = std::sync::Mutex<Vec<(([(bool, u8); 4], Suit, Option<Card>, u8), RunMemo)>>;
 
 /// The chances of runs of 0 to [`RUN_MOST`] tricks of two independent
 /// parts added up, a run of the most or more counting as the most.
-#[cfg(test)]
 fn add_runs(a: &[f64; RUN_MOST + 1], b: &[f64; RUN_MOST + 1]) -> [f64; RUN_MOST + 1] {
     let mut sum = [0.0; RUN_MOST + 1];
     for (i, &p) in a.iter().enumerate() {
@@ -1581,25 +1617,21 @@ fn add_runs(a: &[f64; RUN_MOST + 1], b: &[f64; RUN_MOST + 1]) -> [f64; RUN_MOST 
 }
 
 /// How many ways that the hidden cards could lie [`Table::Run`] tries.
-#[cfg(test)]
 const RUN_SAMPLES: usize = 24;
 
 /// The most plays that a search of [`Table::Run`] makes before it gives up,
 /// counting the opponents' as winning.
-#[cfg(test)]
 const RUN_NODES: usize = 50_000;
 
 /// The search that [`Table::Run`] makes in one deal of all four hands: how
 /// many tricks in a row, up to a most, the side of the seats 0 and 2 takes
 /// from a trick on, when it chooses every play of its two hands and the
 /// opponents choose theirs to stop it.
-#[cfg(test)]
 struct RunSearch {
     trump: Option<Suit>,
     nodes: usize,
 }
 
-#[cfg(test)]
 impl RunSearch {
     /// The tricks in a row, at most `depth`, that seats 0 and 2 take from the
     /// trick that `leader` led and `played` (the seat and card of each play so
@@ -1708,20 +1740,24 @@ impl RunSearch {
 /// players' beliefs about where the hidden cards lie, for the tables that
 /// read them ([`Table::AboveSplit`]), set once by self-play when its file
 /// is given.
-#[cfg(test)]
 pub(crate) static LOCATIONS: std::sync::OnceLock<(crate::ai::locations::Prior, crate::ai::locations::Evidence)> =
     std::sync::OnceLock::new();
+
+/// Beliefs from what the auction and the play show alone: a split outside
+/// what the calls showed costs e<sup>-10</sup>, and the plays show only the
+/// cards played and the suits shown out of, not how a card was chosen.
+pub(crate) fn walls_only() -> (crate::ai::locations::Prior, crate::ai::locations::Evidence) {
+    (crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none())
+}
 
 /// How much the players' beliefs about where the hidden cards lie are the
 /// truth, λ from 0 to 1, as the bits of an `f64`: the chance of each way the
 /// cards a table reads could lie is λ for the way they do lie and 1 − λ times
 /// that of the beliefs.  At 1 the beliefs are the true deal, and no beliefs
 /// are kept.  Self-play sets it from `PLAY_SELF_ORACLE`.
-#[cfg(test)]
 pub(crate) static ORACLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// λ of [`ORACLE`].
-#[cfg(test)]
 fn oracle() -> f64 {
     f64::from_bits(ORACLE.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -1734,7 +1770,6 @@ fn set_oracle(lambda: f64) {
 
 /// A player's beliefs about where the hidden cards lie, as a [`View`] reads
 /// them.
-#[cfg(test)]
 pub(crate) struct Seen {
     /// The beliefs, unless they are the truth alone.
     beliefs: Option<crate::ai::locations::Beliefs>,
@@ -1757,6 +1792,7 @@ pub(crate) struct Seen {
     beating: std::sync::OnceLock<crate::ai::locations::Beater>,
     /// The chances of how many tricks of its suit each card the player can
     /// play gives away, for [`Table::SuitTricks`], once worked out.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the screens read SuitTricks"))]
     suit_losses: std::sync::Mutex<Vec<(Card, [f64; 4])>>,
     /// The ways that the player's first hidden hand could be dealt by the
     /// beliefs, for [`Table::Run`], dealt once for all the cards of a view.
@@ -1887,7 +1923,6 @@ impl View {
         };
         let hidden = left - mine - other;
         let in_sight = if seat == dummy { declarer } else { dummy };
-        #[cfg(test)]
         let beliefs = (|| {
             let player_first = (1..4).map(|n| seat + n).find(|&s| s != in_sight)?;
             let (truth, oracle) = (hands[player_first], oracle());
@@ -1983,14 +2018,13 @@ impl View {
             sizes: std::array::from_fn(|n| hands[seat + n].len()),
             trick: std::array::from_fn(|i| trick.get(i).copied()),
             suit_play: std::cell::OnceCell::new(),
-            #[cfg(test)]
+            trick_wins: std::cell::OnceCell::new(),
             order: std::array::from_fn(|n| match seat + n {
                 _ if n == 0 => 0,
                 s if s == in_sight => 1,
                 s if s == hidden_order[0] => 2,
                 _ => 3,
             }),
-            #[cfg(test)]
             beliefs,
         })
     }
@@ -2090,7 +2124,6 @@ impl View {
     /// partner's, but for each way that the hidden hands could hold the
     /// cards that beat the card and the trick so far, with its chance by the
     /// player's beliefs, mixed with the truth as [`ORACLE`] says.
-    #[cfg(test)]
     fn later3(&self, card: Card) -> Vec<(usize, f64)> {
         let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
         let led = self.lead.unwrap_or(card.suit());
@@ -2257,7 +2290,6 @@ impl View {
 
     /// What [`Table::Run`] says of playing `card`: the median of
     /// [`View::run_runs`], the lower of the middle two for an even number.
-    #[cfg(test)]
     fn run_median(&self, card: Card) -> usize {
         let runs = self.run_runs(card);
         runs[(runs.len() - 1) / 2].0
@@ -2268,7 +2300,6 @@ impl View {
     /// true way, as [`ORACLE`] says), the tricks in a row that the player's
     /// side takes from this trick on, found by [`RunSearch`] in each, at most
     /// [`RUN_MOST`], each with whether the search gave up.
-    #[cfg(test)]
     fn run_runs(&self, card: Card) -> Vec<(usize, bool)> {
         let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
         let place = self.place;
@@ -2276,7 +2307,26 @@ impl View {
         // The ways that the hidden cards could lie are dealt from a seed
         // that the position makes, so that the same view always gives the
         // same value, and once, for all the cards of the view.
-        let deals = seen.run_deals.get_or_init(|| {
+        let deals = self.run_runs_deals(seen);
+        let mut runs: Vec<(usize, bool)> = Vec::with_capacity(deals.len());
+        let mut search = RunSearch { trump: self.trump, nodes: 0 };
+        for &first in deals {
+            let holdings = [self.mine - Cards::singleton(card), self.other, first, self.hidden - first];
+            let mut hands: [Cards; 4] = std::array::from_fn(|n| holdings[self.order[n]]);
+            let mut played: Vec<(usize, Card)> = self.trick.iter().flatten().enumerate().map(|(i, &c)| ((i + 4 - place) % 4, c)).collect();
+            played.push((0, card));
+            search.nodes = 0;
+            let run = search.trick(&mut hands, leader, &mut played, RUN_MOST);
+            runs.push((run, search.nodes > RUN_NODES));
+        }
+        runs.sort_unstable();
+        runs
+    }
+
+    /// The ways that the player's first hidden hand could be dealt by the
+    /// beliefs, dealt once for all the cards of the view.
+    fn run_runs_deals<'a>(&self, seen: &'a Seen) -> &'a Vec<Cards> {
+        seen.run_deals.get_or_init(|| {
             use rand::SeedableRng;
             let seed = self.hidden.into_iter().chain(self.mine).chain(self.trick.iter().flatten().copied()).fold(0x9e3779b9u64, |h, c| {
                 h.wrapping_mul(0x100000001b3).wrapping_add(c.suit() as u64 * 16 + c.rank() as u64)
@@ -2298,26 +2348,82 @@ impl View {
                     _ => seen.truth & self.hidden,
                 })
                 .collect()
-        });
-        let mut runs: Vec<(usize, bool)> = Vec::with_capacity(deals.len());
-        let mut search = RunSearch { trump: self.trump, nodes: 0 };
+        })
+    }
+
+    /// What [`Table::TrickWin`] says of `card`: the chance that the player's
+    /// side wins the trick after it, and whether it is the cheapest card of
+    /// its suit that wins as often.
+    fn trick_win(&self, card: Card) -> (f64, bool) {
+        let wins = self.trick_wins.get_or_init(|| self.all_trick_wins());
+        let samples = self.beliefs.as_ref().and_then(|seen| seen.run_deals.get()).map_or(1, |deals| deals.len().max(1));
+        let at = |c: Card| wins[c.suit() as usize * 16 + c.rank() as usize];
+        let mine = at(card);
+        let cheapest = !self.legal().in_suit(card.suit()).any(|c| c.rank() < card.rank() && at(c) >= mine);
+        (f64::from(mine) / samples as f64, cheapest)
+    }
+
+    /// On how many of the deals of [`Seen::run_deals`] the player's side
+    /// wins the trick after each legal card, by its offset.
+    fn all_trick_wins(&self) -> [u8; 64] {
+        let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+        // The same deals as `run_runs` uses.
+        let deals = self.run_runs_deals(seen);
+        let place = self.place;
+        let mut wins = [0u8; 64];
+        let legal: Vec<Card> = self.legal().collect();
         for &first in deals {
-            let holdings = [self.mine - Cards::singleton(card), self.other, first, self.hidden - first];
-            let mut hands: [Cards; 4] = std::array::from_fn(|n| holdings[self.order[n]]);
-            let mut played: Vec<(usize, Card)> = self.trick.iter().flatten().enumerate().map(|(i, &c)| ((i + 4 - place) % 4, c)).collect();
-            played.push((0, card));
-            search.nodes = 0;
-            let run = search.trick(&mut hands, leader, &mut played, RUN_MOST);
-            runs.push((run, search.nodes > RUN_NODES));
+            let holdings = [self.mine, self.other, first, self.hidden - first];
+            // The hands by how many places after the player they play.
+            let hands: [Cards; 4] = std::array::from_fn(|n| holdings[self.order[n]]);
+            for &card in &legal {
+                // The trick's top card, and how many places after the
+                // player its owner plays (0 for the player, 2 for partner).
+                let mut top: Option<(Card, usize)> = self.winning.map(|w| {
+                    let i = self.trick.iter().position(|&c| c == Some(w)).unwrap();
+                    (w, (i + 4 - place) % 4)
+                });
+                let led = self.lead.unwrap_or(card.suit());
+                let play = |c: Card, n: usize, top: &mut Option<(Card, usize)>| {
+                    if top.is_none_or(|(t, _)| beats(self.trump, c, t)) {
+                        *top = Some((c, n));
+                    }
+                };
+                play(card, 0, &mut top);
+                for (n, &hand) in hands.iter().enumerate().take(4 - place).skip(1) {
+                    let follows = hand.in_suit(led);
+                    let legal = if follows.is_empty() { hand } else { follows };
+                    let Some(lowest) = self.cheapest_of(legal) else { continue };
+                    let (t, owner) = top.unwrap();
+                    let ours = (owner + 4 - n) % 2 == 0;
+                    let choice = if ours {
+                        lowest
+                    } else {
+                        legal.filter(|&c| beats(self.trump, c, t)).min().unwrap_or(lowest)
+                    };
+                    play(choice, n, &mut top);
+                }
+                if top.is_some_and(|(_, owner)| owner % 2 == 0) {
+                    wins[card.suit() as usize * 16 + card.rank() as usize] += 1;
+                }
+            }
         }
-        runs.sort_unstable();
-        runs
+        wins
+    }
+
+    /// The card that a hand plays when it does not mean to win: its lowest
+    /// card that is not a trump, or its lowest trump.
+    fn cheapest_of(&self, cards: Cards) -> Option<Card> {
+        let low = |cards: Cards| cards.min_by_key(|c| c.rank());
+        match self.trump {
+            Some(trump) => low(cards - Cards::ALL.in_suit(trump)).or_else(|| cards.min()),
+            None => low(cards),
+        }
     }
 
     /// The ways that each suit's cards could lie among the four hands, with
     /// their chances by the beliefs (mixed with the truth as [`ORACLE`] says),
     /// the cards of the trick in progress left out.
-    #[cfg(test)]
     fn run_splits(&self, seen: &Seen) -> [Vec<SuitSplit>; 4] {
         Suit::ALL.map(|suit| {
             let mut free: Vec<Card> = seen.free.in_suit(suit).collect();
@@ -2358,7 +2464,6 @@ impl View {
     /// For [`Table::RunOdds`] and [`Table::RunSure`]: the chances of each run,
     /// 0 to [`RUN_MOST`] tricks in a row from this trick on, after playing
     /// `card`, and the sure run.
-    #[cfg(test)]
     fn run_odds(&self, card: Card) -> ([f64; RUN_MOST + 1], usize) {
         let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
         let splits = seen.run_splits.get_or_init(|| self.run_splits(seen));
@@ -2521,7 +2626,6 @@ impl View {
 
     /// For [`Table::RunPlan`]: the chances of each run, 0 to [`RUN_MOST`]
     /// tricks in a row from this trick on, after playing `card`.
-    #[cfg(test)]
     fn run_plan(&self, card: Card) -> [f64; RUN_MOST + 1] {
         let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
         let splits = seen.run_splits.get_or_init(|| self.run_splits(seen));
@@ -2863,13 +2967,12 @@ impl View {
             Table::Contract1 => ((role * 4 + place) * 4 + how) * 6 + self.contract,
             Table::FirstLength1 => (place * 4 + how) * 20 + self.shown[0].length_index(suit),
             Table::SecondLength1 => (place * 4 + how) * 20 + self.shown[1].length_index(suit),
-            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => {
+            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan | Table::TrickWin => {
                 panic!("{table:?} reads the player's beliefs, which only self-play keeps")
             }
         };
         // The entries of where the three cards just above or below lie, with
         // the hidden ones told apart, each with its chance.
-        #[cfg(test)]
         let split = |above: bool| -> Vec<(usize, f64)> {
             let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
             let in_suit = self.left.in_suit(suit);
@@ -2908,15 +3011,12 @@ impl View {
         };
         let mut offset = 0;
         let mut one = Vec::with_capacity(shape.tables.len());
-        #[cfg_attr(not(test), expect(unused_mut, reason = "only self-play's tables are weighted"))]
         let mut weighted = Vec::new();
         for &table in shape.tables {
             match table {
-                #[cfg(test)]
                 Table::AboveSplit | Table::BelowSplit => {
                     weighted.extend(split(table == Table::AboveSplit).into_iter().map(|(e, p)| (offset + e, p)));
                 }
-                #[cfg(test)]
                 Table::Later3 => {
                     let start = offset + (role * PLAYS + play) * 16;
                     weighted.extend(self.later3(card).into_iter().map(|(e, p)| (start + e, p)));
@@ -2926,22 +3026,24 @@ impl View {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.extend(self.suit_tricks(card).into_iter().map(|(e, p)| (start + e, p)));
                 }
-                #[cfg(test)]
                 Table::RunOdds => {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.extend(self.run_odds(card).0.into_iter().enumerate().filter(|&(_, p)| p > 0.0).map(|(k, p)| (start + k, p)));
                 }
-                #[cfg(test)]
+                Table::TrickWin => {
+                    let (wins, cheapest) = self.trick_win(card);
+                    let start = offset + ((role * PLAYS + play) * 2 + usize::from(cheapest)) * 3;
+                    let hats = [(1.0 - 2.0 * wins).max(0.0), 1.0 - (2.0 * wins - 1.0).abs(), (2.0 * wins - 1.0).max(0.0)];
+                    weighted.extend(hats.into_iter().enumerate().filter(|&(_, h)| h > 0.0).map(|(k, h)| (start + k, h)));
+                }
                 Table::RunPlan => {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.extend(self.run_plan(card).into_iter().enumerate().filter(|&(_, p)| p > 0.0).map(|(k, p)| (start + k, p)));
                 }
-                #[cfg(test)]
                 Table::RunSure => {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.push((start + self.run_odds(card).1, 1.0));
                 }
-                #[cfg(test)]
                 Table::Run => {
                     let start = offset + (role * PLAYS + play) * 5;
                     weighted.push((start + self.run_median(card), 1.0));
@@ -3762,7 +3864,7 @@ mod tests {
 
     /// The tables that a shape written out by [`shape_spec`] can name: every
     /// one but those of [`V1`].
-    const NAMED_TABLES: [Table; 28] = [
+    const NAMED_TABLES: [Table; 29] = [
         Table::Establish,
         Table::EstablishDefence,
         Table::Trick,
@@ -3791,6 +3893,7 @@ mod tests {
         Table::RunOdds,
         Table::RunSure,
         Table::RunPlan,
+        Table::TrickWin,
     ];
 
     /// The shape that `spec` names: a shape's name, or tables joined by `+`
@@ -4511,7 +4614,7 @@ mod tests {
     fn read_situations(paths: &str, shape: &Shape) -> Vec<Situation> {
         if shape.reads_beliefs() && LOCATIONS.get().is_none() {
             let path = std::env::var("PLAY_SELF_LOCATIONS").expect("PLAY_SELF_LOCATIONS, for a shape that reads the beliefs");
-            let _ = LOCATIONS.set(read_locations(&path));
+            let _ = LOCATIONS.set(if path == "walls" { walls_only() } else { read_locations(&path) });
         }
         let mut conventions = std::collections::HashMap::new();
         let mut situations = Vec::new();
@@ -5780,7 +5883,7 @@ mod tests {
         // that read them: the prior's weights and then the evidence's, one a
         // line, as `learn_card_locations` writes them.  They do not learn.
         if let Ok(path) = std::env::var("PLAY_SELF_LOCATIONS") {
-            let _ = LOCATIONS.set(read_locations(&path));
+            let _ = LOCATIONS.set(if path == "walls" { walls_only() } else { read_locations(&path) });
             println!("the players' beliefs come from {path}");
         }
         let random_share = float("PLAY_SELF_RANDOM", 0.0);

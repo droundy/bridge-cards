@@ -30,11 +30,17 @@ impl Player {
     /// Reads the declarer's, the notrump defenders' and the suit defenders'
     /// models from their files (see [`read_model`]).
     pub fn read(declarer: &str, notrump: &str, trumps: &str) -> Player {
-        Player {
+        let player = Player {
             declarer: read_model(declarer),
             notrump: read_model(notrump),
             trumps: read_model(trumps),
+        };
+        // A shape that reads beliefs reads those of the auction and the
+        // play alone, as it was trained with them.
+        if [&player.declarer, &player.notrump, &player.trumps].iter().any(|m| m.shape.reads_beliefs()) {
+            let _ = super::LOCATIONS.set(super::walls_only());
         }
+        player
     }
 
     /// The card to play in `game`, a game being played with a choice to make.
