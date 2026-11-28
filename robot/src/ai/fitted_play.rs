@@ -8584,6 +8584,9 @@ mod tests {
     /// head of two learners, which all started from one model.  The models
     /// are the learners 1 to 4 of the snapshots in `PLAY_SELF_SNAPSHOTS`,
     /// each averaged from round `PLAY_FROM` to `PLAY_TO` (see [`averaged`]).
+    /// It also prints the correlation between learners of those centred
+    /// differences between the heads, which the shared layers do not enter:
+    /// clearly above 0 if the heads part the same way in every learner.
     #[test]
     #[ignore]
     fn compare_heads_in_scores() {
@@ -8622,6 +8625,52 @@ mod tests {
             by.iter().map(|b| size(&b[0])).sum::<f64>() / 4.0,
             by.iter().map(|b| size(&b[1])).sum::<f64>() / 4.0,
             shape = shape.name
+        );
+        // Whether the heads part the same way in every learner: the correlation
+        // between learners of the centred differences head - head 0, over
+        // every candidate of every choice.
+        let parted: Vec<Vec<f64>> =
+            by.iter().map(|b| b[0].iter().zip(&b[1]).flat_map(|(x, y)| x.iter().zip(y).map(|(p, q)| q - p)).collect()).collect();
+        let correlation = |a: &[f64], b: &[f64]| {
+            let n = a.len() as f64;
+            let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+            let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+            let (va, vb) = (a.iter().map(|x| (x - ma).powi(2)).sum::<f64>(), b.iter().map(|y| (y - mb).powi(2)).sum::<f64>());
+            cov / (va * vb).sqrt()
+        };
+        let pairs: Vec<f64> =
+            (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| correlation(&parted[a], &parted[b])).collect();
+        println!(
+            "head {head} less head 0, correlated between learners over {} candidates: {} (mean {:+.3})",
+            parted[0].len(),
+            pairs.iter().map(|c| format!("{c:+.3}")).collect::<Vec<_>>().join(", "),
+            pairs.iter().sum::<f64>() / pairs.len() as f64
+        );
+        // The same with the part of each difference that only rescales head 0's
+        // scores taken out: head = (1 + scale) head 0 + the rest.
+        let flat = |x: &[Vec<f64>]| -> Vec<f64> { x.iter().flatten().copied().collect() };
+        let rests: Vec<(f64, Vec<f64>)> = by
+            .iter()
+            .zip(&parted)
+            .map(|(b, d)| {
+                let zero = flat(&b[0]);
+                let scale = d.iter().zip(&zero).map(|(x, y)| x * y).sum::<f64>() / zero.iter().map(|y| y * y).sum::<f64>();
+                (scale, d.iter().zip(&zero).map(|(x, y)| x - scale * y).collect())
+            })
+            .collect();
+        let pairs: Vec<f64> =
+            (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| correlation(&rests[a].1, &rests[b].1)).collect();
+        println!(
+            "  head {head} as (1 + scale) head 0 + the rest: scales {}; the rest's share of the difference's square {}; the rest correlated between learners {} (mean {:+.3})",
+            rests.iter().map(|r| format!("{:+.3}", r.0)).collect::<Vec<_>>().join(", "),
+            rests
+                .iter()
+                .zip(&parted)
+                .map(|(r, d)| format!("{:.2}", r.1.iter().map(|x| x * x).sum::<f64>() / d.iter().map(|x| x * x).sum::<f64>()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            pairs.iter().map(|c| format!("{c:+.3}")).collect::<Vec<_>>().join(", "),
+            pairs.iter().sum::<f64>() / pairs.len() as f64
         );
         let within: Vec<f64> = by.iter().map(|b| apart(&b[0], &b[1])).collect();
         println!("head {head} against head 0 of the same learner: {}", within.iter().map(|w| format!("{w:.4}")).collect::<Vec<_>>().join(", "));
