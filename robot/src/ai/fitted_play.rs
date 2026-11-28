@@ -8576,6 +8576,65 @@ mod tests {
         (paths, snapshots, average)
     }
 
+    /// Whether the heads of a learner's model have come apart in what they
+    /// say, or only drifted: on the situations of `PLAY_TEST` that the
+    /// learners' head `PLAY_HEAD` (1) scores, the mean squared difference of
+    /// the scores of each choice's candidates, less their mean over the
+    /// choice, between two heads of a model, beside the same between the same
+    /// head of two learners, which all started from one model.  The models
+    /// are the learners 1 to 4 of the snapshots in `PLAY_SELF_SNAPSHOTS`,
+    /// each averaged from round `PLAY_FROM` to `PLAY_TO` (see [`averaged`]).
+    #[test]
+    #[ignore]
+    fn compare_heads_in_scores() {
+        let directory = std::env::var("PLAY_SELF_SNAPSHOTS").expect("PLAY_SELF_SNAPSHOTS");
+        let (from, to) = (number("PLAY_FROM", 0), number("PLAY_TO", usize::MAX));
+        let head = number("PLAY_HEAD", 1);
+        let models: Vec<Model> = (1..=4).map(|l| averaged(&directory, l, from, to).2).collect();
+        let shape = models[0].shape;
+        let situations = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
+        let situations: Vec<&Situation> = situations.iter().filter(|s| s.choice[0].0.head == head).collect();
+        // Each choice's centred scores by a model's head.
+        let scores = |model: &Model, h: usize| -> Vec<Vec<f64>> {
+            situations
+                .iter()
+                .map(|s| {
+                    let raw: Vec<f64> =
+                        s.choice.iter().map(|(e, _)| model.network.score_of(&Entries { head: h, ..e.clone() })).collect();
+                    let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+                    raw.iter().map(|r| r - mean).collect()
+                })
+                .collect()
+        };
+        let apart = |a: &[Vec<f64>], b: &[Vec<f64>]| -> f64 {
+            let per: Vec<f64> = a
+                .iter()
+                .zip(b)
+                .map(|(x, y)| x.iter().zip(y).map(|(p, q)| (p - q).powi(2)).sum::<f64>() / x.len() as f64)
+                .collect();
+            per.iter().sum::<f64>() / per.len() as f64
+        };
+        let by: Vec<[Vec<Vec<f64>>; 2]> = models.iter().map(|m| [scores(m, 0), scores(m, head)]).collect();
+        let size = |a: &[Vec<f64>]| apart(a, &a.iter().map(|x| vec![0.0; x.len()]).collect::<Vec<_>>());
+        println!(
+            "{} situations of head {head}, {shape:?} averaged over rounds {from}-{to}; a centred score's mean square is {:.4} by head 0, {:.4} by head {head}",
+            situations.len(),
+            by.iter().map(|b| size(&b[0])).sum::<f64>() / 4.0,
+            by.iter().map(|b| size(&b[1])).sum::<f64>() / 4.0,
+            shape = shape.name
+        );
+        let within: Vec<f64> = by.iter().map(|b| apart(&b[0], &b[1])).collect();
+        println!("head {head} against head 0 of the same learner: {}", within.iter().map(|w| format!("{w:.4}")).collect::<Vec<_>>().join(", "));
+        for (h, name) in [(0, "head 0"), (1, "the other head")] {
+            let between: Vec<f64> =
+                (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| apart(&by[a][h], &by[b][h])).collect();
+            println!(
+                "{name} of one learner against {name} of another: {}",
+                between.iter().map(|w| format!("{w:.4}")).collect::<Vec<_>>().join(", ")
+            );
+        }
+    }
+
     /// Plays arms of play models against the model of `PLAY_SELF_REFERENCE`
     /// in two-table matches on `PLAY_MATCH_DEALS` (6000) deals that the robot
     /// bid (the tournament's, from seed 17, or `PLAY_MATCH_SEED`), the same
