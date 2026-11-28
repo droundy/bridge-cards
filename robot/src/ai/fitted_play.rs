@@ -3894,9 +3894,10 @@ mod tests {
                     let (way, count): (Kind, usize) = match ways {
                         "1" => (|_| 0, 1),
                         "2" => (|s| s.group / 2, 2),
+                        "3" => (|s| s.group.saturating_sub(1), 3),
                         "4" => (|s| s.group, 4),
                         "r" => (|s| s.role / 2, 4),
-                        _ => panic!("PLAY_SPLITS: {split} is not 1, 2, 4 or r with or without s"),
+                        _ => panic!("PLAY_SPLITS: {split} is not 1, 2, 3, 4 or r with or without s"),
                     };
                     let key = format!("{split} {penalty}");
                     let from = bases.get(&key).filter(|(base, _, _)| {
@@ -4468,8 +4469,15 @@ mod tests {
     /// cards is kept if its player is in `PLAY_ROLES` (`declarer`, `nt`
     /// defence and `suit` defence, comma-separated; all three), with each
     /// card's tricks for the side that led the trick.  Deals whose contract
-    /// no kept role can play are skipped before the play.  It runs on
-    /// `PLAY_THREADS` (2) threads.
+    /// no kept role can play are skipped before the play.  With
+    /// `PLAY_DD_MODEL` naming a model (see [`read_model`]), that model plays
+    /// every card after the opening lead instead, at the temperature
+    /// `PLAY_DD_MODEL_T` (0.1), or at random with the chance `PLAY_DD_RANDOM`,
+    /// so that the situations are those that its own play leads to.  A kept
+    /// choice with `PLAY_DD_ENSEMBLE_STAGE` (0) or fewer tricks left is also
+    /// valued on `PLAY_DD_ENSEMBLE` (8) deals of the hidden hands that fit what
+    /// the player has seen (see [`ensemble_values`]), beside the true deal.
+    /// It runs on `PLAY_THREADS` (2) threads.
     #[test]
     #[ignore]
     fn collect_dd_corpus() {
@@ -4478,6 +4486,9 @@ mod tests {
         let seconds = number("PLAY_SECONDS", 3000) as f64;
         let real = |name: &str, default: f64| var(name, &default.to_string()).parse::<f64>().unwrap();
         let (temperature, random) = (real("PLAY_DD_T", 0.5), real("PLAY_DD_RANDOM", 0.05));
+        let player = std::env::var("PLAY_DD_MODEL").ok().map(|path| read_model(&path));
+        let player_temperature = real("PLAY_DD_MODEL_T", 0.1);
+        let (ensemble, ensemble_stage) = (number("PLAY_DD_ENSEMBLE", 8), number("PLAY_DD_ENSEMBLE_STAGE", 0));
         let roles: Vec<String> = var("PLAY_ROLES", "declarer,nt,suit").split(',').map(|r| r.trim().to_string()).collect();
         let keeps = |role: usize, notrump: bool| match role {
             0 | 1 => roles.iter().any(|r| r == "declarer"),
@@ -4526,24 +4537,38 @@ mod tests {
                                 game.play(legal[0]);
                                 continue;
                             }
-                            let (starting, in_trick) = true_starting(&game).unwrap();
-                            let values: Vec<f64> =
+                            let keep = keeps(view.role, view.trump.is_none()) && runs_of(&game, &legal).1 > 1;
+                            // The values, when they are kept or choose the card.
+                            let values: Vec<f64> = if keep || player.is_none() {
+                                let (starting, in_trick) = true_starting(&game).unwrap();
                                 crate::ai::ensemble::card_values(starting, trump_of(&game), &in_trick, game.could_be_played())
                                     .into_iter()
                                     .map(|(_, v)| v)
-                                    .collect();
+                                    .collect()
+                            } else {
+                                Vec::new()
+                            };
                             let leaders = plays_for_the_leaders(&game);
-                            if keeps(view.role, view.trump.is_none()) && runs_of(&game, &legal).1 > 1 {
+                            if keep {
+                                let stage = 13 - game.tricks.len();
+                                let mut samples: Vec<Vec<f64>> = values.iter().map(|&v| vec![v]).collect();
+                                if stage <= ensemble_stage {
+                                    if let Some(more) = ensemble_values(&game, convention, ensemble, &mut rng) {
+                                        samples.iter_mut().zip(more).for_each(|(s, m)| s.extend(m));
+                                    }
+                                }
                                 kept.push(serde_json::json!({
-                                    "stage": 13 - game.tricks.len(),
+                                    "stage": stage,
                                     "situation": serde_json::to_string(&game).unwrap(),
                                     "leaders": leaders,
-                                    "values": legal.iter().map(|&c| pair(c)).zip(values.iter().map(|&v| vec![v])).collect::<Vec<_>>(),
+                                    "values": legal.iter().map(|&c| pair(c)).zip(samples).collect::<Vec<_>>(),
                                 }));
                             }
                             // The values are the leaders' tricks; the player's are the leaders' or the rest.
                             let card = if rng.gen_bool(random) {
                                 legal[rng.gen_range(0..legal.len())]
+                            } else if let Some(model) = &player {
+                                card_at_quality(&game, &view, model, player_temperature, rng.r#gen())
                             } else {
                                 let mine: Vec<f64> = values.iter().map(|&v| if leaders { v } else { -v }).collect();
                                 let most = mine.iter().copied().fold(f64::MIN, f64::max);
