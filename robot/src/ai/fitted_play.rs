@@ -6715,6 +6715,18 @@ mod tests {
         snapshots[..first].iter().chain(&snapshots[last..]).cloned().collect()
     }
 
+    /// Writes the play model file `PLAY_MODEL_FILE` to `PLAY_MODEL_OUT` with
+    /// its learners' states of Adam left out, so that a run resumed from it
+    /// takes up the same weights and league with a fresh Adam: to see what a
+    /// fresh Adam alone does to a run.
+    #[test]
+    #[ignore]
+    fn without_adam() {
+        let mut file = model_file::ModelFile::read(&std::env::var("PLAY_MODEL_FILE").expect("PLAY_MODEL_FILE"));
+        file.learners.iter_mut().for_each(|learner| learner.adam = None);
+        file.write(&std::env::var("PLAY_MODEL_OUT").expect("PLAY_MODEL_OUT"));
+    }
+
     /// Writes a play model file (see `model_file`) to `PLAY_MODEL_FILE` for a
     /// run of self-play that did not write one: the weights in the file
     /// `PLAY_WEIGHTS` after round `PLAY_ROUND`, as the game's model and as a
