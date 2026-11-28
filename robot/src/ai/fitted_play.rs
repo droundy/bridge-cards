@@ -613,6 +613,8 @@ pub(crate) const V2_BIG: Shape = Shape {
     tables: v2_tables_and!(Table::Later, Table::Trumps, Table::History, Table::Later2),
     layers: &[64, 32, 16],
 };
+/// [`V2_BIG`]'s tables with layers twice as wide, for Chair's contest entry.
+pub(crate) const CHAIR_WIDE: Shape = Shape { name: "chair-wide", layers: &[128, 64, 32], ..V2_BIG };
 /// [`V2_TRUMPS_HISTORY`] and [`Table::Later`].
 pub(crate) const V2_LATER_TRUMPS_HISTORY: Shape =
     v2_and("v2-later-trumps-history", v2_tables_and!(Table::Later, Table::Trumps, Table::History));
@@ -895,6 +897,7 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &V2_LATER_TRUMPS_HISTORY,
     &V2_TRUMPS_HISTORY_DEEP,
     &V2_BIG,
+    &CHAIR_WIDE,
     &V2_TRUMPS_HISTORY_LATER2,
     &V2_TRUMPS_HISTORY_LATER2_SIDES,
     &V2_TRUMPS_HISTORY_LATER2_DEFENDERS,

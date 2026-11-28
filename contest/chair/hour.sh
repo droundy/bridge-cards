@@ -10,7 +10,7 @@
 # notrump only notrump contracts, for trumps only suit contracts -- for
 # TRAIN seconds (3400), at a rate of 0.05 cooling as √(1000/(1000 + n)),
 # and the snapshots of the last FRACTION (0.1) of its rounds are averaged
-# into OUT/ROLE-v2-trumps-history-later2.txt.
+# into OUT/ROLE-SHAPE.txt (SHAPE v2-big).
 set -e
 role=$1
 mkdir -p $2
@@ -18,7 +18,7 @@ out=$(cd $2 && pwd)
 top=$(pwd)
 threads=${THREADS:-$(nproc)}
 train=${TRAIN:-3400}
-shape=v2-trumps-history-later2
+shape=${SHAPE:-v2-big}
 case $role in
     declarer) strain=all fresh=128 ;;
     notrump) strain=nt fresh=32 ;;
