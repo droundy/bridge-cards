@@ -4441,6 +4441,142 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
+    /// The deal as the solver has it with every hand known: the hands in the
+    /// order of the play from the leader of this trick, with each card
+    /// already played to it back in its hand, and those cards.
+    fn true_starting(game: &GameState<()>) -> Option<(bridge_solver::Starting, Vec<Card>)> {
+        let lead = game.lead?;
+        let in_trick: Vec<Card> = if game.played.len() == 4 { Vec::new() } else { game.played.clone() };
+        let mut hands = [Cards::EMPTY; 4];
+        for seat in 0..4 {
+            hands[(seat + 4 - lead as usize) % 4] = game.hands[Seat::from(seat)];
+        }
+        for (i, &card) in in_trick.iter().enumerate() {
+            hands[i] += Cards::singleton(card);
+        }
+        Some((bridge_solver::Starting { hands, unknown: Cards::EMPTY }, in_trick))
+    }
+
+    /// Writes situations of the play valued double dummy on the true deal, in
+    /// the form that [`collect_play_data`] writes and [`read_situations`]
+    /// reads, to `PLAY_CORPUS`, for as long as `PLAY_SECONDS` (3000) allow:
+    /// fresh deals that the robot bid, from the seed `PLAY_SEED` (1), are
+    /// played out with the opening lead by the robot's heuristic and every
+    /// other card drawn from the legal cards with odds exp(value / `PLAY_DD_T`
+    /// (0.5)) of their double-dummy values, or at random with the chance
+    /// `PLAY_DD_RANDOM` (0.05).  A choice with more than one run of touching
+    /// cards is kept if its player is in `PLAY_ROLES` (`declarer`, `nt`
+    /// defence and `suit` defence, comma-separated; all three), with each
+    /// card's tricks for the side that led the trick.  Deals whose contract
+    /// no kept role can play are skipped before the play.  It runs on
+    /// `PLAY_THREADS` (2) threads.
+    #[test]
+    #[ignore]
+    fn collect_dd_corpus() {
+        let path = std::env::var("PLAY_CORPUS").expect("PLAY_CORPUS");
+        let seed = number("PLAY_SEED", 1) as u64;
+        let seconds = number("PLAY_SECONDS", 3000) as f64;
+        let real = |name: &str, default: f64| var(name, &default.to_string()).parse::<f64>().unwrap();
+        let (temperature, random) = (real("PLAY_DD_T", 0.5), real("PLAY_DD_RANDOM", 0.05));
+        let roles: Vec<String> = var("PLAY_ROLES", "declarer,nt,suit").split(',').map(|r| r.trim().to_string()).collect();
+        let keeps = |role: usize, notrump: bool| match role {
+            0 | 1 => roles.iter().any(|r| r == "declarer"),
+            _ => roles.iter().any(|r| r == if notrump { "nt" } else { "suit" }),
+        };
+        let any_defence = |notrump: bool| keeps(2, notrump);
+        let dealer = std::sync::Mutex::new((Generator::new(), StdRng::seed_from_u64(seed), 0usize, 0usize));
+        let lines = std::sync::Mutex::new(Vec::new());
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..number("PLAY_THREADS", 2) {
+                scope.spawn(|| {
+                    let mut conventions = std::collections::HashMap::new();
+                    while started.elapsed().as_secs_f64() < seconds {
+                        let (json, i) = {
+                            let mut dealer = dealer.lock().unwrap();
+                            let (generator, rng, index, count) = &mut *dealer;
+                            let mut three = (std::mem::replace(generator, Generator::new()), rng.clone(), *index);
+                            let json = fresh_deal(&mut three);
+                            (*generator, *rng, *index) = three;
+                            *count += 1;
+                            (json, *count)
+                        };
+                        let mut game: GameState<()> = serde_json::from_str(&json).unwrap();
+                        let notrump = trump_of(&game).is_none();
+                        if !keeps(0, notrump) && !any_defence(notrump) {
+                            continue;
+                        }
+                        let convention = conventions
+                            .entry(format!("{:?}", game.system))
+                            .or_insert_with(|| game.system.convention());
+                        let mut rng = StdRng::seed_from_u64(seed * 1_000_003 + i as u64);
+                        let mut kept = Vec::new();
+                        while !game.hand_done {
+                            let Some(view) = View::new(&game, convention) else {
+                                use crate::ai::opening_lead::{likely_opening_leads, Auction};
+                                let card = match (Auction::new(&game), game.lead) {
+                                    (Some(auction), Some(leader)) => likely_opening_leads(&auction, game.hands[leader])[0],
+                                    _ => game.could_be_played().min().unwrap(),
+                                };
+                                game.play(card);
+                                continue;
+                            };
+                            let legal: Vec<Card> = view.legal().collect();
+                            if legal.len() == 1 {
+                                game.play(legal[0]);
+                                continue;
+                            }
+                            let (starting, in_trick) = true_starting(&game).unwrap();
+                            let values: Vec<f64> =
+                                crate::ai::ensemble::card_values(starting, trump_of(&game), &in_trick, game.could_be_played())
+                                    .into_iter()
+                                    .map(|(_, v)| v)
+                                    .collect();
+                            let leaders = plays_for_the_leaders(&game);
+                            if keeps(view.role, view.trump.is_none()) && runs_of(&game, &legal).1 > 1 {
+                                kept.push(serde_json::json!({
+                                    "stage": 13 - game.tricks.len(),
+                                    "situation": serde_json::to_string(&game).unwrap(),
+                                    "leaders": leaders,
+                                    "values": legal.iter().map(|&c| pair(c)).zip(values.iter().map(|&v| vec![v])).collect::<Vec<_>>(),
+                                }));
+                            }
+                            // The values are the leaders' tricks; the player's are the leaders' or the rest.
+                            let card = if rng.gen_bool(random) {
+                                legal[rng.gen_range(0..legal.len())]
+                            } else {
+                                let mine: Vec<f64> = values.iter().map(|&v| if leaders { v } else { -v }).collect();
+                                let most = mine.iter().copied().fold(f64::MIN, f64::max);
+                                let odds: Vec<f64> = mine.iter().map(|v| ((v - most) / temperature).exp()).collect();
+                                let mut pick = rng.r#gen::<f64>() * odds.iter().sum::<f64>();
+                                let mut chosen = legal[legal.len() - 1];
+                                for (&card, &o) in legal.iter().zip(&odds) {
+                                    if pick < o {
+                                        chosen = card;
+                                        break;
+                                    }
+                                    pick -= o;
+                                }
+                                chosen
+                            };
+                            game.play(card);
+                        }
+                        let mut lines = lines.lock().unwrap();
+                        lines.extend(kept.into_iter().map(|line| (i, line.to_string())));
+                        if i % 100 == 0 {
+                            println!("{i} deals, {} situations, {:.0} s", lines.len(), started.elapsed().as_secs_f64());
+                        }
+                    }
+                });
+            }
+        });
+        let mut lines = lines.into_inner().unwrap();
+        lines.sort();
+        println!("{} situations in {:.0} s", lines.len(), started.elapsed().as_secs_f64());
+        let text: String = lines.into_iter().map(|(_, line)| line + "\n").collect();
+        std::fs::write(path, text).unwrap();
+    }
+
     /// The double-dummy tricks of the side that led the trick, after each
     /// card that the player to play in `game` could play (in the order of
     /// `could_be_played`), on each of up to `deals` deals of the hidden hands
