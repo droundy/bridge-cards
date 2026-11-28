@@ -3833,7 +3833,8 @@ mod tests {
 
     /// Screens shapes by a supervised fit to the data in `PLAY_DATA`: for each
     /// of the shapes `PLAY_SHAPES` (comma-separated, see [`shape_spec`]) and each of the penalties
-    /// `PLAY_PENALTIES` (0.01), fits a model by `PLAY_STEPS` (300) steps, and
+    /// `PLAY_PENALTIES` (0.01), fits a model by `PLAY_STEPS` (300) steps from
+    /// the random start of `PLAY_INIT_SEED` (1), and
     /// prints the tricks a play its choices lose to the ensemble's best card
     /// on the data in `PLAY_TEST`, with the standard error, and how many more
     /// than the first fit's they are, with the standard error of that paired
@@ -3881,7 +3882,7 @@ mod tests {
                         .map(|f| {
                             let choices: Vec<_> = train.iter().filter(|s| way(s) == f).map(|s| &s.choice).collect();
                             let penalty = if scaled { penalty * train.len() as f64 / choices.len() as f64 } else { penalty };
-                            fitting::fit(&choices, Model::new(shape, 1).network, penalty, steps)
+                            fitting::fit(&choices, Model::new(shape, number("PLAY_INIT_SEED", 1) as u64).network, penalty, steps)
                         })
                         .collect();
                     let network = &fits[0];
