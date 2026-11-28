@@ -7,6 +7,7 @@ use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
 
 mod ai;
+pub use ai::fitted_play::contest;
 #[cfg(feature = "benchmarks")]
 pub mod benches;
 #[cfg(any(test, feature = "benchmarks"))]

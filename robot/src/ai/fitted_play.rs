@@ -9,6 +9,7 @@
 //! tables (`opening_lead`), since the dummy is not yet in sight then.
 
 use super::fitting::{Entries, Network};
+pub mod contest;
 #[cfg(test)]
 mod model_file;
 mod suit_play;
