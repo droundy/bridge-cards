@@ -174,8 +174,8 @@ pub(crate) enum Table {
     /// [`Table::Establish`] made coarse, for the defence's leads and discards
     /// alone: the defender (left or right), lead or discard, the side's length
     /// in the card's suit, how many of its cards are left above the side's
-    /// best, and whether the contract is in notrump; and one entry for every
-    /// other card.
+    /// best, and whether the contract is in notrump.  It has no entry for any
+    /// other card, which it leaves as it would be without the table.
     #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
     EstablishDefence,
     /// The role, the play, and which seats bid the card's suit.
@@ -198,6 +198,10 @@ pub(crate) enum Table {
     FirstLength1,
     SecondLength1,
 }
+
+/// The entry of a table that has none for a card, which the card then
+/// does without.
+const NO_ENTRY: usize = usize::MAX;
 
 /// How many plays there are: see [`Table`].
 const PLAYS: usize = 10;
@@ -242,7 +246,7 @@ impl Table {
             Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => 4 * PLAYS * 5,
             Table::Bids => 4 * PLAYS * 16,
             Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
-            Table::EstablishDefence => 1 + 2 * 2 * 4 * 4 * 2,
+            Table::EstablishDefence => 2 * 2 * 4 * 4 * 2,
             Table::AboveSplit | Table::BelowSplit => 4 * 125,
             Table::Trick1 => 4 * 4 * 4 * 2 * 2,
             Table::Above1 | Table::Below1 => 4 * 125,
@@ -407,9 +411,7 @@ impl Table {
                 ["0", "1", "2+"][index / 2 % 3],
                 if index & 1 == 1 { "notrump" } else { "suit" }
             ),
-            Table::EstablishDefence if index == 0 => "not a defender's lead or discard".to_string(),
             Table::EstablishDefence => {
-                let index = index - 1;
                 format!(
                     "{} {}, side's length {}, {} above its best, {}",
                     ["left defender", "right defender"][index / 64],
@@ -2848,9 +2850,9 @@ impl View {
             Table::EstablishDefence => match (role, how) {
                 (2..=3, 0 | 3) => {
                     let (length, above, _) = self.establish(suit);
-                    1 + (((((role - 2) * 2 + usize::from(how == 3)) * 4 + length) * 4 + above) * 2 + usize::from(self.trump.is_none()))
+                    ((((role - 2) * 2 + usize::from(how == 3)) * 4 + length) * 4 + above) * 2 + usize::from(self.trump.is_none())
                 }
-                _ => 0,
+                _ => NO_ENTRY,
             },
             Table::Trick1 => ((role * 4 + place) * 4 + how) * 4 + trick,
             Table::Above1 => place * 125 + above3,
@@ -2956,8 +2958,10 @@ impl View {
                 }
                 _ => {
                     let index = index(table);
-                    debug_assert!(index < table.size(), "{table:?}");
-                    one.push(offset + index);
+                    if index != NO_ENTRY {
+                        debug_assert!(index < table.size(), "{table:?}");
+                        one.push(offset + index);
+                    }
                 }
             }
             offset += table.size();
