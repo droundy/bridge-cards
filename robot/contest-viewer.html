@@ -1,0 +1,144 @@
+<title>Contest Hand Viewer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  --bg: #f6f4ef; --panel: #fffdf8; --ink: #22201b; --muted: #6d675c; --line: #ddd6c8;
+  --felt: #1f5f46; --felt-ink: #f3efe4; --felt-red: #ffb4a8; --accent: #9a3b1e; --good: #2f7a4b; --bad: #a33a2c;
+  --red-suit: #b3261e; --black-suit: #22201b; --chip: #ece6d8;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #16150f; --panel: #201e17; --ink: #ece7da; --muted: #a39c8c; --line: #3a362b;
+  --felt: #1b4d39; --felt-ink: #eae4d3; --felt-red: #ffb4a8; --accent: #e08a62; --good: #6cc08b; --bad: #e77b6c;
+  --red-suit: #f0827a; --black-suit: #ece7da; --chip: #2d2a21; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #16150f; --panel: #201e17; --ink: #ece7da; --muted: #a39c8c; --line: #3a362b;
+  --felt: #1b4d39; --felt-ink: #eae4d3; --felt-red: #ffb4a8; --accent: #e08a62; --good: #6cc08b; --bad: #e77b6c;
+  --red-suit: #f0827a; --black-suit: #ece7da; --chip: #2d2a21; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font: 15px/1.45 "Source Sans 3", system-ui, sans-serif; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-block: 20px 40px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font: 600 1.6rem/1.2 "Fraunces", Georgia, serif; margin: 0 0 4px; text-wrap: balance; }
+.sub { color: var(--muted); margin: 0 0 18px; }
+.grid { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 18px; }
+@media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } .boards { max-height: 220px; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.boards { max-height: 78vh; overflow-y: auto; padding: 6px; }
+.boards button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.boards button:hover { background: var(--chip); }
+.boards button.on { background: var(--felt); color: var(--felt-ink); }
+.boards small { opacity: .75; font-variant-numeric: tabular-nums; }
+.label { text-transform: uppercase; letter-spacing: .08em; font-size: .72rem; color: var(--muted); margin: 0 0 8px; }
+.main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.top { display: flex; flex-wrap: wrap; gap: 16px; }
+.table { background: var(--felt); color: var(--felt-ink); border-radius: 12px; padding: 14px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1 1 360px; min-width: 0; }
+.seat { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .9rem; line-height: 1.5; }
+.seat b { font-family: "Source Sans 3", system-ui, sans-serif; display: block; font-size: .74rem; letter-spacing: .06em; text-transform: uppercase; opacity: .85; }
+.n { grid-column: 2; grid-row: 1; } .w { grid-column: 1; grid-row: 2; } .e { grid-column: 3; grid-row: 2; } .s { grid-column: 2; grid-row: 3; }
+.mid { grid-column: 2; grid-row: 2; display: flex; align-items: center; justify-content: center; text-align: center; font-size: .85rem; opacity: .9; }
+.table .hh, .table .dh { color: var(--felt-red); }
+.auction { flex: 1 1 220px; min-width: 0; }
+.auction table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.auction th, .auction td { padding: 3px 6px; text-align: center; border-bottom: 1px solid var(--line); }
+.red { color: var(--red-suit); } .blk { color: var(--black-suit); }
+.scroll { overflow-x: auto; }
+.matrix { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.matrix th, .matrix td { border: 1px solid var(--line); padding: 5px 9px; text-align: center; }
+.matrix td.cell { cursor: pointer; }
+.matrix td.cell:hover { outline: 2px solid var(--accent); }
+.matrix td.on { background: var(--felt); color: var(--felt-ink); }
+.matrix td.hi { color: var(--good); font-weight: 600; } .matrix td.lo { color: var(--bad); font-weight: 600; }
+.matrix td.on.hi, .matrix td.on.lo { color: var(--felt-ink); }
+.tricks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.trick { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .85rem; }
+.trick .k { font-family: "Source Sans 3", system-ui, sans-serif; color: var(--muted); font-size: .75rem; }
+.trick .win { font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.standings table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.standings th, .standings td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: right; }
+.standings th:first-child, .standings td:first-child { text-align: left; }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=JetBrains+Mono:wght@400;700&family=Source+Sans+3:wght@400;600&display=swap">
+<div class="wrap">
+  <h1>Contest Hand Viewer</h1>
+  <p class="sub" id="sub"></p>
+  <div class="panel standings" id="standings"></div>
+  <div style="height:16px"></div>
+  <div class="grid">
+    <div class="panel boards" id="boards"></div>
+    <div class="main">
+      <div class="top">
+        <div class="table" id="table"></div>
+        <div class="panel auction" id="auction"></div>
+      </div>
+      <div class="panel"><p class="label">Declarer's tricks at each table: rows declare, columns defend. Click a cell for its play.</p><div class="scroll" id="matrix"></div></div>
+      <div class="panel"><p class="label" id="playlabel">Play</p><div class="tricks" id="play"></div></div>
+    </div>
+  </div>
+</div>
+<script>
+const DATA = /*DATA*/[];
+const SEATS = ["North", "East", "South", "West"];
+const SUITS = { S: ["♠", "blk"], H: ["♥", "red"], D: ["♦", "red"], C: ["♣", "blk"] };
+const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const rankText = r => r === "T" ? "10" : r;
+const card = c => { const [g, cls] = SUITS[c[0]]; return `<span class="${cls}">${g}</span>${rankText(c[1])}`; };
+const call = c => { const m = /^(\d)(NT|[SHDC])$/.exec(c); if (!m) return c === "P" ? "Pass" : c; if (m[2] === "NT") return m[1] + "NT"; const [g, cls] = SUITS[m[2]]; return `${m[1]}<span class="${cls}">${g}</span>`; };
+const handHtml = text => text.split(" ").map(part => { const [g] = SUITS[part[0]]; const ranks = part.slice(1); return `<span class="${part[0].toLowerCase()}h">${g}</span> ${ranks === "-" ? "—" : ranks.split("").map(rankText).join(" ")}`; }).join("<br>");
+const trumpOf = contract => { const m = /^\d([SHDC])/.exec(contract); return m ? m[1] : null; };
+const RANKS = "23456789TJQKA";
+let board = 0, cell = null;
+function standings() {
+  if (!DATA.length) return "";
+  const names = DATA[0].entries, n = names.length;
+  const sum = names.map(() => ({ d: 0, dn: 0, f: 0, fn: 0 }));
+  const beat = (a, b) => a > b ? 1 : a === b ? 0.5 : 0;
+  for (const deal of DATA) {
+    const t = deal.tables.map(r => r.map(x => x ? x.tricks : null));
+    for (let e = 0; e < n; e++) {
+      let d = 0, dn = 0, f = 0, fn = 0;
+      for (let fixed = 0; fixed < n; fixed++) for (let o = 0; o < n; o++) if (o !== e) {
+        if (t[e][fixed] !== null && t[o][fixed] !== null) { d += beat(t[e][fixed], t[o][fixed]); dn++; }
+        if (t[fixed][e] !== null && t[fixed][o] !== null) { f += beat(t[fixed][o], t[fixed][e]); fn++; }
+      }
+      if (dn) { sum[e].d += d / dn; sum[e].dn++; }
+      if (fn) { sum[e].f += f / fn; sum[e].fn++; }
+    }
+  }
+  const rows = names.map((name, e) => { const d = 100 * sum[e].d / Math.max(1, sum[e].dn), f = 100 * sum[e].f / Math.max(1, sum[e].fn); return { name, d, f, t: (d + f) / 2 }; }).sort((a, b) => b.t - a.t);
+  return `<p class="label">Matchpoints over all ${DATA.length} deals</p><div class="scroll"><table><tr><th>Entry</th><th>Total %</th><th>Declarer %</th><th>Defence %</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${r.t.toFixed(1)}</td><td>${r.d.toFixed(1)}</td><td>${r.f.toFixed(1)}</td></tr>`).join("")}</table></div>`;
+}
+function render() {
+  const deal = DATA[board];
+  if (!deal) { document.getElementById("sub").textContent = "No deals yet."; return; }
+  document.getElementById("boards").innerHTML = DATA.map((d, i) => `<button class="${i === board ? "on" : ""}" data-i="${i}"><span>Board ${d.board}</span><small>${esc(d.contract.replace(/ by (\w)\w*/, " $1"))}</small></button>`).join("");
+  const h = deal.hands;
+  document.getElementById("table").innerHTML =
+    ["North", "West", "East", "South"].map(s => `<div class="seat ${s[0].toLowerCase()}"><b>${s}${s === deal.declarer ? " · declarer" : ""}${s === deal.dealer ? " · dealer" : ""}</b>${handHtml(h[s])}</div>`).join("") +
+    `<div class="mid">Board ${deal.board}<br>${esc(deal.contract)}</div>`;
+  const order = ["West", "North", "East", "South"];
+  const cells = Array(order.indexOf(deal.dealer)).fill("").concat(deal.auction.map(call));
+  let rows = ""; for (let i = 0; i < cells.length; i += 4) rows += "<tr>" + [0, 1, 2, 3].map(k => `<td>${cells[i + k] ?? ""}</td>`).join("") + "</tr>";
+  document.getElementById("auction").innerHTML = `<p class="label">Auction</p><table><tr>${order.map(s => `<th>${s[0]}</th>`).join("")}</tr>${rows}</table>`;
+  const names = deal.entries, all = deal.tables.flat().filter(Boolean).map(x => x.tricks);
+  const hi = Math.max(...all), lo = Math.min(...all);
+  if (!cell) { const first = deal.tables.flatMap((r, a) => r.map((x, b) => x ? [a, b] : null)).find(Boolean); cell = first; }
+  document.getElementById("matrix").innerHTML = `<table class="matrix"><tr><th>declarer ↓ · defence →</th>${names.map(n => `<th>${esc(n)}</th>`).join("")}</tr>` +
+    deal.tables.map((row, a) => `<tr><th>${esc(names[a])}</th>${row.map((x, b) => x ? `<td class="cell ${x.tricks === hi && hi !== lo ? "hi" : ""} ${x.tricks === lo && hi !== lo ? "lo" : ""} ${cell && cell[0] === a && cell[1] === b ? "on" : ""}" data-a="${a}" data-b="${b}">${x.tricks}</td>` : "<td>·</td>").join("")}</tr>`).join("") + "</table>";
+  const [a, b] = cell;
+  const table = deal.tables[a][b];
+  document.getElementById("playlabel").textContent = `Play: ${names[a]} declaring, ${names[b]} defending, ${table.tricks} tricks`;
+  const cards = table.play.split(" "), trump = trumpOf(deal.contract);
+  let leader = (SEATS.indexOf(deal.declarer) + 1) % 4, html = "";
+  for (let t = 0; t * 4 < cards.length; t++) {
+    const trick = cards.slice(4 * t, 4 * t + 4);
+    let best = 0;
+    trick.forEach((c, i) => { const w = trick[best]; if ((c[0] === w[0] && RANKS.indexOf(c[1]) > RANKS.indexOf(w[1])) || (c[0] !== w[0] && c[0] === trump)) best = i; });
+    html += `<div class="trick"><span class="k">Trick ${t + 1}</span><br>${trick.map((c, i) => `<span class="${i === best ? "win" : ""}">${SEATS[(leader + i) % 4][0]} ${card(c)}</span>`).join(" ")}</div>`;
+    leader = (leader + best) % 4;
+  }
+  document.getElementById("play").innerHTML = html;
+}
+document.getElementById("boards").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { board = +b.dataset.i; cell = null; render(); } });
+document.getElementById("matrix").addEventListener("click", e => { const c = e.target.closest("td.cell"); if (c) { cell = [+c.dataset.a, +c.dataset.b]; render(); } });
+document.getElementById("sub").textContent = DATA.length ? `${DATA.length} deals, bid by the robot by SAYC. Every entry declares and defends against every other.` : "";
+document.getElementById("standings").innerHTML = standings();
+render();
+</script>
