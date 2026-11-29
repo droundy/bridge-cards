@@ -10,7 +10,9 @@
 //! it writes the game as the player to play sees it to
 //! `DIR/ROLE/question.txt`, where ROLE is `declarer` (who plays the dummy's
 //! cards too), `left` (the defender on declarer's left) or `right`, and waits
-//! for the card in `DIR/ROLE/answer.txt` (see `contest-play`).  An answer
+//! for the card in `DIR/ROLE/answer.txt` (see `contest-play`).  It writes
+//! the same as JSON (`contest::view`) to `DIR/ROLE/question.json`, for
+//! `contest/seat-page.py`.  An answer
 //! that is not a legal card is refused in the question, which is written
 //! again.  When the games end it writes `DIR/finished`.
 
@@ -47,6 +49,11 @@ fn main() {
         let mut note = String::new();
         let card = loop {
             let text = format!("Question {number}{note}\n{}", contest::render(&game));
+            let mut view = contest::view(&game);
+            view["question"] = number.into();
+            view["note"] = note.clone().into();
+            std::fs::write(here.join("question.json.tmp"), view.to_string()).unwrap();
+            std::fs::rename(here.join("question.json.tmp"), here.join("question.json")).unwrap();
             std::fs::write(here.join("question.tmp"), text).unwrap();
             std::fs::rename(here.join("question.tmp"), &question).unwrap();
             while !answer.exists() {
@@ -54,13 +61,19 @@ fn main() {
             }
             std::thread::sleep(Duration::from_millis(50));
             let text = std::fs::read_to_string(&answer).unwrap_or_default();
-            let _ = std::fs::remove_file(&answer);
             match contest::parse_card(&text) {
-                Some(card) if game.could_be_played().contains(card) => break card,
+                Some(card) if game.could_be_played().contains(card) => {
+                    // The question goes before the answer, so that nobody
+                    // answers it twice.
+                    let _ = std::fs::remove_file(here.join("question.json"));
+                    let _ = std::fs::remove_file(&question);
+                    let _ = std::fs::remove_file(&answer);
+                    break card;
+                }
                 _ => note = format!(" (\"{}\" is not a legal card; try again)", text.trim()),
             }
+            let _ = std::fs::remove_file(&answer);
         };
-        let _ = std::fs::remove_file(&question);
         writeln!(out, "{}", serde_json::to_string(&card).unwrap()).unwrap();
         out.flush().unwrap();
     }

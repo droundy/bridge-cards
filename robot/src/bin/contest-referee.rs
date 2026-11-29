@@ -33,7 +33,8 @@ use std::time::{Duration, Instant};
 /// A running player of an entry.
 struct Process {
     child: Child,
-    input: ChildStdin,
+    /// The player's input, taken when it is dropped so that it sees the end.
+    input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
 }
 
@@ -47,13 +48,14 @@ impl Process {
             .unwrap_or_else(|e| panic!("{}: {e}", command[0]));
         let input = child.stdin.take().unwrap();
         let output = BufReader::new(child.stdout.take().unwrap());
-        Process { child, input, output }
+        Process { child, input: Some(input), output }
     }
 
     /// The card that the player chooses in `game`, if it gives one.
     fn ask(&mut self, game: &GameState<()>) -> Option<bridge_deck::Card> {
-        writeln!(self.input, "{}", serde_json::to_string(game).unwrap()).ok()?;
-        self.input.flush().ok()?;
+        let input = self.input.as_mut()?;
+        writeln!(input, "{}", serde_json::to_string(game).unwrap()).ok()?;
+        input.flush().ok()?;
         let mut line = String::new();
         self.output.read_line(&mut line).ok()?;
         serde_json::from_str(line.trim()).ok()
@@ -62,6 +64,16 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
+        // Closing its input lets a player finish (a seat writes `finished`)
+        // before it is killed.
+        drop(self.input.take());
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(2) {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

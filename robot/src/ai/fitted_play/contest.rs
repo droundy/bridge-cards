@@ -338,6 +338,63 @@ pub fn render(game: &GameState<()>) -> String {
     out
 }
 
+/// The game as the player whose turn it is sees it, as JSON for a page to
+/// draw: what [`render`] writes, with the cards as `SA`, `HT` and so on.
+pub fn view(game: &GameState<()>) -> serde_json::Value {
+    use serde_json::json;
+    let viewer = game.turn().unwrap();
+    let declarer = game.find_declarer().unwrap();
+    let dummy = declarer + 2;
+    let led = !game.played.is_empty() || !game.tricks.is_empty();
+    let trump = match game.highest_contract_bid() {
+        Some(Bid::Suit(_, suit)) => Some(suit),
+        _ => None,
+    };
+    let name = |s: Seat| format!("{s:?}");
+    let cards = |c: Cards| c.rev().map(card_text).collect::<Vec<_>>();
+    let role = if viewer == declarer {
+        "declarer"
+    } else if viewer == declarer + 1 {
+        "left"
+    } else {
+        "right"
+    };
+    let mut hands = serde_json::Map::new();
+    hands.insert(name(viewer), json!(cards(game.hands[viewer])));
+    if viewer == declarer || (led && viewer != dummy) {
+        hands.insert(name(dummy), json!(cards(game.hands[dummy])));
+    }
+    let tricks: Vec<_> = game
+        .tricks
+        .iter()
+        .map(|(leader, played)| {
+            json!({
+                "leader": name(*leader),
+                "cards": played.iter().map(|&c| card_text(c)).collect::<Vec<_>>(),
+                "winner": name(winner(*leader, played, trump)),
+            })
+        })
+        .collect();
+    let current: Vec<String> = if game.played.len() == 4 { Vec::new() } else { game.played.iter().map(|&c| card_text(c)).collect() };
+    json!({
+        "viewer": name(viewer),
+        "role": role,
+        "declarer": name(declarer),
+        "dummy": name(dummy),
+        "dealer": name(game.dealer),
+        "contract": contract(game),
+        "auction": game.bids.iter().map(|&b| call_text(b)).collect::<Vec<_>>(),
+        "declarer_tricks": declarer_tricks(game),
+        "defence_tricks": game.tricks.len() - declarer_tricks(game),
+        "hands": hands,
+        "tricks": tricks,
+        "lead": game.lead.map(name),
+        "current": current,
+        "playing": name(game.hand_playing().unwrap()),
+        "legal": game.could_be_played().map(card_text).collect::<Vec<_>>(),
+    })
+}
+
 impl GameState<()> {
     /// A copy of this game.  `GameState` is not `Clone`, since its
     /// connections are not.
