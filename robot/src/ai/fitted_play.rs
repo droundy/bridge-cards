@@ -4948,6 +4948,166 @@ mod tests {
         }
     }
 
+    /// Chooses crosses of two tables (see [`screen_tables_linear`]) one at a
+    /// time for a network with no units on the tables of `PLAY_SHAPES`: in
+    /// each of `PLAY_ROUNDS` (6) rounds, every cross of two different tables
+    /// not yet chosen is added to the crosses chosen so far and fitted by the
+    /// likelihood (see [`fitting::Loss::Likelihood`]), penalty
+    /// `PLAY_PENALTIES` (0.0001), from the round's fit with the new cross's
+    /// weights at 0, which ends where a fit from anywhere would, since the
+    /// likelihood is concave.  The cross whose fit has the highest
+    /// log-likelihood on a fifth of `PLAY_DATA` held out for choosing is
+    /// chosen.  Each round prints every cross's gain on those held out, then
+    /// the chosen crosses' fit on the data in `PLAY_TEST`: its log-likelihood
+    /// and the tricks a play its choices lose to the best card, and the same
+    /// after going on by the mean value of the choice.
+    #[test]
+    #[ignore = "reads the data that collect_play_data writes"]
+    fn forward_crosses() {
+        let shape = shape_spec(var("PLAY_SHAPES", "v2-trumps-history-later2").trim());
+        let penalty: f64 = var("PLAY_PENALTIES", "0.0001").parse().unwrap();
+        let tolerance: f64 = var("PLAY_CONVERGE", "1e-10").parse().unwrap();
+        let (steps, threads, rounds) = (number("PLAY_STEPS", 3000), number("PLAY_THREADS", 1), number("PLAY_ROUNDS", 6));
+        let all = read_situations(&std::env::var("PLAY_DATA").expect("PLAY_DATA"), shape);
+        let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
+        let sizes: Vec<usize> = shape.tables.iter().map(|t| t.size()).collect();
+        let firsts: Vec<usize> = sizes.iter().scan(0, |at, size| Some(std::mem::replace(at, *at + size))).collect();
+        // Each card of each choice: for each table, the entries it looks up
+        // from the table's first, with their weights, and its value.
+        type Card = (Vec<Vec<(usize, f64)>>, f64);
+        let cards = |situations: &[Situation]| -> Vec<Vec<Card>> {
+            situations
+                .iter()
+                .map(|s| {
+                    s.choice
+                        .iter()
+                        .map(|(entries, value)| {
+                            let mut parts = vec![Vec::new(); sizes.len()];
+                            let all = entries.one.iter().map(|&e| (e, 1.0)).chain(entries.weighted.iter().copied());
+                            for (e, w) in all {
+                                let t = firsts.partition_point(|&f| f <= e) - 1;
+                                parts[t].push((e - firsts[t], w));
+                            }
+                            (parts, *value)
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let (fitting_cards, held_cards): (Vec<_>, Vec<_>) = cards(&all).into_iter().enumerate().partition(|(i, _)| i % 5 != 4);
+        let fitting_cards: Vec<Vec<Card>> = fitting_cards.into_iter().map(|(_, c)| c).collect();
+        let held_cards: Vec<Vec<Card>> = held_cards.into_iter().map(|(_, c)| c).collect();
+        let test_cards = cards(&test);
+        // The choices with the tables and `crosses`, each cross's entries
+        // after the tables' and the crosses' before it.
+        let choices = |cards: &[Vec<Card>], crosses: &[(usize, usize)]| -> (usize, Vec<Vec<(Entries, f64)>>) {
+            let mut first = shape.entries();
+            let mut starts = Vec::new();
+            for &(a, b) in crosses {
+                starts.push(first);
+                first += sizes[a] * sizes[b];
+            }
+            let choices = cards
+                .iter()
+                .map(|choice| {
+                    choice
+                        .iter()
+                        .map(|(parts, value)| {
+                            let mut entries = Entries::default();
+                            let mut add = |e: usize, w: f64| {
+                                if w == 1.0 {
+                                    entries.one.push(e);
+                                } else {
+                                    entries.weighted.push((e, w));
+                                }
+                            };
+                            for (t, part) in parts.iter().enumerate() {
+                                part.iter().for_each(|&(e, w)| add(firsts[t] + e, w));
+                            }
+                            for (&(a, b), &start) in crosses.iter().zip(&starts) {
+                                for &(x, wx) in &parts[a] {
+                                    for &(y, wy) in &parts[b] {
+                                        add(start + x * sizes[b] + y, wx * wy);
+                                    }
+                                }
+                            }
+                            (entries, *value)
+                        })
+                        .collect()
+                })
+                .collect();
+            (first, choices)
+        };
+        let likelihood = |choices: &[Vec<(Entries, f64)>], network: &Network| {
+            let choices: Vec<&Vec<(Entries, f64)>> = choices.iter().collect();
+            fitting::objective_by(fitting::Loss::Likelihood, &choices, network, 0.0, threads).0
+        };
+        let loses = |choices: &[Vec<(Entries, f64)>], network: &Network| {
+            let losses: Vec<f64> = choices
+                .iter()
+                .map(|choice| choice.iter().map(|c| c.1).fold(f64::MIN, f64::max) - choice[network.choice(choice)].1)
+                .collect();
+            let n = losses.len() as f64;
+            let mean = losses.iter().sum::<f64>() / n;
+            (mean, (losses.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
+        };
+        // A fit with `crosses`, from `from`'s weights and the rest at 0.
+        let fit = |crosses: &[(usize, usize)], from: &[f64], loss: fitting::Loss| {
+            let (entries, fitted) = choices(&fitting_cards, crosses);
+            let mut network = Network::new(entries, &[], 1);
+            network.params[..from.len()].copy_from_slice(from);
+            let fitted: Vec<&Vec<(Entries, f64)>> = fitted.iter().collect();
+            fitting::fit_converged_by(loss, &fitted, network, penalty, tolerance, steps, threads, None).0
+        };
+        let name = |&(a, b): &(usize, usize)| format!("{:?}*{:?}", shape.tables[a], shape.tables[b]);
+        let mut chosen: Vec<(usize, usize)> = Vec::new();
+        let mut current = fit(&[], &[], fitting::Loss::Likelihood);
+        for round in 0..=rounds {
+            if round > 0 {
+                let base = likelihood(&choices(&held_cards, &chosen).1, &current);
+                let mut best: Option<(f64, (usize, usize), Network)> = None;
+                for a in 0..sizes.len() {
+                    for b in a + 1..sizes.len() {
+                        if chosen.contains(&(a, b)) {
+                            continue;
+                        }
+                        let started = std::time::Instant::now();
+                        let mut crosses = chosen.clone();
+                        crosses.push((a, b));
+                        let network = fit(&crosses, &current.params, fitting::Loss::Likelihood);
+                        let held = choices(&held_cards, &crosses).1;
+                        let gain = likelihood(&held, &network) - base;
+                        let (lost, _) = loses(&held, &network);
+                        println!(
+                            "  round {round} {:<24} {:>7} entries, {:.0} s: log-likelihood held out {gain:+.5}, loses {lost:.4}",
+                            name(&(a, b)),
+                            sizes[a] * sizes[b],
+                            started.elapsed().as_secs_f64()
+                        );
+                        if best.as_ref().is_none_or(|(g, _, _)| gain > *g) {
+                            best = Some((gain, (a, b), network));
+                        }
+                    }
+                }
+                let (gain, cross, network) = best.unwrap();
+                println!("round {round} chooses {} ({gain:+.5})", name(&cross));
+                chosen.push(cross);
+                current = network;
+            }
+            let test_choices = choices(&test_cards, &chosen).1;
+            let (lost, spread) = loses(&test_choices, &current);
+            let polished = fit(&chosen, &current.params, fitting::Loss::Value);
+            let (polished_lost, polished_spread) = loses(&test_choices, &polished);
+            println!(
+                "after round {round}, {} crosses ({}), {} weights: test log-likelihood {:.4}, loses {lost:.4} ({spread:.4}); polished by value, loses {polished_lost:.4} ({polished_spread:.4})",
+                chosen.len(),
+                chosen.iter().map(name).collect::<Vec<_>>().join(", "),
+                current.params.len(),
+                likelihood(&test_choices, &current),
+            );
+        }
+    }
+
     /// A situation from the data that `collect_play_data` writes, as the
     /// choices of `fitting`: each card's entries and its mean value to the
     /// player, the tricks of their side, over the ensemble.
