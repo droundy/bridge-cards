@@ -186,14 +186,14 @@ pub fn contract(game: &GameState<()>) -> String {
 }
 
 /// The matchpoints of each entry from `tricks[deal][declaring][defending]`,
-/// the declarer's tricks at each table: for declarer play, holding the
-/// defence fixed, a table's result against each other declarer's on the same
-/// deal scores 1 if better, ½ if the same and 0 if worse, averaged over
-/// those other declarers and then over the defences; for defence, likewise
-/// holding the declarer fixed.  Gives, for each entry, its mean declarer's
-/// and defenders' matchpoints for each deal, so that their errors can be
-/// taken over the deals.
-pub fn matchpoints(tricks: &[Vec<Vec<usize>>]) -> Vec<(Vec<f64>, Vec<f64>)> {
+/// the declarer's tricks at each table that was played: for declarer play,
+/// holding the defence fixed, a table's result against each other
+/// declarer's on the same deal scores 1 if better, ½ if the same and 0 if
+/// worse, averaged over those comparisons; for defence, likewise holding the
+/// declarer fixed.  Gives, for each entry, its mean declarer's and
+/// defenders' matchpoints on each deal on which it had a comparison, so that
+/// their errors can be taken over the deals.
+pub fn matchpoints(tricks: &[Vec<Vec<Option<usize>>>]) -> Vec<(Vec<f64>, Vec<f64>)> {
     let n = tricks.first().map_or(0, |t| t.len());
     let beat = |a: usize, b: usize| match a.cmp(&b) {
         std::cmp::Ordering::Greater => 1.0,
@@ -205,22 +205,137 @@ pub fn matchpoints(tricks: &[Vec<Vec<usize>>]) -> Vec<(Vec<f64>, Vec<f64>)> {
             let mut declaring = Vec::new();
             let mut defending = Vec::new();
             for t in tricks {
-                let mut d = 0.0;
-                let mut f = 0.0;
+                let (mut d, mut dn, mut f, mut fn_) = (0.0, 0, 0.0, 0);
                 for fixed in 0..n {
                     for other in (0..n).filter(|&o| o != e) {
-                        d += beat(t[e][fixed], t[other][fixed]);
+                        if let (Some(mine), Some(theirs)) = (t[e][fixed], t[other][fixed]) {
+                            d += beat(mine, theirs);
+                            dn += 1;
+                        }
                         // The defence does better when the declarer takes fewer.
-                        f += beat(t[fixed][other], t[fixed][e]);
+                        if let (Some(mine), Some(theirs)) = (t[fixed][e], t[fixed][other]) {
+                            f += beat(theirs, mine);
+                            fn_ += 1;
+                        }
                     }
                 }
-                let count = (n * (n - 1)) as f64;
-                declaring.push(d / count);
-                defending.push(f / count);
+                if dn > 0 {
+                    declaring.push(d / dn as f64);
+                }
+                if fn_ > 0 {
+                    defending.push(f / fn_ as f64);
+                }
             }
             (declaring, defending)
         })
         .collect()
+}
+
+/// A hand as text, by suits from spades down, as in `SAK3 H- DQJT92 C8765`.
+pub fn hand_text(cards: Cards) -> String {
+    [bridge_deck::Suit::Spades, bridge_deck::Suit::Hearts, bridge_deck::Suit::Diamonds, bridge_deck::Suit::Clubs]
+        .iter()
+        .map(|&suit| {
+            let ranks: String = cards.in_suit(suit).rev().map(|c| c.rankchar()).collect();
+            format!("{}{}", suit.latin(), if ranks.is_empty() { "-".to_string() } else { ranks })
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A call as text: `P`, `X`, `XX`, `1C` to `7S`, or `1NT` to `7NT`.
+pub fn call_text(bid: Bid) -> String {
+    match bid {
+        Bid::Pass => "P".to_string(),
+        Bid::Double => "X".to_string(),
+        Bid::Redouble => "XX".to_string(),
+        Bid::NT(l) => format!("{l}NT"),
+        Bid::Suit(l, s) => format!("{l}{}", s.latin()),
+    }
+}
+
+/// A card as text, such as `SA` or `HT`.
+pub fn card_text(card: Card) -> String {
+    format!("{}{}", card.suit().latin(), card.rankchar())
+}
+
+/// A card read from text, with its suit first or last, as in `SA`, `as`,
+/// `♠A`, `10H` or `H10`; or `None`.
+pub fn parse_card(text: &str) -> Option<Card> {
+    let text: String = text.trim().to_uppercase().replace("10", "T").chars().filter(|c| !c.is_whitespace()).collect();
+    let suits = ['S', 'H', 'D', 'C', '♠', '♥', '♦', '♣'];
+    let ordered = match text.chars().next()? {
+        c if suits.contains(&c) => text.clone(),
+        _ => {
+            let last = text.chars().last()?;
+            format!("{last}{}", &text[..text.len() - last.len_utf8()])
+        }
+    };
+    let cards: Cards = ordered.parse().ok()?;
+    (cards.len() == 1).then(|| cards.clone().next()).flatten()
+}
+
+/// The seat that won a trick, from its leader and its cards in order.
+fn winner(leader: Seat, cards: &[Card; 4], trump: Option<bridge_deck::Suit>) -> Seat {
+    let mut best = 0;
+    for (k, card) in cards.iter().enumerate().skip(1) {
+        let b = cards[best];
+        let beats = if card.suit() == b.suit() { card.rank() > b.rank() } else { Some(card.suit()) == trump };
+        if beats {
+            best = k;
+        }
+    }
+    leader + best
+}
+
+/// The game as the player whose turn it is sees it, as text for a person
+/// (or a Claude) to play from: the auction, the contract, the hands in sight,
+/// the tricks so far and the trick being played.
+pub fn render(game: &GameState<()>) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let viewer = game.turn().unwrap();
+    let declarer = game.find_declarer().unwrap();
+    let dummy = declarer + 2;
+    let playing = game.hand_playing().unwrap();
+    let led = !game.played.is_empty() || !game.tricks.is_empty();
+    let trump = match game.highest_contract_bid() {
+        Some(Bid::Suit(_, suit)) => Some(suit),
+        _ => None,
+    };
+    let name = |s: Seat| format!("{s:?}");
+    let hand = hand_text;
+    let role = if viewer == declarer {
+        "declarer".to_string()
+    } else if viewer == declarer + 1 {
+        "defender on declarer's left".to_string()
+    } else {
+        "defender on declarer's right".to_string()
+    };
+    writeln!(out, "You are {} ({role}). Contract: {}.", name(viewer), contract(game)).unwrap();
+    let calls: Vec<String> = game
+        .bids
+        .iter()
+        .enumerate()
+        .map(|(k, b)| {
+            format!("{}:{}", &name(game.dealer + k)[..1], call_text(*b))
+        })
+        .collect();
+    writeln!(out, "Auction (dealer {}): {}", name(game.dealer), calls.join(" ")).unwrap();
+    writeln!(out, "Tricks: declarer's side {}, defenders {}.", declarer_tricks(game), game.tricks.len() - declarer_tricks(game)).unwrap();
+    writeln!(out, "Your hand ({}): {}", name(viewer), hand(game.hands[viewer])).unwrap();
+    if viewer == declarer || (led && viewer != dummy) {
+        writeln!(out, "Dummy ({}): {}", name(dummy), hand(game.hands[dummy])).unwrap();
+    }
+    for (k, (leader, cards)) in game.tricks.iter().enumerate() {
+        let shown: Vec<String> = cards.iter().enumerate().map(|(i, &c)| format!("{}:{}", &name(*leader + i)[..1], card_text(c))).collect();
+        writeln!(out, "Trick {}: {} won by {}", k + 1, shown.join(" "), name(winner(*leader, cards, trump))).unwrap();
+    }
+    let current: Vec<String> = if game.played.len() == 4 { Vec::new() } else { game.played.iter().enumerate().map(|(i, &c)| format!("{}:{}", &name(game.lead.unwrap() + i)[..1], card_text(c))).collect() };
+    writeln!(out, "Trick {} so far: {}", game.tricks.len() + 1, if current.is_empty() { "(to lead)".to_string() } else { current.join(" ") }).unwrap();
+    let legal: Vec<String> = game.could_be_played().map(card_text).collect();
+    writeln!(out, "Play from {}{}. Legal: {}", name(playing), if playing == viewer { "" } else { " (dummy)" }, legal.join(" ")).unwrap();
+    out
 }
 
 impl GameState<()> {
@@ -294,7 +409,7 @@ mod tests {
     fn matchpoints_of_a_better_declarer() {
         // Entry 0 takes one more trick as declarer than the others, against
         // every defence, and defends as they do.
-        let t = vec![vec![vec![10, 10], vec![9, 9]]];
+        let t = vec![vec![vec![Some(10), Some(10)], vec![Some(9), Some(9)]]];
         let scores = matchpoints(&t);
         assert_eq!(scores[0].0, vec![1.0]);
         assert_eq!(scores[1].0, vec![0.0]);
