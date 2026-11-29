@@ -639,6 +639,11 @@ pub(crate) const V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT: Shape =
 /// [`V2_TRUMPS_HISTORY_LATER2`] with layers of 32 and 16 units.
 pub(crate) const V2_TRUMPS_HISTORY_LATER2_WIDE: Shape =
     Shape { name: "v2-trumps-history-later2-wide", layers: &[32, 16], ..V2_TRUMPS_HISTORY_LATER2 };
+/// [`V2_TRUMPS_HISTORY_LATER2`] with no hidden units: a card's score is the
+/// sum of the weights of the entries it looks up, so that choosing by it is
+/// multinomial logistic regression on the tables.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_LINEAR: Shape =
+    Shape { name: "v2-trumps-history-later2-linear", layers: &[], ..V2_TRUMPS_HISTORY_LATER2 };
 /// [`V2_TRUMPS_HISTORY_LATER2`] with [`Table::SuitPlay`].
 pub(crate) const V2_TRUMPS_HISTORY_LATER2_SUITPLAY: Shape = v2_and(
     "v2-trumps-history-later2-suitplay",
@@ -910,6 +915,7 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT,
     &V2_TRUMPS_HISTORY_LATER2_WIDE,
     &V2_TRUMPS_HISTORY_LATER2_SUITPLAY,
+    &V2_TRUMPS_HISTORY_LATER2_LINEAR,
     &V2_TRUMPS_BELIEFS,
     &V2_TRUMPS_HISTORY_LATER3,
     &V2_TRUMPS_HISTORY_LATER3_KNOTS,
@@ -3737,11 +3743,13 @@ mod tests {
             layers: &[20, 11],
             heads: Heads::One,
         };
-        // The shapes with every table of v2 (the lean ones drop some).
+        // The shapes with units and every table of v2 (the lean ones drop
+        // some).
         let shapes: Vec<&'static Shape> = SHAPES
             .iter()
             .copied()
-            .filter(|shape| !shape.reads_beliefs() && (shape == &&V1 || V2.tables.iter().all(|t| shape.tables.contains(t))))
+            .filter(|shape| !shape.reads_beliefs() && !shape.layers.is_empty())
+            .filter(|shape| shape == &&V1 || V2.tables.iter().all(|t| shape.tables.contains(t)))
             .collect();
         let mut grown: Vec<Model> = shapes.iter().filter_map(|&shape| old.grown_to(shape)).collect();
         assert_eq!(grown.len(), shapes.len() - 1, "every shape but v1 grows from v1");
@@ -3852,7 +3860,8 @@ mod tests {
     /// the random start of `PLAY_INIT_SEED` (1) (with `PLAY_CONVERGE` set, by
     /// [`fitting::fit_converged`] instead, to that tolerance in at most
     /// `PLAY_STEPS` steps on `PLAY_THREADS` (1) threads, printing how each fit
-    /// ended; and with `PLAY_WARM=1` as well, a shape whose tables begin with
+    /// ended, of the objective `PLAY_LOSS` (`value`, or `likelihood`, see
+    /// [`fitting::Loss`]); and with `PLAY_WARM=1` as well, a shape whose tables begin with
     /// the first shape's tables and that has its layers starts from the first
     /// shape's fit, with the entries that it adds at 0, or with
     /// `PLAY_WARM=start` from the first shape's random start), and
@@ -3882,6 +3891,11 @@ mod tests {
         // begin the shape's.
         let converge: Option<f64> = std::env::var("PLAY_CONVERGE").ok().map(|t| t.parse().unwrap());
         let warm = var("PLAY_WARM", "0");
+        let loss = match var("PLAY_LOSS", "value").as_str() {
+            "value" => fitting::Loss::Value,
+            "likelihood" => fitting::Loss::Likelihood,
+            other => panic!("PLAY_LOSS is value or likelihood, not {other}"),
+        };
         assert!(["0", "1", "start"].contains(&warm.as_str()), "PLAY_WARM is 0, 1 or start");
         let threads = number("PLAY_THREADS", 1);
         type Base = (&'static Shape, Vec<Network>, Vec<Network>);
@@ -3932,7 +3946,8 @@ mod tests {
                             let start = starts[f].clone();
                             match converge {
                                 Some(tolerance) => {
-                                    let (network, how) = fitting::fit_converged(&choices, start, penalty, tolerance, steps, threads);
+                                    let (network, how) =
+                                        fitting::fit_converged_by(loss, &choices, start, penalty, tolerance, steps, threads, None);
                                     reports.push(how);
                                     network
                                 }
@@ -4740,6 +4755,143 @@ mod tests {
             }
         }
         (!values.iter().any(|v| v.is_empty())).then_some(values)
+    }
+
+    /// Screens tables by multinomial logistic regression: the tables of the
+    /// shape `PLAY_SHAPES` (see [`shape_spec`]) with no hidden units, a card's
+    /// score the sum of its entries' weights, fitted to the data in
+    /// `PLAY_DATA` by [`fitting::fit_converged_by`] of the objective
+    /// `PLAY_LOSS` (`likelihood`, or `value`), penalty `PLAY_PENALTIES`
+    /// (0.0001), to the tolerance `PLAY_CONVERGE` (1e-10) in at most
+    /// `PLAY_STEPS` (3000) steps on `PLAY_THREADS` (1) threads.  Then, for
+    /// each table, the fit without it, started from the first fit with the
+    /// table's weights taken out: the likelihood is concave, so that start
+    /// ends where any other would.  For each, prints the tricks a play its
+    /// choices lose to the best card on the data in `PLAY_TEST`, and how many
+    /// more than with every table, with the standard error of that paired
+    /// difference, and the mean log-likelihood held out of choosing a best
+    /// card; and then the same without each group of tables `PLAY_DROP`
+    /// (comma-separated, the tables of each joined by +, as `Above+Below`),
+    /// for tables that say the same, which each look as though they did
+    /// nothing while the others stay.  First, for each table, prints in how many of the training
+    /// choices its entries differ between the cards: a score that is the
+    /// same for every card changes no choice, so a table that never differs
+    /// can do nothing without units after it.
+    #[test]
+    #[ignore = "reads the data that collect_play_data writes"]
+    fn screen_tables_linear() {
+        let shape = shape_spec(var("PLAY_SHAPES", "v2-trumps-history-later2").trim());
+        let penalty: f64 = var("PLAY_PENALTIES", "0.0001").parse().unwrap();
+        let loss = match var("PLAY_LOSS", "likelihood").as_str() {
+            "value" => fitting::Loss::Value,
+            "likelihood" => fitting::Loss::Likelihood,
+            other => panic!("PLAY_LOSS is value or likelihood, not {other}"),
+        };
+        let tolerance: f64 = var("PLAY_CONVERGE", "1e-10").parse().unwrap();
+        let (steps, threads) = (number("PLAY_STEPS", 3000), number("PLAY_THREADS", 1));
+        let train = read_situations(&std::env::var("PLAY_DATA").expect("PLAY_DATA"), shape);
+        let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
+        // Each table's entries, from its first.
+        let mut ranges = Vec::new();
+        let mut start = 0;
+        for table in shape.tables {
+            ranges.push(start..start + table.size());
+            start += table.size();
+        }
+        let table_of = |e: usize| ranges.iter().position(|r| r.contains(&e)).unwrap();
+        // The entries of each table that a card looks up.
+        let of_table = |entries: &Entries, t: usize| {
+            let mut these: Vec<(usize, u64)> = entries.one.iter().filter(|&&e| table_of(e) == t).map(|&e| (e, 1.0f64.to_bits())).collect();
+            these.extend(entries.weighted.iter().filter(|(e, _)| table_of(*e) == t).map(|&(e, w)| (e, w.to_bits())));
+            these.sort();
+            these
+        };
+        for (t, table) in shape.tables.iter().enumerate() {
+            let differs = train
+                .iter()
+                .filter(|s| s.choice.iter().any(|c| of_table(&c.0, t) != of_table(&s.choice[0].0, t)))
+                .count();
+            println!("{table:?}: {} entries, differs between the cards in {:.1}% of choices", table.size(), 100.0 * differs as f64 / train.len() as f64);
+        }
+        // The choices without the tables `without`, all scored by one head.
+        let choices = |situations: &[Situation], without: &[usize]| -> Vec<Vec<(Entries, f64)>> {
+            situations
+                .iter()
+                .map(|s| {
+                    s.choice
+                        .iter()
+                        .map(|(entries, value)| {
+                            let keep = |e: usize| !without.contains(&table_of(e));
+                            let entries = Entries {
+                                one: entries.one.iter().copied().filter(|&e| keep(e)).collect(),
+                                weighted: entries.weighted.iter().copied().filter(|&(e, _)| keep(e)).collect(),
+                                head: 0,
+                            };
+                            (entries, *value)
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let error = |values: &[f64]| {
+            let n = values.len() as f64;
+            let mean = values.iter().sum::<f64>() / n;
+            (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
+        };
+        let mut full: Option<(Network, Vec<f64>)> = None;
+        // Each table alone, and then the groups `PLAY_DROP` (comma-separated,
+        // each tables joined by +).
+        let named = |name: &str| {
+            shape.tables.iter().position(|t| format!("{t:?}") == name).unwrap_or_else(|| panic!("PLAY_DROP: no table {name} in {}", shape.name))
+        };
+        let mut drops: Vec<Vec<usize>> = std::iter::once(vec![]).chain((0..shape.tables.len()).map(|t| vec![t])).collect();
+        let groups = var("PLAY_DROP", "");
+        drops.extend(groups.split(',').map(str::trim).filter(|g| !g.is_empty()).map(|g| g.split('+').map(|n| named(n.trim())).collect()));
+        for without in &drops {
+            let started = std::time::Instant::now();
+            let fitted = choices(&train, without);
+            let fitted: Vec<&Vec<(Entries, f64)>> = fitted.iter().collect();
+            let mut network = match &full {
+                Some((network, _)) => network.clone(),
+                None => Network::new(shape.entries(), &[], 1),
+            };
+            for &t in without {
+                network.params[ranges[t].clone()].iter_mut().for_each(|w| *w = 0.0);
+            }
+            let (network, how) = fitting::fit_converged_by(loss, &fitted, network, penalty, tolerance, steps, threads, None);
+            let held = choices(&test, without);
+            let losses: Vec<f64> = held
+                .iter()
+                .map(|choice| {
+                    let best = choice.iter().map(|c| c.1).fold(f64::MIN, f64::max);
+                    best - choice[network.choice(choice)].1
+                })
+                .collect();
+            let held: Vec<&Vec<(Entries, f64)>> = held.iter().collect();
+            let likelihood = fitting::objective_by(fitting::Loss::Likelihood, &held, &network, 0.0, threads).0;
+            let (mean, spread) = error(&losses);
+            let name = if without.is_empty() {
+                "every table".to_string()
+            } else {
+                format!("without {}", without.iter().map(|&t| format!("{:?}", shape.tables[t])).collect::<Vec<_>>().join("+"))
+            };
+            print!(
+                "{name:<24} {:.0} s, {} steps: log-likelihood {likelihood:.4}, loses {mean:.4} ({spread:.4}) tricks a play",
+                started.elapsed().as_secs_f64(),
+                how.steps
+            );
+            match &full {
+                Some((_, first)) => {
+                    let more: Vec<f64> = losses.iter().zip(first).map(|(a, b)| a - b).collect();
+                    let (mean, spread) = error(&more);
+                    println!(", {mean:+.4} ({spread:.4}) more");
+                }
+                None => {
+                    println!(", largest gradient {:.1e}", how.gradient);
+                    full = Some((network, losses));
+                }
+            }
+        }
     }
 
     /// A situation from the data that `collect_play_data` writes, as the

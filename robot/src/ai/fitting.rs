@@ -567,6 +567,32 @@ pub(crate) fn fit<E: Lookups>(
 /// are shared out over `threads`.
 #[cfg(test)]
 pub(crate) fn objective<E: Lookups>(choices: &[&Vec<(E, f64)>], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
+    objective_by(Loss::Value, choices, network, penalty, threads)
+}
+
+/// What a fit makes as large as it can, less the penalty.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Loss {
+    /// The mean value of the choice (see [`objective`]).
+    Value,
+    /// The mean log-likelihood of choosing one of the candidates of most
+    /// value, those of a choice that tie for most counted alike: the
+    /// cross-entropy of multinomial logistic regression, with each choice's
+    /// best candidates, shared out evenly, as its label.  It is concave in
+    /// the linear weights, so a network with no units has one best fit.
+    Likelihood,
+}
+
+/// [`objective`] for `loss`.
+#[cfg(test)]
+pub(crate) fn objective_by<E: Lookups>(
+    loss: Loss,
+    choices: &[&Vec<(E, f64)>],
+    network: &Network,
+    penalty: f64,
+    threads: usize,
+) -> (f64, Vec<f64>) {
     let chunk = choices.len().div_ceil(threads.max(1)).max(1);
     let parts: Vec<(f64, Vec<f64>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = choices
@@ -580,11 +606,32 @@ pub(crate) fn objective<E: Lookups>(choices: &[&Vec<(E, f64)>], network: &Networ
                         let most = scores.iter().copied().fold(f64::MIN, f64::max);
                         let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
                         let sum: f64 = odds.iter().sum();
-                        let mean: f64 = odds.iter().zip(*candidates).map(|(p, c)| p * c.1).sum::<f64>() / sum;
-                        value += mean;
-                        for ((entries, value), p) in candidates.iter().zip(&odds) {
-                            let g = p / sum * (value - mean) / choices.len() as f64;
-                            entries.add_gradient_in(network, g, &mut gradient);
+                        match loss {
+                            Loss::Value => {
+                                let mean: f64 = odds.iter().zip(*candidates).map(|(p, c)| p * c.1).sum::<f64>() / sum;
+                                value += mean;
+                                for ((entries, value), p) in candidates.iter().zip(&odds) {
+                                    let g = p / sum * (value - mean) / choices.len() as f64;
+                                    entries.add_gradient_in(network, g, &mut gradient);
+                                }
+                            }
+                            Loss::Likelihood => {
+                                let best = candidates.iter().map(|c| c.1).fold(f64::MIN, f64::max);
+                                let label = |v: f64| v >= best - 1e-9;
+                                let count = candidates.iter().filter(|c| label(c.1)).count() as f64;
+                                let log_sum = sum.ln() + most;
+                                value += candidates
+                                    .iter()
+                                    .zip(&scores)
+                                    .filter(|(c, _)| label(c.1))
+                                    .map(|(_, s)| (s - log_sum) / count)
+                                    .sum::<f64>();
+                                for ((entries, v), p) in candidates.iter().zip(&odds) {
+                                    let q = if label(*v) { 1.0 / count } else { 0.0 };
+                                    let g = (q - p / sum) / choices.len() as f64;
+                                    entries.add_gradient_in(network, g, &mut gradient);
+                                }
+                            }
                         }
                     }
                     (value / choices.len() as f64, gradient)
@@ -619,7 +666,8 @@ pub(crate) struct Converged {
 }
 
 /// `network` fitted to `choices` until the objective of [`objective`] stops
-/// rising: by L-BFGS (remembering the last 10 steps), each step searched back
+/// rising: by L-BFGS (remembering the last 10 steps, and moving no weight by
+/// more than 0.1 in a step), each step searched back
 /// from the full step until the objective rises by at least a ten-thousandth
 /// of what the slope promises.  It stops when the largest part of the
 /// gradient is below `tolerance`, or when the objective rises by less than
@@ -641,6 +689,22 @@ pub(crate) fn fit_converged<E: Lookups>(
 #[cfg(test)]
 pub(crate) fn fit_converged_until<E: Lookups>(
     choices: &[&Vec<(E, f64)>],
+    network: Network,
+    penalty: f64,
+    tolerance: f64,
+    most: usize,
+    threads: usize,
+    until: Option<std::time::Instant>,
+) -> (Network, Converged) {
+    fit_converged_by(Loss::Value, choices, network, penalty, tolerance, most, threads, until)
+}
+
+/// [`fit_converged_until`] of the objective for `loss`.
+#[cfg(test)]
+#[expect(clippy::too_many_arguments, reason = "the settings of a fit, each its own")]
+pub(crate) fn fit_converged_by<E: Lookups>(
+    loss: Loss,
+    choices: &[&Vec<(E, f64)>],
     mut network: Network,
     penalty: f64,
     tolerance: f64,
@@ -650,7 +714,7 @@ pub(crate) fn fit_converged_until<E: Lookups>(
 ) -> (Network, Converged) {
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let largest = |g: &[f64]| g.iter().fold(0.0f64, |m, x| m.max(x.abs()));
-    let (mut value, mut gradient) = objective(choices, &network, penalty, threads);
+    let (mut value, mut gradient) = objective_by(loss, choices, &network, penalty, threads);
     let start = value;
     let mut evaluations = 1;
     let mut memory: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = std::collections::VecDeque::new();
@@ -676,6 +740,12 @@ pub(crate) fn fit_converged_until<E: Lookups>(
             q.iter_mut().zip(s).for_each(|(a, b)| *a += (alpha - beta) * b);
         }
         q.iter_mut().for_each(|a| *a = -*a);
+        // No weight moves by more than 0.1 in a step, so that one long step
+        // cannot push every unit below 0 for good.
+        let longest = largest(&q);
+        if longest > 0.1 {
+            q.iter_mut().for_each(|d| *d *= 0.1 / longest);
+        }
         let mut slope = dot(&gradient, &q);
         if slope <= 0.0 {
             // Not uphill: start the memory again from the gradient.
@@ -687,7 +757,7 @@ pub(crate) fn fit_converged_until<E: Lookups>(
         let found = loop {
             let mut trial = network.clone();
             trial.params.iter_mut().zip(&q).for_each(|(w, d)| *w += step * d);
-            let (v, g) = objective(choices, &trial, penalty, threads);
+            let (v, g) = objective_by(loss, choices, &trial, penalty, threads);
             evaluations += 1;
             if v >= value + 1e-4 * step * slope {
                 break Some((trial, v, g));
@@ -909,6 +979,47 @@ fn the_objective_climbs_by_its_gradient() {
             let slope = (objective(&choices, &up, 0.01, 1).0 - objective(&choices, &down, 0.01, 1).0) / 2e-6;
             assert!((slope - gradient[j]).abs() < 1e-5, "{layers:?}, parameter {j}: {slope} and {}", gradient[j]);
         }
+    }
+}
+
+/// The likelihood's gradient is its slope too, ties for the best included,
+/// and with no units its fits from different starts end at the same weights,
+/// since it is concave in them.
+#[test]
+fn the_likelihood_climbs_by_its_gradient_to_one_top() {
+    let mut choices = random_choices(40, 8, 12);
+    // Some ties for the best candidate.
+    for choice in choices.iter_mut().step_by(3) {
+        let best = choice.iter().map(|c| c.1).fold(f64::MIN, f64::max);
+        if let Some(c) = choice.iter_mut().find(|c| c.1 < best) {
+            c.1 = best;
+        }
+    }
+    let choices: Vec<&Vec<(Vec<usize>, f64)>> = choices.iter().collect();
+    for layers in TRIED {
+        let mut network = Network::new(8, layers, 1);
+        let mut rng = StdRng::seed_from_u64(8);
+        network.params.iter_mut().for_each(|p| *p += rng.gen_range(-0.5..0.5));
+        let (_, gradient) = objective_by(Loss::Likelihood, &choices, &network, 0.01, 3);
+        for j in 0..network.params.len() {
+            let (mut up, mut down) = (network.clone(), network.clone());
+            up.params[j] += 1e-6;
+            down.params[j] -= 1e-6;
+            let slope = (objective_by(Loss::Likelihood, &choices, &up, 0.01, 1).0
+                - objective_by(Loss::Likelihood, &choices, &down, 0.01, 1).0)
+                / 2e-6;
+            assert!((slope - gradient[j]).abs() < 1e-5, "{layers:?}, parameter {j}: {slope} and {}", gradient[j]);
+        }
+    }
+    let fitted = |seed: u64| {
+        let mut network = Network::new(8, &[], 1);
+        let mut rng = StdRng::seed_from_u64(seed);
+        network.params.iter_mut().for_each(|p| *p = rng.gen_range(-1.0..1.0));
+        fit_converged_by(Loss::Likelihood, &choices, network, 0.01, 1e-14, 20000, 2, None).0
+    };
+    let (a, b) = (fitted(1), fitted(2));
+    for (x, y) in a.params.iter().zip(&b.params) {
+        assert!((x - y).abs() < 1e-4, "{:?} and {:?}", a.params, b.params);
     }
 }
 
