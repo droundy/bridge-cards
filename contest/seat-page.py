@@ -77,6 +77,18 @@ table.auction td { padding: 2px 0; }
 .tricklist { display: flex; flex-direction: column; gap: 4px; font-size: 14px; max-height: 320px; overflow-y: auto; }
 .tricklist .won { color: var(--muted); }
 .big { font-size: 22px; font-weight: 700; }
+.table, .seat, .hand { min-width: 0; }
+.suitrow { flex-wrap: wrap; justify-content: center; }
+@media (max-width: 600px) {
+  h1 { font-size: 17px; }
+  .table { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; min-height: 0;
+    padding: 10px; gap: 10px; border-radius: 12px; }
+  .top { grid-column: 1 / -1; grid-row: 1; } .left { grid-column: 1; grid-row: 2; }
+  .right { grid-column: 2; grid-row: 2; } .center { grid-column: 1 / -1; grid-row: 3; min-height: 150px; }
+  .bottom { grid-column: 1 / -1; grid-row: 4; }
+  .card { font-size: 16px; min-width: 30px; padding: 9px 4px; }
+  .seat .label { font-size: 12px; text-align: center; }
+}
 </style></head>
 <body><main>
 <header><h1>Contest seat: <span id="role"></span></h1><span id="status" class="status">Connecting…</span><span id="note" class="note"></span></header>
