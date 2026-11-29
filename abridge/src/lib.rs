@@ -365,14 +365,22 @@ struct Room {
 #[with_template("[%" "%]" "room.html")]
 impl<'a> DisplayAs<HTML> for Room {}
 
-struct Player<'a> {
+struct Player<'a, T> {
     seat: Seat,
-    game: &'a GameState<WsSender>,
+    game: &'a GameState<T>,
 }
 #[with_template("[%" "%]" "player.html")]
-impl<'a> DisplayAs<HTML> for Player<'a> {}
+impl<'a, T> DisplayAs<HTML> for Player<'a, T> {}
 
-impl<'a> Player<'a> {
+/// The view of `seat` at the table `game`, as the inside of a player's page
+/// (`#main`), for a game played somewhere else, such as by a seat of a team
+/// in the fast-training contest (`contest-seat-page`).
+pub fn seat_html<T>(seat: Seat, game: &GameState<T>) -> String {
+    let player = Player { seat, game };
+    format_as!(HTML, "" player).into_string()
+}
+
+impl<'a, T> Player<'a, T> {
     fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {
         if self.seat == seat {
             IsMe::Me(self.game.names[seat].clone())
@@ -382,7 +390,7 @@ impl<'a> Player<'a> {
     }
 }
 
-struct PlayerPage<'a>(Player<'a>);
+struct PlayerPage<'a>(Player<'a, WsSender>);
 #[with_template("[%" "%]" "player-page.html")]
 impl<'a> DisplayAs<HTML> for PlayerPage<'a> {}
 

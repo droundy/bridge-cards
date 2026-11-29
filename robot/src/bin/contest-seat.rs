@@ -12,7 +12,8 @@
 //! cards too), `left` (the defender on declarer's left) or `right`, and waits
 //! for the card in `DIR/ROLE/answer.txt` (see `contest-play`).  It writes
 //! the same as JSON (`contest::view`) to `DIR/ROLE/question.json`, for
-//! `contest/seat-page.py`.  An answer
+//! `contest/seat-page.py`, and the game itself (its hidden hands dealt again)
+//! to `DIR/ROLE/game.json`, for abridge's `contest-seat-page`.  An answer
 //! that is not a legal card is refused in the question, which is written
 //! again.  When the games end it writes `DIR/finished`.
 
@@ -52,6 +53,8 @@ fn main() {
             let mut view = contest::view(&game);
             view["question"] = number.into();
             view["note"] = note.clone().into();
+            std::fs::write(here.join("game.json.tmp"), serde_json::to_string(&game).unwrap()).unwrap();
+            std::fs::rename(here.join("game.json.tmp"), here.join("game.json")).unwrap();
             std::fs::write(here.join("question.json.tmp"), view.to_string()).unwrap();
             std::fs::rename(here.join("question.json.tmp"), here.join("question.json")).unwrap();
             std::fs::write(here.join("question.tmp"), text).unwrap();
@@ -65,6 +68,7 @@ fn main() {
                 Some(card) if game.could_be_played().contains(card) => {
                     // The question goes before the answer, so that nobody
                     // answers it twice.
+                    let _ = std::fs::remove_file(here.join("game.json"));
                     let _ = std::fs::remove_file(here.join("question.json"));
                     let _ = std::fs::remove_file(&question);
                     let _ = std::fs::remove_file(&answer);
