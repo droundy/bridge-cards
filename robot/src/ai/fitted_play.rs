@@ -8841,7 +8841,11 @@ mod tests {
         if let Ok(path) = std::env::var("PLAY_AVERAGE") {
             average.network.write(&path);
         }
-        let reference = read_model(&std::env::var("PLAY_SELF_REFERENCE").expect("PLAY_SELF_REFERENCE"));
+        // Without a reference there is only the average to write.
+        let Ok(reference) = std::env::var("PLAY_SELF_REFERENCE") else {
+            return;
+        };
+        let reference = read_model(&reference);
         let deals: Vec<String> = crate::ai::opening_lead::candidates::opening_leads(17, number("PLAY_SELF_TOURNAMENT", 200))
             .iter()
             .map(|game| serde_json::to_string(game).unwrap())
