@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! contest-referee ENTRIES [--deals 2000] [--seed 1] [--workers 8]
-//!     [--host big] [--out FILE] [--plays FILE]
+//!     [--host big] [--out FILE] [--plays FILE] [--games FILE]
 //! ```
 //!
 //! `ENTRIES` has a line for each entry: its name and then the command that
@@ -20,7 +20,9 @@
 //! played for it, which is counted as a foul.  With `--out`, the tricks of
 //! every table are written to `FILE`, a line for each deal, and with
 //! `--plays`, every deal and the play at each table, as a line of JSON for
-//! each deal, for `contest-viewer.html`.
+//! each deal, for `contest-viewer.html`.  With `--games`, each table that a
+//! guest plays at is added to `FILE` as soon as it ends, as the game's JSON on
+//! a line, so that a guest's page can show how the deal ended.
 
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -93,6 +95,7 @@ fn main() {
     let mut entries_file = None;
     let (mut count, mut seed, mut workers, mut out, mut plays, mut host) = (2000, 1u64, 8, None, None, "big".to_string());
     let mut guests_play = "both".to_string();
+    let mut games = None;
     while let Some(arg) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{arg} needs a value"));
         match arg.as_str() {
@@ -103,10 +106,11 @@ fn main() {
             "--plays" => plays = Some(value()),
             "--host" => host = value(),
             "--guests" => guests_play = value(),
+            "--games" => games = Some(value()),
             _ => entries_file = Some(arg),
         }
     }
-    let entries_file = entries_file.expect("usage: contest-referee ENTRIES [--deals N] [--seed S] [--workers W] [--host NAME] [--out FILE] [--plays FILE]");
+    let entries_file = entries_file.expect("usage: contest-referee ENTRIES [--deals N] [--seed S] [--workers W] [--host NAME] [--out FILE] [--plays FILE] [--games FILE]");
     let entries: Vec<(String, Vec<String>)> = std::fs::read_to_string(&entries_file)
         .unwrap()
         .lines()
@@ -135,7 +139,7 @@ fn main() {
     let found: Vec<Found> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|w| {
-                let (entries, deals, guest, plays_at) = (&entries, &deals, &guest, &plays_at);
+                let (entries, deals, guest, plays_at, games) = (&entries, &deals, &guest, &plays_at, &games);
                 scope.spawn(move || {
                     let mut players: Vec<Process> = entries.iter().map(|(_, command)| Process::spawn(command)).collect();
                     let mut fouls = vec![0; n];
@@ -171,6 +175,10 @@ fn main() {
                                     };
                                     cards.push(card);
                                     game.play(card);
+                                }
+                                if let Some(games) = games.as_ref().filter(|_| guest[a] || guest[b]) {
+                                    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(games).unwrap();
+                                    writeln!(file, "{}", serde_json::to_string(&game).unwrap()).unwrap();
                                 }
                                 *table = Some((contest::declarer_tricks(&game), cards));
                             }

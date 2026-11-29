@@ -3,18 +3,25 @@
 //!
 //! ```text
 //! contest-seat-page DIR ROLE [--port 8090] [--host 127.0.0.1] [--name You]
+//!     [--games FILE]
 //! ```
 //!
 //! serves `http://HOST:PORT/`, which shows the game that `contest-seat` writes
 //! to `DIR/ROLE/game.json` as abridge's player page does, and writes the card
 //! clicked to `DIR/ROLE/answer.txt`.  ROLE is `declarer`, `left` or `right`.
 //! The team's other seats are named "Partner" and the other side's "big".
+//!
+//! The page shows the cards played since the player's last card one at a
+//! time, pausing after each card and longer after each trick.  The last
+//! cards of a deal, played after the player's last card, come from `--games`,
+//! the file that `contest-referee --games` adds each finished table to.
+//!
 //! `--host 0.0.0.0` lets a phone on the same network play, if the firewall
 //! lets the port in.
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::header;
-use axum::response::{Html, IntoResponse};
+use axum::response::{Html, IntoResponse, Json};
 use axum::routing::{get, post};
 use axum::Router;
 use clap::Parser;
@@ -36,18 +43,48 @@ struct Args {
     /// The player's name, as the page shows it.
     #[arg(long, default_value = "You")]
     name: String,
+    /// The finished games, from `contest-referee --games`.
+    #[arg(long)]
+    games: Option<PathBuf>,
 }
 
-/// What the page remembers between questions.
+/// How long a card that was just played stays alone on the page.
+const AFTER_A_CARD: u32 = 1200;
+/// How long a finished trick stays on the page.
+const AFTER_A_TRICK: u32 = 3000;
+/// How long a finished deal stays on the page.
+const AFTER_A_DEAL: u32 = 8000;
+
+/// A view that the page shows: the game as `viewer` sees it, with a line
+/// above it, for at least `hold` milliseconds.
+struct Frame {
+    viewer: Seat,
+    game: GameState<()>,
+    banner: &'static str,
+    hold: u32,
+}
+
+/// A deal, as the auction and the viewer's cards tell it apart from others.
+type DealId = (Vec<robot::Bid>, Seat, bridge_deck::Cards);
+
+/// What the page knows.
 #[derive(Default)]
 struct Seen {
-    /// The question last answered, as `game.json` gave it.
-    answered: String,
-    /// Who answered, and that game after the card was played, shown until
-    /// the next question.
-    after: Option<(Seat, GameState<()>)>,
+    /// Every view so far, in order.
+    frames: Vec<Frame>,
+    /// The question last seen, as `game.json` gave it, and whether it was
+    /// answered.
+    question: String,
+    answered: bool,
+    /// The deal of the last frame, and how many cards had been played in it.
+    deal: Option<DealId>,
+    cards: usize,
+    /// Whether the deal of the last frame has been shown to its end.
+    ended: bool,
     /// Whether the player asked abridge to count the cards played.
     count_for_me: bool,
+    /// Whether the games are over.
+    over: bool,
 }
 
 #[derive(Clone)]
@@ -55,7 +92,55 @@ struct Page {
     dir: PathBuf,
     here: PathBuf,
     name: String,
+    games: Option<PathBuf>,
     seen: Arc<Mutex<Seen>>,
+}
+
+/// A copy of `game`.
+fn copy(game: &GameState<()>) -> GameState<()> {
+    serde_json::from_str(&serde_json::to_string(game).unwrap()).unwrap()
+}
+
+/// The cards played in `game`, in order.
+fn cards_played(game: &GameState<()>) -> Vec<bridge_deck::Card> {
+    let mut cards: Vec<_> = game
+        .tricks
+        .iter()
+        .flat_map(|(_, trick)| trick.iter().copied())
+        .collect();
+    if game.played.len() < 4 {
+        cards.extend(&game.played);
+    }
+    cards
+}
+
+/// `game` as it was when the first `count` of its cards had been played.
+fn replayed(game: &GameState<()>, count: usize) -> GameState<()> {
+    let cards = cards_played(game);
+    let mut start = copy(game);
+    start.hands = start.original_hands;
+    start.played.clear();
+    start.tricks.clear();
+    start.ns_tricks = 0;
+    start.ew_tricks = 0;
+    start.hand_done = false;
+    start.shown_out = [bridge_deck::Cards::EMPTY; 4].into();
+    start.lead = Some(start.find_declarer().unwrap().next());
+    for &card in &cards[..count] {
+        start.play(card);
+    }
+    start
+}
+
+/// How long to show a game in which `count` cards have been played.
+fn hold(game: &GameState<()>, count: usize) -> u32 {
+    if game.hand_done {
+        AFTER_A_DEAL
+    } else if count > 0 && count.is_multiple_of(4) {
+        AFTER_A_TRICK
+    } else {
+        AFTER_A_CARD
+    }
 }
 
 impl Page {
@@ -81,65 +166,195 @@ impl Page {
             };
         }
     }
+
+    /// Adds `game` to the views, as `viewer` sees it.
+    fn push(
+        &self,
+        seen: &mut Seen,
+        viewer: Seat,
+        mut game: GameState<()>,
+        banner: &'static str,
+        count: usize,
+    ) {
+        self.name(viewer, &mut game);
+        let hold = hold(&game, count);
+        seen.frames.push(Frame {
+            viewer,
+            game,
+            banner,
+            hold,
+        });
+    }
+
+    /// Shows the end of the deal of the last frame, from the finished games,
+    /// if it is there.
+    fn end_the_deal(&self, seen: &mut Seen) {
+        let (Some(games), Some(deal)) = (&self.games, seen.deal.clone()) else {
+            return;
+        };
+        if seen.ended {
+            return;
+        }
+        let Ok(text) = std::fs::read_to_string(games) else {
+            return;
+        };
+        let viewer = deal.1;
+        let Some(game) = text
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<GameState<()>>(line).ok())
+            .find(|g| g.bids == deal.0 && g.original_hands[viewer] == deal.2)
+        else {
+            return;
+        };
+        for count in seen.cards + 1..=52 {
+            let banner = if count == 52 { "The deal is over." } else { "" };
+            self.push(seen, viewer, replayed(&game, count), banner, count);
+        }
+        seen.ended = true;
+    }
+
+    /// Adds the views since the last frame: the cards played since then, one
+    /// at a time, and a question waiting for an answer.
+    fn catch_up(&self, seen: &mut Seen) {
+        if seen.over {
+            return;
+        }
+        if let Some((text, game)) = self.question() {
+            if text == seen.question {
+                return;
+            }
+            // The seat to play, which for the declarer is also the dummy's turn.
+            let viewer = game.turn().unwrap();
+            let deal = (game.bids.clone(), viewer, game.original_hands[viewer]);
+            if seen.deal.as_ref() != Some(&deal) {
+                self.end_the_deal(seen);
+                seen.deal = Some(deal);
+                seen.cards = 0;
+                seen.ended = false;
+            }
+            let count = cards_played(&game).len();
+            for k in seen.cards + 1..count {
+                self.push(seen, viewer, replayed(&game, k), "", k);
+            }
+            self.push(seen, viewer, game, "", count);
+            seen.frames.last_mut().unwrap().hold = 0;
+            seen.cards = count;
+            seen.question = text;
+            seen.answered = false;
+        } else if self.dir.join("finished").exists() {
+            self.end_the_deal(seen);
+            seen.over = true;
+        }
+    }
+
+    /// The view `k`, as HTML.
+    fn html(&self, seen: &mut Seen, k: usize) -> String {
+        let count = seen.count_for_me;
+        let question =
+            k + 1 == seen.frames.len() && !seen.answered && !seen.over && !seen.question.is_empty();
+        let frame = &mut seen.frames[k];
+        frame.game.count_for_me[frame.viewer] = count;
+        let view = abridge::seat_html(frame.viewer, &frame.game);
+        // Only the question may be played to.
+        let view = if question {
+            view
+        } else {
+            view.replace("class=\"playable cardinhand\"", "class=\"cardinhand\"")
+                .replace("onclick=\"send_message('{&quot;Play&quot;", "data-was=\"")
+        };
+        let banner = if frame.banner.is_empty() {
+            String::new()
+        } else {
+            format!("<p class=\"waiting\">{}</p>", frame.banner)
+        };
+        format!("{banner}{view}")
+    }
 }
 
-async fn page() -> Html<&'static str> {
+async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
 
-async fn main_html(State(seat): State<Page>) -> Html<String> {
-    let mut seen = seat.seen.lock().unwrap();
-    let count = seen.count_for_me;
-    if let Some((_, mut game)) = seat.question().filter(|(text, _)| *text != seen.answered) {
-        // The seat to play, which for the declarer is also the dummy's turn.
-        let viewer = game.turn().unwrap();
-        seat.name(viewer, &mut game);
-        game.count_for_me[viewer] = count;
-        return Html(abridge::seat_html(viewer, &game));
-    }
-    if seat.dir.join("finished").exists() {
-        return Html("<p class=\"waiting\">The games are over.  Thank you!</p>".to_string());
-    }
-    match &mut seen.after {
-        Some((viewer, game)) => {
-            let viewer = *viewer;
-            game.count_for_me[viewer] = count;
-            Html(format!(
-                "<p class=\"waiting\">Waiting for the other players…</p>{}",
-                abridge::seat_html(viewer, game)
-            ))
-        }
-        None => Html("<p class=\"waiting\">Waiting for the deal…</p>".to_string()),
-    }
+/// The views from `from` on, with how long to hold each, and the end.
+async fn frames(
+    State(page): State<Page>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    let from = query.get("from").and_then(|f| f.parse().ok()).unwrap_or(0);
+    let mut seen = page.seen.lock().unwrap();
+    page.catch_up(&mut seen);
+    let views: Vec<_> = (from.min(seen.frames.len())..seen.frames.len())
+        .map(
+            |k| serde_json::json!({ "html": page.html(&mut seen, k), "hold": seen.frames[k].hold }),
+        )
+        .collect();
+    let end = if seen.over {
+        "<p class=\"waiting\">The games are over.  Thank you!</p>"
+    } else {
+        ""
+    };
+    Json(serde_json::json!({ "from": from, "views": views, "over": end }))
 }
 
-async fn action(State(seat): State<Page>, body: String) -> &'static str {
+/// The last view again, as it looks now (after "Count for me", say).
+async fn last(State(page): State<Page>) -> Html<String> {
+    let mut seen = page.seen.lock().unwrap();
+    let k = seen.frames.len().saturating_sub(1);
+    Html(if seen.frames.is_empty() {
+        String::new()
+    } else {
+        page.html(&mut seen, k)
+    })
+}
+
+async fn action(State(page): State<Page>, body: String) -> &'static str {
     let Ok(action) = serde_json::from_str::<Action>(&body) else {
         return "?";
     };
-    let mut seen = seat.seen.lock().unwrap();
+    let mut seen = page.seen.lock().unwrap();
     match action {
         Action::ToggleCountForMe => seen.count_for_me = !seen.count_for_me,
         Action::Play(_, card) => {
-            let Some((text, mut game)) = seat.question().filter(|(text, _)| *text != seen.answered)
+            page.catch_up(&mut seen);
+            if seen.answered {
+                return "no question";
+            }
+            let Some((_, mut game)) = page.question().filter(|(text, _)| *text == seen.question)
             else {
                 return "no question";
             };
             if !game.could_be_played().contains(card) {
                 return "not legal";
             }
-            let answer = seat.here.join("answer.txt");
             std::fs::write(
-                seat.here.join("answer.tmp"),
+                page.here.join("answer.tmp"),
                 robot::contest::card_text(card),
             )
             .unwrap();
-            std::fs::rename(seat.here.join("answer.tmp"), answer).unwrap();
+            std::fs::rename(page.here.join("answer.tmp"), page.here.join("answer.txt")).unwrap();
             let viewer = game.turn().unwrap();
-            seat.name(viewer, &mut game);
+            let opening_lead = cards_played(&game).is_empty();
             game.play(card);
-            seen.answered = text;
-            seen.after = Some((viewer, game));
+            if opening_lead {
+                // The dummy, which the question did not show, is not known yet.
+                let dummy = game.dummy().unwrap();
+                game.hands[dummy] = bridge_deck::Cards::EMPTY;
+            }
+            seen.answered = true;
+            // The deal's last card is shown with the true hands, from the
+            // finished games.
+            if !game.hand_done {
+                seen.cards += 1;
+                let count = seen.cards;
+                page.push(
+                    &mut seen,
+                    viewer,
+                    game,
+                    "Waiting for the other players…",
+                    count,
+                );
+            }
         }
         _ => {}
     }
@@ -172,20 +387,22 @@ async fn main() {
     let args = Args::parse();
     let here = args.dir.join(&args.role);
     std::fs::create_dir_all(&here).unwrap();
-    let seat = Page {
+    let page = Page {
         dir: args.dir.clone(),
         here,
         name: args.name,
+        games: args.games,
         seen: Default::default(),
     };
     let app = Router::new()
-        .route("/", get(page))
-        .route("/main", get(main_html))
+        .route("/", get(index))
+        .route("/frames", get(frames))
+        .route("/last", get(last))
         .route("/action", post(action))
         .route("/style.css", get(style_css))
         .route("/your-play.mp3", get(audio))
         .route("/booklet/{system}", get(booklet))
-        .with_state(seat);
+        .with_state(page);
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port))
         .await
         .unwrap();
@@ -203,8 +420,9 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
-/// abridge's player page, with the websocket replaced by asking for the view
-/// twice a second and sending actions as posts.
+/// abridge's player page, with the websocket replaced by asking for new
+/// views twice a second, which it shows one at a time, and sending actions
+/// as posts.
 const PAGE: &str = r#"<!DOCTYPE html>
 <html>
 <head>
@@ -222,35 +440,56 @@ const PAGE: &str = r#"<!DOCTYPE html>
             open_sections[event.target.id] = event.target.open;
         }
     }, true);
-    var shown = null;
+    // The views not yet shown, the number fetched, and when the view on the
+    // page may give way to the next.
+    var queue = [], fetched = 0, until = 0, over = '';
     function show(html) {
-        if (html == shown) { return; }
-        shown = html;
         document.getElementById('main').innerHTML = html;
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
         document.title = html.includes('class="playable') ? '▶ Your turn' : 'Contest seat';
     }
-    async function poll() {
-        try {
-            let response = await fetch('/main', { cache: 'no-store' });
-            show(await response.text());
-        } catch (e) {
-            show('<p class="waiting">Lost the seat server; trying again…</p>');
+    function step() {
+        if (queue.length > 0 && Date.now() >= until) {
+            let view = queue.shift();
+            show(view.html);
+            until = Date.now() + view.hold;
+        } else if (queue.length == 0 && over && Date.now() >= until) {
+            show(over);
+            over = '';
         }
+    }
+    async function fetch_views() {
+        try {
+            let response = await fetch('/frames?from=' + fetched, { cache: 'no-store' });
+            let got = await response.json();
+            if (got.from == fetched) {
+                // A page that was just opened starts from the latest view.
+                queue.push(...(fetched == 0 ? got.views.slice(-1) : got.views));
+                fetched += got.views.length;
+                if (got.over) { over = got.over; }
+            }
+        } catch (e) {}
+        step();
+    }
+    async function poll() {
+        await fetch_views();
         setTimeout(poll, 500);
     }
+    setInterval(step, 100);
     async function send_message(action) {
         await fetch('/action', { method: 'POST', body: action });
-        shown = null;
-        let response = await fetch('/main', { cache: 'no-store' });
-        show(await response.text());
+        if (!action.includes('Play')) {
+            let response = await fetch('/last', { cache: 'no-store' });
+            if (queue.length == 0) { show(await response.text()); }
+        }
+        await fetch_views();
     }
     function sendname() {}
 </script>
 <body onload="poll()">
-    <main id="main"><p class="waiting">Connecting…</p></main>
+    <main id="main"><p class="waiting">Waiting for the deal…</p></main>
 </body>
 </html>
 "#;
