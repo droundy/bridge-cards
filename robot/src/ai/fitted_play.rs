@@ -4773,7 +4773,14 @@ mod tests {
     /// card; and then the same without each group of tables `PLAY_DROP`
     /// (comma-separated, the tables of each joined by +, as `Above+Below`),
     /// for tables that say the same, which each look as though they did
-    /// nothing while the others stay.  First, for each table, prints in how many of the training
+    /// nothing while the others stay.  `PLAY_CROSS` (comma-separated, as
+    /// `Contract*Trick`) adds crosses of two tables, each an entry for each
+    /// pair of their entries that a card looks up, so that a table that says
+    /// only what is the same for every card, such as the contract, can tell
+    /// a table that differs between them how to weigh its entries; a cross
+    /// can be dropped like a table, by its name.  With `PLAY_POLISH=1`, each
+    /// fit goes on from there by the mean value of the choice (see
+    /// [`fitting::Loss::Value`]).  First, for each table, prints in how many of the training
     /// choices its entries differ between the cards: a score that is the
     /// same for every card changes no choice, so a table that never differs
     /// can do nothing without units after it.
@@ -4791,13 +4798,34 @@ mod tests {
         let (steps, threads) = (number("PLAY_STEPS", 3000), number("PLAY_THREADS", 1));
         let train = read_situations(&std::env::var("PLAY_DATA").expect("PLAY_DATA"), shape);
         let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
-        // Each table's entries, from its first.
+        // Each table's entries, from its first, and then each cross's.
         let mut ranges = Vec::new();
+        let mut names: Vec<String> = Vec::new();
         let mut start = 0;
         for table in shape.tables {
             ranges.push(start..start + table.size());
+            names.push(format!("{table:?}"));
             start += table.size();
         }
+        let table_named = |name: &str| {
+            shape.tables.iter().position(|t| format!("{t:?}") == name).unwrap_or_else(|| panic!("no table {name} in {}", shape.name))
+        };
+        let crosses: Vec<(usize, usize)> = var("PLAY_CROSS", "")
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(|c| {
+                let (a, b) = c.split_once('*').unwrap_or_else(|| panic!("PLAY_CROSS: {c} is not A*B"));
+                (table_named(a.trim()), table_named(b.trim()))
+            })
+            .collect();
+        for &(a, b) in &crosses {
+            let size = shape.tables[a].size() * shape.tables[b].size();
+            ranges.push(start..start + size);
+            names.push(format!("{:?}*{:?}", shape.tables[a], shape.tables[b]));
+            start += size;
+        }
+        let entries_in_all = start;
         let table_of = |e: usize| ranges.iter().position(|r| r.contains(&e)).unwrap();
         // The entries of each table that a card looks up.
         let of_table = |entries: &Entries, t: usize| {
@@ -4821,10 +4849,30 @@ mod tests {
                     s.choice
                         .iter()
                         .map(|(entries, value)| {
+                            let (mut one, mut weighted) = (entries.one.clone(), entries.weighted.clone());
+                            // The entries of table t, from its first, each with its weight.
+                            let parts = |t: usize| -> Vec<(usize, f64)> {
+                                let first = ranges[t].start;
+                                let ones = entries.one.iter().filter(|&&e| table_of(e) == t).map(|&e| (e - first, 1.0));
+                                ones.chain(entries.weighted.iter().filter(|(e, _)| table_of(*e) == t).map(|&(e, w)| (e - first, w))).collect()
+                            };
+                            for (k, &(a, b)) in crosses.iter().enumerate() {
+                                let (first, width) = (ranges[shape.tables.len() + k].start, shape.tables[b].size());
+                                for (x, wx) in parts(a) {
+                                    for (y, wy) in parts(b) {
+                                        let e = first + x * width + y;
+                                        if wx * wy == 1.0 {
+                                            one.push(e);
+                                        } else {
+                                            weighted.push((e, wx * wy));
+                                        }
+                                    }
+                                }
+                            }
                             let keep = |e: usize| !without.contains(&table_of(e));
                             let entries = Entries {
-                                one: entries.one.iter().copied().filter(|&e| keep(e)).collect(),
-                                weighted: entries.weighted.iter().copied().filter(|&(e, _)| keep(e)).collect(),
+                                one: one.into_iter().filter(|&e| keep(e)).collect(),
+                                weighted: weighted.into_iter().filter(|&(e, _)| keep(e)).collect(),
                                 head: 0,
                             };
                             (entries, *value)
@@ -4839,12 +4887,12 @@ mod tests {
             (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
         };
         let mut full: Option<(Network, Vec<f64>)> = None;
-        // Each table alone, and then the groups `PLAY_DROP` (comma-separated,
-        // each tables joined by +).
-        let named = |name: &str| {
-            shape.tables.iter().position(|t| format!("{t:?}") == name).unwrap_or_else(|| panic!("PLAY_DROP: no table {name} in {}", shape.name))
-        };
-        let mut drops: Vec<Vec<usize>> = std::iter::once(vec![]).chain((0..shape.tables.len()).map(|t| vec![t])).collect();
+        // Each table and cross alone (unless `PLAY_SINGLES=0`), and then the
+        // groups `PLAY_DROP` (comma-separated, each tables joined by +).
+        let named =
+            |name: &str| names.iter().position(|n| n == name).unwrap_or_else(|| panic!("PLAY_DROP: no table or cross {name} in {}", shape.name));
+        let singles = if var("PLAY_SINGLES", "1") == "1" { ranges.len() } else { 0 };
+        let mut drops: Vec<Vec<usize>> = std::iter::once(vec![]).chain((0..singles).map(|t| vec![t])).collect();
         let groups = var("PLAY_DROP", "");
         drops.extend(groups.split(',').map(str::trim).filter(|g| !g.is_empty()).map(|g| g.split('+').map(|n| named(n.trim())).collect()));
         for without in &drops {
@@ -4853,12 +4901,18 @@ mod tests {
             let fitted: Vec<&Vec<(Entries, f64)>> = fitted.iter().collect();
             let mut network = match &full {
                 Some((network, _)) => network.clone(),
-                None => Network::new(shape.entries(), &[], 1),
+                None => Network::new(entries_in_all, &[], 1),
             };
             for &t in without {
                 network.params[ranges[t].clone()].iter_mut().for_each(|w| *w = 0.0);
             }
             let (network, how) = fitting::fit_converged_by(loss, &fitted, network, penalty, tolerance, steps, threads, None);
+            // Then, with `PLAY_POLISH=1`, on by the mean value of the choice.
+            let (network, how) = if var("PLAY_POLISH", "0") == "1" {
+                fitting::fit_converged_by(fitting::Loss::Value, &fitted, network, penalty, tolerance, steps, threads, None)
+            } else {
+                (network, how)
+            };
             let held = choices(&test, without);
             let losses: Vec<f64> = held
                 .iter()
@@ -4873,7 +4927,7 @@ mod tests {
             let name = if without.is_empty() {
                 "every table".to_string()
             } else {
-                format!("without {}", without.iter().map(|&t| format!("{:?}", shape.tables[t])).collect::<Vec<_>>().join("+"))
+                format!("without {}", without.iter().map(|&t| names[t].as_str()).collect::<Vec<_>>().join("+"))
             };
             print!(
                 "{name:<24} {:.0} s, {} steps: log-likelihood {likelihood:.4}, loses {mean:.4} ({spread:.4}) tricks a play",
