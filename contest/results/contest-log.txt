@@ -1,0 +1,36 @@
+2026-11-28 21:00:02 START desktop-1 in /home/droundy/src/bridge-cards/.claude/worktrees/contest-entry: timeout 3600 contest/hour.sh 401 target/contest/desktop/h1
+2026-11-28 21:58:43 END desktop-1 exit 0
+  target/contest/desktop/h1/model-v2-trumps-history.txt 7e46fe83cc5db7fae7e88854244826390cb635be11eb181ce5c4ea45cdfec1c7 2026-11-28 21:58:43.113287844 -0800
+2026-11-28 21:58:45 START chair-1 in /home/droundy/src/bridge-cards/.claude/worktrees/op-chair: timeout 3600 contest/chair/hour.sh declarer target/contest/chair
+2026-11-28 22:55:55 END chair-1 exit 0
+  target/contest/chair/declarer-v2-big.txt 17d3f2700a3816214dbf32bb892f904d31f8abdab416696a0eb09ee4de971109 2026-11-28 22:55:55.610546807 -0800
+2026-11-28 22:55:57 START pure-1 in /home/droundy/src/bridge-cards/.claude/worktrees/op-pure: mkdir -p target/contest/pure target/contest/pure-work && cd robot && timeout 3600 env CONTEST_ROLE=declarer CONTEST_OUT=$PWD/../target/contest/pure/pure-declarer-v2-trumps-history-later2-wide.txt CONTEST_WORK=$PWD/../target/contest/pure-work/declarer PLAY_THREADS=16 cargo test --release -p robot --lib contest_hour -- --ignored --exact --nocapture ai::fitted_play::tests::contest_hour
+2026-11-28 23:52:04 END pure-1 exit 0
+  target/contest/pure/pure-declarer-v2-trumps-history-later2-wide.txt 08cbf284d3c810f84518890a6a1c7456a7e5c04ccf5dee785338e86723572a23 2026-11-28 23:52:04.745325073 -0800
+2026-11-28 23:52:06 START leads-1 in /home/droundy/src/bridge-cards/.claude/worktrees/op-leads: timeout 3600 ./contest-leads.sh notrump
+2026-11-29 00:48:21 END leads-1 exit 0
+  target/contest/leads/notrump-act-v8.txt 2d1abbba1257ad1ad40e677404087db923f99793ed17719962c82b453a00cd06 2026-11-29 00:48:21.661883739 -0800
+2026-11-29 00:48:23 START desktop-2 in /home/droundy/src/bridge-cards/.claude/worktrees/contest-entry: timeout 3600 contest/hour.sh 402 target/contest/desktop/h2
+2026-11-29 01:47:04 END desktop-2 exit 0
+  target/contest/desktop/h2/model-v2-trumps-history.txt d8eb2399c7908b25f5e6d29af4effa1876f96f862d8d66339338a6f412712075 2026-11-29 01:47:04.045636941 -0800
+2026-11-29 01:47:06 START chair-2 in /home/droundy/src/bridge-cards/.claude/worktrees/op-chair: timeout 3600 contest/chair/hour.sh notrump target/contest/chair
+2026-11-29 02:44:16 END chair-2 exit 0
+  target/contest/chair/notrump-v2-big.txt 35f80edf13b406843647f66d1e54d7cb117068b7271e80fcb493c51393c42a90 2026-11-29 02:44:16.485476643 -0800
+2026-11-29 02:44:18 START pure-2 in /home/droundy/src/bridge-cards/.claude/worktrees/op-pure: mkdir -p target/contest/pure target/contest/pure-work && cd robot && timeout 3600 env CONTEST_ROLE=nt CONTEST_OUT=$PWD/../target/contest/pure/pure-nt-v2-trumps-history-later2-wide.txt CONTEST_WORK=$PWD/../target/contest/pure-work/nt PLAY_THREADS=16 cargo test --release -p robot --lib contest_hour -- --ignored --exact --nocapture ai::fitted_play::tests::contest_hour
+2026-11-29 03:40:24 END pure-2 exit 0
+  target/contest/pure/pure-nt-v2-trumps-history-later2-wide.txt 1ad12d0f027f665ce21d37da9c1a73265057d5fb35817a7a7db09b197861741b 2026-11-29 03:40:24.806414893 -0800
+2026-11-29 03:40:26 START leads-2 in /home/droundy/src/bridge-cards/.claude/worktrees/op-leads: timeout 3600 ./contest-leads.sh trumps
+2026-11-29 04:36:01 END leads-2 exit 0
+  target/contest/leads/trumps-act-v8.txt 628cf40e9888a1ad19ed14be45d2d5846a1c84141be8f29a6b4f50efc8fde5ba 2026-11-29 04:36:01.494295132 -0800
+2026-11-29 04:36:03 START desktop-3 in /home/droundy/src/bridge-cards/.claude/worktrees/contest-entry: timeout 3600 contest/hour.sh 403 target/contest/desktop/h3
+2026-11-29 05:34:43 END desktop-3 exit 0
+  target/contest/desktop/h3/model-v2-trumps-history.txt b92899647f4f5b1bbf9d04fd2f587d00cfde549c7964e7596f5003e77a1c5a77 2026-11-29 05:34:43.956311060 -0800
+2026-11-29 05:34:45 START chair-3 in /home/droundy/src/bridge-cards/.claude/worktrees/op-chair: timeout 3600 contest/chair/hour.sh trumps target/contest/chair
+2026-11-29 06:31:55 END chair-3 exit 0
+  target/contest/chair/trumps-v2-big.txt 0ceb391150df4fd3916e3ad063f81da972bbef9a939bc2907bc766566bfdbe5d 2026-11-29 06:31:55.460285100 -0800
+2026-11-29 06:31:57 START pure-3 in /home/droundy/src/bridge-cards/.claude/worktrees/op-pure: mkdir -p target/contest/pure target/contest/pure-work && cd robot && timeout 3600 env CONTEST_ROLE=suit CONTEST_OUT=$PWD/../target/contest/pure/pure-suit-v2-trumps-history-later2-wide.txt CONTEST_WORK=$PWD/../target/contest/pure-work/suit PLAY_THREADS=16 cargo test --release -p robot --lib contest_hour -- --ignored --exact --nocapture ai::fitted_play::tests::contest_hour
+2026-11-29 07:27:56 END pure-3 exit 0
+  target/contest/pure/pure-suit-v2-trumps-history-later2-wide.txt bfa7439a22760b29add215293a94224896998f53535253c1db03a4cee476acc9 2026-11-29 07:27:56.518014727 -0800
+2026-11-29 07:27:58 START leads-3 in /home/droundy/src/bridge-cards/.claude/worktrees/op-leads: timeout 3600 ./contest-leads.sh declarer
+2026-11-29 08:25:53 END leads-3 exit 0
+  target/contest/leads/declarer-act-v8.txt 87ab2bb6508b86f0ee8ef5ffb0191a94ba30fe9fc8349e7f90c453980a60223a 2026-11-29 08:25:53.154160254 -0800
