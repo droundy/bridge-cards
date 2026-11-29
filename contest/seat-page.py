@@ -6,7 +6,9 @@
 serves http://localhost:PORT/, which draws the question that `contest-seat`
 writes to DIR/ROLE/question.json and sends the card clicked to
 DIR/ROLE/answer.txt, as `contest-play DIR ROLE --answer CARD` does.  ROLE is
-`declarer`, `left` or `right`.  It listens on 127.0.0.1 only.
+`declarer`, `left` or `right`.  It listens on 127.0.0.1 only, unless
+`--host 0.0.0.0` lets a phone on the same network play (the firewall must let
+the port in).
 """
 
 import argparse
@@ -212,6 +214,7 @@ def main():
     parser.add_argument("dir")
     parser.add_argument("role", choices=["declarer", "left", "right"])
     parser.add_argument("--port", type=int, default=8090)
+    parser.add_argument("--host", default="127.0.0.1")
     args = parser.parse_args()
     here = os.path.join(args.dir, args.role)
     os.makedirs(here, exist_ok=True)
@@ -256,8 +259,8 @@ def main():
         def log_message(self, *_):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    print(f"Seat {args.role} of {args.dir}: open http://localhost:{args.port}/")
+    server = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
+    print(f"Seat {args.role} of {args.dir}: open http://{'localhost' if args.host == '127.0.0.1' else args.host}:{args.port}/")
     server.serve_forever()
 
 
