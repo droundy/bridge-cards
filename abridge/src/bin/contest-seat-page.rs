@@ -12,7 +12,7 @@
 //! The team's other seats are named "Partner" and the other side's "big".
 //!
 //! The page shows the cards played since the player's last card one at a
-//! time, pausing after each card and longer after each trick.  The last
+//! time, each when the player asks for the next card with a button.  The last
 //! cards of a deal, played after the player's last card, come from `--games`,
 //! the file that `contest-referee --games` adds each finished table to.
 //!
@@ -48,20 +48,12 @@ struct Args {
     games: Option<PathBuf>,
 }
 
-/// How long a card that was just played stays alone on the page.
-const AFTER_A_CARD: u32 = 1200;
-/// How long a finished trick stays on the page.
-const AFTER_A_TRICK: u32 = 3000;
-/// How long a finished deal stays on the page.
-const AFTER_A_DEAL: u32 = 8000;
-
 /// A view that the page shows: the game as `viewer` sees it, with a line
-/// above it, for at least `hold` milliseconds.
+/// above it.
 struct Frame {
     viewer: Seat,
     game: GameState<()>,
     banner: &'static str,
-    hold: u32,
 }
 
 /// A deal, as the auction and the viewer's cards tell it apart from others.
@@ -132,17 +124,6 @@ fn replayed(game: &GameState<()>, count: usize) -> GameState<()> {
     start
 }
 
-/// How long to show a game in which `count` cards have been played.
-fn hold(game: &GameState<()>, count: usize) -> u32 {
-    if game.hand_done {
-        AFTER_A_DEAL
-    } else if count > 0 && count.is_multiple_of(4) {
-        AFTER_A_TRICK
-    } else {
-        AFTER_A_CARD
-    }
-}
-
 impl Page {
     /// The question waiting for an answer: its text and its game.
     fn question(&self) -> Option<(String, GameState<()>)> {
@@ -168,21 +149,12 @@ impl Page {
     }
 
     /// Adds `game` to the views, as `viewer` sees it.
-    fn push(
-        &self,
-        seen: &mut Seen,
-        viewer: Seat,
-        mut game: GameState<()>,
-        banner: &'static str,
-        count: usize,
-    ) {
+    fn push(&self, seen: &mut Seen, viewer: Seat, mut game: GameState<()>, banner: &'static str) {
         self.name(viewer, &mut game);
-        let hold = hold(&game, count);
         seen.frames.push(Frame {
             viewer,
             game,
             banner,
-            hold,
         });
     }
 
@@ -209,7 +181,7 @@ impl Page {
         };
         for count in seen.cards + 1..=52 {
             let banner = if count == 52 { "The deal is over." } else { "" };
-            self.push(seen, viewer, replayed(&game, count), banner, count);
+            self.push(seen, viewer, replayed(&game, count), banner);
         }
         seen.ended = true;
     }
@@ -235,10 +207,9 @@ impl Page {
             }
             let count = cards_played(&game).len();
             for k in seen.cards + 1..count {
-                self.push(seen, viewer, replayed(&game, k), "", k);
+                self.push(seen, viewer, replayed(&game, k), "");
             }
-            self.push(seen, viewer, game, "", count);
-            seen.frames.last_mut().unwrap().hold = 0;
+            self.push(seen, viewer, game, "");
             seen.cards = count;
             seen.question = text;
             seen.answered = false;
@@ -276,7 +247,7 @@ async fn index() -> Html<&'static str> {
     Html(PAGE)
 }
 
-/// The views from `from` on, with how long to hold each, and the end.
+/// The views from `from` on, and the end.
 async fn frames(
     State(page): State<Page>,
     Query(query): Query<std::collections::HashMap<String, String>>,
@@ -284,10 +255,11 @@ async fn frames(
     let from = query.get("from").and_then(|f| f.parse().ok()).unwrap_or(0);
     let mut seen = page.seen.lock().unwrap();
     page.catch_up(&mut seen);
+    if from > seen.frames.len() {
+        return Json(serde_json::json!({ "restarted": true }));
+    }
     let views: Vec<_> = (from.min(seen.frames.len())..seen.frames.len())
-        .map(
-            |k| serde_json::json!({ "html": page.html(&mut seen, k), "hold": seen.frames[k].hold }),
-        )
+        .map(|k| serde_json::json!({ "html": page.html(&mut seen, k) }))
         .collect();
     let end = if seen.over {
         "<p class=\"waiting\">The games are over.  Thank you!</p>"
@@ -346,14 +318,7 @@ async fn action(State(page): State<Page>, body: String) -> &'static str {
             // finished games.
             if !game.hand_done {
                 seen.cards += 1;
-                let count = seen.cards;
-                page.push(
-                    &mut seen,
-                    viewer,
-                    game,
-                    "Waiting for the other players…",
-                    count,
-                );
+                page.push(&mut seen, viewer, game, "Waiting for the other players…");
             }
         }
         _ => {}
@@ -421,8 +386,8 @@ async fn main() {
 }
 
 /// abridge's player page, with the websocket replaced by asking for new
-/// views twice a second, which it shows one at a time, and sending actions
-/// as posts.
+/// views twice a second, which it shows one at a time when the player asks,
+/// and sending actions as posts.
 const PAGE: &str = r#"<!DOCTYPE html>
 <html>
 <head>
@@ -431,7 +396,10 @@ const PAGE: &str = r#"<!DOCTYPE html>
     <link rel="preconnect" href="https://fonts.gstatic.com">
     <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>.waiting { font-style: italic; margin: 0.5em; }</style>
+    <style>
+        .waiting { font-style: italic; margin: 0.5em; }
+        .nextcard { display: block; margin: 0.5em auto; font-size: 1.2em; padding: 0.5em 1em; border-radius: 0.4em; white-space: nowrap; }
+    </style>
 </head>
 <script type="text/javascript">
     var open_sections = {};
@@ -442,49 +410,71 @@ const PAGE: &str = r#"<!DOCTYPE html>
     }, true);
     // The views not yet shown, the number fetched, and when the view on the
     // page may give way to the next.
-    var queue = [], fetched = 0, until = 0, over = '';
+    var queue = [], fetched = 0, over_seen = false;
+    // The views not yet shown wait for the player to ask for the next card.
     function show(html) {
         document.getElementById('main').innerHTML = html;
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
-        document.title = html.includes('class="playable') ? '▶ Your turn' : 'Contest seat';
+        button();
     }
-    function step() {
-        if (queue.length > 0 && Date.now() >= until) {
-            let view = queue.shift();
-            show(view.html);
-            until = Date.now() + view.hold;
-        } else if (queue.length == 0 && over && Date.now() >= until) {
-            show(over);
-            over = '';
+    function button() {
+        let old = document.getElementById('nextcard');
+        if (old) { old.remove(); }
+        let main = document.getElementById('main');
+        if (queue.length > 0) {
+            let html = '<button id="nextcard" class="nextcard" onclick="next()">Next card ▸</button>';
+            let table = main.querySelector('div.table');
+            if (table) { table.insertAdjacentHTML('afterend', html); } else { main.insertAdjacentHTML('afterbegin', html); }
+            document.title = '▶ Next card';
+        } else {
+            document.title = main.innerHTML.includes('class="playable') ? '▶ Your turn' : 'Contest seat';
         }
+    }
+    function next() {
+        if (queue.length > 0) { show(queue.shift().html); }
     }
     async function fetch_views() {
         try {
             let response = await fetch('/frames?from=' + fetched, { cache: 'no-store' });
             let got = await response.json();
-            if (got.from == fetched) {
-                // A page that was just opened starts from the latest view.
-                queue.push(...(fetched == 0 ? got.views.slice(-1) : got.views));
+            if (got.restarted) {
+                // The seat's server was started again, and has only the latest view.
+                fetched = 0;
+                queue = [];
+            } else if (got.from == fetched) {
+                let first = fetched == 0;
+                queue.push(...got.views);
                 fetched += got.views.length;
-                if (got.over) { over = got.over; }
+                if (got.over && !over_seen) {
+                    over_seen = true;
+                    queue.push({ html: got.over });
+                }
+                if (first && queue.length > 0) {
+                    // A page that was just opened starts from the latest view.
+                    show(queue.pop().html);
+                    queue = [];
+                } else if (got.views.length > 0 || got.over) {
+                    button();
+                }
             }
         } catch (e) {}
-        step();
     }
     async function poll() {
         await fetch_views();
         setTimeout(poll, 500);
     }
-    setInterval(step, 100);
     async function send_message(action) {
         await fetch('/action', { method: 'POST', body: action });
-        if (!action.includes('Play')) {
+        if (action.includes('Play')) {
+            // The player's own card is shown at once.
+            await fetch_views();
+            next();
+        } else {
             let response = await fetch('/last', { cache: 'no-store' });
             if (queue.length == 0) { show(await response.text()); }
         }
-        await fetch_views();
     }
     function sendname() {}
 </script>
