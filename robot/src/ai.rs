@@ -532,6 +532,7 @@ mod playout;
 pub use playout::PlayoutPlay;
 #[cfg(test)]
 mod daily_columns;
+pub mod datagen;
 pub(crate) mod rules;
 mod sayc;
 use auction::{Auctions, Pattern};
