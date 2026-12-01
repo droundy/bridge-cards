@@ -291,8 +291,12 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>) -> impl Iter
 /// (8) threads, by `TRICKS_LOSS` (`likelihood`, or `ranked` for the ranked
 /// probability score of the chances of at least 4 to 13 tricks), from the
 /// model in `TRICKS_START` if given, with the questions of suits where the
-/// declaring side has no fit weighed less if `TRICKS_NO_FIT` is
-/// `known:WEIGHT` (no fit known) or `possible:WEIGHT` (none possible).  The model is written to `TRICKS_OUT`,
+/// declaring side has no fit weighed by `TRICKS_NO_FIT`: `known:WEIGHT` (no
+/// fit known, by default `known:0.05`), `possible:WEIGHT` (none possible)
+/// or `none` (all weighed alike).  No one bids those suits, so their
+/// questions matter less, and with them weighed alike the model is too flat
+/// on major-suit games with a known fit; the weight hardly matters between
+/// 1/5 and 1/100.  The model is written to `TRICKS_OUT`,
 /// if given; with
 /// `TRICKS_MODEL`, a model already fitted is read instead.  The test
 /// reports the log-likelihood per question beside that of the tricks of each
@@ -313,8 +317,8 @@ fn fit_tricks_model() {
         "ranked" => Loss::Ranked,
         other => panic!("TRICKS_LOSS is likelihood or ranked, not {other}"),
     };
-    let less: Option<(NoFit, f32)> = std::env::var("TRICKS_NO_FIT").ok().map(|v| {
-        let (which, less) = v.split_once(':').expect("TRICKS_NO_FIT is known:WEIGHT or possible:WEIGHT");
+    let less: Option<(NoFit, f32)> = Some(var("TRICKS_NO_FIT", "known:0.05")).filter(|v| v != "none").map(|v| {
+        let (which, less) = v.split_once(':').expect("TRICKS_NO_FIT is known:WEIGHT, possible:WEIGHT or none");
         let which = match which {
             "known" => NoFit::Known,
             "possible" => NoFit::Possible,
