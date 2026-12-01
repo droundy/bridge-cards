@@ -205,7 +205,9 @@ const TABLES: usize = AT_CALLS + CALLS;
 /// ace, king and queen of trumps, how many suits it stops (the ace, the king
 /// and one more, the queen and two, or the jack and three), and how many
 /// suits that the opponents have shown five or more cards in between them it
-/// does not stop (0, 1, 2 or more).
+/// does not stop (0, 1, 2 or more); and, because points are worth more
+/// tricks with a fit, the seat's points and partner's least together (0 to
+/// 40) with the known fit (6 or less, 7, 8, 9, or 10 or more).
 const SMALL_POINTS: usize = 31;
 const SMALL_PARTNER: usize = 23;
 const SMALL_THEIRS: usize = 21;
@@ -214,8 +216,16 @@ const SMALL_SHORT: usize = 10;
 const SMALL_HONOURS: usize = 4;
 const SMALL_STOPS: usize = 5;
 const SMALL_OPEN: usize = 3;
-const SMALL_TABLES: usize =
-    SMALL_POINTS + 2 * SMALL_PARTNER + SMALL_THEIRS + SMALL_FIT + SMALL_SHORT + SMALL_HONOURS + SMALL_STOPS + SMALL_OPEN;
+const SMALL_TOGETHER: usize = 41 * 5;
+const SMALL_TABLES: usize = SMALL_POINTS
+    + 2 * SMALL_PARTNER
+    + SMALL_THEIRS
+    + SMALL_FIT
+    + SMALL_SHORT
+    + SMALL_HONOURS
+    + SMALL_STOPS
+    + SMALL_OPEN
+    + SMALL_TOGETHER;
 
 /// The kinds of question: who declares, and notrump or a suit.
 const KINDS: usize = 8;
@@ -240,8 +250,18 @@ fn stops(held: Cards, suit: Suit) -> bool {
 /// [`Shape::Small`]'s entries.
 fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
     // The tables in order, and where each starts.
-    const SIZES: [usize; 9] =
-        [SMALL_POINTS, SMALL_PARTNER, SMALL_PARTNER, SMALL_THEIRS, SMALL_FIT, SMALL_SHORT, SMALL_HONOURS, SMALL_STOPS, SMALL_OPEN];
+    const SIZES: [usize; 10] = [
+        SMALL_POINTS,
+        SMALL_PARTNER,
+        SMALL_PARTNER,
+        SMALL_THEIRS,
+        SMALL_FIT,
+        SMALL_SHORT,
+        SMALL_HONOURS,
+        SMALL_STOPS,
+        SMALL_OPEN,
+        SMALL_TOGETHER,
+    ];
     let base = kind(strain, declarer) * SMALL_TABLES;
     let entry = |table: usize, index: usize| (base + SIZES[..table].iter().sum::<usize>() + index.min(SIZES[table] - 1)) as u32;
     let hand = knowledge.hand;
@@ -252,6 +272,10 @@ fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
         entry(2, knowledge.partner.1.hcp as usize),
         entry(3, (knowledge.left.0.hcp as usize + knowledge.right.0.hcp as usize) / 2),
     ];
+    let longest = Suit::ALL.into_iter().max_by_key(|&s| hand.in_suit(s).len()).unwrap();
+    let known = fit(strain.unwrap_or(longest));
+    let together = (hand.values().hcp as usize + knowledge.partner.0.hcp as usize).min(40);
+    out.push(entry(9, together * 5 + known.clamp(6, 10) - 6));
     match strain {
         Some(trumps) => {
             let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(hand.in_suit(s).len())).sum();
@@ -259,11 +283,10 @@ fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
             out.extend([entry(4, fit(trumps)), entry(5, short), entry(6, top)]);
         }
         None => {
-            let longest = Suit::ALL.into_iter().max_by_key(|&s| hand.in_suit(s).len()).unwrap();
             let theirs = |s: Suit| knowledge.left.0.length[s] as usize + knowledge.right.0.length[s] as usize;
             let stopped = Suit::ALL.into_iter().filter(|&s| stops(hand.in_suit(s), s)).count();
             let open = Suit::ALL.into_iter().filter(|&s| theirs(s) >= 5 && !stops(hand.in_suit(s), s)).count();
-            out.extend([entry(4, fit(longest)), entry(7, stopped), entry(8, open)]);
+            out.extend([entry(4, known), entry(7, stopped), entry(8, open)]);
         }
     }
     out

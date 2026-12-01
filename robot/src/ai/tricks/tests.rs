@@ -220,11 +220,14 @@ fn rows_of(shape: Shape, point: &Point) -> impl Iterator<Item = Row> + '_ {
 /// the penalty among `TRICKS_PENALTY` (comma-separated), fitted from the
 /// largest down, each from the last, by L-BFGS until the gradient is below
 /// `PLAY_CONVERGE` (1e-7) or for `PLAY_STEPS` (2000) steps, on `PLAY_THREADS`
-/// (8) threads.  The model is written to `TRICKS_OUT`, if given.  The test
+/// (8) threads.  The model is written to `TRICKS_OUT`, if given; with
+/// `TRICKS_MODEL`, a model already fitted is read instead.  The test
 /// reports the log-likelihood per question beside that of the tricks of each
 /// kind of question alone, how well the chance of making game is
-/// calibrated, and how a choice of game by the model's expected score does
-/// beside simple rules and the best choice there was.
+/// calibrated (for every game, and for the major-suit games and 3N where
+/// the side has a known fit), how a choice of game by the model's expected
+/// score does beside simple rules and the best choice there was, and
+/// whether it bids game or a part score better than a count of points.
 #[test]
 #[ignore = "fits a model for minutes"]
 fn fit_tricks_model() {
@@ -265,30 +268,38 @@ fn fit_tricks_model() {
         counts[row.kind as usize][row.tricks as usize] += 1.0;
     }
     let alone: Vec<[f64; 14]> = counts.iter().map(|c| c.map(|x| x / c.iter().sum::<f64>())).collect();
-    let mut network = Network::new(shape.size(), &[], 1);
-    let mut best = (f64::MIN, 0.0, network.clone());
-    for &penalty in &penalties {
-        let started = std::time::Instant::now();
-        let (fit, how) = fitting::climb(network, &|n: &Network| objective(shape, &train, n, penalty, threads), tolerance, steps, None);
-        let held_out = objective(shape, &held, &fit, 0.0, threads).0;
-        println!(
-            "penalty {penalty:.0e}: held out {held_out:.4} a question, fitted {:.4} ({} steps, largest gradient {:.1e}, {:.0} s)",
-            how.end,
-            how.steps,
-            how.gradient,
-            started.elapsed().as_secs_f64()
-        );
-        if held_out > best.0 {
-            best = (held_out, penalty, fit.clone());
+    // A model already fitted (TRICKS_MODEL), or one fitted here.
+    let model = if let Ok(path) = std::env::var("TRICKS_MODEL") {
+        let model = TricksModel::from_text(&std::fs::read_to_string(&path).unwrap()).expect("TRICKS_MODEL");
+        assert_eq!(model.shape, shape, "TRICKS_SHAPE is the shape of TRICKS_MODEL");
+        model
+    } else {
+        let mut network = Network::new(shape.size(), &[], 1);
+        let mut best = (f64::MIN, 0.0, network.clone());
+        for &penalty in &penalties {
+            let started = std::time::Instant::now();
+            let (fit, how) = fitting::climb(network, &|n: &Network| objective(shape, &train, n, penalty, threads), tolerance, steps, None);
+            let held_out = objective(shape, &held, &fit, 0.0, threads).0;
+            println!(
+                "penalty {penalty:.0e}: held out {held_out:.4} a question, fitted {:.4} ({} steps, largest gradient {:.1e}, {:.0} s)",
+                how.end,
+                how.steps,
+                how.gradient,
+                started.elapsed().as_secs_f64()
+            );
+            if held_out > best.0 {
+                best = (held_out, penalty, fit.clone());
+            }
+            network = fit;
         }
-        network = fit;
-    }
-    let model = TricksModel { shape, params: best.2.params };
-    println!("chose penalty {:.0e}", best.1);
-    if let Ok(path) = std::env::var("TRICKS_OUT") {
-        std::fs::write(&path, model.to_text()).unwrap();
-        println!("wrote {path}");
-    }
+        println!("chose penalty {:.0e}", best.1);
+        let model = TricksModel { shape, params: best.2.params };
+        if let Ok(path) = std::env::var("TRICKS_OUT") {
+            std::fs::write(&path, model.to_text()).unwrap();
+            println!("wrote {path}");
+        }
+        model
+    };
 
     // The log-likelihood of the test's questions, by who declares and the strain.
     let names = ["I declare", "partner declares", "left declares", "right declares"];
@@ -317,23 +328,34 @@ fn fit_tricks_model() {
 
     // How well the chance of making game, when the seat's side declares, is calibrated.
     let tests: Vec<&Point> = points.iter().filter(|p| part(p) == 0).collect();
-    let mut bins = [(0.0f64, 0.0f64, 0usize); 10];
-    for point in &tests {
-        for (d, declarer) in [Declarer::Me, Declarer::Partner].into_iter().enumerate() {
-            for (s, strain) in STRAINS.into_iter().enumerate() {
-                let need = game_in(strain).level().unwrap() + 6;
-                let p = model.at_least(&point.knowledge, strain, declarer, need);
-                let bin = ((p * 10.0) as usize).min(9);
-                bins[bin].0 += p;
-                bins[bin].1 += f64::from(u8::from(point.tricks[d][s] as usize >= need));
-                bins[bin].2 += 1;
+    // Every game, and the major-suit games where the side has a known fit
+    // of eight or more, or else 3N.
+    let known_fit = |point: &Point, strain: Option<Suit>| {
+        strain.is_some_and(|suit| suit >= Suit::Hearts && point.knowledge.hand.in_suit(suit).len() + point.knowledge.partner.0.length[suit] as usize >= 8)
+    };
+    for (title, which) in [
+        ("every game", &(|_: &Point, _: Option<Suit>| true) as &dyn Fn(&Point, Option<Suit>) -> bool),
+        ("major-suit games with a known fit", &known_fit),
+        ("3N where the side has a known major fit", &|point: &Point, strain: Option<Suit>| strain.is_none() && (known_fit(point, Some(Suit::Hearts)) || known_fit(point, Some(Suit::Spades)))),
+    ] {
+        let mut bins = [(0.0f64, 0.0f64, 0usize); 10];
+        for point in &tests {
+            for (d, declarer) in [Declarer::Me, Declarer::Partner].into_iter().enumerate() {
+                for (s, strain) in STRAINS.into_iter().enumerate().filter(|&(_, strain)| which(point, strain)) {
+                    let need = game_in(strain).level().unwrap() + 6;
+                    let p = model.at_least(&point.knowledge, strain, declarer, need);
+                    let bin = ((p * 10.0) as usize).min(9);
+                    bins[bin].0 += p;
+                    bins[bin].1 += f64::from(u8::from(point.tricks[d][s] as usize >= need));
+                    bins[bin].2 += 1;
+                }
             }
         }
-    }
-    println!("the chance of making game by the model, against how often it made:");
-    for (b, (p, made, n)) in bins.iter().enumerate() {
-        if *n > 0 {
-            println!("    {:.1}-{:.1}: {n:>9} games, predicted {:.3}, made {:.3}", b as f64 / 10.0, (b + 1) as f64 / 10.0, p / *n as f64, made / *n as f64);
+        println!("the chance of making game by the model, against how often it made, {title}:");
+        for (b, (p, made, n)) in bins.iter().enumerate() {
+            if *n > 0 {
+                println!("    {:.1}-{:.1}: {n:>9} games, predicted {:.3}, made {:.3}", b as f64 / 10.0, (b + 1) as f64 / 10.0, p / *n as f64, made / *n as f64);
+            }
         }
     }
 
@@ -369,17 +391,36 @@ fn fit_tricks_model() {
         let n = chosen.len() as f64;
         let mut totals = [0.0f64; 4];
         let mut differences = Vec::new();
+        // The IMPs gained where the model, declaring itself, picks another
+        // strain than the rule.
+        let mut strain_only = Vec::new();
+        let mut switches = std::collections::BTreeMap::new();
         for point in &chosen {
-            let model_choice = options.iter().copied().max_by(|&a, &b| expected(point, a).total_cmp(&expected(point, b))).unwrap();
+            let best_of = |options: &mut dyn Iterator<Item = (Declarer, usize)>| options.max_by(|&a, &b| expected(point, a).total_cmp(&expected(point, b))).unwrap();
+            let model_choice = best_of(&mut options.iter().copied());
             let best = options.iter().map(|&o| actual(point, o)).max().unwrap();
             let scores = [actual(point, model_choice), actual(point, rule(point)), actual(point, (Declarer::Me, 4)), best];
             for (t, s) in totals.iter_mut().zip(scores) {
                 *t += s as f64;
             }
             differences.push(imps(scores[0] - scores[1]) as f64);
+            let mine = best_of(&mut (0..5).map(|s| (Declarer::Me, s)));
+            if mine != rule(point) {
+                strain_only.push(imps(actual(point, mine) - scores[1]) as f64);
+                let entry = switches.entry((rule(point).1, mine.1)).or_insert((0usize, 0.0f64, 0.0f64, 0.0f64, [0.0f64; 4]));
+                entry.0 += 1;
+                entry.1 += f64::from(imps(actual(point, mine) - scores[1]));
+                entry.2 += expected(point, mine) - expected(point, rule(point));
+                entry.3 += f64::from(actual(point, mine) - scores[1]);
+                for (i, (d, s)) in [rule(point), mine].into_iter().enumerate() {
+                    let need = game_in(STRAINS[s]).level().unwrap() + 6;
+                    entry.4[2 * i] += model.at_least(&point.knowledge, STRAINS[s], d, need);
+                    entry.4[2 * i + 1] += f64::from(u8::from(point.tricks[d as usize][s] as usize >= need));
+                }
+            }
         }
-        let mean = differences.iter().sum::<f64>() / n;
-        let error = (differences.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / n / n).sqrt();
+        let (mean, error) = mean_and_error(&differences);
+        let (strain_mean, strain_error) = mean_and_error(&strain_only);
         println!(
             "choosing a game, {title} ({}): mean score by the model {:.1}, by the major-fit rule {:.1}, always 3N {:.1}, the best {:.1}; the model gains {mean:.3} ({error:.3}) IMPs a choice over the rule",
             chosen.len(),
@@ -388,5 +429,66 @@ fn fit_tricks_model() {
             totals[2] / n,
             totals[3] / n
         );
+        println!(
+            "    declaring it myself, the model picks another strain than the rule {:.1}% of the time, and gains {strain_mean:.3} ({strain_error:.3}) IMPs when it does",
+            100.0 * strain_only.len() as f64 / n
+        );
+        let names = ["5C", "5D", "4H", "4S", "3N"];
+        for ((from, to), (count, imps, hoped, got, makes)) in switches {
+            let k = count as f64;
+            println!(
+                "        {} for {}: {count} times, {:.2} IMPs, expected {:+.0} points and got {:+.0}; {} predicted to make {:.2}, made {:.2}; {} {:.2}, {:.2}",
+                names[to],
+                names[from],
+                imps / k,
+                hoped / k,
+                got / k,
+                names[from],
+                makes[0] / k,
+                makes[1] / k,
+                names[to],
+                makes[2] / k,
+                makes[3] / k
+            );
+        }
     }
+
+    // Game or a part score, in the rule's strain, declared by the seat: the
+    // model's choice against the best count of the seat's points and
+    // partner's shown minimum, its threshold chosen on the deals that chose
+    // the penalty.
+    let contract = |point: &Point, game: bool| {
+        let s = rule(point).1;
+        (if game { game_in(STRAINS[s]).level().unwrap() } else { 2 }, s)
+    };
+    let actual_at = |point: &Point, (level, s): (usize, usize)| score(level, STRAINS[s], false, point.tricks[0][s] as usize);
+    let expected_at = |point: &Point, (level, s): (usize, usize)| -> f64 {
+        let p = model.chances(&point.knowledge, STRAINS[s], Declarer::Me);
+        p.iter().enumerate().map(|(t, p)| p * score(level, STRAINS[s], false, t) as f64).sum()
+    };
+    let count = |point: &Point| point.knowledge.hand.values().hcp as usize + point.knowledge.partner.0.hcp as usize;
+    let by_count = |point: &Point, threshold: usize| actual_at(point, contract(point, count(point) >= threshold));
+    let near = |point: &&Point| (18..=30).contains(&count(point));
+    let tuning: Vec<&Point> = points.iter().filter(|p| part(p) == 1).filter(near).collect();
+    let threshold = (15..=35).max_by_key(|&t| tuning.iter().map(|p| i64::from(by_count(p, t))).sum::<i64>()).unwrap();
+    let chosen: Vec<&Point> = tests.iter().copied().filter(near).collect();
+    let differences: Vec<f64> = chosen
+        .iter()
+        .map(|point| {
+            let game = expected_at(point, contract(point, true)) > expected_at(point, contract(point, false));
+            f64::from(imps(actual_at(point, contract(point, game)) - by_count(point, threshold)))
+        })
+        .collect();
+    let (mean, error) = mean_and_error(&differences);
+    println!(
+        "game or a part score, moments where the seat's points and partner's shown minimum come to 18 to 30 ({}): the best count bids game at {threshold}; the model gains {mean:.3} ({error:.3}) IMPs a choice over it",
+        chosen.len()
+    );
+}
+
+/// The mean of `xs` and its standard error.
+fn mean_and_error(xs: &[f64]) -> (f64, f64) {
+    let n = xs.len().max(1) as f64;
+    let mean = xs.iter().sum::<f64>() / n;
+    (mean, (xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n / n).sqrt())
 }
