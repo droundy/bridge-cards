@@ -1,0 +1,398 @@
+//! A model of the tricks that any contract takes, from what one seat knows
+//! during the auction: its own hand, and what the calls so far show of the
+//! other three (see [`Knowledge`]).
+//!
+//! For a strain and a declarer (the seat itself, its partner or either
+//! opponent), the chance that the declarer's side takes `k` tricks is
+//!
+//! ```text
+//! P(k) ∝ exp(a_k + t_k s − t_k² v),   t_k = (k − 6.5) / 3.25,
+//! ```
+//!
+//! where `s` and `v` are each a sum of one entry from each of a few tables,
+//! looked up by the seat's knowledge, and the `a_k` are fourteen numbers.  It
+//! is a Gaussian on the tricks in the form of an exponential family: the
+//! `a_k` give the shape of the tricks of all such contracts, `s` moves their
+//! mean and `v` their spread, so a hand and an auction can make the tricks
+//! both more and more certain.  Its log-likelihood is concave in all of them,
+//! so a fit has one best answer.  Each of the eight kinds of question (who
+//! declares, and notrump or a suit) has its own tables.
+//!
+//! Which tables a model has is its [`Shape`]: the full shape looks at each
+//! suit's holding beside what the others have shown, as a yardstick of what
+//! the data allow, and the small one at the few things a player counts.
+
+use super::Convention;
+use crate::{Bid, Seat};
+use bridge_deck::{Card, Cards, HandValuation, Suit};
+
+/// What a seat knows when it is about to call: its hand, and what the calls
+/// so far show of the other three hands, by its system's table.
+#[derive(Clone, Debug)]
+pub struct Knowledge {
+    /// The seat's own hand.
+    pub hand: Cards,
+    /// The least and the most that the calls so far show of partner's hand,
+    /// of the opponent on the left's and of the opponent on the right's.
+    pub partner: (HandValuation, HandValuation),
+    pub left: (HandValuation, HandValuation),
+    pub right: (HandValuation, HandValuation),
+    /// Who opened: 0 the seat, 1 its partner, 2 an opponent, 3 nobody yet.
+    pub opener: u8,
+    /// How many seats after the dealer the seat sits.
+    pub position: u8,
+    /// How many calls other than passes the seat and its partner have made,
+    /// at most 3 each.
+    pub calls: (u8, u8),
+}
+
+impl Knowledge {
+    /// What `seat`, with `hand`, knows after the calls `history` from
+    /// `dealer`, by what `table` says that they show.
+    pub fn new(table: &Convention, dealer: Seat, history: &[Bid], seat: Seat, hand: Cards) -> Knowledge {
+        let shown = |who: Seat| {
+            let first = (who as usize + 4 - dealer as usize) % 4;
+            table.shown_bounds(history, (history.len() + 4 - first) % 4)
+        };
+        let calls_by = |who: Seat| {
+            history.iter().enumerate().filter(|&(i, &b)| dealer + i == who && b != Bid::Pass).count().min(3) as u8
+        };
+        let opener = match history.iter().position(|&b| b != Bid::Pass) {
+            None => 3,
+            Some(i) if dealer + i == seat => 0,
+            Some(i) if dealer + i == seat + 2 => 1,
+            Some(_) => 2,
+        };
+        Knowledge {
+            hand,
+            partner: shown(seat + 2),
+            left: shown(seat + 1),
+            right: shown(seat + 3),
+            opener,
+            position: ((seat as usize + 4 - dealer as usize) % 4) as u8,
+            calls: (calls_by(seat), calls_by(seat + 2)),
+        }
+    }
+}
+
+/// Who declares a contract, from the seat that asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declarer {
+    Me,
+    Partner,
+    Left,
+    Right,
+}
+
+impl Declarer {
+    /// All four, in order.
+    pub const ALL: [Declarer; 4] = [Declarer::Me, Declarer::Partner, Declarer::Left, Declarer::Right];
+
+    /// The declarer's seat when `seat` asks.
+    pub fn seat(self, seat: Seat) -> Seat {
+        match self {
+            Declarer::Me => seat,
+            Declarer::Partner => seat + 2,
+            Declarer::Left => seat + 1,
+            Declarer::Right => seat + 3,
+        }
+    }
+
+    /// Whether the asking seat's side declares.
+    pub fn ours(self) -> bool {
+        matches!(self, Declarer::Me | Declarer::Partner)
+    }
+}
+
+/// Which tables a model has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Each suit by its role (trumps, a side suit, or a suit at notrump):
+    /// the seat's length and honours in it, its length beside the least that
+    /// partner has shown, and its length and honours beside the least that
+    /// the opponents have shown; and the points that partner and the
+    /// opponents have shown, the most that partner has shown in trumps, who
+    /// opened, where the seat sits, and how many calls the seat and its
+    /// partner have made.  Some 65,000 numbers.
+    Full,
+    /// What a player counts: the seat's points, the least and the most that
+    /// partner has shown, the least that the opponents have shown; at a
+    /// suit, the trumps that the seat and partner are known to have, the
+    /// seat's short suits and its top trumps; at notrump, the seat's longest
+    /// suit with partner's, how many suits it stops, and how many of the
+    /// suits that the opponents have shown it does not.  Some 2,000 numbers.
+    Small,
+}
+
+impl Shape {
+    /// Both, in order.
+    pub const ALL: [Shape; 2] = [Shape::Full, Shape::Small];
+
+    /// Its name in a model's file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shape::Full => "full",
+            Shape::Small => "small",
+        }
+    }
+
+    /// How many entries each kind of question has in the tables of `s`, and
+    /// in those of `v`.
+    fn tables(self) -> usize {
+        match self {
+            Shape::Full => TABLES,
+            Shape::Small => SMALL_TABLES,
+        }
+    }
+
+    /// How many numbers a model of this shape has.
+    pub fn size(self) -> usize {
+        2 * KINDS * self.tables() + KINDS * 14
+    }
+
+    /// The entries of the tables of `s` that a question about `strain`
+    /// declared by `declarer` looks up with `knowledge`; those of `v` are
+    /// [`KINDS`] times the kind's entries further on.
+    fn entries(self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
+        match self {
+            Shape::Full => full_entries(knowledge, strain, declarer),
+            Shape::Small => small_entries(knowledge, strain, declarer),
+        }
+    }
+}
+
+/// The lengths that the holding tables tell apart: 0 to 8, and 9 or more.
+const LENGTHS: usize = 10;
+/// The seat's holding in a suit of each role: length and the ace, king,
+/// queen and jack.
+const HOLDING: usize = 3 * LENGTHS * 16;
+/// The seat's length in a suit of each role (0 to 6 or more) beside the
+/// least that partner has shown in it (0 to 6 or more).
+const FIT: usize = 3 * 7 * 7;
+/// The most that partner has shown in trumps.
+const PARTNER_TRUMPS: usize = 14;
+/// The seat's length (0 to 5 or more) and honours in a suit of each role,
+/// beside the least that the opponents have shown in it between them (0 to 8
+/// or more).
+const AGAINST: usize = 3 * 9 * 6 * 16;
+/// The least and the most points that partner has shown, in steps of 2.
+const PARTNER_POINTS: usize = 19 * 20;
+/// The least and the most points that the opponents have shown between
+/// them, in steps of 2.
+const THEIR_POINTS: usize = 21 * 21;
+/// Who opened, and where the seat sits.
+const WHO: usize = 4 * 4;
+/// How many calls the seat and its partner have made.
+const CALLS: usize = 4 * 4;
+
+/// Where each table starts in a kind's tables, and how many entries a kind
+/// has.
+const AT_FIT: usize = HOLDING;
+const AT_PARTNER_TRUMPS: usize = AT_FIT + FIT;
+const AT_AGAINST: usize = AT_PARTNER_TRUMPS + PARTNER_TRUMPS;
+const AT_PARTNER_POINTS: usize = AT_AGAINST + AGAINST;
+const AT_THEIR_POINTS: usize = AT_PARTNER_POINTS + PARTNER_POINTS;
+const AT_WHO: usize = AT_THEIR_POINTS + THEIR_POINTS;
+const AT_CALLS: usize = AT_WHO + WHO;
+const TABLES: usize = AT_CALLS + CALLS;
+
+/// The small shape's tables: the seat's points (0 to 30), the least and the
+/// most points that partner has shown (0 to 22, the most 22 for more), the
+/// least that the opponents have shown between them in steps of 2, the
+/// known fit (the seat's trumps and the least of partner's, or its longest
+/// suit and the least of partner's in it at notrump), the seat's short-suit
+/// points outside trumps (3 a void, 2 a singleton, 1 a doubleton), its
+/// ace, king and queen of trumps, how many suits it stops (the ace, the king
+/// and one more, the queen and two, or the jack and three), and how many
+/// suits that the opponents have shown five or more cards in between them it
+/// does not stop (0, 1, 2 or more).
+const SMALL_POINTS: usize = 31;
+const SMALL_PARTNER: usize = 23;
+const SMALL_THEIRS: usize = 21;
+const SMALL_FIT: usize = 14;
+const SMALL_SHORT: usize = 10;
+const SMALL_HONOURS: usize = 4;
+const SMALL_STOPS: usize = 5;
+const SMALL_OPEN: usize = 3;
+const SMALL_TABLES: usize =
+    SMALL_POINTS + 2 * SMALL_PARTNER + SMALL_THEIRS + SMALL_FIT + SMALL_SHORT + SMALL_HONOURS + SMALL_STOPS + SMALL_OPEN;
+
+/// The kinds of question: who declares, and notrump or a suit.
+const KINDS: usize = 8;
+
+/// The kind of a question about `strain` declared by `declarer`.
+fn kind(strain: Option<Suit>, declarer: Declarer) -> usize {
+    declarer as usize * 2 + usize::from(strain.is_none())
+}
+
+/// The coordinate of `k` tricks that `s` multiplies.
+fn coordinate(k: usize) -> f64 {
+    (k as f64 - 6.5) / 3.25
+}
+
+/// Whether `held` stops a suit at notrump: the ace, the king and one more,
+/// the queen and two, or the jack and three.
+fn stops(held: Cards, suit: Suit) -> bool {
+    let has = |rank: u8| held.contains(Card::new(suit, rank));
+    has(14) || (has(13) && held.len() >= 2) || (has(12) && held.len() >= 3) || (has(11) && held.len() >= 4)
+}
+
+/// [`Shape::Small`]'s entries.
+fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
+    // The tables in order, and where each starts.
+    const SIZES: [usize; 9] =
+        [SMALL_POINTS, SMALL_PARTNER, SMALL_PARTNER, SMALL_THEIRS, SMALL_FIT, SMALL_SHORT, SMALL_HONOURS, SMALL_STOPS, SMALL_OPEN];
+    let base = kind(strain, declarer) * SMALL_TABLES;
+    let entry = |table: usize, index: usize| (base + SIZES[..table].iter().sum::<usize>() + index.min(SIZES[table] - 1)) as u32;
+    let hand = knowledge.hand;
+    let fit = |suit: Suit| hand.in_suit(suit).len() + knowledge.partner.0.length[suit] as usize;
+    let mut out = vec![
+        entry(0, hand.values().hcp as usize),
+        entry(1, knowledge.partner.0.hcp as usize),
+        entry(2, knowledge.partner.1.hcp as usize),
+        entry(3, (knowledge.left.0.hcp as usize + knowledge.right.0.hcp as usize) / 2),
+    ];
+    match strain {
+        Some(trumps) => {
+            let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(hand.in_suit(s).len())).sum();
+            let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count();
+            out.extend([entry(4, fit(trumps)), entry(5, short), entry(6, top)]);
+        }
+        None => {
+            let longest = Suit::ALL.into_iter().max_by_key(|&s| hand.in_suit(s).len()).unwrap();
+            let theirs = |s: Suit| knowledge.left.0.length[s] as usize + knowledge.right.0.length[s] as usize;
+            let stopped = Suit::ALL.into_iter().filter(|&s| stops(hand.in_suit(s), s)).count();
+            let open = Suit::ALL.into_iter().filter(|&s| theirs(s) >= 5 && !stops(hand.in_suit(s), s)).count();
+            out.extend([entry(4, fit(longest)), entry(7, stopped), entry(8, open)]);
+        }
+    }
+    out
+}
+
+/// [`Shape::Full`]'s entries.
+fn full_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
+    let base = kind(strain, declarer) * TABLES;
+    let hand = knowledge.hand;
+    let mut out = Vec::with_capacity(16);
+    for suit in Suit::ALL {
+        let role = match strain {
+            None => 2,
+            Some(trumps) if trumps == suit => 0,
+            Some(_) => 1,
+        };
+        let held = hand.in_suit(suit);
+        let length = held.len();
+        let honours = [14, 13, 12, 11]
+            .iter()
+            .enumerate()
+            .filter(|&(_, &rank)| held.contains(Card::new(suit, rank)))
+            .map(|(i, _)| 1 << i)
+            .sum::<usize>();
+        let partner = (knowledge.partner.0.length[suit] as usize).min(6);
+        let theirs = (knowledge.left.0.length[suit] as usize + knowledge.right.0.length[suit] as usize).min(8);
+        out.push(base + (role * LENGTHS + length.min(LENGTHS - 1)) * 16 + honours);
+        out.push(base + AT_FIT + (role * 7 + partner) * 7 + length.min(6));
+        out.push(base + AT_AGAINST + ((role * 9 + theirs) * 6 + length.min(5)) * 16 + honours);
+        if role == 0 {
+            out.push(base + AT_PARTNER_TRUMPS + (knowledge.partner.1.length[suit] as usize).min(13));
+        }
+    }
+    let (least, most) = (&knowledge.partner.0, &knowledge.partner.1);
+    out.push(base + AT_PARTNER_POINTS + (least.hcp as usize / 2).min(18) * 20 + (most.hcp as usize / 2).min(19));
+    let their_least = (knowledge.left.0.hcp as usize + knowledge.right.0.hcp as usize).min(40) / 2;
+    let their_most = (knowledge.left.1.hcp as usize + knowledge.right.1.hcp as usize).min(40) / 2;
+    out.push(base + AT_THEIR_POINTS + their_least * 21 + their_most);
+    out.push(base + AT_WHO + knowledge.opener as usize * 4 + knowledge.position as usize);
+    out.push(base + AT_CALLS + knowledge.calls.0 as usize * 4 + knowledge.calls.1 as usize);
+    out.into_iter().map(|e| e as u32).collect()
+}
+
+/// The chances of 0 to 13 tricks by `params`, of a model of `shape`, for
+/// the entries `entries` of a question of kind `kind`.
+fn chances(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 14] {
+    let spread = KINDS * shape.tables();
+    let s: f64 = entries.iter().map(|&e| params[e as usize]).sum();
+    let v: f64 = entries.iter().map(|&e| params[spread + e as usize]).sum();
+    let scores: [f64; 14] = std::array::from_fn(|k| {
+        let t = coordinate(k);
+        params[2 * spread + kind * 14 + k] + t * s - t * t * v
+    });
+    let most = scores.iter().copied().fold(f64::MIN, f64::max);
+    let odds = scores.map(|x| (x - most).exp());
+    let sum: f64 = odds.iter().sum();
+    odds.map(|o| o / sum)
+}
+
+/// A fitted model of tricks (see the module's description).
+#[derive(Clone, Debug)]
+pub struct TricksModel {
+    shape: Shape,
+    params: Vec<f64>,
+}
+
+impl TricksModel {
+    /// The chances that `declarer`'s side takes 0 to 13 tricks in `strain`
+    /// (`None` for notrump), by what the seat of `knowledge` knows.
+    pub fn chances(&self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> [f64; 14] {
+        chances(self.shape, &self.params, &self.shape.entries(knowledge, strain, declarer), kind(strain, declarer))
+    }
+
+    /// The chance that `declarer`'s side takes at least `tricks` tricks.
+    pub fn at_least(&self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, tricks: usize) -> f64 {
+        self.chances(knowledge, strain, declarer)[tricks.min(14)..].iter().sum()
+    }
+
+    /// The model written by [`TricksModel::write`] to `text`.
+    pub fn from_text(text: &str) -> Option<TricksModel> {
+        let mut lines = text.lines();
+        let name = lines.next()?.strip_prefix("TRICKS1 ")?;
+        let shape = Shape::ALL.into_iter().find(|s| s.name() == name)?;
+        let params: Vec<f64> = lines.map(|l| l.trim().parse().ok()).collect::<Option<_>>()?;
+        (params.len() == shape.size()).then_some(TricksModel { shape, params })
+    }
+
+    /// The model as text: a header with its shape's name, then one number a
+    /// line.
+    pub fn to_text(&self) -> String {
+        let mut out = format!("TRICKS1 {}\n", self.shape.name());
+        for p in &self.params {
+            out.push_str(&format!("{p}\n"));
+        }
+        out
+    }
+}
+
+/// The score of the declaring side, not vulnerable, of a contract of `level`
+/// in `strain`, `doubled` or not, that takes `tricks` tricks.
+pub fn score(level: usize, strain: Option<Suit>, doubled: bool, tricks: usize) -> i32 {
+    let need = level + 6;
+    if tricks < need {
+        let down = (need - tricks) as i32;
+        return if doubled { -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) } else { -50 * down };
+    }
+    let per = match strain {
+        None | Some(Suit::Hearts | Suit::Spades) => 30,
+        Some(_) => 20,
+    };
+    let factor = if doubled { 2 } else { 1 };
+    let contracted = factor * (per * level as i32 + if strain.is_none() { 10 } else { 0 });
+    let over = (tricks - need) as i32 * if doubled { 100 } else { per };
+    let bonus = if contracted >= 100 { 300 } else { 50 };
+    let slam = match level {
+        6 => 500,
+        7 => 1000,
+        _ => 0,
+    };
+    contracted + over + bonus + slam + if doubled { 50 } else { 0 }
+}
+
+/// International match points for a difference of `points`.
+pub fn imps(points: i32) -> i32 {
+    const STEPS: [i32; 24] =
+        [20, 50, 90, 130, 170, 220, 270, 320, 370, 430, 500, 600, 750, 900, 1100, 1300, 1500, 1750, 2000, 2250, 2500, 3000, 3500, 4000];
+    let n = STEPS.iter().filter(|&&s| points.abs() >= s).count() as i32;
+    n * points.signum()
+}
+
+#[cfg(test)]
+mod tests;

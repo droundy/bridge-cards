@@ -7,6 +7,7 @@ use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
 
 mod ai;
+pub use ai::{datagen, tricks};
 pub use ai::fitted_play::contest;
 #[cfg(feature = "benchmarks")]
 pub mod benches;
@@ -236,6 +237,12 @@ pub struct GameState<C> {
     /// bid with.  Only the play model reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hands_called_by: Option<Seated<Seat>>,
+
+    /// How many of the calls at the start of `bids` show what they mean to
+    /// the play model, when the rest were made up only so that the auction
+    /// ends in a contract that nobody bid; `None` when they all do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_calls: Option<usize>,
 }
 
 /// No cards at any seat.
@@ -281,7 +288,14 @@ impl<C> GameState<C> {
             last_action: Some(std::time::Instant::now()),
             system: BiddingSystem::default(),
             hands_called_by: None,
+            known_calls: None,
         }
+    }
+
+    /// The calls whose meanings the play model may read (see
+    /// [`GameState::known_calls`]).
+    pub fn known_bids(&self) -> &[Bid] {
+        &self.bids[..self.known_calls.unwrap_or(self.bids.len()).min(self.bids.len())]
     }
 
     /// The seat whose calls describe the hand that `seat` holds.

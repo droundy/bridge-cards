@@ -532,7 +532,9 @@ mod playout;
 pub use playout::PlayoutPlay;
 #[cfg(test)]
 mod daily_columns;
+pub mod datagen;
 pub(crate) mod rules;
+pub mod tricks;
 mod sayc;
 use auction::{Auctions, Pattern};
 pub use booklet::Booklet;

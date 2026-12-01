@@ -1118,7 +1118,7 @@ pub(crate) fn replayed<C>(
     let plays: Vec<Card> = plays.collect();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     game.original_hands.iter().for_each(|hand| hand.to_string().hash(&mut hasher));
-    (viewer as usize, game.dealer as usize, game.bids.len()).hash(&mut hasher);
+    (viewer as usize, game.dealer as usize, game.known_bids().len()).hash(&mut hasher);
     (std::ptr::from_ref(prior) as usize, std::ptr::from_ref(evidence) as usize).hash(&mut hasher);
     let key = hasher.finish();
     let mut replay = super::playout::copy_of(game);
@@ -1236,8 +1236,9 @@ impl Tracker {
         let showed = [self.first, self.second].map(|seat| {
             let caller = game.hand_called_by(seat);
             let place = (caller as usize + 4 - game.dealer as usize) % 4;
-            let offset = (game.bids.len() + 4 - place) % 4;
-            let (min, max) = convention.shown_bounds(&game.bids, offset);
+            let bids = game.known_bids();
+            let offset = (bids.len() + 4 - place) % 4;
+            let (min, max) = convention.shown_bounds(bids, offset);
             let bounds = |low: u8, high: u8, most: usize| {
                 let low = (low as usize).min(most);
                 (low, (high as usize).clamp(low, most))

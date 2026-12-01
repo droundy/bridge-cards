@@ -13,6 +13,7 @@
 //! player can only use what it may see.
 
 use super::{model_card, Model, SHAPES};
+use crate::ai::Convention;
 use crate::{Action, Bid, BiddingSystem, BridgeAi, GameState, Seat, Seated};
 use bridge_deck::{Card, Cards};
 use rand::rngs::StdRng;
@@ -39,6 +40,11 @@ impl Player {
 
     /// The card to play in `game`, a game being played with a choice to make.
     pub fn card(&self, game: &GameState<()>) -> Card {
+        self.card_by(game, &game.system.convention())
+    }
+
+    /// [`Player::card`], with what the calls show read by `convention`.
+    pub(crate) fn card_by(&self, game: &GameState<()>, convention: &Convention) -> Card {
         let model = if game.turn() == game.find_declarer() {
             &self.declarer
         } else if matches!(game.highest_contract_bid(), Some(Bid::NT(_))) {
@@ -46,7 +52,7 @@ impl Player {
         } else {
             &self.trumps
         };
-        model_card(model, game, &game.system.convention())
+        model_card(model, game, convention)
     }
 }
 

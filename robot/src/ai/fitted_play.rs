@@ -1180,7 +1180,7 @@ struct Shown {
 }
 
 impl Shown {
-    /// What the auction of `game` (read by `convention`) and the play show of
+    /// What the auction of `game` (its known calls, read by `convention`) and the play show of
     /// the hand of `seat`, which has `played`, has shown out of the suits of
     /// `shown_out`, and holds some of `hidden`; and, if `seat` made it, what
     /// the opening `lead` shows (see [`super::opening_lead::lead_facts`]): a
@@ -1197,8 +1197,9 @@ impl Shown {
         lead: Option<super::opening_lead::LeadFact>,
     ) -> Shown {
         let first = (game.hand_called_by(seat) as usize + 4 - game.dealer as usize) % 4;
-        let offset = (game.bids.len() + 4 - first) % 4;
-        let (mut min, max) = convention.shown_bounds(&game.bids, offset);
+        let bids = game.known_bids();
+        let offset = (bids.len() + 4 - first) % 4;
+        let (mut min, max) = convention.shown_bounds(bids, offset);
         if let Some(lead) = lead.filter(|lead| lead.leader == seat && lead.shows == super::opening_lead::LeadShows::FourthBest) {
             let suit = lead.card.suit();
             let lower = played.in_suit(suit).filter(|c| c.rank() < lead.card.rank()).count();

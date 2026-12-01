@@ -1,0 +1,392 @@
+use super::*;
+use crate::ai::datagen::{game_in, parse_call, parse_seat, parse_system, STRAINS};
+use crate::ai::fitting::{self, Network};
+use crate::BiddingSystem;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use rayon::prelude::*;
+
+#[test]
+fn scores_are_the_duplicate_scores() {
+    let spades = Some(Suit::Spades);
+    assert_eq!(420, score(4, spades, false, 10));
+    assert_eq!(450, score(4, spades, false, 11));
+    assert_eq!(400, score(3, None, false, 9));
+    assert_eq!(110, score(2, spades, false, 8));
+    assert_eq!(470, score(2, spades, true, 8));
+    assert_eq!(400, score(5, Some(Suit::Clubs), false, 11));
+    assert_eq!(980, score(6, spades, false, 12));
+    assert_eq!(-50, score(4, spades, false, 9));
+    assert_eq!(-500, score(5, Some(Suit::Diamonds), true, 8));
+    assert_eq!(-800, score(5, Some(Suit::Diamonds), true, 7));
+    assert_eq!([0, 1, 2, 12, -9], [imps(10), imps(20), imps(60), imps(620), imps(-420)]);
+}
+
+/// A seat's knowledge, by the hand and the calls before.
+fn knowledge(hand: &str, history: &str, seat: Seat) -> Knowledge {
+    let bids: Vec<Bid> = history.split_whitespace().map(|c| parse_call(c).unwrap()).collect();
+    Knowledge::new(&BiddingSystem::Sayc.convention(), Seat::South, &bids, seat, hand.parse().unwrap())
+}
+
+#[test]
+fn knowledge_comes_from_the_calls_before() {
+    // North hears South open 1N and East pass.
+    let north = knowledge("S KQ852 H 93 D K74 C 852", "1N P", Seat::North);
+    assert_eq!((1, 0, 0), (north.opener, north.calls.0, north.calls.1 - 1));
+    assert!(north.partner.0.hcp >= 15 && north.partner.1.hcp <= 17, "{:?}", north.partner);
+    // Nothing is known before any call.
+    let first = knowledge("S KQ852 H 93 D K74 C 852", "", Seat::South);
+    assert_eq!(3, first.opener);
+    assert_eq!(0, first.partner.0.hcp);
+}
+
+#[test]
+fn every_entry_is_in_its_kinds_tables() {
+    for hand in ["S AKQJT98765432 H - D - C -", "S - H - D AKQJT98765432 C -", "S AKQ2 H AKQ D AKQ C AKQ"] {
+        let north = knowledge(hand, "1N P", Seat::North);
+        for shape in Shape::ALL {
+            for declarer in Declarer::ALL {
+                for strain in STRAINS {
+                    let base = kind(strain, declarer) * shape.tables();
+                    for e in shape.entries(&north, strain, declarer) {
+                        assert!((base..base + shape.tables()).contains(&(e as usize)), "{shape:?} {e}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn stoppers_are_counted_as_players_count_them() {
+    let suit = Suit::Spades;
+    for (held, stopped) in [("S A", true), ("S K2", true), ("S K", false), ("S Q32", true), ("S Q2", false), ("S J432", true), ("S T9876", false)] {
+        let cards: Cards = format!("{held} H - D - C -").parse().unwrap();
+        assert_eq!(stopped, stops(cards, suit), "{held}");
+    }
+}
+
+#[test]
+fn a_model_reads_back_what_it_wrote() {
+    let mut rng = StdRng::seed_from_u64(1);
+    for shape in Shape::ALL {
+        let model = TricksModel { shape, params: (0..shape.size()).map(|_| rng.gen_range(-0.1..0.1)).collect() };
+        let back = TricksModel::from_text(&model.to_text()).unwrap();
+        assert_eq!((model.shape, &model.params), (back.shape, &back.params));
+        let north = knowledge("S KQ852 H 93 D K74 C 852", "1N P", Seat::North);
+        let chances = back.chances(&north, Some(Suit::Spades), Declarer::Me);
+        assert!((chances.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!((back.at_least(&north, Some(Suit::Spades), Declarer::Me, 0) - 1.0).abs() < 1e-12);
+    }
+}
+
+/// A question with its answer: the entries of `s`, the kind, and the tricks
+/// that the declarer's side took.
+struct Row {
+    entries: Vec<u32>,
+    kind: u8,
+    tricks: u8,
+}
+
+/// The mean log-likelihood of `rows` by `network`'s numbers, those of a
+/// model of `shape`, less `penalty` over 2 times their sum of squares, and
+/// its gradient; on `threads` threads.
+fn objective(shape: Shape, rows: &[Row], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
+    let params = &network.params;
+    let spread = KINDS * shape.tables();
+    let chunk = rows.len().div_ceil(threads.max(1)).max(1);
+    let n = rows.len() as f64;
+    let parts: Vec<(f64, Vec<f64>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = rows
+            .chunks(chunk)
+            .map(|part| {
+                scope.spawn(move || {
+                    let mut gradient = vec![0.0; params.len()];
+                    let mut value = 0.0;
+                    for row in part {
+                        let kind = row.kind as usize;
+                        let p = chances(shape, params, &row.entries, kind);
+                        let y = row.tricks as usize;
+                        value += p[y].max(1e-300).ln();
+                        let (mut ds, mut dv) = (0.0, 0.0);
+                        for (k, pk) in p.iter().enumerate() {
+                            let g = (if k == y { 1.0 } else { 0.0 } - pk) / n;
+                            let t = coordinate(k);
+                            gradient[2 * spread + kind * 14 + k] += g;
+                            ds += g * t;
+                            dv -= g * t * t;
+                        }
+                        for &e in &row.entries {
+                            gradient[e as usize] += ds;
+                            gradient[spread + e as usize] += dv;
+                        }
+                    }
+                    (value / n, gradient)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut value = -0.5 * penalty * params.iter().map(|w| w * w).sum::<f64>();
+    let mut gradient: Vec<f64> = params.iter().map(|w| -penalty * w).collect();
+    for (v, g) in parts {
+        value += v;
+        gradient.iter_mut().zip(g).for_each(|(a, b)| *a += b);
+    }
+    (value, gradient)
+}
+
+#[test]
+fn the_gradient_is_the_slope_of_the_likelihood() {
+    let mut rng = StdRng::seed_from_u64(4);
+    let shape = Shape::Full;
+    let spread = KINDS * TABLES;
+    let rows: Vec<Row> = (0..30)
+        .map(|_| {
+            let kind = rng.gen_range(0..KINDS);
+            let entries = (0..5).map(|_| (kind * TABLES + rng.gen_range(0..40)) as u32).collect();
+            Row { entries, kind: kind as u8, tricks: rng.gen_range(0..14) }
+        })
+        .collect();
+    let mut network = Network::new(shape.size(), &[], 1);
+    // Only the numbers that the rows use, so that the check is quick.
+    let used: Vec<usize> = rows
+        .iter()
+        .flat_map(|r| r.entries.iter().flat_map(|&e| [e as usize, spread + e as usize]))
+        .chain((0..KINDS * 14).map(|i| 2 * spread + i))
+        .collect();
+    for &i in &used {
+        network.params[i] = rng.gen_range(-0.3..0.3);
+    }
+    let (_, gradient) = objective(shape, &rows, &network, 0.01, 2);
+    for &i in used.iter().step_by(7) {
+        let (mut up, mut down) = (network.clone(), network.clone());
+        up.params[i] += 1e-6;
+        down.params[i] -= 1e-6;
+        let slope = (objective(shape, &rows, &up, 0.01, 1).0 - objective(shape, &rows, &down, 0.01, 1).0) / 2e-6;
+        assert!((slope - gradient[i]).abs() < 1e-6, "{i}: {slope} and {}", gradient[i]);
+    }
+}
+
+/// A moment of the auction of a deal of the data: what the seat to call
+/// knows, and the tricks that each declarer (from that seat) took in each of
+/// [`STRAINS`].
+struct Point {
+    seed: u64,
+    knowledge: Knowledge,
+    tricks: [[u8; 5]; 4],
+}
+
+/// Up to `per_deal` moments of the auction (each a call but the last three
+/// passes, chosen at random by the deal's seed) of each deal of `line`.
+fn points_of(line: &str, per_deal: usize) -> Vec<Point> {
+    let record: serde_json::Value = serde_json::from_str(line).unwrap();
+    let seed = record["seed"].as_u64().unwrap();
+    let system = parse_system(record["system"].as_str().unwrap()).unwrap();
+    let dealer = parse_seat(record["dealer"].as_str().unwrap()).unwrap();
+    let bids: Vec<Bid> = record["auction"].as_str().unwrap().split(' ').map(|c| parse_call(c).unwrap()).collect();
+    let hand = |seat: Seat| record["hands"][seat.name()].as_str().unwrap().parse::<Cards>().unwrap();
+    let taken = |seat: Seat, s: usize| record["tricks"][seat.name()][s].as_u64().unwrap() as u8;
+    let table = system.convention();
+    let mut rng = StdRng::seed_from_u64(seed ^ 0x7ac1);
+    let mut moments: Vec<usize> = (0..bids.len() - 3).collect();
+    let mut out = Vec::new();
+    while out.len() < per_deal && !moments.is_empty() {
+        let i = moments.swap_remove(rng.gen_range(0..moments.len()));
+        let seat = dealer + i;
+        let knowledge = Knowledge::new(&table, dealer, &bids[..i], seat, hand(seat));
+        let tricks = Declarer::ALL.map(|d| std::array::from_fn(|s| taken(d.seat(seat), s)));
+        out.push(Point { seed, knowledge, tricks });
+    }
+    out
+}
+
+/// The twenty questions of a moment, with their answers, for a model of
+/// `shape`.
+fn rows_of(shape: Shape, point: &Point) -> impl Iterator<Item = Row> + '_ {
+    Declarer::ALL.into_iter().enumerate().flat_map(move |(d, declarer)| {
+        STRAINS.into_iter().enumerate().map(move |(s, strain)| Row {
+            entries: shape.entries(&point.knowledge, strain, declarer),
+            kind: kind(strain, declarer) as u8,
+            tricks: point.tricks[d][s],
+        })
+    })
+}
+
+/// Fits a model of tricks of the shape `TRICKS_SHAPE` (`full` or `small`) to the deals of `TRICKS_DATA` (comma-separated
+/// files of `bid-data`), at most `TRICKS_DEALS` of them (all), with
+/// `TRICKS_POINTS` (1) moments of each deal's auction; and evaluates it.  The
+/// deals whose seed is 0 mod 5 are kept for the test and those 1 mod 5 choose
+/// the penalty among `TRICKS_PENALTY` (comma-separated), fitted from the
+/// largest down, each from the last, by L-BFGS until the gradient is below
+/// `PLAY_CONVERGE` (1e-7) or for `PLAY_STEPS` (2000) steps, on `PLAY_THREADS`
+/// (8) threads.  The model is written to `TRICKS_OUT`, if given.  The test
+/// reports the log-likelihood per question beside that of the tricks of each
+/// kind of question alone, how well the chance of making game is
+/// calibrated, and how a choice of game by the model's expected score does
+/// beside simple rules and the best choice there was.
+#[test]
+#[ignore = "fits a model for minutes"]
+fn fit_tricks_model() {
+    let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
+    let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
+    let shape_name = var("TRICKS_SHAPE", "full");
+    let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full or small");
+    let deals: usize = var("TRICKS_DEALS", "1000000000").parse().unwrap();
+    let per_deal: usize = var("TRICKS_POINTS", "1").parse().unwrap();
+    let threads: usize = var("PLAY_THREADS", "8").parse().unwrap();
+    let tolerance: f64 = var("PLAY_CONVERGE", "1e-7").parse().unwrap();
+    let steps: usize = var("PLAY_STEPS", "2000").parse().unwrap();
+    let mut penalties: Vec<f64> = var("TRICKS_PENALTY", "1e-5,3e-6,1e-6,3e-7").split(',').map(|p| p.trim().parse().unwrap()).collect();
+    penalties.sort_by(|a, b| b.total_cmp(a));
+    let started = std::time::Instant::now();
+    let lines: Vec<String> = data
+        .split(',')
+        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
+        .take(deals)
+        .collect();
+    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, per_deal)).collect();
+    drop(lines);
+    let part = |p: &Point| p.seed % 5;
+    let rows = |which: u64| -> Vec<Row> { points.iter().filter(|p| part(p) == which || (which == 2 && part(p) > 2)).flat_map(|p| rows_of(shape, p)).collect() };
+    let (train, held, test) = (rows(2), rows(1), rows(0));
+    println!(
+        "{} moments of {} deals: {} questions to fit, {} to choose the penalty, {} to test, in {:.0} s",
+        points.len(),
+        points.len() / per_deal.max(1),
+        train.len(),
+        held.len(),
+        test.len(),
+        started.elapsed().as_secs_f64()
+    );
+    // Each kind's tricks alone, from the rows fitted.
+    let mut counts = vec![[1.0f64; 14]; KINDS];
+    for row in &train {
+        counts[row.kind as usize][row.tricks as usize] += 1.0;
+    }
+    let alone: Vec<[f64; 14]> = counts.iter().map(|c| c.map(|x| x / c.iter().sum::<f64>())).collect();
+    let mut network = Network::new(shape.size(), &[], 1);
+    let mut best = (f64::MIN, 0.0, network.clone());
+    for &penalty in &penalties {
+        let started = std::time::Instant::now();
+        let (fit, how) = fitting::climb(network, &|n: &Network| objective(shape, &train, n, penalty, threads), tolerance, steps, None);
+        let held_out = objective(shape, &held, &fit, 0.0, threads).0;
+        println!(
+            "penalty {penalty:.0e}: held out {held_out:.4} a question, fitted {:.4} ({} steps, largest gradient {:.1e}, {:.0} s)",
+            how.end,
+            how.steps,
+            how.gradient,
+            started.elapsed().as_secs_f64()
+        );
+        if held_out > best.0 {
+            best = (held_out, penalty, fit.clone());
+        }
+        network = fit;
+    }
+    let model = TricksModel { shape, params: best.2.params };
+    println!("chose penalty {:.0e}", best.1);
+    if let Ok(path) = std::env::var("TRICKS_OUT") {
+        std::fs::write(&path, model.to_text()).unwrap();
+        println!("wrote {path}");
+    }
+
+    // The log-likelihood of the test's questions, by who declares and the strain.
+    let names = ["I declare", "partner declares", "left declares", "right declares"];
+    for (d, name) in names.iter().enumerate() {
+        for notrump in [false, true] {
+            let k = d * 2 + usize::from(notrump);
+            let rows: Vec<&Row> = test.iter().filter(|r| r.kind as usize == k).collect();
+            let n = rows.len() as f64;
+            let ours: f64 = rows.iter().map(|r| chances(shape, &model.params, &r.entries, k)[r.tricks as usize].ln()).sum::<f64>() / n;
+            let base: f64 = rows.iter().map(|r| alone[k][r.tricks as usize].ln()).sum::<f64>() / n;
+            let square: f64 = rows
+                .iter()
+                .map(|r| {
+                    let mean: f64 = chances(shape, &model.params, &r.entries, k).iter().enumerate().map(|(t, p)| t as f64 * p).sum();
+                    (mean - r.tricks as f64).powi(2)
+                })
+                .sum::<f64>()
+                / n;
+            println!(
+                "{name:>16}, {}: log-likelihood {ours:.4} a question, {base:.4} by the tricks alone; root mean square error {:.3} tricks",
+                if notrump { "notrump" } else { "suit   " },
+                square.sqrt()
+            );
+        }
+    }
+
+    // How well the chance of making game, when the seat's side declares, is calibrated.
+    let tests: Vec<&Point> = points.iter().filter(|p| part(p) == 0).collect();
+    let mut bins = [(0.0f64, 0.0f64, 0usize); 10];
+    for point in &tests {
+        for (d, declarer) in [Declarer::Me, Declarer::Partner].into_iter().enumerate() {
+            for (s, strain) in STRAINS.into_iter().enumerate() {
+                let need = game_in(strain).level().unwrap() + 6;
+                let p = model.at_least(&point.knowledge, strain, declarer, need);
+                let bin = ((p * 10.0) as usize).min(9);
+                bins[bin].0 += p;
+                bins[bin].1 += f64::from(u8::from(point.tricks[d][s] as usize >= need));
+                bins[bin].2 += 1;
+            }
+        }
+    }
+    println!("the chance of making game by the model, against how often it made:");
+    for (b, (p, made, n)) in bins.iter().enumerate() {
+        if *n > 0 {
+            println!("    {:.1}-{:.1}: {n:>9} games, predicted {:.3}, made {:.3}", b as f64 / 10.0, (b + 1) as f64 / 10.0, p / *n as f64, made / *n as f64);
+        }
+    }
+
+    // Choosing a game for the seat's side: each strain's game, declared by
+    // the seat or by its partner.
+    let options: Vec<(Declarer, usize)> = [Declarer::Me, Declarer::Partner].into_iter().flat_map(|d| (0..5).map(move |s| (d, s))).collect();
+    let actual = |point: &Point, (d, s): (Declarer, usize)| {
+        let strain = STRAINS[s];
+        score(game_in(strain).level().unwrap(), strain, false, point.tricks[d as usize][s] as usize)
+    };
+    let expected = |point: &Point, (d, s): (Declarer, usize)| -> f64 {
+        let strain = STRAINS[s];
+        let p = model.chances(&point.knowledge, strain, d);
+        p.iter().enumerate().map(|(t, p)| p * score(game_in(strain).level().unwrap(), strain, false, t) as f64).sum()
+    };
+    // The rule: four of the major with the longest fit of eight or more that
+    // the seat knows of, or else 3N, declared by the seat.
+    let rule = |point: &Point| -> (Declarer, usize) {
+        let k = &point.knowledge;
+        let fit = |suit: Suit| k.hand.in_suit(suit).len() + k.partner.0.length[suit] as usize;
+        match [(Suit::Spades, 3), (Suit::Hearts, 2)].into_iter().filter(|&(suit, _)| fit(suit) >= 8).max_by_key(|&(suit, _)| fit(suit)) {
+            Some((_, s)) => (Declarer::Me, s),
+            None => (Declarer::Me, 4),
+        }
+    };
+    for (title, chosen) in [
+        ("all moments", tests.clone()),
+        (
+            "moments where the side has shown 24 or more points",
+            tests.iter().copied().filter(|p| p.knowledge.hand.values().hcp + p.knowledge.partner.0.hcp >= 24).collect::<Vec<_>>(),
+        ),
+    ] {
+        let n = chosen.len() as f64;
+        let mut totals = [0.0f64; 4];
+        let mut differences = Vec::new();
+        for point in &chosen {
+            let model_choice = options.iter().copied().max_by(|&a, &b| expected(point, a).total_cmp(&expected(point, b))).unwrap();
+            let best = options.iter().map(|&o| actual(point, o)).max().unwrap();
+            let scores = [actual(point, model_choice), actual(point, rule(point)), actual(point, (Declarer::Me, 4)), best];
+            for (t, s) in totals.iter_mut().zip(scores) {
+                *t += s as f64;
+            }
+            differences.push(imps(scores[0] - scores[1]) as f64);
+        }
+        let mean = differences.iter().sum::<f64>() / n;
+        let error = (differences.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / n / n).sqrt();
+        println!(
+            "choosing a game, {title} ({}): mean score by the model {:.1}, by the major-fit rule {:.1}, always 3N {:.1}, the best {:.1}; the model gains {mean:.3} ({error:.3}) IMPs a choice over the rule",
+            chosen.len(),
+            totals[0] / n,
+            totals[1] / n,
+            totals[2] / n,
+            totals[3] / n
+        );
+    }
+}
