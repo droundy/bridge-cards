@@ -199,8 +199,8 @@ const TABLES: usize = AT_CALLS + CALLS;
 /// The small shape's tables: the seat's points (0 to 30), the least and the
 /// most points that partner has shown (0 to 22, the most 22 for more), the
 /// least that the opponents have shown between them in steps of 2, the
-/// known fit (the seat's trumps and the least of partner's, or its longest
-/// suit and the least of partner's in it at notrump), the seat's short-suit
+/// known fit (the seat's trumps and the least of partner's, or at notrump
+/// the longest suit that the two hands are known to hold between them), the seat's short-suit
 /// points outside trumps (3 a void, 2 a singleton, 1 a doubleton), its
 /// ace, king and queen of trumps, how many suits it stops (the ace, the king
 /// and one more, the queen and two, or the jack and three), and how many
@@ -272,7 +272,7 @@ fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
         entry(2, knowledge.partner.1.hcp as usize),
         entry(3, (knowledge.left.0.hcp as usize + knowledge.right.0.hcp as usize) / 2),
     ];
-    let longest = Suit::ALL.into_iter().max_by_key(|&s| hand.in_suit(s).len()).unwrap();
+    let longest = Suit::ALL.into_iter().max_by_key(|&s| fit(s)).unwrap();
     let known = fit(strain.unwrap_or(longest));
     let together = (hand.values().hcp as usize + knowledge.partner.0.hcp as usize).min(40);
     out.push(entry(9, together * 5 + known.clamp(6, 10) - 6));
