@@ -73,6 +73,17 @@ impl Knowledge {
             calls: (calls_by(seat), calls_by(seat + 2)),
         }
     }
+
+    /// The least and the most points that `shown` bounds a hand to, whichever
+    /// count the bounds are in: a table bounds an opening by `lhcp`, a raise
+    /// by `shcp` and most else by `hcp`, and a player counts them all as
+    /// points.  The least is the largest of the three least, and the most the
+    /// smallest of the three most, but not below the least.
+    pub fn points(shown: &(HandValuation, HandValuation)) -> (u8, u8) {
+        let (least, most) = shown;
+        let least = least.hcp.max(least.lhcp).max(least.shcp);
+        (least, most.hcp.min(most.lhcp).min(most.shcp).max(least))
+    }
 }
 
 /// Who declares a contract, from the seat that asks.
@@ -115,24 +126,57 @@ pub enum Shape {
     /// opened, where the seat sits, and how many calls the seat and its
     /// partner have made.  Some 65,000 numbers.
     Full,
-    /// What a player counts: the seat's points, the least and the most that
-    /// partner has shown, the least that the opponents have shown; at a
+    /// What a player counts: the seat's points (high cards, long cards and
+    /// the high cards that are not protected), the least and the most points
+    /// that partner has shown, the least that the opponents have shown; at a
     /// suit, the trumps that the seat and partner are known to have, the
     /// seat's short suits and its top trumps; at notrump, the seat's longest
     /// suit with partner's, how many suits it stops, and how many of the
-    /// suits that the opponents have shown it does not.  Some 2,000 numbers.
-    Small,
+    /// suits that the opponents have shown it does not; and the seat's points
+    /// and partner's together, by the known fit.  Some 5,800 numbers.  How
+    /// it counts the seat's points is its [`Count`].
+    Small(Count),
+}
+
+/// How [`Shape::Small`] counts the seat's own points, in its table of them
+/// and in its table of points together by the fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Count {
+    /// High-card points, with tables of their own for the long-card points
+    /// and for the high-card points that are not protected.
+    Parts,
+    /// High-card points alone.
+    Hcp,
+    /// High-card points and long-card points (`lhcp`).
+    Lhcp,
+    /// Protected high-card points and short-card points (`shcp`).
+    Shcp,
+    /// As players count: `shcp` when the seat's side declares a suit in
+    /// which the seat has three or more trumps but fewer than partner has
+    /// shown (the short hand), and `lhcp` otherwise.
+    Classic,
 }
 
 impl Shape {
-    /// Both, in order.
-    pub const ALL: [Shape; 2] = [Shape::Full, Shape::Small];
+    /// All of them, in order.
+    pub const ALL: [Shape; 6] = [
+        Shape::Full,
+        Shape::Small(Count::Parts),
+        Shape::Small(Count::Hcp),
+        Shape::Small(Count::Lhcp),
+        Shape::Small(Count::Shcp),
+        Shape::Small(Count::Classic),
+    ];
 
     /// Its name in a model's file.
     pub fn name(self) -> &'static str {
         match self {
             Shape::Full => "full",
-            Shape::Small => "small",
+            Shape::Small(Count::Parts) => "small",
+            Shape::Small(Count::Hcp) => "small-hcp",
+            Shape::Small(Count::Lhcp) => "small-lhcp",
+            Shape::Small(Count::Shcp) => "small-shcp",
+            Shape::Small(Count::Classic) => "small-classic",
         }
     }
 
@@ -141,7 +185,7 @@ impl Shape {
     fn tables(self) -> usize {
         match self {
             Shape::Full => TABLES,
-            Shape::Small => SMALL_TABLES,
+            Shape::Small(_) => SMALL_TABLES,
         }
     }
 
@@ -156,7 +200,7 @@ impl Shape {
     fn entries(self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
         match self {
             Shape::Full => full_entries(knowledge, strain, declarer),
-            Shape::Small => small_entries(knowledge, strain, declarer),
+            Shape::Small(count) => small_entries(knowledge, strain, declarer, count),
         }
     }
 }
@@ -207,7 +251,10 @@ const TABLES: usize = AT_CALLS + CALLS;
 /// suits that the opponents have shown five or more cards in between them it
 /// does not stop (0, 1, 2 or more); and, because points are worth more
 /// tricks with a fit, the seat's points and partner's least together (0 to
-/// 40) with the known fit (6 or less, 7, 8, 9, or 10 or more).
+/// 40) with the known fit (6 or less, 7, 8, 9, or 10 or more); and the
+/// seat's long-card points (0 to 6 or more) and the high-card points it holds
+/// that are not protected (0 to 6 or more).  The points that the others have
+/// shown are by [`Knowledge::points`].
 const SMALL_POINTS: usize = 31;
 const SMALL_PARTNER: usize = 23;
 const SMALL_THEIRS: usize = 21;
@@ -217,6 +264,8 @@ const SMALL_HONOURS: usize = 4;
 const SMALL_STOPS: usize = 5;
 const SMALL_OPEN: usize = 3;
 const SMALL_TOGETHER: usize = 41 * 5;
+const SMALL_LONG: usize = 7;
+const SMALL_UNPROTECTED: usize = 7;
 const SMALL_TABLES: usize = SMALL_POINTS
     + 2 * SMALL_PARTNER
     + SMALL_THEIRS
@@ -225,7 +274,9 @@ const SMALL_TABLES: usize = SMALL_POINTS
     + SMALL_HONOURS
     + SMALL_STOPS
     + SMALL_OPEN
-    + SMALL_TOGETHER;
+    + SMALL_TOGETHER
+    + SMALL_LONG
+    + SMALL_UNPROTECTED;
 
 /// The kinds of question: who declares, and notrump or a suit.
 const KINDS: usize = 8;
@@ -248,9 +299,9 @@ fn stops(held: Cards, suit: Suit) -> bool {
 }
 
 /// [`Shape::Small`]'s entries.
-fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
+fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, count: Count) -> Vec<u32> {
     // The tables in order, and where each starts.
-    const SIZES: [usize; 10] = [
+    const SIZES: [usize; 12] = [
         SMALL_POINTS,
         SMALL_PARTNER,
         SMALL_PARTNER,
@@ -261,20 +312,42 @@ fn small_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
         SMALL_STOPS,
         SMALL_OPEN,
         SMALL_TOGETHER,
+        SMALL_LONG,
+        SMALL_UNPROTECTED,
     ];
     let base = kind(strain, declarer) * SMALL_TABLES;
     let entry = |table: usize, index: usize| (base + SIZES[..table].iter().sum::<usize>() + index.min(SIZES[table] - 1)) as u32;
     let hand = knowledge.hand;
     let fit = |suit: Suit| hand.in_suit(suit).len() + knowledge.partner.0.length[suit] as usize;
-    let mut out = vec![
-        entry(0, hand.values().hcp as usize),
-        entry(1, knowledge.partner.0.hcp as usize),
-        entry(2, knowledge.partner.1.hcp as usize),
-        entry(3, (knowledge.left.0.hcp as usize + knowledge.right.0.hcp as usize) / 2),
-    ];
+    let values = hand.values();
+    let partner = Knowledge::points(&knowledge.partner);
+    let theirs = Knowledge::points(&knowledge.left).0 as usize + Knowledge::points(&knowledge.right).0 as usize;
+    // The seat's points by their parts: high cards, long cards (one for
+    // each card past four in a suit), and the high cards that are not
+    // protected (a singleton king or queen, a doubleton queen, a jack with
+    // fewer than two others).  Short cards are in a table of their own at a
+    // suit.
+    let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
+    let unprotected = values.hcp - (values.shcp - short_points);
+    let mine = match count {
+        Count::Parts | Count::Hcp => values.hcp,
+        Count::Lhcp => values.lhcp,
+        Count::Shcp => values.shcp,
+        Count::Classic => match strain {
+            Some(trumps) if declarer.ours() => {
+                let length = hand.in_suit(trumps).len();
+                if length >= 3 && length < knowledge.partner.0.length[trumps] as usize { values.shcp } else { values.lhcp }
+            }
+            _ => values.lhcp,
+        },
+    };
+    let mut out = vec![entry(0, mine as usize), entry(1, partner.0 as usize), entry(2, partner.1 as usize), entry(3, theirs / 2)];
+    if count == Count::Parts {
+        out.extend([entry(10, (values.lhcp - values.hcp) as usize), entry(11, unprotected as usize)]);
+    }
     let longest = Suit::ALL.into_iter().max_by_key(|&s| fit(s)).unwrap();
     let known = fit(strain.unwrap_or(longest));
-    let together = (hand.values().hcp as usize + knowledge.partner.0.hcp as usize).min(40);
+    let together = (mine as usize + partner.0 as usize).min(40);
     out.push(entry(9, together * 5 + known.clamp(6, 10) - 6));
     match strain {
         Some(trumps) => {
@@ -320,10 +393,11 @@ fn full_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer)
             out.push(base + AT_PARTNER_TRUMPS + (knowledge.partner.1.length[suit] as usize).min(13));
         }
     }
-    let (least, most) = (&knowledge.partner.0, &knowledge.partner.1);
-    out.push(base + AT_PARTNER_POINTS + (least.hcp as usize / 2).min(18) * 20 + (most.hcp as usize / 2).min(19));
-    let their_least = (knowledge.left.0.hcp as usize + knowledge.right.0.hcp as usize).min(40) / 2;
-    let their_most = (knowledge.left.1.hcp as usize + knowledge.right.1.hcp as usize).min(40) / 2;
+    let (least, most) = Knowledge::points(&knowledge.partner);
+    out.push(base + AT_PARTNER_POINTS + (least as usize / 2).min(18) * 20 + (most as usize / 2).min(19));
+    let (left, right) = (Knowledge::points(&knowledge.left), Knowledge::points(&knowledge.right));
+    let their_least = (left.0 as usize + right.0 as usize).min(40) / 2;
+    let their_most = (left.1 as usize + right.1 as usize).min(40) / 2;
     out.push(base + AT_THEIR_POINTS + their_least * 21 + their_most);
     out.push(base + AT_WHO + knowledge.opener as usize * 4 + knowledge.position as usize);
     out.push(base + AT_CALLS + knowledge.calls.0 as usize * 4 + knowledge.calls.1 as usize);

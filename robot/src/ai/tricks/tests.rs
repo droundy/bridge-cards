@@ -41,6 +41,19 @@ fn knowledge_comes_from_the_calls_before() {
 }
 
 #[test]
+fn points_are_shown_in_any_count() {
+    // SAYC shows an opening of one of a suit in points with long cards, and
+    // a raise in points with short cards, but they are all points.
+    let north = knowledge("S KQ852 H 93 D K74 C 852", "1H P", Seat::North);
+    assert_eq!((0, 37), (north.partner.0.hcp, north.partner.1.hcp));
+    assert_eq!((13, 21), Knowledge::points(&north.partner));
+    let south = knowledge("S A852 H AKJ93 D K4 C 85", "1H P 2H P", Seat::South);
+    assert_eq!((6, 9), Knowledge::points(&south.partner));
+    let east = knowledge("S A852 H AKJ93 D K4 C 85", "1N", Seat::East);
+    assert_eq!((15, 17), Knowledge::points(&east.left));
+}
+
+#[test]
 fn every_entry_is_in_its_kinds_tables() {
     for hand in ["S AKQJT98765432 H - D - C -", "S - H - D AKQJT98765432 C -", "S AKQ2 H AKQ D AKQ C AKQ"] {
         let north = knowledge(hand, "1N P", Seat::North);
@@ -235,12 +248,11 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
 
 /// A moment of the auction of a deal of the data: what the seat to call
 /// knows, and the tricks that each declarer (from that seat) took in each of
-/// [`STRAINS`], and the points that partner held (for the tests only).
+/// [`STRAINS`].
 struct Point {
     seed: u64,
     knowledge: Knowledge,
     tricks: [[u8; 5]; 4],
-    partner_points: u8,
 }
 
 /// Up to `per_deal` moments of the auction (each a call but the last three
@@ -262,8 +274,7 @@ fn points_of(line: &str, per_deal: usize) -> Vec<Point> {
         let seat = dealer + i;
         let knowledge = Knowledge::new(&table, dealer, &bids[..i], seat, hand(seat));
         let tricks = Declarer::ALL.map(|d| std::array::from_fn(|s| taken(d.seat(seat), s)));
-        let partner_points = hand(seat + 2).values().hcp as u8;
-        out.push(Point { seed, knowledge, tricks, partner_points });
+        out.push(Point { seed, knowledge, tricks });
     }
     out
 }
@@ -311,7 +322,7 @@ fn fit_tricks_model() {
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
     let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
     let shape_name = var("TRICKS_SHAPE", "full");
-    let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full or small");
+    let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp or small-classic");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {
         "likelihood" => Loss::Likelihood,
         "ranked" => Loss::Ranked,
@@ -482,7 +493,7 @@ fn fit_tricks_model() {
         ("all moments", tests.clone()),
         (
             "moments where the side has shown 24 or more points",
-            tests.iter().copied().filter(|p| p.knowledge.hand.values().hcp + p.knowledge.partner.0.hcp >= 24).collect::<Vec<_>>(),
+            tests.iter().copied().filter(|p| p.knowledge.hand.values().hcp + Knowledge::points(&p.knowledge.partner).0 >= 24).collect::<Vec<_>>(),
         ),
     ] {
         let n = chosen.len() as f64;
@@ -551,10 +562,11 @@ fn fit_tricks_model() {
     }
 
     // Game or a part score, in the rule's strain, declared by the seat: the
-    // model's choice against a count of points, the seat's and those that
-    // partner holds on average, in the deals fitted, when they have shown
-    // what they have; game is bid at the threshold that does best on the
-    // deals that chose the penalty.
+    // model's choice against a count of points, the seat's and the least
+    // that partner has shown; game is bid at the threshold that does best on
+    // the deals that chose the penalty.  The seat's points are counted in
+    // each way of [`Count`] but the parts, on the same moments: those where
+    // the seat's high-card points and partner's least come to 12 to 30.
     let contract = |point: &Point, game: bool| {
         let s = rule(point).1;
         (if game { game_in(STRAINS[s]).level().unwrap() } else { 2 }, s)
@@ -564,38 +576,67 @@ fn fit_tricks_model() {
         let p = model.chances(&point.knowledge, STRAINS[s], Declarer::Me);
         p.iter().enumerate().map(|(t, p)| p * score(level, STRAINS[s], false, t) as f64).sum()
     };
-    let shown = |point: &Point| (point.knowledge.partner.0.hcp, point.knowledge.partner.1.hcp);
-    let mut held = std::collections::HashMap::<(u8, u8), (f64, f64)>::new();
-    for point in points.iter().filter(|p| part(p) > 1) {
-        let cell = held.entry(shown(point)).or_default();
-        cell.0 += f64::from(point.partner_points);
-        cell.1 += 1.0;
-    }
-    let count = |point: &Point| {
-        let (sum, n) = held.get(&shown(point)).copied().unwrap_or_default();
-        f64::from(point.knowledge.hand.values().hcp) + if n > 0.0 { sum / n } else { f64::from(point.knowledge.partner.0.hcp) }
+    // The seat's points by `count` in the rule's strain: at a classic count
+    // the seat counts `shcp` when it has three or more trumps but fewer than
+    // partner has shown, and `lhcp` otherwise.
+    let mine = |count: Count, point: &Point| -> u8 {
+        let values = point.knowledge.hand.values();
+        match count {
+            Count::Parts | Count::Hcp => values.hcp,
+            Count::Lhcp => values.lhcp,
+            Count::Shcp => values.shcp,
+            Count::Classic => match STRAINS[rule(point).1] {
+                Some(trumps) => {
+                    let length = point.knowledge.hand.in_suit(trumps).len();
+                    if length >= 3 && length < point.knowledge.partner.0.length[trumps] as usize { values.shcp } else { values.lhcp }
+                }
+                None => values.lhcp,
+            },
+        }
     };
-    let by_count = |point: &Point, threshold: f64| actual_at(point, contract(point, count(point) >= threshold));
-    let near = |point: &&Point| (20.0..=30.0).contains(&count(point));
+    let counts = [Count::Hcp, Count::Lhcp, Count::Shcp, Count::Classic];
+    // Partner's least, and `bonus` more when neither opponent has shown any
+    // points.
+    let count_by = |c: usize, bonus: u8, point: &Point| {
+        let silent = [&point.knowledge.left, &point.knowledge.right].iter().all(|shown| Knowledge::points(shown).0 == 0);
+        f64::from(mine(counts[c], point) + Knowledge::points(&point.knowledge.partner).0 + if silent { bonus } else { 0 })
+    };
+    let by_count = |c: usize, bonus: u8, point: &Point, threshold: f64| actual_at(point, contract(point, count_by(c, bonus, point) >= threshold));
+    let near = |point: &&Point| (12.0..=30.0).contains(&count_by(0, 0, point));
     let tuning: Vec<&Point> = points.iter().filter(|p| part(p) == 1).filter(near).collect();
-    let threshold = (30..=70)
-        .map(|half| f64::from(half) / 2.0)
-        .max_by_key(|&t| tuning.iter().map(|p| i64::from(by_count(p, t))).sum::<i64>())
-        .unwrap();
     let chosen: Vec<&Point> = tests.iter().copied().filter(near).collect();
-    let (mut over_count, mut over_game) = (Vec::new(), Vec::new());
-    for point in &chosen {
-        let game = expected_at(point, contract(point, true)) > expected_at(point, contract(point, false));
-        let ours = actual_at(point, contract(point, game));
-        over_count.push(f64::from(imps(ours - by_count(point, threshold))));
-        over_game.push(f64::from(imps(ours - actual_at(point, contract(point, true)))));
-    }
-    let (mean, error) = mean_and_error(&over_count);
+    let ours: Vec<i32> = chosen
+        .iter()
+        .map(|point| {
+            let game = expected_at(point, contract(point, true)) > expected_at(point, contract(point, false));
+            actual_at(point, contract(point, game))
+        })
+        .collect();
+    let over_game: Vec<f64> = chosen.iter().zip(&ours).map(|(point, &ours)| f64::from(imps(ours - actual_at(point, contract(point, true))))).collect();
     let (game_mean, game_error) = mean_and_error(&over_game);
     println!(
-        "game or a part score, moments where the seat's points and partner's expected points come to 20 to 30 ({}): the best count bids game at {threshold}; the model gains {mean:.3} ({error:.3}) IMPs a choice over it, and {game_mean:.3} ({game_error:.3}) over always bidding game",
+        "game or a part score, moments where the seat's points and partner's least come to 12 to 30 ({}): the model gains {game_mean:.3} ({game_error:.3}) IMPs a choice over always bidding game, and over the best count",
         chosen.len()
     );
+    for (c, count) in counts.iter().enumerate() {
+        for bonus in 0..=3 {
+            let threshold = (10..=40)
+                .map(f64::from)
+                .max_by_key(|&t| tuning.iter().map(|p| i64::from(by_count(c, bonus, p, t))).sum::<i64>())
+                .unwrap();
+            let over: Vec<f64> =
+                chosen.iter().zip(&ours).map(|(point, &ours)| f64::from(imps(ours - by_count(c, bonus, point, threshold)))).collect();
+            let (mean, error) = mean_and_error(&over);
+            let gains: Vec<f64> = chosen
+                .iter()
+                .map(|point| f64::from(imps(by_count(c, bonus, point, threshold) - actual_at(point, contract(point, true)))))
+                .collect();
+            let (gain, gain_error) = mean_and_error(&gains);
+            println!(
+                "    of {count:?} points, partner's least and {bonus} more when the opponents have shown none, which bids game at {threshold}: {mean:.3} ({error:.3}); the count gains {gain:.3} ({gain_error:.3}) over always bidding game"
+            );
+        }
+    }
 }
 
 /// The mean of `xs` and its standard error.
