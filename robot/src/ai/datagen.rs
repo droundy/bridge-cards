@@ -8,9 +8,11 @@
 //! the auction (its own hand, and what the calls so far show of the others)
 //! and asked about any contract, whether anyone bid it or not.
 //!
-//! The tricks hardly depend on the level, so each strain is played at its
-//! game level (3N, four of a major, five of a minor) when it may be, which
-//! the play model reads as the tricks that its side needs.  The players know
+//! Each strain is played at its game level (3N, four of a major, five of a
+//! minor) when it may be.  The play model learned to take the most tricks,
+//! whatever the contract, and reads the level only as one of its inputs; a
+//! contract played at the lowest level that is legal takes 0.005 tricks
+//! fewer (see `play_at_game_and_at_the_lowest_level`).  The players know
 //! what the real auction showed up to its final contract bid, which the
 //! contract's own bid takes the place of (see [`play_auction`]).
 
@@ -129,13 +131,25 @@ impl Player {
         game.hands = hands;
         game.original_hands = hands;
         game.lead = Some(declarer.next());
+        Self::play_out(&self.model, &mut self.rng, &mut game, convention)
+    }
+
+    /// Plays `game` out from its opening lead with `model` in every seat, the
+    /// calls read by `convention` and the hidden cards scrambled with `rng`,
+    /// and gives the tricks that the declarer's side took.
+    fn play_out(
+        model: &fitted_play::contest::Player,
+        rng: &mut rand::rngs::StdRng,
+        game: &mut GameState<()>,
+        convention: &Convention,
+    ) -> usize {
         while !game.hand_done {
             let mut legal = game.could_be_played();
             let card = if legal.len() == 1 {
                 legal.next().unwrap()
             } else {
-                let seen = fitted_play::contest::scramble(&game, &mut self.rng);
-                let card = self.model.card_by(&seen, convention);
+                let seen = fitted_play::contest::scramble(game, rng);
+                let card = model.card_by(&seen, convention);
                 if legal.contains(card) {
                     card
                 } else {
@@ -144,7 +158,7 @@ impl Player {
             };
             game.play(card);
         }
-        fitted_play::contest::declarer_tricks(&game)
+        fitted_play::contest::declarer_tricks(game)
     }
 }
 
@@ -334,5 +348,199 @@ mod tests {
                 assert!(t.as_u64().unwrap() + theirs <= 16, "{record}");
             }
         }
+    }
+
+    /// Plays every contract of `LEVEL_DEALS` (2000) deals from seed
+    /// `LEVEL_FIRST` (0) twice with the play model in `BID_DATA_MODEL`, with
+    /// the same luck: at its game level, as the data does, and at the lowest
+    /// level that is legal after the same calls; and, unless `LEVEL_DD` is
+    /// 0, solves it double dummy when the declaring side has 18 to 30 points.
+    /// Writes a line of JSON for each contract to `LEVEL_DATA`, on
+    /// `LEVEL_THREADS` (12) threads.  It says how much the play depends on
+    /// the level, which the play model reads, and how far its play is from
+    /// best play by everyone.
+    #[test]
+    #[ignore]
+    fn play_at_game_and_at_the_lowest_level() {
+        use bridge_solver::DoubleDummy;
+        use std::io::Write;
+        let var = |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
+        let model = std::env::var("BID_DATA_MODEL").unwrap();
+        let (deals, first, threads) = (var("LEVEL_DEALS", 2000), var("LEVEL_FIRST", 0), var("LEVEL_THREADS", 12));
+        let solve = var("LEVEL_DD", 1) == 1;
+        let out = std::sync::Mutex::new(std::fs::File::create(std::env::var("LEVEL_DATA").unwrap()).unwrap());
+        let next = std::sync::atomic::AtomicU64::new(first);
+        let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
+        std::thread::scope(|scope| {
+            for thread in 0..threads {
+                let (model, out, next) = (&model, &out, &next);
+                scope.spawn(move || {
+                    let player = Player::new(model, thread);
+                    let nothing = Convention::new("");
+                    loop {
+                        let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if seed >= first + deals {
+                            break;
+                        }
+                        let system = systems[(seed % 3) as usize];
+                        let table = system.convention();
+                        let (hands, dealer) = deal(seed);
+                        let bids = table_auction(&table, hands, dealer);
+                        let real = bids.iter().rev().find(|b| b.is_contract()).map_or("P".to_string(), |&b| bids_string(&[b]));
+                        let mut lines = String::new();
+                        for declarer in SEATS {
+                            for (s, strain) in STRAINS.into_iter().enumerate() {
+                                let (auction, known, convention, first_call) = match play_auction(&bids, dealer, declarer, strain) {
+                                    Some((auction, known)) => (auction, known, &*table, dealer),
+                                    None => (vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass], 0, &nothing, declarer),
+                                };
+                                let at = |level: usize| match strain {
+                                    None => Bid::NT(level),
+                                    Some(suit) => Bid::Suit(level, suit),
+                                };
+                                let last = auction.len() - 4;
+                                let lowest = (1..=7).find(|&level| bid_follows(&auction[..last], at(level))).unwrap();
+                                let mut taken = [0; 2];
+                                for (i, level) in [auction[last].level().unwrap(), lowest].into_iter().enumerate() {
+                                    let mut game = GameState::<()>::new();
+                                    game.set_system(system);
+                                    let mut calls = auction.clone();
+                                    calls[last] = at(level);
+                                    (game.dealer, game.bids, game.known_calls) = (first_call, calls, Some(known));
+                                    game.hands = hands;
+                                    game.original_hands = hands;
+                                    game.lead = Some(declarer.next());
+                                    let mut rng = rand::rngs::StdRng::seed_from_u64(seed * 20 + 5 * declarer as u64 + s as u64);
+                                    taken[i] = Player::play_out(&player.model, &mut rng, &mut game, convention);
+                                }
+                                let leader = declarer.next();
+                                let hcp = hands[declarer].values().hcp + hands[declarer + 2].values().hcp;
+                                let dd = (solve && (18..=30).contains(&hcp))
+                                    .then(|| 13 - DoubleDummy::new(strain).tricks(std::array::from_fn(|n| hands[leader + n])));
+                                lines += &format!(
+                                    "{}\n",
+                                    serde_json::json!({"seed": seed, "system": system.slug(), "real": real, "declarer": declarer.name(),
+                                        "strain": s, "hcp": hcp, "lowest": lowest, "game": taken[0], "low": taken[1], "dd": dd})
+                                );
+                            }
+                        }
+                        out.lock().unwrap().write_all(lines.as_bytes()).unwrap();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Plays contracts of `LOSS_DEALS` (300) deals from seed `LOSS_FIRST`
+    /// (3000000) with the play model in `BID_DATA_MODEL`, at their game level
+    /// as the data does, and solves each double dummy after every card, so
+    /// that each change in the declaring side's tricks with best play from
+    /// then on is charged to the player of the card: a card of the declaring
+    /// side can only lose it tricks, and a defender's can only give them.
+    /// The contracts are those whose declaring side has 20 to 28 points, in
+    /// notrump or in a suit in which it has eight cards or more.  Writes a
+    /// line of JSON for each contract to `LOSS_DATA`, on `LOSS_THREADS` (12)
+    /// threads: the tricks double dummy before the lead, the tricks taken,
+    /// and each loss as the trick, the place in it, who played (`D`eclarer,
+    /// `d`ummy, `L`eft or `R`ight of the declarer) and how many tricks.
+    #[test]
+    #[ignore]
+    fn losses_by_double_dummy() {
+        use bridge_solver::DoubleDummy;
+        use std::io::Write;
+        let var = |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
+        let model = std::env::var("BID_DATA_MODEL").unwrap();
+        let (deals, first, threads) = (var("LOSS_DEALS", 300), var("LOSS_FIRST", 3_000_000), var("LOSS_THREADS", 12));
+        let out = std::sync::Mutex::new(std::fs::File::create(std::env::var("LOSS_DATA").unwrap()).unwrap());
+        let next = std::sync::atomic::AtomicU64::new(first);
+        let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
+        std::thread::scope(|scope| {
+            for thread in 0..threads {
+                let (model, out, next) = (&model, &out, &next);
+                scope.spawn(move || {
+                    let player = Player::new(model, thread);
+                    let nothing = Convention::new("");
+                    loop {
+                        let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if seed >= first + deals {
+                            break;
+                        }
+                        let system = systems[(seed % 3) as usize];
+                        let table = system.convention();
+                        let (hands, dealer) = deal(seed);
+                        let bids = table_auction(&table, hands, dealer);
+                        for declarer in SEATS {
+                            let ours = hands[declarer] + hands[declarer + 2];
+                            let hcp = hands[declarer].values().hcp + hands[declarer + 2].values().hcp;
+                            for (s, strain) in STRAINS.into_iter().enumerate() {
+                                if !(20..=28).contains(&hcp) || strain.is_some_and(|suit| ours.in_suit(suit).len() < 8) {
+                                    continue;
+                                }
+                                let mut game = GameState::<()>::new();
+                                game.set_system(system);
+                                let convention: &Convention = match play_auction(&bids, dealer, declarer, strain) {
+                                    Some((auction, known)) => {
+                                        (game.dealer, game.bids, game.known_calls) = (dealer, auction, Some(known));
+                                        &table
+                                    }
+                                    None => {
+                                        (game.dealer, game.bids, game.known_calls) =
+                                            (declarer, vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass], Some(0));
+                                        &nothing
+                                    }
+                                };
+                                game.hands = hands;
+                                game.original_hands = hands;
+                                game.lead = Some(declarer.next());
+                                let mut rng = rand::rngs::StdRng::seed_from_u64(seed * 20 + 5 * declarer as u64 + s as u64);
+                                let taken = Player::play_out(&player.model, &mut rng, &mut game, convention);
+                                // The declaring side's tricks, those won and those to come with best play.
+                                let mut solver = DoubleDummy::new(strain);
+                                let mut left = hands;
+                                let (mut won, mut initial, mut ended) = (0, None, None);
+                                let mut losses = Vec::new();
+                                for (t, &(leader, cards)) in game.tricks.iter().enumerate() {
+                                    let ordered: [Cards; 4] = std::array::from_fn(|n| left[leader + n]);
+                                    let leaders = (leader as usize + declarer as usize).is_multiple_of(2);
+                                    let ours = |v: usize| won + if leaders { v } else { 13 - t - v };
+                                    let start = ours(solver.tricks(ordered));
+                                    // Best play from the end of a trick is best play from the start of the next.
+                                    assert_eq!(start, ended.unwrap_or(start));
+                                    initial.get_or_insert(start);
+                                    let mut last = start;
+                                    for k in 1..=4 {
+                                        let now = ours(solver.tricks_after(ordered, &cards[..k]));
+                                        if now != last {
+                                            let seat = leader + (k - 1);
+                                            let who = ["D", "L", "d", "R"][(seat as usize + 4 - declarer as usize) % 4];
+                                            losses.push(serde_json::json!([t, k - 1, who, last.abs_diff(now)]));
+                                        }
+                                        last = now;
+                                    }
+                                    for n in 0..4 {
+                                        left[leader + n] -= Cards::singleton(cards[n]);
+                                    }
+                                    let mut winner = 0;
+                                    for i in 1..4 {
+                                        let (a, b) = (cards[i], cards[winner]);
+                                        if (a.suit() == b.suit() && a > b) || (Some(a.suit()) == strain && Some(b.suit()) != strain) {
+                                            winner = i;
+                                        }
+                                    }
+                                    if (leader as usize + winner + declarer as usize).is_multiple_of(2) {
+                                        won += 1;
+                                    }
+                                    ended = Some(last);
+                                }
+                                assert_eq!(won, taken);
+                                let line = serde_json::json!({"seed": seed, "system": system.slug(), "declarer": declarer.name(), "strain": s,
+                                    "hcp": hcp, "dd": initial, "taken": taken, "losses": losses});
+                                writeln!(out.lock().unwrap(), "{line}").unwrap();
+                            }
+                        }
+                    }
+                });
+            }
+        });
     }
 }

@@ -613,6 +613,35 @@ pub(crate) const V2_BIG: Shape = Shape {
     tables: v2_tables_and!(Table::Later, Table::Trumps, Table::History, Table::Later2),
     layers: &[64, 32, 16],
 };
+/// [`V2_BIG`] without [`Table::Contract`], which compares the tricks that the
+/// declarer still needs with those left: the play is learned by the tricks
+/// it takes, whatever the contract, and the level hardly changes it (a
+/// contract played at the lowest level that is legal took 0.005 tricks fewer
+/// than at game).  A model of [`V2_BIG`] becomes one of it with the table's
+/// weights for each role and play, averaged over how often each state of
+/// the contract comes, added to [`Table::Trick`]'s of the same role and play
+/// (see `fold_the_contract_into_the_trick`).
+pub(crate) const V2_BIG_NO_CONTRACT: Shape = Shape {
+    name: "v2-big-no-contract",
+    heads: Heads::One,
+    tables: &[
+        Table::Trick,
+        Table::Above,
+        Table::Below,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::FirstPoints,
+        Table::SecondPoints,
+        Table::Later,
+        Table::Trumps,
+        Table::History,
+        Table::Later2,
+    ],
+    layers: &[64, 32, 16],
+};
 /// [`V2_TRUMPS_HISTORY`] and [`Table::Later`].
 pub(crate) const V2_LATER_TRUMPS_HISTORY: Shape =
     v2_and("v2-later-trumps-history", v2_tables_and!(Table::Later, Table::Trumps, Table::History));
@@ -895,6 +924,7 @@ pub(crate) const SHAPES: &[&Shape] = &[
     &V2_LATER_TRUMPS_HISTORY,
     &V2_TRUMPS_HISTORY_DEEP,
     &V2_BIG,
+    &V2_BIG_NO_CONTRACT,
     &V2_TRUMPS_HISTORY_LATER2,
     &V2_TRUMPS_HISTORY_LATER2_SIDES,
     &V2_TRUMPS_HISTORY_LATER2_DEFENDERS,
@@ -6727,6 +6757,79 @@ mod tests {
         let mut file = model_file::ModelFile::read(&std::env::var("PLAY_MODEL_FILE").expect("PLAY_MODEL_FILE"));
         file.learners.iter_mut().for_each(|learner| learner.adam = None);
         file.write(&std::env::var("PLAY_MODEL_OUT").expect("PLAY_MODEL_OUT"));
+    }
+
+    /// Folds [`Table::Contract`] of the model of [`V2_BIG`] in
+    /// `PLAY_FOLD_FROM` into [`Table::Trick`], as [`V2_BIG_NO_CONTRACT`]
+    /// says: for each role and play, the states of the contract are weighed
+    /// by how often a card that could be played looks them up, in
+    /// `PLAY_FOLD_DEALS` (2000) contest deals that the model plays in every
+    /// seat.  Each card's score then changes by its contract entry less their
+    /// mean, before the hidden layers.  Says on other deals how often the
+    /// folded model would play another card, and writes it as a play model
+    /// file to `PLAY_FOLD_OUT`, a learner with itself as its league, and as
+    /// weights to `PLAY_FOLD_TEXT` (a name that ends `-v2-big-no-contract.txt`).
+    #[test]
+    #[ignore]
+    fn fold_the_contract_into_the_trick() {
+        let old = read_model(&std::env::var("PLAY_FOLD_FROM").expect("PLAY_FOLD_FROM"));
+        assert_eq!(old.shape.name, V2_BIG.name);
+        let offset = |table: Table| old.shape.tables.iter().take_while(|&&t| t != table).map(|t| t.size()).sum::<usize>();
+        let (contract, trick, size) = (offset(Table::Contract), offset(Table::Trick), Table::Contract.size());
+        assert_eq!(size / 6, Table::Trick.size() / 4);
+        let convention = crate::BiddingSystem::Sayc.convention();
+        let mut counts = vec![0.0; size];
+        for mut game in contest::deals(17, number("PLAY_FOLD_DEALS", 2000)) {
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    for card in view.legal() {
+                        for &e in &old.entries(&view, card).one {
+                            if (contract..contract + size).contains(&e) {
+                                counts[e - contract] += 1.0;
+                            }
+                        }
+                    }
+                }
+                let card = model_card(&old, &game, &convention);
+                game.play(card);
+            }
+        }
+        let states: Vec<f64> = (0..6).map(|c| counts.iter().skip(c).step_by(6).sum()).collect();
+        let all: f64 = states.iter().sum();
+        println!("the states of the contract, beaten to made: {:?}", states.iter().map(|n| format!("{:.3}", n / all)).collect::<Vec<_>>());
+        let mut folded = old.clone();
+        for entry in 0..size / 6 {
+            let total: f64 = counts[entry * 6..entry * 6 + 6].iter().sum();
+            for c in 0..6 {
+                let share = if total > 0.0 { counts[entry * 6 + c] / total } else { 1.0 / 6.0 };
+                for t in 0..4 {
+                    folded.network.add_entry(contract + entry * 6 + c, trick + entry * 4 + t, share);
+                }
+            }
+        }
+        let folded = folded.without_tables(&[Table::Contract]).grown_to(&V2_BIG_NO_CONTRACT).unwrap();
+        let (mut views, mut differ) = (0, 0);
+        for mut game in contest::deals(18, number("PLAY_FOLD_CHECK", 300)) {
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    if view.legal().len() > 1 {
+                        views += 1;
+                        differ += (view.best(&old) != view.best(&folded)) as usize;
+                    }
+                }
+                let card = model_card(&old, &game, &convention);
+                game.play(card);
+            }
+        }
+        println!("the folded model would play another card in {differ} of {views} choices ({:.2}%)", 100.0 * differ as f64 / views as f64);
+        model_file::ModelFile {
+            round: 0,
+            best: folded.clone(),
+            learners: vec![model_file::Learner { model: folded.clone(), adam: None }],
+            league: vec![(0, folded.clone())],
+        }
+        .write(&std::env::var("PLAY_FOLD_OUT").expect("PLAY_FOLD_OUT"));
+        folded.network.write(&std::env::var("PLAY_FOLD_TEXT").expect("PLAY_FOLD_TEXT"));
     }
 
     /// Writes a play model file (see `model_file`) to `PLAY_MODEL_FILE` for a

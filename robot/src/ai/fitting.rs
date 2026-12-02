@@ -253,6 +253,18 @@ impl Network {
         }
     }
 
+    /// Adds to entry `to` the weights of entry `from` times `factor`: its
+    /// linear weight and its weights into the first layer.
+    #[cfg(test)]
+    pub(crate) fn add_entry(&mut self, from: usize, to: usize, factor: f64) {
+        self.params[to] += factor * self.params[from];
+        let h = self.layers.first().copied().unwrap_or(0);
+        let (from, to) = (self.weights(0, 0) + from * h, self.weights(0, 0) + to * h);
+        for k in 0..h {
+            self.params[to + k] += factor * self.params[from + k];
+        }
+    }
+
     /// Where the weights into `layer` of `head` start (every head shares
     /// the first layer).
     fn weights(&self, layer: usize, head: usize) -> usize {
