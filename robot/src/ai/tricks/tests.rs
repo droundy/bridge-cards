@@ -248,16 +248,20 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
 
 /// A moment of the auction of a deal of the data: what the seat to call
 /// knows, and the tricks that each declarer (from that seat) took in each of
-/// [`STRAINS`].
+/// [`STRAINS`], and whether the seat's side won the auction (`None` if
+/// it was passed out).
 struct Point {
     seed: u64,
     knowledge: Knowledge,
     tricks: [[u8; 5]; 4],
+    won: Option<bool>,
 }
 
 /// Up to `per_deal` moments of the auction (each a call but the last three
-/// passes, chosen at random by the deal's seed) of each deal of `line`.
-fn points_of(line: &str, per_deal: usize) -> Vec<Point> {
+/// passes, chosen at random by the deal's seed) of each deal of `line`;
+/// with `actual`, the points that partner has shown are their real
+/// high-card points, as if the auction had told them exactly.
+fn points_of(line: &str, per_deal: usize, actual: bool) -> Vec<Point> {
     let record: serde_json::Value = serde_json::from_str(line).unwrap();
     let seed = record["seed"].as_u64().unwrap();
     let system = parse_system(record["system"].as_str().unwrap()).unwrap();
@@ -267,22 +271,30 @@ fn points_of(line: &str, per_deal: usize) -> Vec<Point> {
     let taken = |seat: Seat, s: usize| record["tricks"][seat.name()][s].as_u64().unwrap() as u8;
     let table = system.convention();
     let mut rng = StdRng::seed_from_u64(seed ^ 0x7ac1);
+    let winner = bids.iter().rposition(|b| b.is_contract()).map(|i| dealer + i);
     let mut moments: Vec<usize> = (0..bids.len() - 3).collect();
     let mut out = Vec::new();
     while out.len() < per_deal && !moments.is_empty() {
         let i = moments.swap_remove(rng.gen_range(0..moments.len()));
         let seat = dealer + i;
-        let knowledge = Knowledge::new(&table, dealer, &bids[..i], seat, hand(seat));
+        let mut knowledge = Knowledge::new(&table, dealer, &bids[..i], seat, hand(seat));
+        if actual {
+            let hcp = hand(seat + 2).values().hcp;
+            for bound in [&mut knowledge.partner.0, &mut knowledge.partner.1] {
+                (bound.hcp, bound.lhcp, bound.shcp) = (hcp, hcp, hcp);
+            }
+        }
         let tricks = Declarer::ALL.map(|d| std::array::from_fn(|s| taken(d.seat(seat), s)));
-        out.push(Point { seed, knowledge, tricks });
+        out.push(Point { seed, knowledge, tricks, won: winner.map(|w| w == seat || w == seat + 2) });
     }
     out
 }
 
 /// The twenty questions of a moment, with their answers, for a model of
-/// `shape`.
-fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>) -> impl Iterator<Item = Row> + '_ {
-    Declarer::ALL.into_iter().enumerate().flat_map(move |(d, declarer)| {
+/// `shape`; with `winners`, only those of the side that won the auction.
+fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: bool) -> impl Iterator<Item = Row> + '_ {
+    Declarer::ALL.into_iter().filter(move |d| !winners || point.won == Some(d.ours())).flat_map(move |declarer| {
+        let d = declarer as usize;
         STRAINS.into_iter().enumerate().map(move |(s, strain)| Row {
             entries: shape.entries(&point.knowledge, strain, declarer),
             kind: kind(strain, declarer) as u8,
@@ -307,7 +319,12 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>) -> impl Iter
 /// or `none` (all weighed alike).  No one bids those suits, so their
 /// questions matter less, and with them weighed alike the model is too flat
 /// on major-suit games with a known fit; the weight hardly matters between
-/// 1/5 and 1/100.  The model is written to `TRICKS_OUT`,
+/// 1/5 and 1/100.  With `TRICKS_SIDE=winners` (rather than `all`), only
+/// the contracts of the side that won the real auction are fitted and
+/// tested, and the choices of contract only where the seat's side won it.
+/// With `TRICKS_PARTNER=actual` (rather than `shown`), partner's points are
+/// known exactly, to tell what game needs from what the auction tells.
+/// The model is written to `TRICKS_OUT`,
 /// if given; with
 /// `TRICKS_MODEL`, a model already fitted is read instead.  The test
 /// reports the log-likelihood per question beside that of the tricks of each
@@ -350,10 +367,25 @@ fn fit_tricks_model() {
         .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
         .take(deals)
         .collect();
-    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, per_deal)).collect();
+    let actual = match var("TRICKS_PARTNER", "shown").as_str() {
+        "shown" => false,
+        "actual" => true,
+        other => panic!("TRICKS_PARTNER is shown or actual, not {other}"),
+    };
+    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, per_deal, actual)).collect();
     drop(lines);
     let part = |p: &Point| p.seed % 5;
-    let rows = |which: u64| -> Vec<Row> { points.iter().filter(|p| part(p) == which || (which == 2 && part(p) > 2)).flat_map(|p| rows_of(shape, p, less)).collect() };
+    let winners = match var("TRICKS_SIDE", "all").as_str() {
+        "all" => false,
+        "winners" => true,
+        other => panic!("TRICKS_SIDE is all or winners, not {other}"),
+    };
+    let rows = |which: u64| -> Vec<Row> {
+        points.iter().filter(|p| part(p) == which || (which == 2 && part(p) > 2)).flat_map(|p| rows_of(shape, p, less, winners)).collect()
+    };
+    // The moments that the seat's side declares in, for the tests of its
+    // choices: all, or with `winners` those where it won the auction.
+    let declaring = |p: &&Point| !winners || p.won == Some(true);
     let (train, held, test) = (rows(2), rows(1), rows(0));
     println!(
         "{} moments of {} deals: {} questions to fit, {} to choose the penalty, {} to test, in {:.0} s",
@@ -435,7 +467,7 @@ fn fit_tricks_model() {
     }
 
     // How well the chance of making game, when the seat's side declares, is calibrated.
-    let tests: Vec<&Point> = points.iter().filter(|p| part(p) == 0).collect();
+    let tests: Vec<&Point> = points.iter().filter(|p| part(p) == 0).filter(declaring).collect();
     // Every game, and the major-suit games where the side has a known fit
     // of eight or more, or else 3N.
     let known_fit = |point: &Point, strain: Option<Suit>| {
@@ -603,7 +635,7 @@ fn fit_tricks_model() {
     };
     let by_count = |c: usize, bonus: u8, point: &Point, threshold: f64| actual_at(point, contract(point, count_by(c, bonus, point) >= threshold));
     let near = |point: &&Point| (12.0..=30.0).contains(&count_by(0, 0, point));
-    let tuning: Vec<&Point> = points.iter().filter(|p| part(p) == 1).filter(near).collect();
+    let tuning: Vec<&Point> = points.iter().filter(|p| part(p) == 1).filter(declaring).filter(near).collect();
     let chosen: Vec<&Point> = tests.iter().copied().filter(near).collect();
     let ours: Vec<i32> = chosen
         .iter()
