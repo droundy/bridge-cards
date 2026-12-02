@@ -567,7 +567,10 @@ mod tests {
     /// the opening lead, the cards each hand holds then (by who holds them,
     /// `D`, `L`, `d` and `R`, and by suit from clubs to spades, as ranks
     /// from 2 to 14), the card led, and the defenders' tricks from then on
-    /// with best play after each card that could be led.  It is for seeing
+    /// with best play after each card that could be led, the calls the play
+    /// model may read (each as who made it, numbered as `D`, `L`, `d`, `R`
+    /// from 0, and the call) and the tricks before (each as who led it, by
+    /// the same numbers, and its cards in the order played).  It is for seeing
     /// which suits the defence leads, against those it should.  The deals
     /// are `LEADS_DEALS` (600) from seed `LEADS_FIRST` (3000000), on
     /// `LEADS_THREADS` (12) threads.
@@ -600,6 +603,14 @@ mod tests {
                             let mut solver = DoubleDummy::new(strain);
                             let mut left = hands;
                             let opening = game.tricks[0].1[0].suit() as usize;
+                            let role = |seat: Seat| (seat as usize + 4 - declarer as usize) % 4;
+                            let auction: Vec<_> = game
+                                .known_bids()
+                                .iter()
+                                .enumerate()
+                                .map(|(i, &bid)| serde_json::json!([role(game.dealer + i), bids_string(&[bid])]))
+                                .collect();
+                            let mut earlier = Vec::new();
                             for (t, &(leader, cards)) in game.tricks.iter().enumerate() {
                                 let who = (leader as usize + 4 - declarer as usize) % 4;
                                 if who % 2 == 1 {
@@ -613,9 +624,11 @@ mod tests {
                                     lines += &format!(
                                         "{}\n",
                                         serde_json::json!({"seed": seed, "strain": s, "hcp": hcp, "trick": t, "who": if who == 1 { "L" } else { "R" },
-                                            "opening": opening, "hands": held, "led": [cards[0].suit() as usize, cards[0].rank()], "values": values})
+                                            "opening": opening, "hands": held, "led": [cards[0].suit() as usize, cards[0].rank()], "values": values,
+                                            "auction": auction, "earlier": earlier})
                                     );
                                 }
+                                earlier.push(serde_json::json!([role(leader), cards.map(|c| [c.suit() as usize, c.rank() as usize])]));
                                 for n in 0..4 {
                                     left[leader + n] -= Cards::singleton(cards[n]);
                                 }
