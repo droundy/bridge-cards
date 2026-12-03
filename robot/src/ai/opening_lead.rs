@@ -308,8 +308,8 @@ pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> 
     leads.into_iter().map(|(_, card)| card).collect()
 }
 
-/// Other ways of ordering the opening leads, beside [`likely_opening_leads`],
-/// for the fits in the tests and for the "opening lead" benchmarks to compare.
+/// Opening leads to try [`likely_opening_leads`] on, for the fits in the tests
+/// and for the "opening lead" benchmark.
 #[cfg(any(test, feature = "benchmarks"))]
 pub(crate) mod candidates {
     use super::*;
@@ -335,139 +335,6 @@ pub(crate) mod candidates {
             index += 16;
         }
         games
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The lead from `hand` that `score` scores highest.
-    pub(crate) fn best_lead(hand: Cards, score: impl Fn(Card) -> f64) -> Card {
-        let mut best = (f64::MIN, None);
-        for card in hand {
-            let s = score(card);
-            if s > best.0 {
-                best = (s, Some(card));
-            }
-        }
-        best.1.unwrap()
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The first of [`likely_opening_leads`], without sorting the others.
-    pub(crate) fn linear_lead(auction: &Auction, hand: Cards) -> Card {
-        let weights = weights_for(auction);
-        best_lead(hand, |card| lead_score(auction, hand, card, weights))
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The lead that an n-tuple network with `weights` scores highest.
-    pub(crate) fn tuple_lead(weights: &[f64], auction: &Auction, hand: Cards) -> Card {
-        best_lead(hand, |card| tuple_score(weights, &tuple_entries(auction, hand, card)))
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The lead that [`pruned_suit_score`] scores highest.
-    pub(crate) fn pruned_lead(auction: &Auction, hand: Cards) -> Card {
-        best_lead(hand, |card| pruned_suit_score(auction, hand, card))
-    }
-
-    /// The tables of an n-tuple network for the opening lead: their sizes,
-    /// and the plain facts about a lead that index each of them.
-    pub(crate) const TUPLES: [(usize, &str); 6] = [
-        (13 * 64, "the rank, and which of the three ranks above and below it are held"),
-        (32 * 7, "which of the ace to the ten of the suit are held, and its length"),
-        (13 * 7, "the rank and the length of the suit"),
-        (64, "who bid the suit, whether it is trumps, whether the contract is doubled"),
-        (8 * 7, "the level and the length of the suit"),
-        (7 * 7, "the length of the trumps and of the suit"),
-    ];
-
-    /// The entries of the tables of `TUPLES`, laid end to end, that leading
-    /// `card` from `hand` after `auction` looks up, one in each table.
-    pub(crate) fn tuple_entries(auction: &Auction, hand: Cards, card: Card) -> [usize; TUPLES.len()] {
-        let suit = card.suit();
-        let rank = card.rank() as u32;
-        let (above, below) = (hand.above(card, 3) as u32, hand.below(card, 3) as u32);
-        let length = hand.in_suit(suit).len().min(7) as u32 - 1;
-        let bid = (0..4).fold(0, |bits, seat| bits | (auction.bid[seat][suit as usize] as u32) << seat);
-        let trump_length = auction.trump.map_or(0, |t| hand.in_suit(t).len().min(6)) as u32;
-        let indices = [
-            (rank - 2) * 64 + above * 8 + below,
-            hand.top_ranks(suit, 5) as u32 * 7 + length,
-            (rank - 2) * 7 + length,
-            bid | ((auction.trump == Some(suit)) as u32) << 4 | (auction.doubled_by.is_some() as u32) << 5,
-            auction.level as u32 * 7 + length,
-            trump_length * 7 + length,
-        ];
-        let mut entries = [0; TUPLES.len()];
-        let mut offset = 0;
-        for (t, index) in indices.into_iter().enumerate() {
-            debug_assert!((index as usize) < TUPLES[t].0, "{}", TUPLES[t].1);
-            entries[t] = offset + index as usize;
-            offset += TUPLES[t].0;
-        }
-        entries
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The score of a lead in an n-tuple network: the sum of its entries.
-    pub(crate) fn tuple_score(weights: &[f64], entries: &[usize]) -> f64 {
-        entries.iter().map(|&e| weights[e]).sum()
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// A pruned network for suit contracts, fitted to plain facts about the
-    /// lead (the length, rank and honours of its suit, who bid it and so on),
-    /// written out as its closed-form sum.
-    pub(crate) fn pruned_suit_score(auction: &Auction, hand: Cards, card: Card) -> f64 {
-        let suit = card.suit();
-        let holding = hand.in_suit(suit);
-        let has = |rank: u8| holding.contains(Card::new(suit, rank)) as u8 as f64;
-        let bid = |seat: usize| auction.bid[seat][suit as usize] as u8 as f64;
-        let rank = card.rank();
-        let length = holding.len() as f64 / 4.0;
-        let higher = (holding & Cards::higher_than(card)).len() as f64 / 4.0;
-        let (ace, king, queen, jack, ten) = (has(14), has(13), has(12), has(11), has(10));
-        let points = holding.high_card_points() as f64 / 4.0;
-        let touching_above = if rank < 14 { has(rank + 1) } else { 0.0 };
-        let touching_below = if rank > 2 { has(rank - 1) } else { 0.0 };
-        let trumps = (auction.trump == Some(suit)) as u8 as f64;
-        let level = auction.level as f64 / 7.0;
-        let doubled = auction.doubled_by.is_some() as u8 as f64;
-        let dummy_bid_a_side_suit =
-            (0..4).any(|s| s != suit as usize && auction.bid[1][s]) as u8 as f64;
-        let trump_length = auction.trump.map_or(0.0, |t| hand.in_suit(t).len() as f64 / 4.0);
-        let relu = |x: f64| x.max(0.0);
-        -0.15 * ace - 0.08 * bid(3) - 0.52 * relu(0.12 * ace) - 0.57 * relu(0.14 * ace)
-            + 4.59
-                * relu(
-                    2.69 - 1.74 * length + 0.76 * higher - 0.97 * king + 0.17 * queen - 0.31 * ten
-                        - 0.98 * points
-                        + 0.25 * touching_above
-                        - 0.72 * touching_below
-                        - 0.13 * bid(0)
-                        - 0.44 * bid(1)
-                        + 0.76 * bid(2)
-                        - 1.13 * bid(3)
-                        + 0.42 * level
-                        - 0.16 * dummy_bid_a_side_suit
-                        + 0.91 * trump_length,
-                )
-            + 4.78
-                * relu(
-                    -0.93 - 0.49 * length + 1.34 * (rank as f64 / 14.0) - 3.47 * higher
-                        + 0.06 * ace
-                        + 0.36 * king
-                        - 0.15 * queen
-                        + 0.04 * jack
-                        + 0.25 * ten
-                        + 0.76 * points
-                        + 1.76 * touching_below
-                        - 0.38 * trumps
-                        + 0.16 * bid(0)
-                        - 0.13 * bid(1)
-                        - 0.59 * bid(3)
-                        + 0.04 * level
-                        - 0.40 * doubled,
-                )
     }
 }
 
@@ -817,20 +684,6 @@ mod tests {
         weights
     }
 
-    /// The choices of `leads` for the fits of `fitting`: each lead's entries
-    /// of the tables of `TUPLES`, and its mean tricks.
-    fn tuple_choices(leads: &[&Lead]) -> fitting::Choices {
-        leads
-            .iter()
-            .map(|lead| {
-                lead.values
-                    .iter()
-                    .map(|&(card, value)| (tuple_entries(&lead.auction, lead.hand, card).to_vec(), value))
-                    .collect()
-            })
-            .collect()
-    }
-
     fn by_contract(leads: &[Lead], notrump: bool) -> Vec<&Lead> {
         leads
             .iter()
@@ -878,45 +731,6 @@ mod tests {
             for (name, weight) in FEATURES.iter().zip(weights) {
                 println!("    {weight:.3}, // {name}");
             }
-        }
-    }
-
-    /// Fits an n-tuple network over the tables of `TUPLES` to the data in
-    /// `OPENING_LEAD_DATA` with `fitting`, picking the penalty by five-fold
-    /// cross-validation, and prints the tricks of its first lead, and those
-    /// of the linear `likely_opening_leads`, on all the deals of the data in
-    /// `OPENING_LEAD_TEST`.  `OPENING_LEAD_STEPS` (500) is the number of steps
-    /// of each fit.
-    #[test]
-    #[ignore]
-    fn fit_opening_lead_tuples() {
-        let leads = read_leads(&std::env::var("OPENING_LEAD_DATA").expect("OPENING_LEAD_DATA"));
-        let test = read_leads(&std::env::var("OPENING_LEAD_TEST").expect("OPENING_LEAD_TEST"));
-        let steps = std::env::var("OPENING_LEAD_STEPS")
-            .ok()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(500);
-        let size: usize = TUPLES.iter().map(|t| t.0).sum();
-        for notrump in [true, false] {
-            let leads = tuple_choices(&by_contract(&leads, notrump));
-            let test_leads = by_contract(&test, notrump);
-            println!(
-                "{} {} test leads, likely_opening_leads: {:.4} tricks",
-                test_leads.len(),
-                if notrump { "notrump" } else { "suit" },
-                mean_tricks(&test_leads, |lead| likely_opening_leads(&lead.auction, lead.hand)[0]),
-            );
-            let penalties = [0.0, 0.0001, 0.001, 0.01];
-            let (penalty, held_out) = fitting::cross_validate(&leads, &|| fitting::Network::new(size, 0, 0, 0), &penalties, steps);
-            for (penalty, tricks) in held_out {
-                println!("  penalty {penalty}: {tricks:.4} tricks held out");
-            }
-            let weights = fitting::fit(&leads.iter().collect::<Vec<_>>(), fitting::Network::new(size, 0, 0, 0), penalty, steps);
-            let test_choices = tuple_choices(&test_leads);
-            println!(
-                "  best penalty {penalty}: {:.4} tricks on the test leads",
-                weights.mean_value(&test_choices.iter().collect::<Vec<_>>()),
-            );
         }
     }
 

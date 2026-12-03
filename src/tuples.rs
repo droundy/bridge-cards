@@ -31,12 +31,6 @@ impl Cards {
         (((suit_bits << n) >> card.rank()) & ((1 << n) - 1)) as usize
     }
 
-    /// Which of the `n` highest ranks of `suit` these cards hold, as the bits
-    /// of a number below `2^n`: the ace is bit `n - 1`.
-    pub const fn top_ranks(self, suit: Suit, n: u32) -> usize {
-        ((self.suit_bits(suit) >> (15 - n)) & ((1 << n) - 1)) as usize
-    }
-
     /// Which of `hands` holds each of the `n` cards just above `card` in its
     /// suit, as a number below `5^n` whose digit `k` in base 5 is for the
     /// card `k + 1` ranks above: 0 if no hand holds it, or else 1 more than
@@ -140,8 +134,6 @@ mod tests {
                     let below = number((1..=n).rev().map(|i| holds(hand, suit, rank - i)));
                     assert_eq!(hand.above(card, n as u32), above, "{hand:?} {card:?} {n}");
                     assert_eq!(hand.below(card, n as u32), below, "{hand:?} {card:?} {n}");
-                    let top = number((0..n).rev().map(|i| holds(hand, suit, 14 - i)));
-                    assert_eq!(hand.top_ranks(suit, n as u32), top, "{hand:?} {suit:?} {n}");
                 }
             }
         }
