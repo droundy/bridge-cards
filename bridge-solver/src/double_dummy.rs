@@ -50,6 +50,41 @@ impl Renumbering {
     }
 }
 
+/// The most tricks, from none to `n`, that `makes` says can be taken, where
+/// `makes(target)` is true for fewer tricks whenever it is for more.  It is
+/// found by bisection, or, when `guess` is near, by stepping up or down from
+/// it one trick at a time.
+fn most_tricks(n: usize, guess: Option<usize>, mut makes: impl FnMut(usize) -> bool) -> usize {
+    match guess {
+        None => {
+            let (mut low, mut high) = (0, n);
+            while low < high {
+                let target = (low + high).div_ceil(2);
+                if makes(target) {
+                    low = target;
+                } else {
+                    high = target - 1;
+                }
+            }
+            low
+        }
+        Some(guess) => {
+            let mut tricks = guess.min(n);
+            if makes(tricks) {
+                while tricks < n && makes(tricks + 1) {
+                    tricks += 1;
+                }
+            } else {
+                tricks -= 1;
+                while !makes(tricks) {
+                    tricks -= 1;
+                }
+            }
+            tricks
+        }
+    }
+}
+
 /// What is known of each position.
 type Bounds = HashMap<Starting, Known, BuildHasherDefault<PositionHasher>>;
 
@@ -88,16 +123,9 @@ impl DoubleDummy {
             unknown: Cards::EMPTY,
         };
         position.check();
-        let (mut low, mut high) = (0, hands[0].len());
-        while low < high {
-            let target = (low + high).div_ceil(2);
-            if self.at_least(position, target) {
-                low = target;
-            } else {
-                high = target - 1;
-            }
-        }
-        low
+        most_tricks(hands[0].len(), None, |target| {
+            self.at_least(position, target)
+        })
     }
 
     /// The tricks that the side that led this trick takes, with best play by
@@ -154,40 +182,11 @@ impl DoubleDummy {
     fn search_after(&mut self, hands: [Cards; 4], plays: &[Card], guess: Option<usize>) -> usize {
         let n = hands[0].len();
         let winner = winner_so_far(plays, self.trump);
-        let mut makes = |target: usize| {
-            let mut trick = [plays[0]; 4];
-            trick[..plays.len()].copy_from_slice(plays);
-            target == 0 || self.makes_from(hands, &mut trick, plays.len(), winner, target)
-        };
-        match guess {
-            None => {
-                let (mut low, mut high) = (0, n);
-                while low < high {
-                    let target = (low + high).div_ceil(2);
-                    if makes(target) {
-                        low = target;
-                    } else {
-                        high = target - 1;
-                    }
-                }
-                low
-            }
-            Some(guess) => {
-                // Up or down from the guess, one trick at a time.
-                let mut tricks = guess.min(n);
-                if makes(tricks) {
-                    while tricks < n && makes(tricks + 1) {
-                        tricks += 1;
-                    }
-                } else {
-                    tricks -= 1;
-                    while !makes(tricks) {
-                        tricks -= 1;
-                    }
-                }
-                tricks
-            }
-        }
+        let mut trick = [plays[0]; 4];
+        trick[..plays.len()].copy_from_slice(plays);
+        most_tricks(n, guess, |target| {
+            target == 0 || self.makes_from(hands, &mut { trick }, plays.len(), winner, target)
+        })
     }
 
     /// Whether the side on lead in `position` can take at least `target` of
@@ -221,25 +220,22 @@ impl DoubleDummy {
         if target > upper {
             return false;
         }
-        let mut lead = known.lead;
-        let makes = {
-            // The lead that made a target before is tried first.
-            let mut trick = [Card::S2; 4];
-            let tried = known.lead;
-            let leads = tried.into_iter().chain(
-                likely_plays(self.trump, &position.hands, &[]).filter(|&card| Some(card) != tried),
-            );
-            let mut makes = false;
-            for card in leads {
-                trick[0] = card;
-                if self.makes_from(position.hands, &mut trick, 1, 0, target) {
-                    lead = Some(card);
-                    makes = true;
-                    break;
-                }
+        // The lead that made a target before is tried first.
+        let tried = known.lead;
+        let leads = tried.into_iter().chain(
+            likely_plays(self.trump, &position.hands, &[]).filter(|&card| Some(card) != tried),
+        );
+        let mut trick = [Card::S2; 4];
+        let mut lead = tried;
+        let mut makes = false;
+        for card in leads {
+            trick[0] = card;
+            if self.makes_from(position.hands, &mut trick, 1, 0, target) {
+                lead = Some(card);
+                makes = true;
+                break;
             }
-            makes
-        };
+        }
         let (lower, upper) = if makes {
             (lower.max(target).max(sure), upper)
         } else {
