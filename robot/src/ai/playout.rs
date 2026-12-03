@@ -11,7 +11,7 @@
 //! price is that the cards played after the first are the model's, not
 //! the best that anyone could find.
 
-use super::ensemble::{cheapest, Hidden, Weighted};
+use super::ensemble::{best_cheapest, Hidden, Weighted};
 use super::fitted_play::{model, Model, View};
 use super::{PlayAI, RandomPlay};
 use crate::GameState;
@@ -119,16 +119,8 @@ impl PlayAI for PlayoutPlay {
         let Some(totals) = card_values(game, &candidates, &deals, [model, model], convention) else {
             return RandomPlay.play(game);
         };
-        let best = totals.iter().copied().fold(f64::MIN, f64::max);
-        cheapest(
-            candidates
-                .into_iter()
-                .zip(totals)
-                .filter(|&(_, total)| total == best)
-                .map(|(card, _)| card),
-            game.trump(),
-        )
-        .unwrap()
+        let totals: Vec<(Card, f64)> = candidates.into_iter().zip(totals).collect();
+        best_cheapest(&totals, true, game.trump()).unwrap()
     }
 }
 

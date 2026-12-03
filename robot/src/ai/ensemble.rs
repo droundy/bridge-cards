@@ -459,11 +459,20 @@ pub(crate) fn starting_with<C>(
     ))
 }
 
-/// Of `cards`, the cheapest to play: the lowest, and a trump only when there
-/// is nothing else.
-pub(crate) fn cheapest(cards: impl IntoIterator<Item = Card>, trump: Option<Suit>) -> Option<Card> {
-    cards
-        .into_iter()
+/// Of the cards with the best of `values`, the one that is cheapest to play:
+/// the lowest, and a trump only when there is nothing else.  The best value is
+/// the greatest if `wants_most`, and otherwise the least.
+pub(crate) fn best_cheapest(
+    values: &[(Card, f64)],
+    wants_most: bool,
+    trump: Option<Suit>,
+) -> Option<Card> {
+    let sign = if wants_most { 1.0 } else { -1.0 };
+    let best = values.iter().map(|&(_, value)| sign * value).fold(f64::MIN, f64::max);
+    values
+        .iter()
+        .filter(|&&(_, value)| (sign * value - best).abs() < 1e-9)
+        .map(|&(card, _)| card)
         .min_by_key(|card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 })
 }
 
@@ -705,36 +714,17 @@ impl PlayAI for EnsemblePlay {
         let Some((hidden, deals)) = self.ensemble(game, deals_for(tricks_left)) else {
             return RandomPlay.play(game);
         };
-        let Some(values) = values_over(game, &hidden, &deals) else {
-            return RandomPlay.play(game);
-        };
         if deals.is_empty() {
             return RandomPlay.play(game);
         }
+        let Some(values) = values_over(game, &hidden, &deals) else {
+            return RandomPlay.play(game);
+        };
         let totals: Vec<(Card, f64)> = values
             .into_iter()
-            .map(|(card, values)| (card, values.into_iter().fold(0.0, |total, value| total + value)))
+            .map(|(card, values)| (card, values.into_iter().sum()))
             .collect();
-        let trump = game.trump();
-        // The best card, and of cards as good, the cheapest.
-        let wants_most = plays_for_the_leaders(game);
-        let better = |a: f64, b: f64| if wants_most { a > b } else { a < b };
-        let best = totals
-            .iter()
-            .map(|&(_, total)| total)
-            .fold(None, |best: Option<f64>, total| match best {
-                Some(best) if !better(total, best) => Some(best),
-                _ => Some(total),
-            })
-            .unwrap();
-        cheapest(
-            totals
-                .iter()
-                .filter(|&&(_, total)| (total - best).abs() < 1e-9)
-                .map(|&(card, _)| card),
-            trump,
-        )
-        .unwrap()
+        best_cheapest(&totals, plays_for_the_leaders(game), game.trump()).unwrap()
     }
 }
 
@@ -748,14 +738,14 @@ mod tests {
     use bridge_solver::Naive;
 
     impl Hidden {
-    /// How many of the calls that the two hands made the robot would not have
-    /// made with the hands of `deal`, bidding by `convention`, found by asking
-    /// the convention for the bid of every hand, which takes most of a
-    /// millisecond a deal.  [`Replay::calls_missed`] says the same much faster,
-    /// and this is what it is tested against.
-    pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
-        let hands = [0, 1].map(|i| (deal[i] + self.played[i]).values());
-        calls_missed(convention, &self.bids, &self.calls, &hands)
+        /// How many of the calls that the two hands made the robot would not have
+        /// made with the hands of `deal`, bidding by `convention`, found by asking
+        /// the convention for the bid of every hand, which takes most of a
+        /// millisecond a deal.  [`Replay::calls_missed`] says the same much faster,
+        /// and this is what it is tested against.
+        pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
+            let hands = [0, 1].map(|i| (deal[i] + self.played[i]).values());
+            calls_missed(convention, &self.bids, &self.calls, &hands)
     }
 
     /// One deal of the hands, in the order of `seats`, and whether it fits the
