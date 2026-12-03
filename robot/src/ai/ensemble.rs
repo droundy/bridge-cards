@@ -872,6 +872,7 @@ pub(crate) fn cheapest(cards: impl IntoIterator<Item = Card>, trump: Option<Suit
 /// trick wins by playing it, when `starting` has every hand, with best play
 /// after that, where `in_trick` have been played to the trick already.
 /// `legal` must be every card that can be played.
+#[cfg(any(test, feature = "benchmarks"))]
 pub(crate) fn card_values(
     starting: Starting,
     trump: Option<Suit>,
@@ -890,24 +891,26 @@ pub(crate) fn card_values(
 /// Each card that the player to play in `game` could play, with its value
 /// ([`card_values`]) in each of `deals` of the hands of `hidden`, in the
 /// order of the deals.  `None` if there is no trick being played.
+///
+/// One solver works out every deal.  What it knows of a position holds
+/// whatever deal the position came from, since a position is every hand,
+/// so the positions that the deals share are worked out once.
 pub(crate) fn values_over<C>(
     game: &GameState<C>,
     hidden: &Hidden,
     deals: &[[Cards; 2]],
 ) -> Option<Vec<(Card, Vec<f64>)>> {
     let legal = game.could_be_played();
-    let trump = game.trump();
     let mut values: Vec<(Card, Vec<f64>)> = legal
         .map(|card| (card, Vec::with_capacity(deals.len())))
         .collect();
+    let mut solver = DoubleDummy::new(game.trump());
     for &deal in deals {
         let (starting, in_trick) = starting_with(game, hidden, deal)?;
-        for ((card, all), (played, value)) in values
-            .iter_mut()
-            .zip(card_values(starting, trump, &in_trick, legal))
-        {
-            debug_assert_eq!(*card, played);
-            all.push(value);
+        let tricks = solver.tricks_after_each(starting.hands, &in_trick);
+        debug_assert!(tricks.iter().map(|&(card, _)| card).eq(legal));
+        for ((_, all), (_, tricks)) in values.iter_mut().zip(tricks) {
+            all.push(tricks as f64);
         }
     }
     Some(values)
