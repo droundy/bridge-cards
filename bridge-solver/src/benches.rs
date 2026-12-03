@@ -120,7 +120,11 @@ fn single_dummy_oneround(n: usize) -> Position {
 }
 
 #[scaling::input(
-    group("single dummy, high-low", "single dummy, statistical"),
+    group(
+        "single dummy, high-low",
+        "single dummy, statistical",
+        "robot decision"
+    ),
     name = "cards",
     sizes(1, 2, 3, 4, 5, 6),
     reusable
@@ -208,16 +212,6 @@ fn robot_samples(tricks_left: usize) -> usize {
         6 => 2,
         _ => 1,
     }
-}
-
-#[scaling::input(
-    group = "robot decision",
-    name = "cards",
-    sizes(2, 3, 4, 5, 6),
-    reusable
-)]
-fn robot_decision_position(n: usize) -> Position {
-    position(single_dummy(n), Some(Suit::Hearts))
 }
 
 /// What the robot does to choose a card to lead: sample deals for the cards
