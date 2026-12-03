@@ -571,7 +571,7 @@ impl Cards {
             rest &= rest - 1;
             // How many of the cards left are below this one in its suit.
             let suit = card & !15;
-            let below = left.bits & ((1 << card) - 1) & (0xffff << suit);
+            let below = left.bits & ((1 << card) - (1 << suit));
             bits |= 1 << (suit + 2 + below.count_ones());
         }
         Cards { bits }
