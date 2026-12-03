@@ -3,10 +3,8 @@
 //! and `src/ai/fitted_play/model_file.rs`).  What is included is the game's
 //! model as the file holds it: the length of the name of its shape as a
 //! little-endian `u32`, that name, the number of its weights as a `u32`, and
-//! the weights as `f32`s.  In a file of the second version (`PLAYMDL2`) that
-//! is what follows the round and the numbers of learners and past models.  A
-//! file of the first version (`PLAYMDL1`) has only the shape `v1`, and its
-//! header gives the number of weights, which follow after 36 bytes.  With no
+//! the weights as `f32`s, which is what follows the round and the numbers of
+//! learners and past models in a play model file.  With no
 //! file, or one that is cut short, nothing is included, and the model's
 //! player plays as the robot does.
 
@@ -23,12 +21,6 @@ fn main() {
             let length = number(20)?;
             let n = number(24 + length)?;
             Some(bytes.get(20..28 + length + 4 * n)?.to_vec())
-        })()
-    } else if bytes.starts_with(b"PLAYMDL1") {
-        (|| {
-            let n = number(8)?;
-            let weights = bytes.get(36..36 + 4 * n)?;
-            Some([&2u32.to_le_bytes()[..], b"v1", &(n as u32).to_le_bytes(), weights].concat())
         })()
     } else {
         if !bytes.is_empty() {

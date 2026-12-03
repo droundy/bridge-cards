@@ -23,11 +23,6 @@ use bridge_deck::{Card, Cards, Suit};
 /// leads, follows suit, ruffs or is discarded.  The play is the place and
 /// how, of which there are ten: a lead, or a card that follows, ruffs or is
 /// discarded in second, third or fourth place.
-///
-/// The tables that end in 1 are those of [`V1`], laid out with room for
-/// combinations that cannot happen (the place and how as 16 rather than the
-/// 10 plays, and five holders of a card where there are four).  Each is
-/// otherwise the table of the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Table {
     /// The role, the play, whether partner is winning the trick, and
@@ -78,14 +73,6 @@ pub(crate) enum Table {
     Later,
     /// The role, the play, and which seats bid the card's suit.
     Bids,
-    Trick1,
-    Above1,
-    Below1,
-    Rank1,
-    TricksLeft1,
-    Contract1,
-    FirstLength1,
-    SecondLength1,
 }
 
 /// How many plays there are: see [`Table`].
@@ -125,38 +112,9 @@ impl Table {
             Table::Trumps => PLAYS * 4 * 4 * 4 * 2,
             Table::Later => 4 * PLAYS * 3 * 3,
             Table::Bids => 4 * PLAYS * 16,
-            Table::Trick1 => 4 * 4 * 4 * 2 * 2,
-            Table::Above1 | Table::Below1 => 4 * 125,
-            Table::Rank1 => 4 * 4 * 6 * 2,
-            Table::TricksLeft1 => 4 * 4 * 6,
-            Table::Contract1 => 4 * 4 * 4 * 6,
-            Table::FirstLength1 | Table::SecondLength1 => 4 * 4 * 20,
         }
     }
 
-    /// The table that this one of [`V1`] is laid out anew as, and the entry
-    /// of that table that its entry `index` becomes, or `None` for an entry
-    /// that no card looks up.  The other tables are as they were.
-    #[cfg(test)]
-    fn without_room(self, index: usize) -> (Table, Option<usize>) {
-        // The play of a v1 index whose lowest digits are `rest` values and
-        // whose next are the place and how.
-        let play = |index: usize, rest: usize| {
-            let (high, low) = (index / rest, index % rest);
-            Some((high / 16, play_of(high / 4 % 4, high % 4)? * rest + low))
-        };
-        match self {
-            Table::Trick1 => (Table::Trick, play(index, 4).map(|(role, p)| role * PLAYS * 4 + p)),
-            Table::Above1 => (Table::Above, holders_of(index % 125).map(|h| index / 125 * 64 + h)),
-            Table::Below1 => (Table::Below, holders_of(index % 125).map(|h| index / 125 * 64 + h)),
-            Table::Rank1 => (Table::Rank, play(index, 12).map(|(_, p)| p)),
-            Table::TricksLeft1 => (Table::TricksLeft, play(index, 6).map(|(_, p)| p)),
-            Table::Contract1 => (Table::Contract, play(index, 6).map(|(role, p)| role * PLAYS * 6 + p)),
-            Table::FirstLength1 => (Table::FirstLength, play(index, 20).map(|(_, p)| p)),
-            Table::SecondLength1 => (Table::SecondLength, play(index, 20).map(|(_, p)| p)),
-            table => (table, Some(index)),
-        }
-    }
 }
 
 /// The facts that each entry of a table stands for, in words, to say where a
@@ -164,8 +122,7 @@ impl Table {
 #[cfg(test)]
 impl Table {
     /// Entry `index` of this table in words, laid out as
-    /// [`View::entries`] numbers it.  The tables of [`V1`] are left as
-    /// numbers.
+    /// [`View::entries`] numbers it.
     fn describe(self, index: usize) -> String {
         const ROLES: [&str; 4] = ["declarer", "dummy", "left defender", "right defender"];
         const PLACES: [&str; 4] = ["lead", "2nd hand", "3rd hand", "4th hand"];
@@ -261,7 +218,6 @@ impl Table {
                     ["me", "left", "partner", "right"].into_iter().enumerate().filter(|(k, _)| ((index % 16) >> k) & 1 == 1).map(|(_, s)| s).collect();
                 format!("{}, suit bid by {}", role_play(index / 16), if bidders.is_empty() { "nobody".to_string() } else { bidders.join(", ") })
             }
-            table => format!("{table:?} entry {index}"),
         }
     }
 }
@@ -286,29 +242,8 @@ pub(crate) struct Shape {
     pub(crate) second: usize,
 }
 
-/// The first shape, of the model trained by self-play from round 0.
-pub(crate) const V1: Shape = Shape {
-    name: "v1",
-    tables: &[
-        Table::Trick1,
-        Table::Above1,
-        Table::Below1,
-        Table::Rank1,
-        Table::Lengths,
-        Table::TricksLeft1,
-        Table::Contract1,
-        Table::FirstLength1,
-        Table::SecondLength1,
-        Table::FirstPoints,
-        Table::SecondPoints,
-    ],
-    hidden: 16,
-    second: 8,
-};
-
-/// [`V1`] without the entries that no card looks up: the same facts, and
-/// the same model, in 2,900 entries rather than 3,976 (see
-/// [`Model::without_room`]).
+/// The shape of the first model, with the tables that every shape has: 2,900
+/// entries.
 pub(crate) const V2: Shape = Shape {
     name: "v2",
     tables: &[
@@ -374,7 +309,7 @@ pub(crate) const V2_LATER_HISTORY: Shape =
 pub(crate) const V2_LATER_TRUMPS: Shape = v2_and("v2-later-trumps", v2_tables_and!(Table::Later, Table::Trumps));
 
 /// Every shape there is.
-pub(crate) const SHAPES: &[&Shape] = &[&V1, &V2, &V2_WIDE, &V2_HISTORY, &V2_TRUMPS, &V2_LATER, &V2_BIDS, &V2_LATER_HISTORY, &V2_LATER_TRUMPS];
+pub(crate) const SHAPES: &[&Shape] = &[&V2, &V2_WIDE, &V2_HISTORY, &V2_TRUMPS, &V2_LATER, &V2_BIDS, &V2_LATER_HISTORY, &V2_LATER_TRUMPS];
 
 impl Shape {
     /// The shape called `name`, if there is one.
@@ -432,28 +367,15 @@ impl Model {
         self.network.score(view.entries_in(card, self.shape, &mut [0; MOST_TABLES]))
     }
 
-    /// This model of [`V1`] as a model of [`V2`], which scores every card
-    /// the same: each entry that a card can look up keeps its weights, and
-    /// the others are dropped.
-    #[cfg(test)]
-    pub(crate) fn without_room(&self) -> Model {
-        let moved = Model::entries_without_room();
-        let params = self.network.with_entries_moved(&self.network.params, &moved, V2.entries());
-        Model::with_params(&V2, params)
-    }
-
     /// This model grown into one of `shape`, which scores every card as it
     /// did until it learns more (see [`Network::grown`]): each of its tables
     /// becomes the same table of `shape`, wherever that is, the tables that
     /// it lacks start adding nothing, and so do the units of layers that are
-    /// wider.  A model of [`V1`] is first laid out as one of [`V2`].  `None`
+    /// wider.   `None`
     /// if `shape` lacks one of its tables, or has a narrower layer, or a
     /// second layer where it has none or none where it has one.
     #[cfg(test)]
     pub(crate) fn grown_to(&self, shape: &'static Shape) -> Option<Model> {
-        if self.shape == &V1 {
-            return self.without_room().grown_to(shape);
-        }
         let (hidden, second) = (self.shape.hidden, self.shape.second);
         if shape.hidden < hidden || shape.second < second || (shape.second == 0) != (second == 0) {
             return None;
@@ -476,22 +398,6 @@ impl Model {
         Some(Model { shape, network })
     }
 
-    /// Where each entry of [`V1`] is in [`V2`], if it is there.
-    #[cfg(test)]
-    fn entries_without_room() -> Vec<Option<usize>> {
-        let mut moved = vec![None; V1.entries()];
-        let (mut from, mut to) = (0, 0);
-        for (&old, &new) in V1.tables.iter().zip(V2.tables) {
-            for index in 0..old.size() {
-                let (table, entry) = old.without_room(index);
-                assert_eq!(table, new);
-                moved[from + index] = entry.map(|e| to + e);
-            }
-            from += old.size();
-            to += new.size();
-        }
-        moved
-    }
 }
 
 /// What the auction and the play show of a hand that cannot be seen.
@@ -883,14 +789,6 @@ impl View {
             Table::Trumps => play * 4 * 4 * 4 * 2 + self.trumps_index,
             Table::Later => (role * PLAYS + play) * 9 + later(),
             Table::Bids => (role * PLAYS + play) * 16 + self.bid_by[suit as usize],
-            Table::Trick1 => ((role * 4 + place) * 4 + how) * 4 + trick,
-            Table::Above1 => place * 125 + above3,
-            Table::Below1 => place * 125 + below3,
-            Table::Rank1 => ((place * 4 + how) * 6 + above) * 2 + lowest as usize,
-            Table::TricksLeft1 => (place * 4 + how) * 6 + self.tricks,
-            Table::Contract1 => ((role * 4 + place) * 4 + how) * 6 + self.contract,
-            Table::FirstLength1 => (place * 4 + how) * 20 + self.shown[0].length_index(suit),
-            Table::SecondLength1 => (place * 4 + how) * 20 + self.shown[1].length_index(suit),
         };
         let mut offset = 0;
         for (slot, &table) in buffer.iter_mut().zip(shape.tables) {
@@ -1182,7 +1080,7 @@ mod tests {
 
     /// The shape named by the variable `name`, `v1` if it is not set.
     fn shape_of(name: &str) -> &'static Shape {
-        let named = var(name, V1.name);
+        let named = var(name, V2.name);
         Shape::named(&named).unwrap_or_else(|| panic!("{name}: there is no shape {named}"))
     }
 
@@ -1332,17 +1230,16 @@ mod tests {
         assert_eq!(MODEL.is_empty(), model().is_none());
     }
 
-    /// A model of [`V1`] laid out anew as one of [`V2`], or grown into one of
-    /// a shape with more tables, in any order, and wider layers, scores every
-    /// card that could be played as it did, and what is new in it can learn.
+    /// A model of [`V2`] grown into one of a shape with more tables, in any
+    /// order, and wider layers, scores every card that could be played as it
+    /// did, and what is new in it can learn.
     #[test]
-    fn a_model_without_room_scores_the_same() {
+    fn a_grown_model_scores_the_same() {
         let mut rng = StdRng::seed_from_u64(5);
-        let mut old = Model::new(&V1, 6);
+        let mut old = Model::new(&V2, 6);
         for p in &mut old.network.params {
             *p = rng.gen_range(-1.0..1.0);
         }
-        let new = old.without_room();
         assert_eq!(V2.entries(), 2900);
         // A shape of more tables, in another order, and wider layers.
         const MORE: Shape = Shape {
@@ -1366,12 +1263,12 @@ mod tests {
             second: 11,
         };
         let mut grown: Vec<Model> = SHAPES.iter().filter_map(|&shape| old.grown_to(shape)).collect();
-        assert_eq!(grown.len(), SHAPES.len() - 1, "every shape but v1 grows from v1");
+        assert_eq!(grown.len(), SHAPES.len(), "every shape grows from v2");
         grown.push(old.grown_to(&MORE).unwrap());
         // Nor can a shape that lacks a table, or has narrower layers.
         const FEWER: Shape = Shape { name: "fewer", tables: V2.tables.split_at(1).1, hidden: 16, second: 8 };
         const NARROWER: Shape = Shape { name: "narrower", tables: V2.tables, hidden: 12, second: 8 };
-        assert!(new.grown_to(&FEWER).is_none() && new.grown_to(&NARROWER).is_none());
+        assert!(old.grown_to(&FEWER).is_none() && old.grown_to(&NARROWER).is_none());
         let more = grown.last().unwrap();
         let mut gradient = vec![0.0; more.network.params.len()];
         for game in some_games() {
@@ -1379,7 +1276,7 @@ mod tests {
             let view = View::new(&game, &convention).unwrap();
             for card in view.legal() {
                 let a = old.score(&view, card);
-                for model in std::iter::once(&new).chain(&grown) {
+                for model in &grown {
                     let b = model.score(&view, card);
                     assert!((a - b).abs() < 1e-9, "{}: {a} {b}", model.shape.name);
                 }
@@ -1546,44 +1443,6 @@ mod tests {
         println!("and of the second: {}", share(&second));
     }
 
-    /// Writes the play model file `PLAY_MODEL_FILE` again to `PLAY_MODEL_OUT`
-    /// with each of its models of [`V1`] laid out as one of [`V2`] (see
-    /// [`Model::without_room`]), learners with their state of Adam.  They
-    /// play just as they did, with a quarter fewer weights.
-    #[test]
-    #[ignore]
-    fn convert_play_model_file() {
-        let file = model_file::ModelFile::read(&std::env::var("PLAY_MODEL_FILE").expect("PLAY_MODEL_FILE"));
-        let moved = Model::entries_without_room();
-        let convert = |model: Model| if model.shape == &V1 { model.without_room() } else { model };
-        let learners = file
-            .learners
-            .into_iter()
-            .map(|learner| {
-                let adam = learner.adam.map(|adam| {
-                    if learner.model.shape != &V1 {
-                        return adam;
-                    }
-                    let (first, second, steps) = adam.parts();
-                    let network = &learner.model.network;
-                    fitting::Adam::from_parts(
-                        network.with_entries_moved(first, &moved, V2.entries()),
-                        network.with_entries_moved(second, &moved, V2.entries()),
-                        steps,
-                    )
-                });
-                model_file::Learner { model: convert(learner.model), adam }
-            })
-            .collect();
-        model_file::ModelFile {
-            round: file.round,
-            best: convert(file.best),
-            learners,
-            league: file.league.into_iter().map(|(round, model)| (round, convert(model))).collect(),
-        }
-        .write(&std::env::var("PLAY_MODEL_OUT").expect("PLAY_MODEL_OUT"));
-    }
-
     /// A view of an earlier moment of the play, such as `play_likelihood`
     /// takes, is the view that the player had then, though tricks have been
     /// won since.
@@ -1639,7 +1498,7 @@ mod tests {
     #[test]
     fn the_chances_add_up_and_cover_only_cards_that_could_be_held() {
         let mut rng = StdRng::seed_from_u64(3);
-        const SMALL: Shape = Shape { name: "small", tables: V1.tables, hidden: 4, second: 3 };
+        const SMALL: Shape = Shape { name: "small", tables: V2.tables, hidden: 4, second: 3 };
         let mut weights = Model::new(&SMALL, 3);
         for p in &mut weights.network.params {
             *p = rng.gen_range(-1.0..1.0);
@@ -2298,7 +2157,7 @@ mod tests {
         let test = std::env::var("PLAY_TEST")
             .ok()
             .map(|paths| SHAPES.iter().map(|&shape| (shape.name, read_situations(&paths, shape))).collect::<Vec<_>>());
-        let shapes: Vec<&'static Shape> = var("PLAY_SELF_SHAPES", V1.name)
+        let shapes: Vec<&'static Shape> = var("PLAY_SELF_SHAPES", V2.name)
             .split(',')
             .map(|name| Shape::named(name.trim()).unwrap_or_else(|| panic!("PLAY_SELF_SHAPES: there is no shape {name}")))
             .collect();

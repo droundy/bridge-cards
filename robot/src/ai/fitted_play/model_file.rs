@@ -16,22 +16,12 @@
 //! the name of its shape (see [`Shape`]) as a `u32`, that name, the number of
 //! its weights as a `u32`, and its weights as `f32`s, so that the game's
 //! model can be taken by reading from the 20th byte.
-//!
-//! A file of the first version, `PLAYMDL1`, has models of one shape, `v1`:
-//! after the magic, the number of weights `n`, the number of entries, the
-//! sizes of the first and second hidden layers, the round, the number of
-//! learners and the number of past models; then the game's `n` weights; then
-//! each learner's steps, `n` weights and moments; then each past model's
-//! round and `n` weights.
 
-use super::{Model, Shape, V1};
+use super::{Model, Shape};
 use crate::ai::fitting::Adam;
 
 /// The bytes that a play model file starts with.
 pub(crate) const MAGIC: &[u8; 8] = b"PLAYMDL2";
-
-/// The bytes that a play model file of the first version starts with.
-const MAGIC_1: &[u8; 8] = b"PLAYMDL1";
 
 /// A learner of the population: its model, and its state of Adam if it has
 /// one.
@@ -84,13 +74,10 @@ impl ModelFile {
         std::fs::write(path, bytes).unwrap();
     }
 
-    /// Reads the file at `path`, of either version.
+    /// Reads the file at `path`.
     pub(crate) fn read(path: &str) -> ModelFile {
         let bytes = std::fs::read(path).unwrap();
         let mut reader = Reader { bytes: &bytes, at: 8 };
-        if &bytes[..8] == MAGIC_1 {
-            return reader.first_version(path);
-        }
         assert_eq!(&bytes[..8], MAGIC, "{path} is not a play model file");
         let [round, learners, league] = [0; 3].map(|_| reader.number());
         let best = reader.model(path);
@@ -134,35 +121,6 @@ impl Reader<'_> {
         Model::with_params(shape, self.floats(n))
     }
 
-    /// The rest of a file of the first version, whose models are all `v1`.
-    fn first_version(&mut self, path: &str) -> ModelFile {
-        let [n, entries, hidden, second, round, learners, league] = [0; 7].map(|_| self.number());
-        assert_eq!(
-            (n, entries, hidden, second),
-            (V1.size(), V1.entries(), V1.hidden, V1.second),
-            "{path} is a play model of another shape than v1"
-        );
-        let best = Model::with_params(&V1, self.floats(n));
-        let learners = (0..learners)
-            .map(|_| {
-                let steps = self.number();
-                let model = Model::with_params(&V1, self.floats(n));
-                let adam = (steps > 0).then(|| {
-                    let first = self.floats(n);
-                    Adam::from_parts(first, self.floats(n), steps)
-                });
-                Learner { model, adam }
-            })
-            .collect();
-        let league = (0..league)
-            .map(|_| {
-                let past = self.number();
-                (past, Model::with_params(&V1, self.floats(n)))
-            })
-            .collect();
-        ModelFile { round, best, learners, league }
-    }
-
     fn number(&mut self) -> usize {
         let n = u32::from_le_bytes(self.bytes[self.at..self.at + 4].try_into().unwrap());
         self.at += 4;
@@ -184,7 +142,7 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::fitted_play::V2_WIDE;
+    use crate::ai::fitted_play::{V2, V2_WIDE};
 
     /// A file holds models of several shapes, and reads back as it was
     /// written, to the precision of an `f32`.
@@ -196,12 +154,12 @@ mod tests {
         adam.step(&mut wide.network.params, &vec![0.5; V2_WIDE.size()], 0.01);
         let file = ModelFile {
             round: 7,
-            best: model(&V1, 1),
+            best: model(&V2, 1),
             learners: vec![
-                Learner { model: model(&V1, 1), adam: None },
+                Learner { model: model(&V2, 1), adam: None },
                 Learner { model: wide, adam: Some(adam) },
             ],
-            league: vec![(5, model(&V2_WIDE, 3)), (6, model(&V1, 4))],
+            league: vec![(5, model(&V2_WIDE, 3)), (6, model(&V2, 4))],
         };
         let path = std::env::temp_dir().join(format!("play-model-{}.bin", std::process::id()));
         let path = path.to_str().unwrap();
