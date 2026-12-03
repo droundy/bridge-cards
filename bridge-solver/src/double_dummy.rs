@@ -13,25 +13,41 @@
 //! and so are the many positions in which the side on lead has enough top
 //! cards to take the target without any search.
 
-use crate::{likely_plays, PositionHasher, Starting};
+use crate::{beats, likely_plays, winner_so_far, PositionHasher, Starting};
 
 use bridge_deck::{Card, Cards, Suit};
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
-/// The `hands` renumbered among their cards, so that the gaps that the cards
-/// played before them leave are closed up, as they are after each trick the
-/// solver plays.  Positions that differ only in cards gone from the deck are
-/// then the same.
-fn renumbered(hands: [Cards; 4]) -> [Cards; 4] {
-    let all = hands[0] + hands[1] + hands[2] + hands[3];
-    hands.map(|hand| hand.renumbered_among(all))
+/// How the cards of some `hands` are renumbered, so that the gaps that the
+/// cards played before them leave are closed up, as they are after each trick
+/// the solver plays.  Positions that differ only in cards gone from the deck
+/// are then the same.
+#[derive(Clone, Copy)]
+struct Renumbering {
+    hands: [Cards; 4],
+    /// Every card in the `hands`.
+    all: Cards,
 }
 
-/// How [`renumbered`] renumbers each card of `hands`.
-fn renumbering(hands: [Cards; 4]) -> impl Fn(Card) -> Card {
-    let all = hands[0] + hands[1] + hands[2] + hands[3];
-    move |card| Cards::singleton(card).renumbered_among(all).max().unwrap()
+impl Renumbering {
+    fn new(hands: [Cards; 4]) -> Self {
+        Renumbering {
+            hands,
+            all: hands[0] + hands[1] + hands[2] + hands[3],
+        }
+    }
+    /// The hands, renumbered among their cards.
+    fn hands(self) -> [Cards; 4] {
+        self.hands.map(|hand| hand.renumbered_among(self.all))
+    }
+    /// A card of the hands, renumbered the same way.
+    fn card(self, card: Card) -> Card {
+        Cards::singleton(card)
+            .renumbered_among(self.all)
+            .max()
+            .unwrap()
+    }
 }
 
 /// What is known of each position.
@@ -68,7 +84,7 @@ impl DoubleDummy {
     /// of the same size.
     pub fn tricks(&mut self, hands: [Cards; 4]) -> usize {
         let position = Starting {
-            hands: renumbered(hands),
+            hands: Renumbering::new(hands).hands(),
             unknown: Cards::EMPTY,
         };
         position.check();
@@ -89,9 +105,9 @@ impl DoubleDummy {
     /// the hands as they were before the trick.  There may be from one to
     /// four plays.
     pub fn tricks_after(&mut self, hands: [Cards; 4], plays: &[Card]) -> usize {
-        let renumber = renumbering(hands);
-        let plays: Vec<Card> = plays.iter().map(|&card| renumber(card)).collect();
-        self.search_after(renumbered(hands), &plays, None)
+        let renumbering = Renumbering::new(hands);
+        let plays: Vec<Card> = plays.iter().map(|&card| renumbering.card(card)).collect();
+        self.search_after(renumbering.hands(), &plays, None)
     }
 
     /// The tricks that the side that led this trick takes, with best play by
@@ -104,9 +120,9 @@ impl DoubleDummy {
     /// starts from the tricks of the card before, which are usually close.
     pub fn tricks_after_each(&mut self, hands: [Cards; 4], plays: &[Card]) -> Vec<(Card, usize)> {
         assert!(plays.len() < 4, "a trick has four cards");
-        let renumber = renumbering(hands);
-        let mut trick: Vec<Card> = plays.iter().map(|&card| renumber(card)).collect();
-        let renumbered_hands = renumbered(hands);
+        let renumbering = Renumbering::new(hands);
+        let mut trick: Vec<Card> = plays.iter().map(|&card| renumbering.card(card)).collect();
+        let renumbered_hands = renumbering.hands();
         // The lowest of each run of cards that touch, likeliest best first.
         let mut runs: Vec<(Card, usize)> = Vec::new();
         for card in likely_plays(self.trump, &renumbered_hands, &trick) {
@@ -125,7 +141,7 @@ impl DoubleDummy {
         legal
             .map(|card| {
                 // The run of a card is the one of the lowest card at or below it.
-                let card_now = renumber(card);
+                let card_now = renumbering.card(card);
                 let run = (lowest.in_suit(card.suit()) - Cards::higher_than(card_now)).max();
                 let &(_, tricks) = runs.iter().find(|&&(card, _)| Some(card) == run).unwrap();
                 (card, tricks)
@@ -137,13 +153,7 @@ impl DoubleDummy {
     /// `hands`, both renumbered, searching from `guess` if there is one.
     fn search_after(&mut self, hands: [Cards; 4], plays: &[Card], guess: Option<usize>) -> usize {
         let n = hands[0].len();
-        let winner = (1..plays.len()).fold(0, |winner, i| {
-            if self.beats(plays[i], plays[winner]) {
-                i
-            } else {
-                winner
-            }
-        });
+        let winner = winner_so_far(plays, self.trump);
         let mut makes = |target: usize| {
             let mut trick = [plays[0]; 4];
             trick[..plays.len()].copy_from_slice(plays);
@@ -268,7 +278,7 @@ impl DoubleDummy {
         // so the likeliest to are tried first.
         for card in likely_plays(self.trump, &hands, &trick[..played]) {
             trick[played] = card;
-            let winner = if self.beats(card, trick[winner]) {
+            let winner = if beats(card, trick[winner], self.trump) {
                 played
             } else {
                 winner
@@ -278,15 +288,6 @@ impl DoubleDummy {
             }
         }
         !wants_it
-    }
-
-    /// Whether `card`, played after `winning`, beats it.
-    fn beats(&self, card: Card, winning: Card) -> bool {
-        if card.suit() == winning.suit() {
-            card.rank() > winning.rank()
-        } else {
-            Some(card.suit()) == self.trump
-        }
     }
 
     /// Whether the side that led the trick `plays` from `hands`, which the
@@ -400,14 +401,9 @@ impl DoubleDummy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Naive;
+    use crate::{deal, Naive};
     use rand::rngs::SmallRng;
     use rand::{Rng, SeedableRng};
-
-    fn deal(rng: &mut SmallRng, size: usize) -> [Cards; 4] {
-        let mut deck = Cards::ALL;
-        [0; 4].map(|_| deck.pick_rng(rng, size).unwrap())
-    }
 
     #[test]
     fn tricks_agree_with_the_naive_solver() {

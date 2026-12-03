@@ -77,6 +77,35 @@ fn trick_winner(plays: [Card; 4], trump: Option<Suit>) -> usize {
     plays.iter().position(|&c| c == best).unwrap()
 }
 
+/// Whether `card`, played to a trick that `winning` is winning so far, beats
+/// it.
+fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
+    if card.suit() == winning.suit() {
+        card.rank() > winning.rank()
+    } else {
+        Some(card.suit()) == trump
+    }
+}
+
+/// Which of the `plays` made so far to a trick, counting from the leader, is
+/// winning it.
+fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
+    (1..plays.len()).fold(0, |winner, i| {
+        if beats(plays[i], plays[winner], trump) {
+            i
+        } else {
+            winner
+        }
+    })
+}
+
+/// A deal of `size` cards to each of the four hands.
+#[cfg(any(test, feature = "benchmarks"))]
+fn deal(rng: &mut SmallRng, size: usize) -> [Cards; 4] {
+    let mut deck = Cards::ALL;
+    [0; 4].map(|_| deck.pick_rng(rng, size).unwrap())
+}
+
 #[test]
 fn trick_winner_is_the_highest_card_of_the_suit_that_wins() {
     use rand::Rng;

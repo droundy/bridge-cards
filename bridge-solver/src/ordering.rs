@@ -6,6 +6,7 @@
 //! that order finds a good play early, and once it has found a play good
 //! enough, it need not try the others.
 
+use crate::winner_so_far;
 use bridge_deck::{Card, Cards, Suit};
 
 /// The cards worth trying for the next player to `trick`, from `hands`, the
@@ -95,7 +96,7 @@ impl Table<'_> {
         let lead = self.trick[0].suit();
         let hand = self.hands[played];
         let plays = hand.following_suit(lead).lowest_of_sequences(self.all);
-        let winner = self.winner_so_far();
+        let winner = winner_so_far(self.trick, self.trump);
         let winning = self.trick[winner];
         // The cards that would win the trick so far.
         let mut beating = plays & Cards::higher_than(winning);
@@ -175,32 +176,12 @@ impl Table<'_> {
             _ => false,
         }
     }
-
-    /// Which of the cards of the trick so far is winning it.
-    fn winner_so_far(&self) -> usize {
-        let mut winner = 0;
-        for (i, &card) in self.trick.iter().enumerate().skip(1) {
-            if self.beats(card, self.trick[winner]) {
-                winner = i;
-            }
-        }
-        winner
-    }
-
-    /// Whether `card`, played after `winning`, beats it.
-    fn beats(&self, card: Card, winning: Card) -> bool {
-        if card.suit() == winning.suit() {
-            card.rank() > winning.rank()
-        } else {
-            Some(card.suit()) == self.trump
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DoubleDummy;
+    use crate::{deal, DoubleDummy};
     use rand::rngs::SmallRng;
     use rand::{Rng, SeedableRng};
 
@@ -262,11 +243,6 @@ mod tests {
         let deal = hands(["S 9", "S 2", "S 3", "H A D 2"]);
         let trick = [cards("S 9")[0], cards("S 2")[0], cards("S 3")[0]];
         assert_eq!(cards("D 2")[0], first(None, &deal, &trick));
-    }
-
-    fn deal(rng: &mut SmallRng, size: usize) -> [Cards; 4] {
-        let mut deck = Cards::ALL;
-        [0; 4].map(|_| deck.pick_rng(rng, size).unwrap())
     }
 
     /// Plays a deal through from the start, picking each card at random, and

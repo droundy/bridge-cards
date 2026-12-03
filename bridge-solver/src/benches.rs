@@ -141,14 +141,8 @@ fn single_dummy_no_trump(n: usize) -> Position {
 
 /// All four players hold `n` cards, and nothing is unknown.
 fn full_deal(n: usize) -> Starting {
-    let mut rng = SmallRng::seed_from_u64(3);
-    let mut cards = Cards::ALL;
-    let mut hands = [Cards::EMPTY; 4];
-    for hand in &mut hands {
-        *hand = cards.pick_rng(&mut rng, n).unwrap();
-    }
     Starting {
-        hands,
+        hands: crate::deal(&mut SmallRng::seed_from_u64(3), n),
         unknown: Cards::EMPTY,
     }
 }
