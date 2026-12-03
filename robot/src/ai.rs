@@ -187,6 +187,7 @@ impl Convention {
         }
     }
 
+    #[cfg(any(test, feature = "benchmarks"))]
     /// What this table makes of the bids that may follow `history`, worked out
     /// once so that it can be tried on many hands: [`CallMatcher::bid_for`]
     /// says what [`Convention::bid_for`] does, for the cost of comparing the
@@ -286,6 +287,7 @@ impl Convention {
     }
 }
 
+#[cfg(any(test, feature = "benchmarks"))]
 /// What a table makes of the calls that may follow one auction, from
 /// [`Convention::matcher`]: the entries that describe a legal bid, in the
 /// order of the table, which is the order that the robot prefers them in.
@@ -302,6 +304,7 @@ pub(crate) struct CallMatcher {
     known: Vec<(Bid, Convention)>,
 }
 
+#[cfg(any(test, feature = "benchmarks"))]
 impl CallMatcher {
     /// The bid that the robot makes with `hand` after the auction that this
     /// is for, which is what [`Convention::bid_for`] says.
@@ -501,12 +504,16 @@ mod auction;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
+#[cfg(any(test, feature = "benchmarks"))]
 pub(crate) mod ensemble;
 pub(crate) mod opening_lead;
 mod fitting;
 pub(crate) mod fitted_play;
+#[cfg(any(test, feature = "benchmarks"))]
 pub use ensemble::EnsemblePlay;
+#[cfg(any(test, feature = "benchmarks"))]
 mod playout;
+#[cfg(any(test, feature = "benchmarks"))]
 pub use playout::PlayoutPlay;
 #[cfg(test)]
 mod daily_columns;

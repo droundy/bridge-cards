@@ -1,8 +1,8 @@
 //! The opening lead, which is made before the dummy is seen.
 //!
 //! The opening leader sees only their own hand and the auction, so the three
-//! other hands are all hidden.  [`Unseen`] deals them again and again, as
-//! [`super::ensemble::Hidden`] does for the two hands that are hidden later
+//! other hands are all hidden.  `Unseen` deals them again and again, as
+//! `ensemble::Hidden` does for the two hands that are hidden later
 //! in the play, keeping the deals that fit what the auction showed and coming
 //! closest to being bid as the auction was.
 //!
@@ -13,12 +13,18 @@
 //! weights fitted to double-dummy results on deals that fit the auctions that
 //! the robot bids, by the ignored test `fit_opening_lead_weights`.
 
+#[cfg(any(test, feature = "benchmarks"))]
 use super::ensemble::{calls_missed, closest, ATTEMPTS, OVERSAMPLE};
+#[cfg(any(test, feature = "benchmarks"))]
 use super::Convention;
 use crate::{Bid, GameState};
-use bridge_deck::{Card, Cards, HandValuation, Suit};
+use bridge_deck::{Card, Cards, Suit};
+#[cfg(any(test, feature = "benchmarks"))]
+use bridge_deck::HandValuation;
+#[cfg(any(test, feature = "benchmarks"))]
 use rand::Rng;
 
+#[cfg(any(test, feature = "benchmarks"))]
 /// The three hands that the opening leader cannot see.
 pub(crate) struct Unseen {
     /// The cards that the three hands hold between them.
@@ -31,6 +37,7 @@ pub(crate) struct Unseen {
     calls: [Vec<usize>; 3],
 }
 
+#[cfg(any(test, feature = "benchmarks"))]
 impl Unseen {
     /// What the opening leader knows of the other hands, or `None` when it is
     /// not the opening lead.
