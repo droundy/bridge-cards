@@ -71,8 +71,6 @@ pub(crate) enum Table {
     /// the trick so far, and whether a hidden hand plays after the player
     /// and, if so, whether one that does is known to be void in the suit led.
     Later,
-    /// The role, the play, and which seats bid the card's suit.
-    Bids,
 }
 
 /// How many plays there are: see [`Table`].
@@ -111,7 +109,6 @@ impl Table {
             Table::History => 4 * PLAYS * 5 * 4,
             Table::Trumps => PLAYS * 4 * 4 * 4 * 2,
             Table::Later => 4 * PLAYS * 3 * 3,
-            Table::Bids => 4 * PLAYS * 16,
         }
     }
 
@@ -213,11 +210,6 @@ impl Table {
                 ["no", "cannot beat", "can beat"][index / 3 % 3],
                 ["no", "yes", "known void"][index % 3]
             ),
-            Table::Bids => {
-                let bidders: Vec<&str> =
-                    ["me", "left", "partner", "right"].into_iter().enumerate().filter(|(k, _)| ((index % 16) >> k) & 1 == 1).map(|(_, s)| s).collect();
-                format!("{}, suit bid by {}", role_play(index / 16), if bidders.is_empty() { "nobody".to_string() } else { bidders.join(", ") })
-            }
         }
     }
 }
@@ -298,8 +290,6 @@ pub(crate) const V2_HISTORY: Shape = v2_and("v2-history", v2_tables_and!(Table::
 pub(crate) const V2_TRUMPS: Shape = v2_and("v2-trumps", v2_tables_and!(Table::Trumps));
 /// [`V2`] and [`Table::Later`].
 pub(crate) const V2_LATER: Shape = v2_and("v2-later", v2_tables_and!(Table::Later));
-/// [`V2`] and [`Table::Bids`].
-pub(crate) const V2_BIDS: Shape = v2_and("v2-bids", v2_tables_and!(Table::Bids));
 /// [`V2`] and both [`Table::Later`] and [`Table::History`], the two that
 /// paid in the first screen.
 pub(crate) const V2_LATER_HISTORY: Shape =
@@ -309,7 +299,7 @@ pub(crate) const V2_LATER_HISTORY: Shape =
 pub(crate) const V2_LATER_TRUMPS: Shape = v2_and("v2-later-trumps", v2_tables_and!(Table::Later, Table::Trumps));
 
 /// Every shape there is.
-pub(crate) const SHAPES: &[&Shape] = &[&V2, &V2_WIDE, &V2_HISTORY, &V2_TRUMPS, &V2_LATER, &V2_BIDS, &V2_LATER_HISTORY, &V2_LATER_TRUMPS];
+pub(crate) const SHAPES: &[&Shape] = &[&V2, &V2_WIDE, &V2_HISTORY, &V2_TRUMPS, &V2_LATER, &V2_LATER_HISTORY, &V2_LATER_TRUMPS];
 
 impl Shape {
     /// The shape called `name`, if there is one.
@@ -508,9 +498,6 @@ pub(crate) struct View {
     /// tricks it has been led, at most 3.  Nobody, if the game does not keep
     /// its tricks.
     history: [(usize, usize); 4],
-    /// For each suit, the seats that bid it, as bits for the seats counting
-    /// clockwise from the player.
-    bid_by: [usize; 4],
     /// Whether the other hand in sight plays to this trick after the player.
     other_later: bool,
     /// Whether a hidden hand plays to this trick after the player.
@@ -648,12 +635,6 @@ impl View {
                 }
             }
         }
-        let mut bid_by = [0; 4];
-        for (i, bid) in game.bids.iter().enumerate() {
-            if let Bid::Suit(_, suit) = bid {
-                bid_by[*suit as usize] |= 1 << from_me(game.dealer + i);
-            }
-        }
         // Renumbered among the cards left, the cards just above and below
         // are the next ones still in play.
         let renumbered = |cards: Cards| cards.renumbered_among(left);
@@ -693,7 +674,6 @@ impl View {
             contract,
             shown,
             history,
-            bid_by,
             other_later: later.contains(&in_sight),
             hidden_later: !hidden_later.is_empty(),
             hidden_later_void: hidden_later.iter().fold(Cards::EMPTY, |void, &s| void + shown_out[s]),
@@ -788,7 +768,6 @@ impl View {
             Table::History => ((role * PLAYS + play) * 5 + first) * 4 + rounds,
             Table::Trumps => play * 4 * 4 * 4 * 2 + self.trumps_index,
             Table::Later => (role * PLAYS + play) * 9 + later(),
-            Table::Bids => (role * PLAYS + play) * 16 + self.bid_by[suit as usize],
         };
         let mut offset = 0;
         for (slot, &table) in buffer.iter_mut().zip(shape.tables) {
@@ -1094,7 +1073,7 @@ mod tests {
 
     #[test]
     fn each_entry_of_a_table_is_described_its_own_way() {
-        for table in [V2_HISTORY.tables, V2_LATER_TRUMPS.tables, V2_BIDS.tables].concat() {
+        for table in [V2_HISTORY.tables, V2_LATER_TRUMPS.tables].concat() {
             let mut seen = std::collections::HashMap::new();
             for index in 0..table.size() {
                 // In notrump the entries of every holding of trumps are one.
