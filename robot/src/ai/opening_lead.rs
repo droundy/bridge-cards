@@ -17,7 +17,6 @@ use super::ensemble::{calls_missed, closest, ATTEMPTS, OVERSAMPLE};
 use super::Convention;
 use crate::{Bid, GameState};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
-use rand::seq::SliceRandom;
 use rand::Rng;
 
 /// The three hands that the opening leader cannot see.
@@ -52,14 +51,10 @@ impl Unseen {
 
     /// One deal of the three hands, at random.
     fn deal(&self, rng: &mut impl Rng) -> [Cards; 3] {
-        let mut cards: Vec<_> = self.pool.collect();
-        cards.shuffle(rng);
-        let hand = |i: usize| {
-            cards[13 * i..13 * (i + 1)]
-                .iter()
-                .fold(Cards::EMPTY, |hand, &card| hand.insert(card))
-        };
-        [hand(0), hand(1), hand(2)]
+        let mut rest = self.pool;
+        let first = rest.pick_rng(rng, 13).unwrap();
+        let second = rest.pick_rng(rng, 13).unwrap();
+        [first, second, rest]
     }
 
     /// Whether `deal` fits what the auction showed of each hand.

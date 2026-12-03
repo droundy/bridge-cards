@@ -613,24 +613,8 @@ impl<C> GameState<C> {
         if self.played.len() == 4 {
             let cards = [self.played[0], self.played[1], self.played[2], self.played[3]];
             self.tricks.push((self.lead.unwrap(), cards));
-            let led = self.played[0].suit();
-            let mut cards = Cards::EMPTY;
-            for c in self.played.iter().cloned() {
-                cards += Cards::singleton(c);
-            }
-            let mut winner = cards.in_suit(led).next_back().unwrap();
-            if let Some(trump) = self.trump() {
-                if let Some(trump_winner) = cards.in_suit(trump).next_back() {
-                    winner = trump_winner;
-                }
-            }
-            let mut winning_seat = self.lead.unwrap();
-            for c in self.played.iter().cloned() {
-                if c == winner {
-                    break;
-                }
-                winning_seat = winning_seat.next();
-            }
+            let winning_seat =
+                self.lead.unwrap() + bridge_solver::winner_so_far(&self.played, self.trump());
             // Shift is how far the lead has shifted from last time.
             let shift = winning_seat as i32 - self.lead.unwrap() as i32;
             let shift = (shift + 4) % 4;

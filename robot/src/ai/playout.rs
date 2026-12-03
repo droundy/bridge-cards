@@ -14,7 +14,7 @@
 use super::ensemble::{cheapest, Hidden, Weighted};
 use super::fitted_play::{model, Model, View};
 use super::{PlayAI, RandomPlay};
-use crate::{GameState, Seat};
+use crate::GameState;
 use bridge_deck::{Card, Cards};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -137,8 +137,10 @@ impl PlayAI for PlayoutPlay {
 /// those of the trick: those win and lose the same tricks, so one stands
 /// for all.
 pub(crate) fn one_of_each_run<C>(game: &GameState<C>) -> Cards {
-    let all = (0..4)
-        .map(|s| game.hands[Seat::from(s)])
+    let all = game
+        .hands
+        .iter()
+        .copied()
         .chain(game.played.iter().map(|&card| Cards::singleton(card)))
         .fold(Cards::EMPTY, |all, cards| all + cards);
     game.could_be_played().lowest_of_sequences(all)

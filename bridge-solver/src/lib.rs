@@ -20,18 +20,7 @@ pub struct Starting {
 
 /// Which of these plays wins the trick, counting from the leader
 fn trick_winner(plays: [Card; 4], trump: Option<Suit>) -> usize {
-    let played = Cards::singleton(plays[0])
-        + Cards::singleton(plays[1])
-        + Cards::singleton(plays[2])
-        + Cards::singleton(plays[3]);
-    // The highest trump wins, and when nobody trumped, the highest card of
-    // the suit that was led.
-    let winning_suit = match trump {
-        Some(t) if !played.in_suit(t).is_empty() => t,
-        _ => plays[0].suit(),
-    };
-    let best = played.in_suit(winning_suit).max().unwrap();
-    plays.iter().position(|&c| c == best).unwrap()
+    winner_so_far(&plays, trump)
 }
 
 /// Whether `card`, played to a trick that `winning` is winning so far, beats

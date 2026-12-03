@@ -669,7 +669,7 @@ impl View {
             return None;
         }
         let seat = lead_seat + place;
-        let left = (0..4).fold(Cards::EMPTY, |cards, s| cards + hands[Seat::from(s)]);
+        let left = hands.iter().fold(Cards::EMPTY, |cards, &hand| cards + hand);
         if left.len() == 52 {
             return None;
         }
@@ -699,7 +699,7 @@ impl View {
         // had shown out of, from the tricks so far; or now's, if the game
         // does not keep them.
         let on_declarers_side = |s: Seat| (s as usize + declarer as usize).is_multiple_of(2);
-        let done = (0..4).map(|s| played[Seat::from(s)].len()).sum::<usize>() / 4;
+        let done = played.iter().map(|hand| hand.len()).sum::<usize>() / 4;
         let (won, shown_out) = match game.tricks.get(..done) {
             Some(tricks) => {
                 let won = tricks
