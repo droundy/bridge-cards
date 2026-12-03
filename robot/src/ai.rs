@@ -2642,7 +2642,7 @@ impl Convention {
                 // raise has shown, and this one shows dummy points.
                 sheets.add(Convention::Simple {
                     the_name: "Game after a splinter",
-                    regex: RegexSet::new([&format!(
+                    auctions: Auctions::new([&format!(
                         "^(P )*1{:?} [PX] {}{:?} [PX] 4{:?}$",
                         opening, splinterbid, response, opening
                     )])
@@ -2683,7 +2683,7 @@ impl Convention {
             // Likewise, opener bids game over Jacoby 2NT.
             sheets.add(Convention::Simple {
                 the_name: "Game after Jacoby 2NT",
-                regex: RegexSet::new([&format!(
+                auctions: Auctions::new([&format!(
                     "^(P )*1{:?} [PX] 2N [PX] 4{:?}$",
                     opening, opening
                 )])
@@ -2747,7 +2747,7 @@ impl Convention {
                 );
                 sheets.add(Convention::Rule {
                     the_name: "3NT after a splinter",
-                    regex: RegexSet::new([format!("{splintered}3N$")]).unwrap(),
+                    auctions: Auctions::new([format!("{splintered}3N$")]).unwrap(),
                     the_description: format_as!(HTML, "Stops the short suit"),
                     fits: vec![
                         Fit::new(ace, max),
@@ -2758,7 +2758,7 @@ impl Convention {
                 });
                 sheets.add(Convention::Rule {
                     the_name: "Game after a splinter",
-                    regex: RegexSet::new([format!("{splintered}5{opening:?}$")]).unwrap(),
+                    auctions: Auctions::new([format!("{splintered}5{opening:?}$")]).unwrap(),
                     the_description: format_as!(HTML, "Does not stop the short suit"),
                     fits: vec![
                         Fit::new(min, small),
