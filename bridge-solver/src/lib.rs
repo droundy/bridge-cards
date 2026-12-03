@@ -1,61 +1,10 @@
-pub use bridge_deck::{Card, CardMap, Cards, Suit};
+pub use bridge_deck::{Card, Cards, Suit};
 use rand::rngs::SmallRng;
 use rand::SeedableRng;
 use std::hash::{BuildHasherDefault, Hasher};
 
 #[cfg(feature = "benchmarks")]
 mod benches;
-
-pub fn normalize_create_map(all: Cards) -> CardMap {
-    let mut map = CardMap::default();
-    for &s in [Suit::Clubs, Suit::Diamonds, Suit::Hearts, Suit::Spades].iter() {
-        for (n, x) in all.in_suit(s).enumerate() {
-            map[x] = Card::new(s, 2 + n as u8);
-        }
-    }
-    map
-}
-
-pub fn map_normalize(map: CardMap, hand: Cards) -> Cards {
-    let mut c = Cards::EMPTY;
-    for x in hand {
-        c = c.insert(map[x]);
-    }
-    c
-}
-
-#[cfg(test)]
-pub fn normalize(all: Cards, hand: Cards) -> Cards {
-    let mut c = Cards::EMPTY;
-    for &s in [Suit::Clubs, Suit::Diamonds, Suit::Hearts, Suit::Spades].iter() {
-        for (n, x) in all.in_suit(s).enumerate() {
-            // println!("  {} would be {}", x, Card::new(s, 2 + n as u8));
-            if hand.contains(x) {
-                // println!("adding {} as {}", x, Card::new(s, 2 + n as u8));
-                c = c.insert(Card::new(s, 2 + n as u8));
-            }
-        }
-    }
-    c
-}
-
-#[test]
-fn test_normalize() {
-    assert_eq!(Cards::SPADES, normalize(Cards::ALL, Cards::SPADES));
-    let twos = Cards::singleton(Card::S2)
-        + Cards::singleton(Card::H2)
-        + Cards::singleton(Card::D2)
-        + Cards::singleton(Card::C2);
-    let map = normalize_create_map(Cards::ACES);
-    println!("\n\nTwos:\n\n");
-    assert_eq!(twos, normalize(Cards::ACES, Cards::ACES));
-    assert_eq!(
-        map_normalize(map, Cards::ACES),
-        normalize(Cards::ACES, Cards::ACES)
-    );
-    println!("\n\nWeird all aces:\n\n");
-    assert_eq!(Cards::ACES, normalize(Cards::ALL, Cards::ACES));
-}
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub struct Starting {
@@ -71,27 +20,14 @@ fn trick_winner(plays: [Card; 4], trump: Option<Suit>) -> usize {
         + Cards::singleton(plays[1])
         + Cards::singleton(plays[2])
         + Cards::singleton(plays[3]);
-    let mut winning_suit = plays[0].suit();
-    if let Some(t) = trump {
-        if !played.in_suit(t).is_empty() {
-            winning_suit = t;
-        }
-    }
-    // println!("Winning suit is {:?}", winning_suit);
-    let mut winner = 0;
-    let mut best_rank = 0;
-    for i in plays
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| c.suit() == winning_suit)
-        .map(|(i, _)| i)
-    {
-        if plays[i].rank() > best_rank {
-            best_rank = plays[i].rank();
-            winner = i;
-        }
-    }
-    winner
+    // The highest trump wins, and when nobody trumped, the highest card of
+    // the suit that was led.
+    let winning_suit = match trump {
+        Some(t) if !played.in_suit(t).is_empty() => t,
+        _ => plays[0].suit(),
+    };
+    let best = played.in_suit(winning_suit).max().unwrap();
+    plays.iter().position(|&c| c == best).unwrap()
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
@@ -251,13 +187,13 @@ impl Starting {
         let cards_left =
             (self.unknown + self.hands[0] + self.hands[1] + self.hands[2] + self.hands[3]) - played;
 
-        let map = normalize_create_map(cards_left);
-        let unknown = map_normalize(map, self.unknown - played);
+        let renumber = |cards: Cards| (cards - played).renumbered_among(cards_left);
+        let unknown = renumber(self.unknown);
         let hands = [
-            map_normalize(map, self.hands[winner] - played),
-            map_normalize(map, self.hands[(winner + 1) % 4] - played),
-            map_normalize(map, self.hands[(winner + 2) % 4] - played),
-            map_normalize(map, self.hands[(winner + 3) % 4] - played),
+            renumber(self.hands[winner]),
+            renumber(self.hands[(winner + 1) % 4]),
+            renumber(self.hands[(winner + 2) % 4]),
+            renumber(self.hands[(winner + 3) % 4]),
         ];
 
         let mut next = Starting { hands, unknown };
@@ -590,9 +526,9 @@ impl Hasher for PositionHasher {
     fn write_u64(&mut self, word: u64) {
         self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
     }
-    fn write_usize(&mut self, word: usize) {
-        self.write_u64(word as u64);
-    }
+    /// The only `usize` that a `Starting` hashes is the length of its array
+    /// of hands, which is always 4, so it is left out.
+    fn write_usize(&mut self, _len: usize) {}
     fn finish(&self) -> u64 {
         let mut h = self.0;
         h ^= h >> 33;
@@ -648,7 +584,10 @@ impl Naive {
         }
     }
 
-    fn thorough_plays(&self, plays: Cards) -> Cards {
+    /// The plays of a hand that are worth trying, from the `plays` that it
+    /// may make.  `all` is every card in the deal being solved, and `known`
+    /// the cards that this hand is known to hold.
+    fn thorough_plays(&self, plays: Cards, all: Cards, known: Cards) -> Cards {
         if self.care == Thoroughness::HighLow {
             let mut p = Cards::EMPTY;
             for suit in Suit::ALL.clone().iter().cloned() {
@@ -662,7 +601,12 @@ impl Naive {
             }
             p
         } else {
-            plays
+            // Of cards that touch, any one is as good as another: they win
+            // and lose the same tricks, and once one is played the position
+            // is the same whichever it was.  The cards that we only guessed
+            // are in the hand are not the same as those that we know of,
+            // since they are what was left over when the others were played.
+            (plays & known).lowest_of_sequences(all) + (plays - known).lowest_of_sequences(all)
         }
     }
 
@@ -712,14 +656,20 @@ impl Naive {
                 // Since we only ever replace a choice by a strictly better
                 // one, this finds exactly the scores we would get by trying
                 // every response.
+                let all = hands[0] + hands[1] + hands[2] + hands[3];
+                // Each suit's cards are dealt with separately, so what is
+                // worth trying when following suit is just what is worth
+                // trying in the whole hand, of that suit.
+                let worth_trying = [0, 1, 2, 3]
+                    .map(|seat| self.thorough_plays(hands[seat], all, starting.hands[seat]));
                 let mut best0 = Score::MIN;
-                for c0 in self.thorough_plays(hands[0]) {
+                for c0 in worth_trying[0] {
                     let mut worst1 = Score::MAX;
-                    for c1 in self.thorough_plays(hands[1].following_suit(c0.suit())) {
+                    for c1 in worth_trying[1].following_suit(c0.suit()) {
                         let mut best2 = Score::MIN;
-                        for c2 in self.thorough_plays(hands[2].following_suit(c0.suit())) {
+                        for c2 in worth_trying[2].following_suit(c0.suit()) {
                             let mut worst3 = Score::MAX;
-                            for c3 in self.thorough_plays(hands[3].following_suit(c0.suit())) {
+                            for c3 in worth_trying[3].following_suit(c0.suit()) {
                                 let mysc = self.score_trick(starting, [c0, c1, c2, c3]);
                                 // println!(" {} {} {} {} -> {}", c0, c1, c2, c3, mysc.mean());
                                 if mysc < worst3 {
@@ -1116,9 +1066,14 @@ fn plain_minimax(hands: [Cards; 4], trump: Option<Suit>, one_trick: bool) -> usi
 #[test]
 fn score_matches_plain_minimax() {
     let mut rng = SmallRng::seed_from_u64(0);
-    for n in 1..=4 {
+    // Positions from two dense suits are full of cards that touch, and so of
+    // plays that the solver does not try; positions from the whole deck have
+    // fewer of them.
+    for (n, whole_deck) in
+        (1..=4).flat_map(|n| [(n, Cards::ALL), (n, Cards::SPADES + Cards::HEARTS)])
+    {
         for _ in 0..25 {
-            let mut deck = Cards::ALL;
+            let mut deck = whole_deck;
             let hands = [(); 4].map(|_| deck.pick_rng(&mut rng, n).unwrap());
             let starting = Starting {
                 hands,
@@ -1152,16 +1107,28 @@ fn high_low_plays_top_and_bottom_of_each_suit() {
     // short suits contribute every card.
     assert_eq!(
         Cards::from_str("S: A2 H: A2 D: 2 C: 2").unwrap(),
-        naive.thorough_plays(Cards::from_str("S: AKQ32 H: AKQ32 D: 2 C: 2").unwrap())
+        naive.thorough_plays(
+            Cards::from_str("S: AKQ32 H: AKQ32 D: 2 C: 2").unwrap(),
+            Cards::from_str("S: AKQ32 H: AKQ32 D: 2 C: 2").unwrap(),
+            Cards::EMPTY
+        )
     );
     assert_eq!(
         Cards::from_str("S: A5 H: KQ D: J4 C: 8").unwrap(),
-        naive.thorough_plays(Cards::from_str("S: A9765 H: KQ D: JT54 C: 8").unwrap())
+        naive.thorough_plays(
+            Cards::from_str("S: A9765 H: KQ D: JT54 C: 8").unwrap(),
+            Cards::from_str("S: A9765 H: KQ D: JT54 C: 8").unwrap(),
+            Cards::EMPTY
+        )
     );
     // Following suit, only one suit is playable.
     assert_eq!(
         Cards::from_str("H: A2").unwrap(),
-        naive.thorough_plays(Cards::from_str("H: AKQ32").unwrap())
+        naive.thorough_plays(
+            Cards::from_str("H: AKQ32").unwrap(),
+            Cards::from_str("H: AKQ32").unwrap(),
+            Cards::EMPTY
+        )
     );
 }
 
