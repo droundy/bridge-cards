@@ -565,27 +565,6 @@ pub struct EnsemblePlay {
     most_tricks: usize,
 }
 
-/// How many of the calls made with `hands` the robot would not have made with
-/// them, bidding by `convention`, where `calls[i]` are the places in `bids` of
-/// the calls made with `hands[i]`.
-pub(crate) fn calls_missed(
-    convention: &Convention,
-    bids: &[Bid],
-    calls: &[Vec<usize>],
-    hands: &[HandValuation],
-) -> usize {
-    calls
-        .iter()
-        .zip(hands)
-        .map(|(calls, hand)| {
-            calls
-                .iter()
-                .filter(|&&call| convention.bid_for(&bids[..call], hand) != bids[call])
-                .count()
-        })
-        .sum()
-}
-
 /// The `count` of `deals` that miss fewest calls by `missed`: the deals that
 /// the robot would have bid the auction with, and then those that miss fewest
 /// of its calls.  People do not always bid as the robot does, so there may be
@@ -736,6 +715,27 @@ mod tests {
     use std::str::FromStr;
 
     use bridge_solver::Naive;
+
+    /// How many of the calls made with `hands` the robot would not have made with
+    /// them, bidding by `convention`, where `calls[i]` are the places in `bids` of
+    /// the calls made with `hands[i]`.
+    fn calls_missed(
+        convention: &Convention,
+        bids: &[Bid],
+        calls: &[Vec<usize>],
+        hands: &[HandValuation],
+    ) -> usize {
+        calls
+            .iter()
+            .zip(hands)
+            .map(|(calls, hand)| {
+                calls
+                    .iter()
+                    .filter(|&&call| convention.bid_for(&bids[..call], hand) != bids[call])
+                    .count()
+            })
+            .sum()
+    }
 
     impl Hidden {
         /// How many of the calls that the two hands made the robot would not have

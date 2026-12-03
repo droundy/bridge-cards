@@ -14,7 +14,7 @@
 //! the robot bids, by the ignored test `fit_opening_lead_weights`.
 
 #[cfg(any(test, feature = "benchmarks"))]
-use super::ensemble::{calls_missed, closest, ATTEMPTS, OVERSAMPLE};
+use super::ensemble::{closest, Replay, ATTEMPTS, OVERSAMPLE};
 #[cfg(any(test, feature = "benchmarks"))]
 use super::Convention;
 use crate::{Bid, GameState};
@@ -84,13 +84,6 @@ impl Unseen {
         deal
     }
 
-    /// How many of the calls of the three hands the robot would not have
-    /// made with the hands of `deal`, bidding by `convention`.
-    fn calls_missed(&self, deal: &[Cards; 3], convention: &Convention) -> usize {
-        let hands = deal.map(|hand| hand.values());
-        calls_missed(convention, &self.bids, &self.calls, &hands)
-    }
-
     /// An ensemble of `count` deals that fit the auction, each of them the
     /// four hands in the order of play from the leader, whose hand is `hand`.
     /// With `replay`, a convention, it is the `count` of [`OVERSAMPLE`] times
@@ -110,7 +103,9 @@ impl Unseen {
         };
         let mut deals: Vec<[Cards; 3]> = (0..sampled).map(|_| self.sample(rng)).collect();
         if let Some(convention) = replay {
-            deals = closest(deals, count, |deal| self.calls_missed(deal, convention));
+            // Nobody has played a card yet.
+            let replay = Replay::new(convention, &self.bids, &self.calls, [Cards::EMPTY; 3]);
+            deals = closest(deals, count, |deal| replay.calls_missed(deal));
         }
         deals
             .into_iter()
@@ -347,6 +342,32 @@ mod tests {
     use bridge_solver::DoubleDummy;
     use rand::rngs::StdRng;
     use rand::SeedableRng;
+
+    /// The deals that fit an opening lead are put in order by the calls that
+    /// they miss, by a replay of the auction, and a replay misses the calls
+    /// that asking the convention about every call does.
+    #[test]
+    fn a_replay_of_the_auction_misses_the_calls_that_the_robot_would_not_make() {
+        let mut rng = StdRng::seed_from_u64(3);
+        for game in opening_leads(2, 6) {
+            let convention = game.system.convention();
+            let unseen = Unseen::new(&game, &convention).unwrap();
+            let replay = Replay::new(&convention, &unseen.bids, &unseen.calls, [Cards::EMPTY; 3]);
+            for _ in 0..10 {
+                let deal = unseen.sample(&mut rng);
+                let missed: usize = (0..3)
+                    .map(|i| {
+                        let hand = deal[i].values();
+                        unseen.calls[i]
+                            .iter()
+                            .filter(|&&call| convention.bid_for(&unseen.bids[..call], &hand) != unseen.bids[call])
+                            .count()
+                    })
+                    .sum();
+                assert_eq!(replay.calls_missed(&deal), missed);
+            }
+        }
+    }
 
     #[test]
     fn the_ensemble_leads_one_of_the_likeliest_leads() {
