@@ -39,14 +39,17 @@ pub(crate) struct Network {
     pub(crate) params: Vec<f64>,
 }
 
+/// The most units in a layer that [`Network::score`] works with on the stack:
+/// those of the widest network the robot plays with.
+const STACK_FIRST: usize = 32;
+const STACK_SECOND: usize = 16;
+
 /// What a network works out on the way to a candidate's score.
 struct Forward {
     /// The first layer's sums, and the larger of each and 0.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only fitting reads the sums"))]
     sums: Vec<f64>,
     active: Vec<f64>,
     /// The same of the second layer, if there is one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only fitting reads the sums"))]
     second_sums: Vec<f64>,
     second_active: Vec<f64>,
 }
@@ -175,31 +178,85 @@ impl Network {
 
     /// The layers' sums and outputs for a candidate with `entries`.
     fn forward(&self, entries: &[usize]) -> Forward {
+        let (h, k) = (self.hidden, self.second);
+        let mut forward = Forward {
+            sums: vec![0.0; h],
+            active: vec![0.0; h],
+            second_sums: vec![0.0; k],
+            second_active: vec![0.0; k],
+        };
+        self.forward_in(
+            entries,
+            &mut forward.sums,
+            &mut forward.active,
+            &mut forward.second_sums,
+            &mut forward.second_active,
+        );
+        forward
+    }
+
+    /// [`Network::forward`], written into slices of the sizes of the layers,
+    /// so that scoring a candidate need not allocate.
+    fn forward_in(
+        &self,
+        entries: &[usize],
+        sums: &mut [f64],
+        active: &mut [f64],
+        second_sums: &mut [f64],
+        second_active: &mut [f64],
+    ) {
         let h = self.hidden;
-        let mut sums = self.params[self.first_biases()..self.first_biases() + h].to_vec();
+        sums.copy_from_slice(&self.params[self.first_biases()..self.first_biases() + h]);
         for &e in entries {
             let row = self.first_weights() + e * h;
             for (sum, w) in sums.iter_mut().zip(&self.params[row..row + h]) {
                 *sum += w;
             }
         }
-        let active: Vec<f64> = sums.iter().map(|s| s.max(0.0)).collect();
-        let mut second_sums = self.params[self.second_biases()..self.second_biases() + self.second].to_vec();
+        for (a, s) in active.iter_mut().zip(sums.iter()) {
+            *a = s.max(0.0);
+        }
+        second_sums.copy_from_slice(&self.params[self.second_biases()..self.second_biases() + self.second]);
         for (unit, &a) in active.iter().enumerate() {
             let row = self.second_weights() + unit * self.second;
             for (sum, w) in second_sums.iter_mut().zip(&self.params[row..row + self.second]) {
                 *sum += w * a;
             }
         }
-        let second_active = second_sums.iter().map(|s| s.max(0.0)).collect();
-        Forward { sums, active, second_sums, second_active }
+        for (a, s) in second_active.iter_mut().zip(second_sums.iter()) {
+            *a = s.max(0.0);
+        }
     }
 
     /// The score of a candidate with `entries`.
+    ///
+    /// Networks of up to [`STACK_FIRST`] and [`STACK_SECOND`] units work in
+    /// arrays on the stack, since this is what the play model does for each
+    /// card that it considers; larger ones allocate as [`Network::forward`]
+    /// does.  Either way the sums are made in the same order.
     pub(crate) fn score(&self, entries: &[usize]) -> f64 {
         let linear: f64 = entries.iter().map(|&e| self.params[e]).sum();
-        let forward = self.forward(entries);
-        let last = if self.second > 0 { &forward.second_active } else { &forward.active };
+        let (h, k) = (self.hidden, self.second);
+        if h <= STACK_FIRST && k <= STACK_SECOND {
+            let (mut sums, mut active) = ([0.0; STACK_FIRST], [0.0; STACK_FIRST]);
+            let (mut second_sums, mut second_active) = ([0.0; STACK_SECOND], [0.0; STACK_SECOND]);
+            self.forward_in(
+                entries,
+                &mut sums[..h],
+                &mut active[..h],
+                &mut second_sums[..k],
+                &mut second_active[..k],
+            );
+            self.with_output(linear, if k > 0 { &second_active[..k] } else { &active[..h] })
+        } else {
+            let forward = self.forward(entries);
+            self.with_output(linear, if k > 0 { &forward.second_active } else { &forward.active })
+        }
+    }
+
+    /// `linear`, the sum of the linear weights of a candidate's entries, plus
+    /// the output of the `last` layer's units.
+    fn with_output(&self, linear: f64, last: &[f64]) -> f64 {
         let outputs = &self.params[self.outputs()..];
         linear + last.iter().zip(outputs).map(|(a, o)| a * o).sum::<f64>()
     }
@@ -429,5 +486,44 @@ fn the_gradient_is_the_slope_with(second: usize) {
         down.params[j] -= 1e-6;
         let slope = (up.score(&entries) - down.score(&entries)) / 2e-6;
         assert!((slope - gradient[j]).abs() < 1e-4, "parameter {j}: {slope} and {}", gradient[j]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The score as [`Network::forward`] works it out, which allocates.
+    fn score_by_forward(network: &Network, entries: &[usize]) -> f64 {
+        let linear: f64 = entries.iter().map(|&e| network.params[e]).sum();
+        let forward = network.forward(entries);
+        let last = if network.second > 0 { &forward.second_active } else { &forward.active };
+        let outputs = &network.params[network.outputs()..];
+        linear + last.iter().zip(outputs).map(|(a, o)| a * o).sum::<f64>()
+    }
+
+    /// The score, which works on the stack for networks of up to
+    /// `STACK_FIRST` and `STACK_SECOND` units, is the same to the bit as
+    /// the one that allocates, for networks on both sides of that size, with
+    /// and without a second layer.
+    #[test]
+    fn scoring_on_the_stack_is_the_same_as_scoring_with_allocation() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let sizes = [(0, 0), (4, 0), (4, 3), (16, 8), (32, 16), (33, 16), (32, 17), (40, 20)];
+        for (hidden, second) in sizes {
+            let entries = 50;
+            let mut network = Network::new(entries, hidden, second, 1);
+            for p in &mut network.params {
+                *p = rng.gen_range(-1.0..1.0);
+            }
+            for _ in 0..50 {
+                let chosen: Vec<usize> = (0..rng.gen_range(0..12)).map(|_| rng.gen_range(0..entries)).collect();
+                assert_eq!(
+                    network.score(&chosen).to_bits(),
+                    score_by_forward(&network, &chosen).to_bits(),
+                    "{hidden} {second} {chosen:?}"
+                );
+            }
+        }
     }
 }

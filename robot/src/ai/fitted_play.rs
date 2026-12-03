@@ -437,13 +437,14 @@ impl Model {
     }
 
     /// The entries of its tables that playing `card` looks up in `view`.
+    #[cfg(test)]
     pub(crate) fn entries(&self, view: &View, card: Card) -> Vec<usize> {
         view.entries(card, self.shape)
     }
 
     /// Its score for playing `card` in `view`.
     pub(crate) fn score(&self, view: &View, card: Card) -> f64 {
-        self.network.score(&self.entries(view, card))
+        self.network.score(view.entries_in(card, self.shape, &mut [0; MOST_TABLES]))
     }
 
     /// This model of [`V1`] as a model of [`V2`], which scores every card
@@ -578,6 +579,10 @@ impl Shown {
     }
 }
 
+/// The most tables that a [`Shape`] has, so that the entries of a card fit in
+/// an array.
+pub(crate) const MOST_TABLES: usize = 16;
+
 /// What the player to choose a card can see, which every card they could
 /// play shares.
 pub(crate) struct View {
@@ -588,10 +593,18 @@ pub(crate) struct View {
     mine: Cards,
     /// The other hand in sight: the dummy, or for the dummy the declarer's.
     other: Cards,
-    /// The cards of the two hands that cannot be seen.
-    hidden: Cards,
     /// Every card that has not been played.
     left: Cards,
+    /// The cards of the player's hand, the other in sight and the hidden
+    /// ones, renumbered among the cards left (and none), which every card
+    /// that could be played is looked up in.
+    sight: [Cards; 4],
+    /// How many tricks are left, as a number below 6 (see
+    /// [`Table::TricksLeft`]).
+    tricks: usize,
+    /// How the trumps are split between the hands, as a number below 512
+    /// (see [`Table::Trumps`]).
+    trumps_index: usize,
     lead: Option<Suit>,
     winning: Option<Card>,
     partner_winning: bool,
@@ -752,6 +765,27 @@ impl View {
                 bid_by[*suit as usize] |= 1 << from_me(game.dealer + i);
             }
         }
+        // Renumbered among the cards left, the cards just above and below
+        // are the next ones still in play.
+        let renumbered = |cards: Cards| cards.renumbered_among(left);
+        let sight = [renumbered(mine), renumbered(other), renumbered(hidden), Cards::EMPTY];
+        let tricks = match mine.len() {
+            0..=1 => 0,
+            2 => 1,
+            3 => 2,
+            4..=5 => 3,
+            6..=8 => 4,
+            _ => 5,
+        };
+        let trumps_in = |cards: Cards| trump.map_or(0, |trump| cards.in_suit(trump).len());
+        let hidden_trumps = match trumps_in(hidden) {
+            0 => 0,
+            1..=2 => 1,
+            3..=4 => 2,
+            _ => 3,
+        };
+        let trumps_index = ((trumps_in(mine).min(3) * 4 + trumps_in(other).min(3)) * 4 + hidden_trumps) * 2
+            + trump.is_none() as usize;
         let later: Vec<Seat> = (1..4 - place).map(|n| seat + n).collect();
         let hidden_later: Vec<Seat> = later.iter().copied().filter(|&s| s != in_sight).collect();
         Some(View {
@@ -760,8 +794,10 @@ impl View {
             trump,
             mine,
             other,
-            hidden,
             left,
+            sight,
+            tricks,
+            trumps_index,
             lead: trick.first().map(|card| card.suit()),
             winning: trick.get(winner).copied(),
             partner_winning: place > 0 && winner % 2 == place % 2,
@@ -795,7 +831,14 @@ impl View {
 
     /// The entries of the tables of `shape`, laid end to end, that playing
     /// `card` looks up, one in each table.
+    #[cfg(test)]
     pub(crate) fn entries(&self, card: Card, shape: &Shape) -> Vec<usize> {
+        self.entries_in(card, shape, &mut [0; MOST_TABLES]).to_vec()
+    }
+
+    /// [`View::entries`], written into `buffer`, so that scoring a card need
+    /// not allocate.
+    pub(crate) fn entries_in<'a>(&self, card: Card, shape: &Shape, buffer: &'a mut [usize; MOST_TABLES]) -> &'a [usize] {
         let suit = card.suit();
         let (role, place) = (self.role, self.place);
         let how = match self.lead {
@@ -807,16 +850,7 @@ impl View {
         let beats = self
             .winning
             .is_some_and(|winning| bridge_solver::beats(card, winning, self.trump));
-        // Renumbered among the cards left, the cards just above and below
-        // are the next ones still in play.
-        let renumbered = |cards: Cards| cards.renumbered_among(self.left);
-        let in_sight = [
-            renumbered(self.mine),
-            renumbered(self.other),
-            renumbered(self.hidden),
-            Cards::EMPTY,
-        ];
-        let card_now = renumbered(Cards::singleton(card)).max().unwrap();
+        let card_now = Cards::singleton(card).renumbered_among(self.left).max().unwrap();
         let mine = self.mine.in_suit(suit);
         let above = (self.left.in_suit(suit) & Cards::higher_than(card))
             .len()
@@ -825,33 +859,16 @@ impl View {
         let length = mine.len().min(4) - 1;
         let other_length = self.other.in_suit(suit).len().min(3);
         let trumps = self.trump == Some(suit);
-        let tricks = match self.mine.len() {
-            0..=1 => 0,
-            2 => 1,
-            3 => 2,
-            4..=5 => 3,
-            6..=8 => 4,
-            _ => 5,
-        };
         let honour = (card.rank() >= 10) as usize;
         let play = play_of(place, how).unwrap();
         let (above3, below3) = (
-            Cards::holders_above(&in_sight, card_now, 3),
-            Cards::holders_below(&in_sight, card_now, 3),
+            Cards::holders_above(&self.sight, card_now, 3),
+            Cards::holders_below(&self.sight, card_now, 3),
         );
         let trick = (self.partner_winning as usize) * 2 + beats as usize;
         let (first, rounds) = self.history[suit as usize];
-        let trumps_in = |cards: Cards| self.trump.map_or(0, |trump| cards.in_suit(trump).len());
-        let hidden_trumps = match trumps_in(self.hidden) {
-            0 => 0,
-            1..=2 => 1,
-            3..=4 => 2,
-            _ => 3,
-        };
-        let trumps_index = ((trumps_in(self.mine).min(3) * 4 + trumps_in(self.other).min(3)) * 4 + hidden_trumps) * 2
-            + self.trump.is_none() as usize;
         let led = self.lead.unwrap_or(suit);
-        let later = {
+        let later = || {
             let top = match self.winning {
                 Some(winning) if !beats => winning,
                 _ => card,
@@ -876,36 +893,33 @@ impl View {
             Table::Below => place * 64 + holders_of(below3).unwrap(),
             Table::Rank => (play * 6 + above) * 2 + lowest as usize,
             Table::Lengths => ((place * 4 + length) * 4 + other_length) * 2 + trumps as usize,
-            Table::TricksLeft => play * 6 + tricks,
+            Table::TricksLeft => play * 6 + self.tricks,
             Table::Contract => (role * PLAYS + play) * 6 + self.contract,
             Table::FirstLength => play * 20 + self.shown[0].length_index(suit),
             Table::SecondLength => play * 20 + self.shown[1].length_index(suit),
             Table::FirstPoints => ((role * 4 + place) * 20 + self.shown[0].points_index()) * 2 + honour,
             Table::SecondPoints => ((role * 4 + place) * 20 + self.shown[1].points_index()) * 2 + honour,
             Table::History => ((role * PLAYS + play) * 5 + first) * 4 + rounds,
-            Table::Trumps => play * 4 * 4 * 4 * 2 + trumps_index,
-            Table::Later => (role * PLAYS + play) * 9 + later,
+            Table::Trumps => play * 4 * 4 * 4 * 2 + self.trumps_index,
+            Table::Later => (role * PLAYS + play) * 9 + later(),
             Table::Bids => (role * PLAYS + play) * 16 + self.bid_by[suit as usize],
             Table::Trick1 => ((role * 4 + place) * 4 + how) * 4 + trick,
             Table::Above1 => place * 125 + above3,
             Table::Below1 => place * 125 + below3,
             Table::Rank1 => ((place * 4 + how) * 6 + above) * 2 + lowest as usize,
-            Table::TricksLeft1 => (place * 4 + how) * 6 + tricks,
+            Table::TricksLeft1 => (place * 4 + how) * 6 + self.tricks,
             Table::Contract1 => ((role * 4 + place) * 4 + how) * 6 + self.contract,
             Table::FirstLength1 => (place * 4 + how) * 20 + self.shown[0].length_index(suit),
             Table::SecondLength1 => (place * 4 + how) * 20 + self.shown[1].length_index(suit),
         };
         let mut offset = 0;
-        shape
-            .tables
-            .iter()
-            .map(|&table| {
-                let index = index(table);
-                debug_assert!(index < table.size(), "{table:?}");
-                offset += table.size();
-                offset - table.size() + index
-            })
-            .collect()
+        for (slot, &table) in buffer.iter_mut().zip(shape.tables) {
+            let index = index(table);
+            debug_assert!(index < table.size(), "{table:?}");
+            *slot = offset + index;
+            offset += table.size();
+        }
+        &buffer[..shape.tables.len()]
     }
 }
 
