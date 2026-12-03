@@ -227,7 +227,10 @@ impl Starting {
             position += &format!("\n  hand {seat}: {hand} ({})", hand.len());
         }
         position += &format!("\n  extra: {} ({})", self.unknown, self.unknown.len());
-        panic!("a hand has more than the {n} cards that are left to play:{position}");
+        panic!(
+            "a hand has more than the {} cards that are left to play:{}",
+            n, position
+        );
     }
     pub fn after(self, plays: [Card; 4], trump: Option<Suit>) -> TrickTaken {
         self.check();
