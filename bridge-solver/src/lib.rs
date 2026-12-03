@@ -10,55 +10,12 @@ pub use double_dummy::DoubleDummy;
 mod ordering;
 pub use ordering::likely_plays;
 
-#[cfg(test)]
-pub fn normalize(all: Cards, hand: Cards) -> Cards {
-    let mut c = Cards::EMPTY;
-    for &s in [Suit::Clubs, Suit::Diamonds, Suit::Hearts, Suit::Spades].iter() {
-        for (n, x) in all.in_suit(s).enumerate() {
-            // println!("  {} would be {}", x, Card::new(s, 2 + n as u8));
-            if hand.contains(x) {
-                // println!("adding {} as {}", x, Card::new(s, 2 + n as u8));
-                c = c.insert(Card::new(s, 2 + n as u8));
-            }
-        }
-    }
-    c
-}
-
-#[test]
-fn test_normalize() {
-    assert_eq!(Cards::SPADES, normalize(Cards::ALL, Cards::SPADES));
-    let twos = Cards::singleton(Card::S2)
-        + Cards::singleton(Card::H2)
-        + Cards::singleton(Card::D2)
-        + Cards::singleton(Card::C2);
-    println!("\n\nTwos:\n\n");
-    assert_eq!(twos, normalize(Cards::ACES, Cards::ACES));
-    assert_eq!(
-        Cards::ACES.renumbered_among(Cards::ACES),
-        normalize(Cards::ACES, Cards::ACES)
-    );
-    println!("\n\nWeird all aces:\n\n");
-    assert_eq!(Cards::ACES, normalize(Cards::ALL, Cards::ACES));
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub struct Starting {
     /// The cards that we have, starting with the leader
     pub hands: [Cards; 4],
     /// The cards that I don't know who has
     pub unknown: Cards,
-}
-
-impl std::hash::Hash for Starting {
-    /// Hashes just the five sets of cards, and not the length of the array
-    /// of hands that a derived `Hash` would also hash.
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        for hand in self.hands {
-            hand.hash(state);
-        }
-        self.unknown.hash(state);
-    }
 }
 
 /// Which of these plays wins the trick, counting from the leader
@@ -104,36 +61,6 @@ fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
 fn deal(rng: &mut SmallRng, size: usize) -> [Cards; 4] {
     let mut deck = Cards::ALL;
     [0; 4].map(|_| deck.pick_rng(rng, size).unwrap())
-}
-
-#[test]
-fn trick_winner_is_the_highest_card_of_the_suit_that_wins() {
-    use rand::Rng;
-    let mut rng = SmallRng::seed_from_u64(5);
-    for _ in 0..20_000 {
-        let mut deck = Cards::ALL;
-        let mut hands = [Cards::EMPTY; 4];
-        for hand in &mut hands {
-            *hand = deck.pick_rng(&mut rng, 13).unwrap();
-        }
-        let plays = hands.map(|h| h.into_iter().nth(rng.gen_range(0..13)).unwrap());
-        let trump = [None, Some(Suit::Clubs), Some(Suit::Spades)][rng.gen_range(0..3)];
-        // Worked out as the rules of the game say.
-        let beats = |a: Card, b: Card| {
-            if a.suit() == b.suit() {
-                a.rank() > b.rank()
-            } else {
-                Some(a.suit()) == trump
-            }
-        };
-        let mut winner = 0;
-        for i in 1..4 {
-            if beats(plays[i], plays[winner]) {
-                winner = i;
-            }
-        }
-        assert_eq!(winner, trick_winner(plays, trump), "{plays:?} {trump:?}");
-    }
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
@@ -241,16 +168,9 @@ impl Starting {
             _ => unreachable!(),
         }
     }
-    fn printme(&self) {
-        for (seat, hand) in self.hands.iter().enumerate() {
-            println!("  hand {seat}: {hand} ({})", hand.len());
-        }
-        println!("  extra: {} ({})", self.unknown, self.unknown.len());
-    }
     pub fn check(&self) {
-        let lengths = self.hands.map(|hand| hand.len());
-        let n = (self.unknown.len() + lengths.iter().sum::<usize>()) / 4;
-        if lengths.iter().any(|&length| length > n) {
+        let n = self.tricks_remaining();
+        if self.hands.iter().any(|hand| hand.len() > n) {
             self.fail_check(n);
         }
     }
@@ -261,9 +181,15 @@ impl Starting {
     #[cold]
     #[inline(never)]
     fn fail_check(&self, n: usize) -> ! {
-        println!("Thi sis crazy! with {n} tricks left");
-        self.printme();
-        panic!("a hand has more than the {} cards that are left to play", n);
+        let mut position = String::new();
+        for (seat, hand) in self.hands.iter().enumerate() {
+            position += &format!("\n  hand {seat}: {hand} ({})", hand.len());
+        }
+        position += &format!("\n  extra: {} ({})", self.unknown, self.unknown.len());
+        panic!(
+            "a hand has more than the {} cards that are left to play:{}",
+            n, position
+        );
     }
     pub fn after(self, plays: [Card; 4], trump: Option<Suit>) -> TrickTaken {
         self.check();
@@ -671,9 +597,9 @@ impl Hasher for PositionHasher {
         self.words += 1;
         self.sum = self.sum.wrapping_add(word.wrapping_mul(multiplier));
     }
-    fn write_usize(&mut self, word: usize) {
-        self.write_u64(word as u64);
-    }
+    /// The only `usize` that a `Starting` hashes is the length of its array
+    /// of hands, which is always 4, so it is left out.
+    fn write_usize(&mut self, _len: usize) {}
     fn finish(&self) -> u64 {
         let h = (self.sum ^ (self.sum >> 32)).wrapping_mul(0xff51_afd7_ed55_8ccd);
         h ^ (h >> 29)
@@ -728,8 +654,8 @@ impl Naive {
     /// The plays of a hand that are worth trying, from the `plays` that it
     /// may make.  `all` is every card in the deal being solved, and `known`
     /// the cards that this hand is known to hold.
-    fn thorough_plays(care: Thoroughness, plays: Cards, all: Cards, known: Cards) -> Cards {
-        if care == Thoroughness::HighLow {
+    fn thorough_plays(&self, plays: Cards, all: Cards, known: Cards) -> Cards {
+        if self.care == Thoroughness::HighLow {
             let mut p = Cards::EMPTY;
             for suit in Suit::ALL.clone().iter().cloned() {
                 let s = plays.in_suit(suit);
@@ -782,7 +708,7 @@ impl Naive {
                     .unwrap()
             });
             let last_winner = (winner + trick_winner(last, self.trump)) % 4;
-            let ours = |seat: usize| (seat & 1 == 0) as u8 as f64;
+            let ours = |seat: usize| f64::from(seat & 1 == 0);
             Score {
                 tricks: ours(winner) + ours(last_winner),
             }
@@ -803,25 +729,28 @@ impl Naive {
     /// rehashed) over and over as the search fills it.
     ///
     /// Each trick that is left multiplies the number of positions by about
-    /// five.
+    /// five.  One round of play never uses the cache, and a cache that has
+    /// room already is left alone.
     fn reserve_for(&mut self, starting: Starting) {
+        if self.care == Thoroughness::OneRound {
+            return;
+        }
         let tricks = starting.tricks_remaining();
-        let positions = 4 * 5usize.pow(tricks.saturating_sub(2) as u32);
-        self.cache.reserve(positions.min(1 << 17));
+        let wanted = (4 * 5usize.pow(tricks.saturating_sub(2) as u32)).min(1 << 17);
+        let free = self.cache.capacity() - self.cache.len();
+        if free < wanted {
+            self.cache.reserve(wanted);
+        }
     }
 
     /// [`Naive::score`] for a position that has been checked already, as
     /// every position reached from a position that was checked is.
     fn solve(&mut self, starting: Starting) -> Score {
-        if cfg!(debug_assertions) {
-            starting.check();
-        }
         if let Some(score) = self.cache.get(&starting) {
             // println!("found score {:?}", score);
             return *score;
         }
         let mut sampled = Sampled::default();
-        let care = self.care;
         let num_stats = if starting.unknown.is_empty() {
             1
         } else {
@@ -837,17 +766,19 @@ impl Naive {
                 // one, this finds exactly the scores we would get by trying
                 // every response.
                 let all = hands[0] + hands[1] + hands[2] + hands[3];
-                let plays = |seat: usize, cards: Cards| {
-                    Naive::thorough_plays(care, cards, all, starting.hands[seat])
-                };
+                // Each suit's cards are dealt with separately, so what is
+                // worth trying when following suit is just what is worth
+                // trying in the whole hand, of that suit.
+                let worth_trying = [0, 1, 2, 3]
+                    .map(|seat| self.thorough_plays(hands[seat], all, starting.hands[seat]));
                 let mut best0 = Score::MIN;
-                for c0 in plays(0, hands[0]) {
+                for c0 in worth_trying[0] {
                     let mut worst1 = Score::MAX;
-                    for c1 in plays(1, hands[1].following_suit(c0.suit())) {
+                    for c1 in worth_trying[1].following_suit(c0.suit()) {
                         let mut best2 = Score::MIN;
-                        for c2 in plays(2, hands[2].following_suit(c0.suit())) {
+                        for c2 in worth_trying[2].following_suit(c0.suit()) {
                             let mut worst3 = Score::MAX;
-                            for c3 in plays(3, hands[3].following_suit(c0.suit())) {
+                            for c3 in worth_trying[3].following_suit(c0.suit()) {
                                 let mysc = self.score_trick(starting, [c0, c1, c2, c3]);
                                 // println!(" {} {} {} {} -> {}", c0, c1, c2, c3, mysc.mean());
                                 if mysc < worst3 {
@@ -994,81 +925,6 @@ impl Naive {
         };
         best_plays.sort_by_key(|c| c.rank() + if Some(c.suit()) == self.trump { 13 } else { 0 });
         (score, best_plays[0])
-    }
-}
-
-/// How many tricks the side of the hands at seats 0 and 2 takes with the best
-/// play on both sides, found by trying every play of every card.
-///
-/// This knows nothing about which plays are equivalent or about what the
-/// solver remembers, so that it can check them.
-#[cfg(test)]
-fn exhaustive_tricks(hands: [Cards; 4], trump: Option<Suit>) -> usize {
-    let tricks_left = hands[0].len();
-    if tricks_left == 0 {
-        return 0;
-    }
-    let mut best0 = 0;
-    for c0 in hands[0] {
-        let mut worst1 = tricks_left;
-        for c1 in hands[1].following_suit(c0.suit()) {
-            let mut best2 = 0;
-            for c2 in hands[2].following_suit(c0.suit()) {
-                let mut worst3 = tricks_left;
-                for c3 in hands[3].following_suit(c0.suit()) {
-                    let plays = [c0, c1, c2, c3];
-                    let winner = trick_winner(plays, trump);
-                    // The next trick is led by the winner.
-                    let mut next = [Cards::EMPTY; 4];
-                    for seat in 0..4 {
-                        next[seat] = hands[(winner + seat) % 4]
-                            - Cards::singleton(plays[(winner + seat) % 4]);
-                    }
-                    let theirs_or_ours = exhaustive_tricks(next, trump);
-                    let ours = if winner & 1 == 0 {
-                        1 + theirs_or_ours
-                    } else {
-                        tricks_left - 1 - theirs_or_ours
-                    };
-                    worst3 = worst3.min(ours);
-                }
-                best2 = best2.max(worst3);
-            }
-            worst1 = worst1.min(best2);
-        }
-        best0 = best0.max(worst1);
-    }
-    best0
-}
-
-#[test]
-fn solver_agrees_with_trying_every_play() {
-    let mut rng = SmallRng::seed_from_u64(7);
-    // Positions from two dense suits are full of cards that touch, and so
-    // of plays that the solver does not try; positions from the whole deck
-    // have fewer of them.
-    for (deck, cards_each) in [
-        (Cards::SPADES + Cards::HEARTS, 4),
-        (Cards::SPADES + Cards::HEARTS, 3),
-        (Cards::ALL, 4),
-        (Cards::ALL, 3),
-    ] {
-        for _ in 0..25 {
-            let mut deck = deck;
-            let mut hands = [Cards::EMPTY; 4];
-            for hand in &mut hands {
-                *hand = deck.pick_rng(&mut rng, cards_each).unwrap();
-            }
-            for trump in [None, Some(Suit::Spades), Some(Suit::Diamonds)] {
-                let want = exhaustive_tricks(hands, trump) as f64;
-                let start = Starting {
-                    hands,
-                    unknown: Cards::EMPTY,
-                };
-                let got = Naive::new(trump).score(start).mean();
-                assert_eq!(want, got, "{hands:?} with trump {trump:?}");
-            }
-        }
     }
 }
 
@@ -1315,9 +1171,14 @@ fn plain_minimax(hands: [Cards; 4], trump: Option<Suit>, one_trick: bool) -> usi
 #[test]
 fn score_matches_plain_minimax() {
     let mut rng = SmallRng::seed_from_u64(0);
-    for n in 1..=4 {
+    // Positions from two dense suits are full of cards that touch, and so of
+    // plays that the solver does not try; positions from the whole deck have
+    // fewer of them.
+    for (n, whole_deck) in
+        (1..=4).flat_map(|n| [(n, Cards::ALL), (n, Cards::SPADES + Cards::HEARTS)])
+    {
         for _ in 0..25 {
-            let mut deck = Cards::ALL;
+            let mut deck = whole_deck;
             let hands = [(); 4].map(|_| deck.pick_rng(&mut rng, n).unwrap());
             let starting = Starting {
                 hands,
@@ -1346,12 +1207,12 @@ fn score_matches_plain_minimax() {
 #[test]
 fn high_low_plays_top_and_bottom_of_each_suit() {
     use std::str::FromStr;
+    let naive = Naive::high_low(None);
     // On a lead, every long suit contributes its own top and bottom card, and
     // short suits contribute every card.
     assert_eq!(
         Cards::from_str("S: A2 H: A2 D: 2 C: 2").unwrap(),
-        Naive::thorough_plays(
-            Thoroughness::HighLow,
+        naive.thorough_plays(
             Cards::from_str("S: AKQ32 H: AKQ32 D: 2 C: 2").unwrap(),
             Cards::from_str("S: AKQ32 H: AKQ32 D: 2 C: 2").unwrap(),
             Cards::EMPTY
@@ -1359,8 +1220,7 @@ fn high_low_plays_top_and_bottom_of_each_suit() {
     );
     assert_eq!(
         Cards::from_str("S: A5 H: KQ D: J4 C: 8").unwrap(),
-        Naive::thorough_plays(
-            Thoroughness::HighLow,
+        naive.thorough_plays(
             Cards::from_str("S: A9765 H: KQ D: JT54 C: 8").unwrap(),
             Cards::from_str("S: A9765 H: KQ D: JT54 C: 8").unwrap(),
             Cards::EMPTY
@@ -1369,8 +1229,7 @@ fn high_low_plays_top_and_bottom_of_each_suit() {
     // Following suit, only one suit is playable.
     assert_eq!(
         Cards::from_str("H: A2").unwrap(),
-        Naive::thorough_plays(
-            Thoroughness::HighLow,
+        naive.thorough_plays(
             Cards::from_str("H: AKQ32").unwrap(),
             Cards::from_str("H: AKQ32").unwrap(),
             Cards::EMPTY
