@@ -39,7 +39,7 @@ use rand::{Rng, SeedableRng};
 
 /// How many deals to try for one that fits the auction before taking one that
 /// does not.
-const ATTEMPTS: usize = 1000;
+pub(crate) const ATTEMPTS: usize = 1000;
 
 /// How many deals are sampled for each one wanted in an ensemble that is to be
 /// bid as the auction was, since many of them are not.
@@ -564,22 +564,16 @@ impl Hidden {
         })
     }
 
-    /// Deal the cards that are not in sight to the two hands, so that the hands
-    /// are as large as they are and none has a card of a suit that it has shown
-    /// out of.  `None` if there is no way to do it.
-    fn deal(&self, rng: &mut impl Rng) -> Option<[Cards; 2]> {
-        Some(self.proposer()?.deal(rng))
-    }
-
     /// One deal of the hands, in the order of `seats`, and whether it fits the
     /// auction.  When there is no deal that fits, or too few to be found, it
     /// is one that has the right cards in each hand and nothing else.  `None`
     /// only when the cards cannot be dealt at all, which says that what is
     /// known does not agree with itself.
     pub(crate) fn sample(&self, rng: &mut impl Rng) -> Option<([Cards; 2], bool)> {
+        let proposer = self.proposer()?;
         let mut last = None;
         for _ in 0..ATTEMPTS {
-            let hands = self.deal(rng)?;
+            let hands = proposer.deal(rng);
             if self.fit_the_bidding(&hands) {
                 return Some((hands, true));
             }
@@ -846,11 +840,7 @@ pub(crate) fn starting_with<C>(
     deal: [Cards; 2],
 ) -> Option<(Starting, Vec<Card>)> {
     let lead = game.lead?;
-    let in_trick: Vec<Card> = if game.played.len() == 4 {
-        Vec::new()
-    } else {
-        game.played.clone()
-    };
+    let in_trick = game.current_trick().to_vec();
     let mut hands = [Cards::EMPTY; 4];
     for seat in 0..4 {
         let seat = Seat::from(seat);
@@ -981,12 +971,7 @@ fn naive_card_values(
 /// Whether the player to play a card wants the most tricks for whoever led the
 /// trick, which they do when they are on the same side.
 pub(crate) fn plays_for_the_leaders<C>(game: &GameState<C>) -> bool {
-    let in_trick = if game.played.len() == 4 {
-        0
-    } else {
-        game.played.len()
-    };
-    in_trick & 1 == 0
+    game.current_trick().len() & 1 == 0
 }
 
 /// The most tricks left for which a card is chosen by the ensemble, unless

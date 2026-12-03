@@ -15,6 +15,10 @@
 
 #[cfg(test)]
 use crate::ordering::fitted::plays as plays_to_try;
+use crate::{beats, winner_so_far, PositionHasher, Starting};
+use bridge_deck::{Card, Cards, Suit};
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 
 /// The plays to try for the next player to `trick`: those of
 /// [`likely_plays`](crate::likely_plays), since only the tests try a fitted
@@ -29,11 +33,6 @@ fn plays_to_try(
 ) -> impl Iterator<Item = Card> {
     crate::likely_plays(trump, hands, trick)
 }
-use crate::{beats, winner_so_far, PositionHasher, Starting};
-
-use bridge_deck::{Card, Cards, Suit};
-use std::collections::HashMap;
-use std::hash::BuildHasherDefault;
 
 /// How the cards of some `hands` are renumbered, so that the gaps that the
 /// cards played before them leave are closed up, as they are after each trick

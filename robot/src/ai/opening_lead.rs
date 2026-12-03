@@ -13,16 +13,12 @@
 //! weights fitted to double-dummy results on deals that fit the auctions that
 //! the robot bids, by the ignored test `fit_opening_lead_weights`.
 
-use super::ensemble::{calls_missed, closest, OVERSAMPLE};
+use super::ensemble::{calls_missed, closest, ATTEMPTS, OVERSAMPLE};
 use super::Convention;
 use crate::{Bid, GameState, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use rand::seq::SliceRandom;
 use rand::Rng;
-
-/// How many deals to try for one that fits the auction before taking one that
-/// does not.
-const ATTEMPTS: usize = 1000;
 
 /// The three hands that the opening leader cannot see.
 pub(crate) struct Unseen {
@@ -299,14 +295,19 @@ fn lead_score(auction: &Auction, hand: Cards, card: Card, weights: &[f64; FEATUR
         .sum()
 }
 
-/// The cards of `hand`, the leads that are likeliest best after `auction`
-/// first, as far as can be told from the hand and the auction alone.
-pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> {
-    let weights = if auction.trump.is_some() {
+/// The fitted weights for leads against the contract of `auction`.
+fn weights_for(auction: &Auction) -> &'static [f64; FEATURES.len()] {
+    if auction.trump.is_some() {
         &SUIT_WEIGHTS
     } else {
         &NOTRUMP_WEIGHTS
-    };
+    }
+}
+
+/// The cards of `hand`, the leads that are likeliest best after `auction`
+/// first, as far as can be told from the hand and the auction alone.
+pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> {
+    let weights = weights_for(auction);
     let mut leads: Vec<(f64, Card)> = hand
         .map(|card| (lead_score(auction, hand, card, weights), card))
         .collect();
@@ -359,11 +360,7 @@ pub(crate) mod candidates {
     #[cfg(feature = "benchmarks")]
     /// The first of [`likely_opening_leads`], without sorting the others.
     pub(crate) fn linear_lead(auction: &Auction, hand: Cards) -> Card {
-        let weights = if auction.trump.is_some() {
-            &SUIT_WEIGHTS
-        } else {
-            &NOTRUMP_WEIGHTS
-        };
+        let weights = weights_for(auction);
         best_lead(hand, |card| lead_score(auction, hand, card, weights))
     }
 

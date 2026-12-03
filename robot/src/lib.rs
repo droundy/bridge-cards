@@ -535,6 +535,16 @@ impl<C> GameState<C> {
         }
     }
 
+    /// The cards played to the trick that is not yet over, if any: none
+    /// once four have been played and the next card has yet to start another.
+    pub fn current_trick(&self) -> &[Card] {
+        if self.played.len() == 4 {
+            &[]
+        } else {
+            &self.played
+        }
+    }
+
     /// Play `card` from the hand whose turn it is.  The caller checks that
     /// the play is legal.
     pub fn play(&mut self, card: Card) {

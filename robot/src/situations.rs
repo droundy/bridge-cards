@@ -118,10 +118,6 @@ pub(crate) fn role_and_place<C>(game: &GameState<C>) -> Option<(usize, usize)> {
     } else {
         3
     };
-    let place = if game.played.len() == 4 {
-        0
-    } else {
-        game.played.len()
-    };
+    let place = game.current_trick().len();
     Some((role, place))
 }

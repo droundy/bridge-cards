@@ -483,11 +483,7 @@ impl PlayAI for RandomPlay {
         if game.played.len().is_multiple_of(4) && starting.hands[0].len() == 13 {
             opening_lead(nt_or_trump, starting.hands[0])
         } else if tricks_left < 14 && game.could_be_played().clone().len() > 1 {
-            let cards_played: &[Card] = if game.played.len() == 4 {
-                &[]
-            } else {
-                &game.played
-            };
+            let cards_played = game.current_trick();
             let starting = game.starting().unwrap();
             starting.check();
             let mut solver = if tricks_left < 5 {

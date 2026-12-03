@@ -36,7 +36,7 @@ fn trick_winner(plays: [Card; 4], trump: Option<Suit>) -> usize {
 
 /// Whether `card`, played to a trick that `winning` is winning so far, beats
 /// it.
-fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
+pub fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
     if card.suit() == winning.suit() {
         card.rank() > winning.rank()
     } else {
@@ -46,7 +46,7 @@ fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
 
 /// Which of the `plays` made so far to a trick, counting from the leader, is
 /// winning it.
-fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
+pub fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
     (1..plays.len()).fold(0, |winner, i| {
         if beats(plays[i], plays[winner], trump) {
             i

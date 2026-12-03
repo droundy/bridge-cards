@@ -623,7 +623,7 @@ impl View {
     /// by `convention`, or `None` when nobody is to play a card, or it is the
     /// opening lead.
     pub(crate) fn new<C>(game: &GameState<C>, convention: &Convention) -> Option<View> {
-        View::at(game, convention, game.hands, current_trick(game))
+        View::at(game, convention, game.hands, game.current_trick())
     }
 
     /// What the next player to `trick` would see, if the hands were `hands`
@@ -678,12 +678,7 @@ impl View {
             hands[dummy]
         };
         let trump = super::ensemble::trump_of(game);
-        let mut winner = 0;
-        for (i, &card) in trick.iter().enumerate().skip(1) {
-            if beats(trump, card, trick[winner]) {
-                winner = i;
-            }
-        }
+        let winner = bridge_solver::winner_so_far(trick, trump);
         let level = match game.highest_contract_bid() {
             Some(Bid::Suit(level, _)) | Some(Bid::NT(level)) => level,
             _ => return None,
@@ -699,13 +694,7 @@ impl View {
                 let won = tricks
                     .iter()
                     .filter(|(leader, cards)| {
-                        let mut winner = 0;
-                        for i in 1..4 {
-                            if beats(trump, cards[i], cards[winner]) {
-                                winner = i;
-                            }
-                        }
-                        on_declarers_side(*leader + winner)
+                        on_declarers_side(*leader + bridge_solver::winner_so_far(cards, trump))
                     })
                     .count();
                 let mut shown_out = Seated::new([Cards::EMPTY; 4]);
@@ -817,7 +806,7 @@ impl View {
         };
         let beats = self
             .winning
-            .is_some_and(|winning| beats(self.trump, card, winning));
+            .is_some_and(|winning| bridge_solver::beats(card, winning, self.trump));
         // Renumbered among the cards left, the cards just above and below
         // are the next ones still in play.
         let renumbered = |cards: Cards| cards.renumbered_among(self.left);
@@ -871,7 +860,7 @@ impl View {
             let could = if following.is_empty() { self.other } else { following };
             let other = match self.other_later {
                 false => 0,
-                true if could.into_iter().any(|c| crate::ai::fitted_play::beats(self.trump, c, top)) => 2,
+                true if could.into_iter().any(|c| bridge_solver::beats(c, top, self.trump)) => 2,
                 true => 1,
             };
             let hidden = match self.hidden_later {
@@ -920,15 +909,6 @@ impl View {
     }
 }
 
-/// The cards played to the trick that is not yet over in `game`, if any.
-fn current_trick<C>(game: &GameState<C>) -> &[Card] {
-    if game.played.len() == 4 {
-        &[]
-    } else {
-        &game.played
-    }
-}
-
 /// The seat that plays the `i`th card of the current trick of `game`.
 fn seat_of<C>(game: &GameState<C>, i: usize) -> Seat {
     game.lead.unwrap() + i
@@ -943,7 +923,7 @@ fn played_at<C>(game: &GameState<C>, trick: &[Card]) -> Seated<Cards> {
         let seat = Seat::from(s);
         played[seat] = game.original_hands[seat] - game.hands[seat];
     }
-    let current = current_trick(game);
+    let current = game.current_trick();
     for (i, &card) in current.iter().enumerate().skip(trick.len()) {
         played[seat_of(game, i)] -= Cards::singleton(card);
     }
@@ -962,7 +942,7 @@ pub(crate) fn hands_at<C>(game: &GameState<C>, seats: [Seat; 2], deal: [Cards; 2
     for (seat, cards) in seats.into_iter().zip(deal) {
         hands[seat] = cards;
     }
-    let current = current_trick(game);
+    let current = game.current_trick();
     for (i, &card) in current.iter().enumerate().skip(trick.len()) {
         hands[seat_of(game, i)] += Cards::singleton(card);
     }
@@ -1076,7 +1056,7 @@ pub(crate) fn play_likelihood_above<C>(
     temperature: f64,
     floor: f64,
 ) -> f64 {
-    let current = current_trick(game);
+    let current = game.current_trick();
     let mut tricks: Vec<(Seat, &[Card])> = game
         .tricks
         .iter()
@@ -1182,15 +1162,6 @@ pub(crate) fn model_card<C>(model: &Model, game: &GameState<C>, convention: &Con
                 _ => game.could_be_played().min().unwrap(),
             }
         }
-    }
-}
-
-/// Whether `card`, played after `winning`, beats it.
-fn beats(trump: Option<Suit>, card: Card, winning: Card) -> bool {
-    if card.suit() == winning.suit() {
-        card.rank() > winning.rank()
-    } else {
-        Some(card.suit()) == trump
     }
 }
 
@@ -1327,19 +1298,16 @@ mod tests {
     #[test]
     fn the_tricks_kept_are_the_play_so_far() {
         for game in some_games() {
-            let current = current_trick(&game);
+            let current = game.current_trick();
             assert_eq!(game.tricks.len(), game.ns_tricks + game.ew_tricks);
             let mut played = Seated::new([Cards::EMPTY; 4]);
             let mut lead = game.dummy().unwrap() + 3;
             for &(leader, cards) in &game.tricks {
                 assert_eq!(leader, lead);
-                let mut winner = 0;
                 for (i, &card) in cards.iter().enumerate() {
                     played[leader + i] += Cards::singleton(card);
-                    if beats(trump_of(&game), card, cards[winner]) {
-                        winner = i;
-                    }
                 }
+                let winner = bridge_solver::winner_so_far(&cards, trump_of(&game));
                 lead = leader + winner;
             }
             assert_eq!(Some(lead), game.lead);
@@ -1360,7 +1328,7 @@ mod tests {
             let hidden = Hidden::new(&game, &convention).unwrap();
             let seats = hidden.seats();
             let real = seats.map(|seat| game.hands[seat]);
-            let current = current_trick(&game);
+            let current = game.current_trick();
             for (i, &card) in current.iter().enumerate() {
                 let hands = hands_at(&game, seats, real, &current[..i]);
                 let view = View::at(&game, &convention, hands, &current[..i]).unwrap();
@@ -1644,7 +1612,7 @@ mod tests {
             let convention = game.system.convention();
             let start = game.tricks.len();
             // The cards of the trick under way that were played before.
-            let before = current_trick(&game).len();
+            let before = game.current_trick().len();
             let mut seen = Vec::new();
             while let Some(view) = View::new(&game, &convention) {
                 let legal: Vec<Card> = view.legal().collect();
@@ -1705,7 +1673,7 @@ mod tests {
             assert!(play_likelihood(&game, &convention, seats, real, &weights, 1.0) > 0.0);
             // After the first card we could play, what would the next
             // player play, if we cannot see their hand?
-            let trick: Vec<Card> = current_trick(&game)
+            let trick: Vec<Card> = game.current_trick()
                 .iter()
                 .copied()
                 .chain(view.legal().min())
@@ -2005,7 +1973,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(seed);
         game.play(card);
         while !game.hand_done {
-            let seat = chooser(&game, game.lead.unwrap() + current_trick(&game).len());
+            let seat = chooser(&game, game.lead.unwrap() + game.current_trick().len());
             let model = match players[seat as usize] {
                 Player::Learning(learner) => &learners[learner],
                 Player::Past(model, _) => model,
@@ -2074,7 +2042,7 @@ mod tests {
             let Some(view) = View::new(&game, convention) else {
                 break;
             };
-            let seat = game.lead.unwrap() + current_trick(&game).len();
+            let seat = game.lead.unwrap() + game.current_trick().len();
             let side = chooser(&game, seat) as usize % 2;
             let legal: Vec<Card> = view.legal().collect();
             let player = players[chooser(&game, seat) as usize];
@@ -2912,7 +2880,7 @@ mod tests {
         let mut game: GameState<()> = serde_json::from_str(json).unwrap();
         let mut robot = super::super::RandomPlay;
         while !game.hand_done {
-            let place = current_trick(&game).len();
+            let place = game.current_trick().len();
             let seat = chooser(&game, game.lead.unwrap() + place);
             let card = if seat as usize % 2 == model_side {
                 model_card(model, &game, convention)
@@ -2952,7 +2920,7 @@ mod tests {
     /// `ew`, and gives the tricks of north and south.
     fn play_endgame(mut game: GameState<()>, convention: &Convention, ns: &mut Endgamer, ew: &mut Endgamer) -> usize {
         while !game.hand_done {
-            let place = current_trick(&game).len();
+            let place = game.current_trick().len();
             let seat = chooser(&game, game.lead.unwrap() + place);
             let card = if (seat as usize).is_multiple_of(2) { ns.play(&game, convention) } else { ew.play(&game, convention) };
             game.play(card);
@@ -3002,7 +2970,7 @@ mod tests {
                     Some(model) => Endgamer::Model(model),
                     None => Endgamer::Robot,
                 };
-                while !game.hand_done && !(current_trick(&game).is_empty() && tricks_left(&game) == tricks) {
+                while !game.hand_done && !(game.current_trick().is_empty() && tricks_left(&game) == tricks) {
                     let card = lead_in.play(&game, &convention);
                     game.play(card);
                 }
@@ -3779,7 +3747,7 @@ mod tests {
                 let mut game: GameState<()> =
                     serde_json::from_str(&serde_json::to_string(game).unwrap()).unwrap();
                 while !game.hand_done
-                    && !(current_trick(&game).is_empty() && tricks_left(&game) == tricks)
+                    && !(game.current_trick().is_empty() && tricks_left(&game) == tricks)
                 {
                     let card = model_card(&model, &game, &convention);
                     game.play(card);
