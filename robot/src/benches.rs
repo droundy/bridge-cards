@@ -42,7 +42,9 @@
 //! vary from run to run, and so does the loss, which is a mean over the
 //! situations of a stage.
 
-use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, Hidden};
+use crate::ai::ensemble::{
+    card_values, plays_for_the_leaders, starting_with, values_over, Hidden,
+};
 use crate::ai::opening_lead::candidates::{
     linear_lead, opening_leads, pruned_lead, tuple_lead, TUPLES,
 };
@@ -298,22 +300,14 @@ fn work_out_reference_values(situation: &str, game: &GameState<()>) -> Option<Va
     if deals.is_empty() {
         return None;
     }
-    let trump = game.trump();
-    let legal = game.could_be_played();
-    let mut totals: Vec<(Card, f64)> = legal.map(|card| (card, 0.0)).collect();
-    for &deal in &deals {
-        let (starting, in_trick) = starting_with(game, &hidden, deal)?;
-        for (total, (_, value)) in totals
-            .iter_mut()
-            .zip(card_values(starting, trump, &in_trick, legal))
-        {
-            total.1 += value;
-        }
-    }
+    let values = values_over(game, &hidden, &deals)?;
     Some(
-        totals
+        values
             .into_iter()
-            .map(|(card, total)| (card, total / deals.len() as f64))
+            .map(|(card, values)| {
+                let total = values.into_iter().fold(0.0, |total, value| total + value);
+                (card, total / deals.len() as f64)
+            })
             .collect(),
     )
 }

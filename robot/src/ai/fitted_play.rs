@@ -1195,7 +1195,9 @@ pub(crate) fn random_model(seed: u64) -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, Hidden, Reading, Weighted};
+    use crate::ai::ensemble::{
+        plays_for_the_leaders, values_over, Hidden, Reading, Weighted,
+    };
     use crate::ai::fitting;
     use crate::situations::Generator;
     use rand::rngs::StdRng;
@@ -1828,18 +1830,12 @@ mod tests {
         rng: &mut StdRng,
     ) -> Option<Vec<Vec<f64>>> {
         let hidden = Hidden::new(game, convention)?;
-        let legal = game.could_be_played();
-        let trump = game.trump();
-        let mut values: Vec<Vec<f64>> = legal.map(|_| Vec::new()).collect();
-        for deal in hidden.ensemble(rng, deals, Some(convention)) {
-            let Some((starting, in_trick)) = starting_with(game, &hidden, deal) else {
-                continue;
-            };
-            for (all, (_, value)) in values.iter_mut().zip(card_values(starting, trump, &in_trick, legal)) {
-                all.push(value);
-            }
+        let deals = hidden.ensemble(rng, deals, Some(convention));
+        if deals.is_empty() {
+            return None;
         }
-        (!values.iter().any(|v| v.is_empty())).then_some(values)
+        let values = values_over(game, &hidden, &deals)?;
+        Some(values.into_iter().map(|(_, values)| values).collect())
     }
 
     /// A situation from the data that `collect_play_data` writes, as the

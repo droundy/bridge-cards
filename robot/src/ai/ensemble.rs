@@ -887,6 +887,32 @@ pub(crate) fn card_values(
     values
 }
 
+/// Each card that the player to play in `game` could play, with its value
+/// ([`card_values`]) in each of `deals` of the hands of `hidden`, in the
+/// order of the deals.  `None` if there is no trick being played.
+pub(crate) fn values_over<C>(
+    game: &GameState<C>,
+    hidden: &Hidden,
+    deals: &[[Cards; 2]],
+) -> Option<Vec<(Card, Vec<f64>)>> {
+    let legal = game.could_be_played();
+    let trump = game.trump();
+    let mut values: Vec<(Card, Vec<f64>)> = legal
+        .map(|card| (card, Vec::with_capacity(deals.len())))
+        .collect();
+    for &deal in deals {
+        let (starting, in_trick) = starting_with(game, hidden, deal)?;
+        for ((card, all), (played, value)) in values
+            .iter_mut()
+            .zip(card_values(starting, trump, &in_trick, legal))
+        {
+            debug_assert_eq!(*card, played);
+            all.push(value);
+        }
+    }
+    Some(values)
+}
+
 /// How many of the tricks left the side of whoever leads this trick wins,
 /// when everything is known, after `plays` have been made to the trick.
 ///
@@ -1156,25 +1182,17 @@ impl PlayAI for EnsemblePlay {
         let Some((hidden, deals)) = self.ensemble(game, deals_for(tricks_left)) else {
             return RandomPlay.play(game);
         };
-        let trump = game.trump();
-        let mut totals: Vec<(Card, f64)> = legal.map(|card| (card, 0.0)).collect();
-        let mut dealt = 0;
-        for deal in deals {
-            let Some((starting, in_trick)) = starting_with(game, &hidden, deal) else {
-                break;
-            };
-            for (total, (card, value)) in totals
-                .iter_mut()
-                .zip(card_values(starting, trump, &in_trick, legal))
-            {
-                debug_assert_eq!(total.0, card);
-                total.1 += value;
-            }
-            dealt += 1;
-        }
-        if dealt == 0 {
+        let Some(values) = values_over(game, &hidden, &deals) else {
+            return RandomPlay.play(game);
+        };
+        if deals.is_empty() {
             return RandomPlay.play(game);
         }
+        let totals: Vec<(Card, f64)> = values
+            .into_iter()
+            .map(|(card, values)| (card, values.into_iter().fold(0.0, |total, value| total + value)))
+            .collect();
+        let trump = game.trump();
         // The best card, and of cards as good, the cheapest.
         let wants_most = plays_for_the_leaders(game);
         let better = |a: f64, b: f64| if wants_most { a > b } else { a < b };
