@@ -324,6 +324,9 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: boo
 /// tested, and the choices of contract only where the seat's side won it.
 /// With `TRICKS_PARTNER=actual` (rather than `shown`), partner's points are
 /// known exactly, to tell what game needs from what the auction tells.
+/// With `TRICKS_EXPERTS=1`, the choices of contract are made by the chances
+/// when experts play ([`super::as_experts_play`]), for a model fitted to
+/// double dummy after the lead.
 /// The model is written to `TRICKS_OUT`,
 /// if given; with
 /// `TRICKS_MODEL`, a model already fitted is read instead.  The test
@@ -499,6 +502,13 @@ fn fit_tricks_model() {
         }
     }
 
+    // With `TRICKS_EXPERTS=1` the choices below are made by the chances when
+    // experts play (`as_experts_play`); the calibration above, and the
+    // scores the choices are judged by, are the data's.
+    let experts = var("TRICKS_EXPERTS", "0") == "1";
+    let chances_for = |knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer| {
+        if experts { model.chances_by_experts(knowledge, strain, declarer) } else { model.chances(knowledge, strain, declarer) }
+    };
     // Choosing a game for the seat's side: each strain's game, declared by
     // the seat or by its partner.
     let options: Vec<(Declarer, usize)> = [Declarer::Me, Declarer::Partner].into_iter().flat_map(|d| (0..5).map(move |s| (d, s))).collect();
@@ -508,7 +518,7 @@ fn fit_tricks_model() {
     };
     let expected = |point: &Point, (d, s): (Declarer, usize)| -> f64 {
         let strain = STRAINS[s];
-        let p = model.chances(&point.knowledge, strain, d);
+        let p = chances_for(&point.knowledge, strain, d);
         p.iter().enumerate().map(|(t, p)| p * score(game_in(strain).level().unwrap(), strain, false, t) as f64).sum()
     };
     // The rule: four of the major with the longest fit of eight or more that
@@ -554,7 +564,7 @@ fn fit_tricks_model() {
                 entry.3 += f64::from(actual(point, mine) - scores[1]);
                 for (i, (d, s)) in [rule(point), mine].into_iter().enumerate() {
                     let need = game_in(STRAINS[s]).level().unwrap() + 6;
-                    entry.4[2 * i] += model.at_least(&point.knowledge, STRAINS[s], d, need);
+                    entry.4[2 * i] += chances_for(&point.knowledge, STRAINS[s], d)[need..].iter().sum::<f64>();
                     entry.4[2 * i + 1] += f64::from(u8::from(point.tricks[d as usize][s] as usize >= need));
                 }
             }
@@ -605,7 +615,7 @@ fn fit_tricks_model() {
     };
     let actual_at = |point: &Point, (level, s): (usize, usize)| score(level, STRAINS[s], false, point.tricks[0][s] as usize);
     let expected_at = |point: &Point, (level, s): (usize, usize)| -> f64 {
-        let p = model.chances(&point.knowledge, STRAINS[s], Declarer::Me);
+        let p = chances_for(&point.knowledge, STRAINS[s], Declarer::Me);
         p.iter().enumerate().map(|(t, p)| p * score(level, STRAINS[s], false, t) as f64).sum()
     };
     // The seat's points by `count` in the rule's strain: at a classic count
@@ -676,4 +686,19 @@ fn mean_and_error(xs: &[f64]) -> (f64, f64) {
     let n = xs.len().max(1) as f64;
     let mean = xs.iter().sum::<f64>() / n;
     (mean, (xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n / n).sqrt())
+}
+
+/// The chances when experts play still add up to one, and their mean is
+/// lower by the chance of losing a trick, unless the declarer has no tricks.
+#[test]
+fn experts_lose_a_trick_by_chance() {
+    let chances: [f64; 14] = std::array::from_fn(|k| if (8..=10).contains(&k) { 1.0 / 3.0 } else { 0.0 });
+    let mean = |c: &[f64; 14]| c.iter().enumerate().map(|(k, p)| k as f64 * p).sum::<f64>();
+    for (strain, loss) in [(None, NOTRUMP_EXPERT_LOSS), (Some(Suit::Spades), SUIT_EXPERT_LOSS)] {
+        let experts = as_experts_play(chances, strain);
+        assert!((experts.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!((mean(&chances) - mean(&experts) - loss).abs() < 1e-12);
+    }
+    let none: [f64; 14] = std::array::from_fn(|k| f64::from(u8::from(k == 0)));
+    assert_eq!(as_experts_play(none, None), none);
 }

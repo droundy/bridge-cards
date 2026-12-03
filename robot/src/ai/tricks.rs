@@ -439,6 +439,14 @@ impl TricksModel {
         self.chances(knowledge, strain, declarer)[tricks.min(14)..].iter().sum()
     }
 
+    /// The chances that `declarer`'s side takes 0 to 13 tricks in `strain`
+    /// if experts played the cards: [`TricksModel::chances`], which a model
+    /// fitted to double dummy after a robot's opening lead gives (`bid-data
+    /// --double-dummy`), moved by [`as_experts_play`].
+    pub fn chances_by_experts(&self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> [f64; 14] {
+        as_experts_play(self.chances(knowledge, strain, declarer), strain)
+    }
+
     /// The model written by [`TricksModel::write`] to `text`.
     pub fn from_text(text: &str) -> Option<TricksModel> {
         let mut lines = text.lines();
@@ -457,6 +465,34 @@ impl TricksModel {
         }
         out
     }
+}
+
+/// The chance that experts' play costs the declarer a trick against double
+/// dummy after a robot's opening lead, at notrump.  Experts, in
+/// Pavlicek's count of tournament deals (<https://www.rpbridge.net/8j45.htm>),
+/// take 0.20 tricks fewer than double dummy after the opening lead, and
+/// their leads give the declarer 0.36 more than double dummy would; our
+/// robot's leads give 0.47, or 0.11 more than experts'.  So the declarer
+/// takes 0.31 fewer with experts than double dummy after our lead.
+pub const NOTRUMP_EXPERT_LOSS: f64 = 0.31;
+
+/// [`NOTRUMP_EXPERT_LOSS`] in a suit: experts take 0.15 tricks fewer than
+/// double dummy after the lead, and our leads give the declarer 0.01 more
+/// than theirs.
+pub const SUIT_EXPERT_LOSS: f64 = 0.16;
+
+/// `chances` of 0 to 13 tricks for the declarer's side, by double dummy
+/// after a robot's opening lead, made into chances when experts play: with
+/// the chance [`NOTRUMP_EXPERT_LOSS`] or [`SUIT_EXPERT_LOSS`] the declarer
+/// takes a trick fewer (unless it has none), so the mean falls by that
+/// much and the chances still add up to one.  It is only a mean from
+/// published counts, the same for every deal, and its numbers are for all
+/// contracts (games lose 0.21 after the lead, against 0.16 for all), so it
+/// is rough.
+pub fn as_experts_play(chances: [f64; 14], strain: Option<Suit>) -> [f64; 14] {
+    let p = if strain.is_none() { NOTRUMP_EXPERT_LOSS } else { SUIT_EXPERT_LOSS };
+    // A declarer with no tricks has none to lose.
+    std::array::from_fn(|k| if k == 0 { chances[0] } else { (1.0 - p) * chances[k] } + p * chances.get(k + 1).copied().unwrap_or(0.0))
 }
 
 /// The score of the declaring side, not vulnerable, of a contract of `level`
