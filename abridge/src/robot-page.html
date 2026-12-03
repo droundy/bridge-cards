@@ -15,11 +15,12 @@
         await init();
 
         // Who plays the cards: the robot, or the model that self-play
-        // learned.  The bids are the robot's either way.  The choice is
-        // remembered in this browser.
+        // learned, which plays unless this browser has chosen the robot.  The
+        // bids are the robot's either way.  The choice is remembered in this
+        // browser.
         const player = document.getElementById('player');
         try {
-            player.value = localStorage.getItem('robot-player') || 'robot';
+            player.value = localStorage.getItem('robot-player') || 'model';
         } catch (e) {}
         player.addEventListener('change', () => {
             try {
@@ -70,8 +71,8 @@
     </script>
     <label for="player">Cards played by
         <select id="player">
-            <option value="robot">the robot</option>
             <option value="model">the model learned by self-play</option>
+            <option value="robot">the robot</option>
         </select>
     </label>
     <main id="main">Robot ai stuff here.</main>
