@@ -15,6 +15,15 @@
 //! fewer (see `play_at_game_and_at_the_lowest_level`).  The players know
 //! what the real auction showed up to its final contract bid, which the
 //! contract's own bid takes the place of (see [`play_auction`]).
+//!
+//! Or, with [`Player::after_the_lead`], only the opening lead is chosen by
+//! the play model, and the tricks are those of best play by everyone after
+//! it, double dummy.  Experts' play falls short of that by much the same in
+//! every strain (0.20 tricks at notrump and 0.15 in suits, in Richard
+//! Pavlicek's study of 77,406 contracts from championship matches,
+//! rpbridge.net/8j45.htm), and the play model's opening leads cost about
+//! what experts' do, while its play after the lead favours the declarer at
+//! notrump and the defence in suits more than experts' does.
 
 use super::*;
 use crate::{Bid, GameState, Seat, Seated};
@@ -85,6 +94,13 @@ pub struct Player {
     rng: rand::rngs::StdRng,
     /// A table that gives no call a meaning, for a play with no auction.
     nothing: Convention,
+    /// Whether only the opening lead is played, and the rest is best play
+    /// double dummy.
+    double_dummy: bool,
+    /// The double-dummy solvers of each of [`STRAINS`] for the deal of these
+    /// hands, which share what they learn of the deal's positions among its
+    /// four declarers.
+    solvers: Option<(Seated<Cards>, Vec<bridge_solver::DoubleDummy>)>,
 }
 
 impl Player {
@@ -96,7 +112,15 @@ impl Player {
             model: fitted_play::contest::Player::read(model, model, model),
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             nothing: Convention::new(""),
+            double_dummy: false,
+            solvers: None,
         }
+    }
+
+    /// This player, but one that plays only the opening lead and gives the
+    /// tricks of best play by everyone after it, double dummy.
+    pub fn after_the_lead(self) -> Self {
+        Player { double_dummy: true, ..self }
     }
 
     /// The tricks that `declarer`'s side takes in `strain` (`None` for
@@ -105,7 +129,8 @@ impl Player {
     /// the contract, or, if it cannot, with no auction but the declarer's bid
     /// of it, read by a table that gives it no meaning.  Before each choice the
     /// cards that the player cannot see are dealt again, so that it uses only
-    /// what it may see.
+    /// what it may see.  Or, [`Player::after_the_lead`], only the opening
+    /// lead is chosen so, and the rest is best play double dummy.
     pub fn tricks(
         &mut self,
         hands: Seated<Cards>,
@@ -131,7 +156,41 @@ impl Player {
         game.hands = hands;
         game.original_hands = hands;
         game.lead = Some(declarer.next());
-        Self::play_out(&self.model, &mut self.rng, &mut game, convention)
+        if self.double_dummy {
+            let lead = Self::choose(&self.model, &mut self.rng, &game, convention);
+            let leader = declarer.next();
+            let ordered: [Cards; 4] = std::array::from_fn(|n| hands[leader + n]);
+            if self.solvers.as_ref().is_none_or(|(dealt, _)| *dealt != hands) {
+                self.solvers = Some((hands, STRAINS.map(bridge_solver::DoubleDummy::new).to_vec()));
+            }
+            let (_, solvers) = self.solvers.as_mut().unwrap();
+            let s = STRAINS.iter().position(|&s| s == strain).unwrap();
+            13 - solvers[s].tricks_after(ordered, &[lead])
+        } else {
+            Self::play_out(&self.model, &mut self.rng, &mut game, convention)
+        }
+    }
+
+    /// The card that `model` plays next in `game`, the calls read by
+    /// `convention` and the hidden cards scrambled with `rng`.
+    fn choose(
+        model: &fitted_play::contest::Player,
+        rng: &mut rand::rngs::StdRng,
+        game: &GameState<()>,
+        convention: &Convention,
+    ) -> Card {
+        let mut legal = game.could_be_played();
+        if legal.len() == 1 {
+            legal.next().unwrap()
+        } else {
+            let seen = fitted_play::contest::scramble(game, rng);
+            let card = model.card_by(&seen, convention);
+            if legal.contains(card) {
+                card
+            } else {
+                legal.next().unwrap()
+            }
+        }
     }
 
     /// Plays `game` out from its opening lead with `model` in every seat, the
@@ -144,18 +203,7 @@ impl Player {
         convention: &Convention,
     ) -> usize {
         while !game.hand_done {
-            let mut legal = game.could_be_played();
-            let card = if legal.len() == 1 {
-                legal.next().unwrap()
-            } else {
-                let seen = fitted_play::contest::scramble(game, rng);
-                let card = model.card_by(&seen, convention);
-                if legal.contains(card) {
-                    card
-                } else {
-                    legal.next().unwrap()
-                }
-            };
+            let card = Self::choose(model, rng, game, convention);
             game.play(card);
         }
         fitted_play::contest::declarer_tricks(game)
@@ -208,7 +256,8 @@ pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> 
 /// One deal of the data: its seed (which gives the hands and the dealer
 /// back), its system, its hands, the auction that the system's table bids,
 /// and for each declarer (by its seat's letter) the tricks its side takes in
-/// each of [`STRAINS`].
+/// each of [`STRAINS`], and how they were scored: `"played"` out by the
+/// play model, or `"double dummy after the lead"`.
 pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> serde_json::Value {
     let (hands, dealer) = deal(seed);
     let bids = table_auction(&system.convention(), hands, dealer);
@@ -230,6 +279,7 @@ pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> ser
         },
         "auction": bids_string(&bids),
         "tricks": tricks,
+        "scored": if player.double_dummy { "double dummy after the lead" } else { "played" },
     })
 }
 
