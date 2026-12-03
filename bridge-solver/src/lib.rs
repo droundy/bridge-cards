@@ -208,12 +208,6 @@ impl Starting {
             _ => unreachable!(),
         }
     }
-    fn printme(&self) {
-        for (seat, hand) in self.hands.iter().enumerate() {
-            println!("  hand {seat}: {hand} ({})", hand.len());
-        }
-        println!("  extra: {} ({})", self.unknown, self.unknown.len());
-    }
     pub fn check(&self) {
         let lengths = self.hands.map(|hand| hand.len());
         let n = (self.unknown.len() + lengths.iter().sum::<usize>()) / 4;
@@ -228,9 +222,12 @@ impl Starting {
     #[cold]
     #[inline(never)]
     fn fail_check(&self, n: usize) -> ! {
-        println!("Thi sis crazy! with {n} tricks left");
-        self.printme();
-        panic!("a hand has more than the {} cards that are left to play", n);
+        let mut position = String::new();
+        for (seat, hand) in self.hands.iter().enumerate() {
+            position += &format!("\n  hand {seat}: {hand} ({})", hand.len());
+        }
+        position += &format!("\n  extra: {} ({})", self.unknown, self.unknown.len());
+        panic!("a hand has more than the {n} cards that are left to play:{position}");
     }
     pub fn after(self, plays: [Card; 4], trump: Option<Suit>) -> TrickTaken {
         self.check();
