@@ -5,6 +5,10 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 #[cfg(feature = "benchmarks")]
 mod benches;
+mod double_dummy;
+pub use double_dummy::DoubleDummy;
+mod ordering;
+pub use ordering::likely_plays;
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]
 pub struct Starting {
@@ -28,6 +32,35 @@ fn trick_winner(plays: [Card; 4], trump: Option<Suit>) -> usize {
     };
     let best = played.in_suit(winning_suit).max().unwrap();
     plays.iter().position(|&c| c == best).unwrap()
+}
+
+/// Whether `card`, played to a trick that `winning` is winning so far, beats
+/// it.
+fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
+    if card.suit() == winning.suit() {
+        card.rank() > winning.rank()
+    } else {
+        Some(card.suit()) == trump
+    }
+}
+
+/// Which of the `plays` made so far to a trick, counting from the leader, is
+/// winning it.
+fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
+    (1..plays.len()).fold(0, |winner, i| {
+        if beats(plays[i], plays[winner], trump) {
+            i
+        } else {
+            winner
+        }
+    })
+}
+
+/// A deal of `size` cards to each of the four hands.
+#[cfg(any(test, feature = "benchmarks"))]
+fn deal(rng: &mut SmallRng, size: usize) -> [Cards; 4] {
+    let mut deck = Cards::ALL;
+    [0; 4].map(|_| deck.pick_rng(rng, size).unwrap())
 }
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone, Copy)]

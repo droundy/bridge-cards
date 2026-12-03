@@ -12,7 +12,7 @@
 //! its own sizes with no upper limit, extrapolating a power law, and on these
 //! costs it walks into calls that take hours.
 
-use crate::{Card, Cards, Naive, Starting, Suit};
+use crate::{Card, Cards, DoubleDummy, Naive, Starting, Suit};
 use rand::rngs::SmallRng;
 use rand::SeedableRng;
 
@@ -145,14 +145,8 @@ fn single_dummy_no_trump(n: usize) -> Position {
 
 /// All four players hold `n` cards, and nothing is unknown.
 fn full_deal(n: usize) -> Starting {
-    let mut rng = SmallRng::seed_from_u64(3);
-    let mut cards = Cards::ALL;
-    let mut hands = [Cards::EMPTY; 4];
-    for hand in &mut hands {
-        *hand = cards.pick_rng(&mut rng, n).unwrap();
-    }
     Starting {
-        hands,
+        hands: crate::deal(&mut SmallRng::seed_from_u64(3), n),
         unknown: Cards::EMPTY,
     }
 }
@@ -189,6 +183,31 @@ fn full_deal_no_trump(n: usize) -> Position {
 fn naive(position: &Position) -> f64 {
     let (starting, trump) = from_position(position);
     Naive::new(trump).score(starting).mean()
+}
+
+#[scaling::input(
+    group = "double dummy, larger deals",
+    name = "cards",
+    sizes(8, 9, 10, 11, 12),
+    reusable
+)]
+fn larger_deal_no_trump(n: usize) -> Position {
+    position(full_deal(n), None)
+}
+
+/// [`DoubleDummy`], which only solves deals with every card known, on the full
+/// deals that `naive` solves, and on larger ones that would take `naive` far
+/// too long.
+#[scaling::bench(group(
+    "last trick",
+    "one suit each",
+    "full deal, hearts",
+    "full deal, no trump",
+    "double dummy, larger deals"
+))]
+fn double_dummy(position: &Position) -> f64 {
+    let (starting, trump) = from_position(position);
+    DoubleDummy::new(trump).tricks(starting.hands) as f64
 }
 
 #[scaling::bench(group = "single dummy, oneround")]
