@@ -420,40 +420,38 @@ impl DoubleDummy {
             }
             tops
         };
-        // The others can ruff unless the leader can draw their trumps with
-        // top trumps first.
-        let others_can_ruff = |suit: Suit| match self.trump {
-            Some(trump) if trump != suit => {
-                let longest = hands[1]
-                    .in_suit(trump)
-                    .len()
-                    .max(hands[3].in_suit(trump).len());
-                longest > 0 && tops(hands[0], trump) < longest
-            }
-            _ => false,
-        };
+        // The others can ruff the other suits unless the leader can draw
+        // their trumps with top trumps first.
+        let ruffing = self.trump.filter(|&trump| {
+            let longest = hands[1]
+                .in_suit(trump)
+                .len()
+                .max(hands[3].in_suit(trump).len());
+            longest > 0 && tops(hands[0], trump) < longest
+        });
         let mut own = 0;
         let mut partners = 0;
-        for suit in Suit::ALL {
-            if others_can_ruff(suit) {
+        // Partner's top cards in each suit that the leader can lead to them
+        // and that the others cannot ruff, and none in the rest.
+        let mut partner_tops = [0; 4];
+        for (i, &suit) in Suit::ALL.iter().enumerate() {
+            if ruffing.is_some_and(|trump| trump != suit) {
                 continue;
             }
             own += tops(hands[0], suit);
             if !hands[0].in_suit(suit).is_empty() {
-                partners = partners.max(tops(hands[2], suit));
+                partner_tops[i] = tops(hands[2], suit);
+                partners = partners.max(partner_tops[i]);
             }
         }
         let n = hands[0].len();
         // The leader cashes their own winners first, and then leads to
         // partner, as long as partner has other cards to play to the leader's
         // winners than the ones that win their suit.
-        let partner_can_wait = |suit: Suit| {
-            !hands[0].in_suit(suit).is_empty()
-                && !others_can_ruff(suit)
-                && tops(hands[2], suit) == partners
-                && (hands[2] - hands[2].in_suit(suit)).len() >= own
+        let partner_can_wait = |i: usize| {
+            partner_tops[i] == partners && (hands[2] - hands[2].in_suit(Suit::ALL[i])).len() >= own
         };
-        let sure = if partners > 0 && Suit::ALL.iter().any(|&suit| partner_can_wait(suit)) {
+        let sure = if partners > 0 && (0..4).any(partner_can_wait) {
             own + partners
         } else {
             own.max(partners)

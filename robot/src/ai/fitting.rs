@@ -55,11 +55,6 @@ struct Forward {
 }
 
 impl Network {
-    /// How many parameters a network of these sizes has.
-    pub(crate) fn size(entries: usize, hidden: usize, second: usize) -> usize {
-        size(entries, hidden, second)
-    }
-
     /// A network of `entries` entries, `hidden` units in its first layer
     /// and `second` in its second (none for one layer), that scores every
     /// candidate the same, so that it starts by choosing at random.  The

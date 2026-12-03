@@ -15,7 +15,7 @@
 
 use super::ensemble::{calls_missed, closest, ATTEMPTS, OVERSAMPLE};
 use super::Convention;
-use crate::{Bid, GameState, Seat};
+use crate::{Bid, GameState};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use rand::seq::SliceRandom;
 use rand::Rng;
@@ -42,19 +42,11 @@ impl Unseen {
         }
         // The dummy, partner and the declarer, in the order of play.
         let seats = [leader + 1, leader + 2, leader + 3];
-        let bid_offset = |seat: Seat| {
-            let first = (seat as usize + 4 - game.dealer as usize) % 4;
-            (game.bids.len() + 4 - first) % 4
-        };
         Some(Unseen {
             pool: Cards::ALL - game.hands[leader],
-            bounds: seats.map(|seat| convention.shown_bounds(&game.bids, bid_offset(seat))),
+            bounds: seats.map(|seat| convention.shown_by(game, seat)),
             bids: game.bids.clone(),
-            calls: seats.map(|seat| {
-                (0..game.bids.len())
-                    .filter(|&i| game.dealer + i == seat)
-                    .collect()
-            }),
+            calls: seats.map(|seat| game.calls_of(seat)),
         })
     }
 
@@ -145,7 +137,7 @@ impl Auction {
         Some(Auction::from_bids(game.bids.iter().enumerate().map(
             |(i, &bid)| {
                 let seat = game.dealer + i;
-                ((seat as usize + 4 - leader as usize) % 4, bid)
+                (seat - leader, bid)
             },
         )))
     }
@@ -483,7 +475,6 @@ mod tests {
     use super::candidates::*;
     use super::*;
     use crate::ai::fitting;
-    use crate::ai::ensemble::trump_of;
     use bridge_deck::{Card, Suit};
     use bridge_solver::DoubleDummy;
     use rand::rngs::StdRng;
@@ -534,7 +525,7 @@ mod tests {
             let unseen = Unseen::new(&game, &convention).unwrap();
             let hand = game.hands[game.turn().unwrap()];
             let likely = likely_opening_leads(&Auction::new(&game).unwrap(), hand);
-            let trump = trump_of(&game);
+            let trump = game.trump();
             let mut rng = StdRng::seed_from_u64(6);
             for deal in unseen.ensemble(&mut rng, hand, 2, Some(&convention)) {
                 let mut time = |i: usize, f: &mut dyn FnMut()| {
@@ -616,20 +607,17 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
-                    let mut conventions = std::collections::HashMap::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(game) = games.get(i) else {
                             break;
                         };
-                        let convention = conventions
-                            .entry(format!("{:?}", game.system))
-                            .or_insert_with(|| game.system.convention());
+                        let convention = game.system.table();
                         let unseen = Unseen::new(game, convention).unwrap();
                         let leader = game.turn().unwrap();
                         let hand = game.hands[leader];
                         let mut rng = StdRng::seed_from_u64(i as u64);
-                        let trump = trump_of(game);
+                        let trump = game.trump();
                         let values: Vec<Vec<(usize, u8, usize)>> = unseen
                             .ensemble(&mut rng, hand, deals, Some(convention))
                             .into_iter()
@@ -650,7 +638,7 @@ mod tests {
                             .enumerate()
                             .map(|(j, &bid)| {
                                 let seat = game.dealer + j;
-                                ((seat as usize + 4 - leader as usize) % 4, bid_name(bid))
+                                (seat - leader, bid_name(bid))
                             })
                             .collect();
                         let line = serde_json::json!({

@@ -42,7 +42,7 @@
 //! vary from run to run, and so does the loss, which is a mean over the
 //! situations of a stage.
 
-use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, trump_of, Hidden};
+use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, Hidden};
 use crate::ai::opening_lead::candidates::{
     linear_lead, opening_leads, pruned_lead, tuple_lead, TUPLES,
 };
@@ -118,9 +118,7 @@ fn model_plays(situations: &Vec<String>) -> Vec<Option<String>> {
 }
 
 /// The play of [`EnsemblePlay`], which chooses by a smaller ensemble, in the
-/// same way that the loss is measured.  It keeps what it has learnt from one
-/// situation to the next, and so does not read the bidding system again each
-/// time, as `choose_play` does.
+/// same way that the loss is measured.
 #[scaling::bench(group = "play decision")]
 fn ensemble_plays(situations: &Vec<String>) -> Vec<Option<String>> {
     let mut player = EnsemblePlay::new();
@@ -215,7 +213,7 @@ fn loss_by(
     values: fn(&str, &GameState<()>) -> Option<Values>,
 ) -> Option<f64> {
     let game: GameState<()> = serde_json::from_str(situation).ok()?;
-    let tricks_left = game.hands.iter().map(|hand| hand.len()).max()?;
+    let tricks_left = game.tricks_left();
     if tricks_left > DOUBLE_DUMMY_TRICKS {
         return None;
     }
@@ -268,7 +266,7 @@ fn real_values(situation: &str, game: &GameState<()>) -> Option<Values> {
         let (starting, in_trick) = starting_with(game, &hidden, real)?;
         Some(card_values(
             starting,
-            trump_of(game),
+            game.trump(),
             &in_trick,
             game.could_be_played(),
         ))
@@ -300,7 +298,7 @@ fn work_out_reference_values(situation: &str, game: &GameState<()>) -> Option<Va
     if deals.is_empty() {
         return None;
     }
-    let trump = trump_of(game);
+    let trump = game.trump();
     let legal = game.could_be_played();
     let mut totals: Vec<(Card, f64)> = legal.map(|card| (card, 0.0)).collect();
     for &deal in &deals {
@@ -424,10 +422,7 @@ mod tests {
             assert_eq!(situations, play_situations(tricks_left));
             for situation in &situations {
                 let game: GameState<()> = serde_json::from_str(situation).unwrap();
-                assert_eq!(
-                    tricks_left,
-                    game.hands.iter().map(|hand| hand.len()).max().unwrap()
-                );
+                assert_eq!(tricks_left, game.tricks_left());
                 assert!(game.turn().is_some());
                 assert!(game.could_be_played().len() > 1);
             }

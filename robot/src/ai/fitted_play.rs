@@ -410,7 +410,7 @@ impl Shape {
 
     /// How many weights a model of this shape has.
     pub(crate) fn size(&self) -> usize {
-        Network::size(self.entries(), self.hidden, self.second)
+        super::fitting::size(self.entries(), self.hidden, self.second)
     }
 }
 
@@ -530,9 +530,7 @@ impl Shown {
         shown_out: Cards,
         hidden: Cards,
     ) -> Shown {
-        let first = (seat as usize + 4 - game.dealer as usize) % 4;
-        let offset = (game.bids.len() + 4 - first) % 4;
-        let (min, max) = convention.shown_bounds(&game.bids, offset);
+        let (min, max) = convention.shown_by(game, seat);
         let length = Suit::ALL.map(|suit| {
             if !shown_out.in_suit(suit).is_empty() {
                 return (0, 0);
@@ -690,7 +688,7 @@ impl View {
         } else {
             hands[dummy]
         };
-        let trump = super::ensemble::trump_of(game);
+        let trump = game.trump();
         let winner = bridge_solver::winner_so_far(trick, trump);
         let level = match game.highest_contract_bid() {
             Some(Bid::Suit(level, _)) | Some(Bid::NT(level)) => level,
@@ -745,7 +743,7 @@ impl View {
         };
         let shown = [shown(), shown()];
         // Seats by how far clockwise from the player they are.
-        let from_me = |s: Seat| (s as usize + 4 - seat as usize) % 4;
+        let from_me = |s: Seat| s - seat;
         let mut history = [(0, 0); 4];
         let so_far = game.tricks.get(..done).unwrap_or_default();
         for (leader, cards) in so_far.iter().map(|(leader, cards)| (*leader, &cards[..])).chain([(lead_seat, trick)]) {
@@ -823,10 +821,7 @@ impl View {
     /// The cards that the player could play: those of the suit led if they
     /// have any, and otherwise any.
     pub(crate) fn legal(&self) -> Cards {
-        match self.lead {
-            Some(lead) if !self.mine.in_suit(lead).is_empty() => self.mine.in_suit(lead),
-            _ => self.mine,
-        }
+        self.lead.map_or(self.mine, |lead| self.mine.following_suit(lead))
     }
 
     /// The entries of the tables of `shape`, laid end to end, that playing
@@ -972,14 +967,19 @@ pub(crate) fn hands_at<C>(game: &GameState<C>, seats: [Seat; 2], deal: [Cards; 2
 /// `temperature`, which is fitted so that these are chances and not only an
 /// order.
 pub(crate) fn chances(view: &View, model: &Model, temperature: f64) -> Vec<(Card, f64)> {
-    let scores: Vec<(Card, f64)> = view
-        .legal()
-        .map(|card| (card, model.score(view, card) / temperature))
-        .collect();
-    let most = scores.iter().map(|s| s.1).fold(f64::MIN, f64::max);
-    let odds: Vec<(Card, f64)> = scores.iter().map(|&(c, s)| (c, (s - most).exp())).collect();
-    let sum: f64 = odds.iter().map(|o| o.1).sum();
-    odds.into_iter().map(|(c, o)| (c, o / sum)).collect()
+    let cards: Vec<Card> = view.legal().collect();
+    let chances = softmax(cards.iter().map(|&card| model.score(view, card) / temperature));
+    cards.into_iter().zip(chances).collect()
+}
+
+#[cfg(test)]
+/// The softmax of `scores`: each one's exponential, as a share of them all.
+fn softmax(scores: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let scores: Vec<f64> = scores.into_iter().collect();
+    let most = scores.iter().copied().fold(f64::MIN, f64::max);
+    let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
+    let sum: f64 = odds.iter().sum();
+    odds.into_iter().map(|o| o / sum).collect()
 }
 
 #[cfg(test)]
@@ -1195,7 +1195,7 @@ pub(crate) fn random_model(seed: u64) -> Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, trump_of, Hidden, Reading, Weighted};
+    use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, Hidden, Reading, Weighted};
     use crate::ai::fitting;
     use crate::situations::Generator;
     use rand::rngs::StdRng;
@@ -1321,7 +1321,7 @@ mod tests {
                 for (i, &card) in cards.iter().enumerate() {
                     played[leader + i] += Cards::singleton(card);
                 }
-                let winner = bridge_solver::winner_so_far(&cards, trump_of(&game));
+                let winner = bridge_solver::winner_so_far(&cards, game.trump());
                 lead = leader + winner;
             }
             assert_eq!(Some(lead), game.lead);
@@ -1436,11 +1436,6 @@ mod tests {
         let penalties: Vec<f64> = var("PLAY_PENALTIES", "0.01").split(',').map(|p| p.trim().parse().unwrap()).collect();
         let steps = number("PLAY_STEPS", 300);
         let mut first: Option<Vec<f64>> = None;
-        let error = |values: &[f64]| {
-            let n = values.len() as f64;
-            let mean = values.iter().sum::<f64>() / n;
-            (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
-        };
         for shape in shapes {
             let train = read_situations(&std::env::var("PLAY_DATA").expect("PLAY_DATA"), shape);
             let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
@@ -1456,7 +1451,7 @@ mod tests {
                         best - s.choice[network.choice(&s.choice)].1
                     })
                     .collect();
-                let (mean, spread) = error(&losses);
+                let (mean, spread) = mean_and_error(&losses);
                 print!(
                     "{:<11} penalty {penalty:<6} {} weights, {:.0} s: loses {mean:.4} ({spread:.4}) tricks a play",
                     shape.name,
@@ -1466,7 +1461,7 @@ mod tests {
                 match &first {
                     Some(first) => {
                         let more: Vec<f64> = losses.iter().zip(first).map(|(a, b)| a - b).collect();
-                        let (mean, spread) = error(&more);
+                        let (mean, spread) = mean_and_error(&more);
                         println!(", {mean:+.4} ({spread:.4}) more than the first");
                     }
                     None => {
@@ -1539,8 +1534,7 @@ mod tests {
         let mut start = 0;
         for (t, table) in model.shape.tables.iter().enumerate() {
             let more: Vec<f64> = test.iter().zip(&full).map(|(s, f)| loss(s, Some(t)) - f).collect();
-            let mean = more.iter().sum::<f64>() / n;
-            let error = (more.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt();
+            let (mean, error) = mean_and_error(&more);
             let spread = test
                 .iter()
                 .map(|s| {
@@ -1793,16 +1787,13 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
-                    let mut conventions = std::collections::HashMap::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some((stage, json)) = situations.get(i) else {
                             break;
                         };
                         let game: GameState<()> = serde_json::from_str(json).unwrap();
-                        let convention = conventions
-                            .entry(format!("{:?}", game.system))
-                            .or_insert_with(|| game.system.convention());
+                        let convention = game.system.table();
                         let mut rng = StdRng::seed_from_u64(seed * 1_000_000 + i as u64);
                         let Some(values) = ensemble_values(&game, convention, deals, &mut rng) else {
                             continue;
@@ -1838,7 +1829,7 @@ mod tests {
     ) -> Option<Vec<Vec<f64>>> {
         let hidden = Hidden::new(game, convention)?;
         let legal = game.could_be_played();
-        let trump = trump_of(game);
+        let trump = game.trump();
         let mut values: Vec<Vec<f64>> = legal.map(|_| Vec::new()).collect();
         for deal in hidden.ensemble(rng, deals, Some(convention)) {
             let Some((starting, in_trick)) = starting_with(game, &hidden, deal) else {
@@ -1862,16 +1853,13 @@ mod tests {
     /// The situations in the files `paths`, comma-separated, each card with
     /// its entries in the tables of `shape`.
     fn read_situations(paths: &str, shape: &Shape) -> Vec<Situation> {
-        let mut conventions = std::collections::HashMap::new();
         let mut situations = Vec::new();
         for path in paths.split(',') {
             for line in std::fs::read_to_string(path.trim()).unwrap().lines() {
                 let json: serde_json::Value = serde_json::from_str(line).unwrap();
                 let game: GameState<()> =
                     serde_json::from_str(json["situation"].as_str().unwrap()).unwrap();
-                let convention = conventions
-                    .entry(format!("{:?}", game.system))
-                    .or_insert_with(|| game.system.convention());
+                let convention = game.system.table();
                 let view = View::new(&game, convention).unwrap();
                 let leaders = json["leaders"].as_bool().unwrap();
                 let choice = json["values"]
@@ -1983,7 +1971,7 @@ mod tests {
         players: [Player; 4],
         seed: u64,
     ) -> [usize; 2] {
-        let mut game = crate::ai::playout::copy_of(game);
+        let mut game = game.without_connections();
         let mut rng = StdRng::seed_from_u64(seed);
         game.play(card);
         while !game.hand_done {
@@ -2067,10 +2055,10 @@ mod tests {
             };
             let mut considered = Vec::new();
             let card = if let Some((weights, learning)) = weights {
-                let cards: Vec<(Vec<usize>, f64)> = chances(&view, weights, temperature)
-                    .into_iter()
-                    .map(|(card, chance)| (weights.entries(&view, card), chance))
-                    .collect();
+                // Each card's entries and its chance, as `chances` has it.
+                let entries: Vec<Vec<usize>> = legal.iter().map(|&card| weights.entries(&view, card)).collect();
+                let odds = softmax(entries.iter().map(|e| weights.network.score(e) / temperature));
+                let cards: Vec<(Vec<usize>, f64)> = entries.into_iter().zip(odds).collect();
                 let mut pick = rng.gen_range(0.0..1.0);
                 let mut chosen = cards.len() - 1;
                 for (i, (_, chance)) in cards.iter().enumerate() {
@@ -2447,7 +2435,6 @@ mod tests {
                     .map(|(t, deals)| {
                         {
                             let mut rng = StdRng::seed_from_u64(seed + t as u64);
-                            let mut conventions = std::collections::HashMap::new();
                             let mut gradients: Vec<Vec<f64>> =
                                 learners_now.iter().map(|l| vec![0.0; l.network.params.len()]).collect();
                             let mut counts = vec![0; learners_now.len()];
@@ -2457,9 +2444,7 @@ mod tests {
                             for (d, &deal) in deals.iter().enumerate() {
                                 let json = &pool_now[deal];
                                 let system: GameState<()> = serde_json::from_str(json).unwrap();
-                                let convention = conventions
-                                    .entry(format!("{:?}", system.system))
-                                    .or_insert_with(|| system.system.convention());
+                                let convention = system.system.table();
                                 // Who plays each seat (by its index: south,
                                 // west, north, east) in each play of the deal.
                                 let population = learners_now.len();
@@ -2773,13 +2758,10 @@ mod tests {
     /// on average over two-table matches against each of them on `deals`,
     /// each playing the card it scores highest.
     fn tournament(learners: &[Model], deals: &[String]) -> Vec<f64> {
-        let mut conventions = std::collections::HashMap::new();
         let mut standings = vec![0.0; learners.len()];
         for json in deals {
             let game: GameState<()> = serde_json::from_str(json).unwrap();
-            let convention = conventions
-                .entry(format!("{:?}", game.system))
-                .or_insert_with(|| game.system.convention());
+            let convention = game.system.table();
             for a in 0..learners.len() {
                 for b in a + 1..learners.len() {
                     let gain = play_at_a_table(json, convention, &learners[a], 0, Some(&learners[b])) as f64
@@ -2807,9 +2789,7 @@ mod tests {
                     - play_at_a_table(json, &convention, model, 1, other) as f64
             })
             .collect();
-        let n = gains.len() as f64;
-        let mean = gains.iter().sum::<f64>() / n;
-        (mean, (gains.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
+        mean_and_error(&gains)
     }
 
     /// The past models that a play model file keeps of `snapshots`: the
@@ -2973,23 +2953,21 @@ mod tests {
         solved: usize,
         lead_in: Option<&Model>,
     ) -> Vec<Vec<(f64, f64)>> {
-        let tricks_left = |game: &GameState<()>| game.hands.iter().map(|hand| hand.len()).max().unwrap_or(0);
         deals
             .par_iter()
             .enumerate()
             .map(|(i, game)| {
                 let convention = game.system.convention();
-                let mut game: GameState<()> = serde_json::from_str(&serde_json::to_string(game).unwrap()).unwrap();
+                let mut game = game.without_connections();
                 let mut lead_in = match lead_in {
                     Some(model) => Endgamer::Model(model),
                     None => Endgamer::Robot,
                 };
-                while !game.hand_done && !(game.current_trick().is_empty() && tricks_left(&game) == tricks) {
+                while !game.hand_done && !(game.current_trick().is_empty() && game.tricks_left() == tricks) {
                     let card = lead_in.play(&game, &convention);
                     game.play(card);
                 }
-                let position = serde_json::to_string(&game).unwrap();
-                let at = || serde_json::from_str::<GameState<()>>(&position).unwrap();
+                let at = || game.without_connections();
                 let ensemble =
                     |seed: u64| Endgamer::Ensemble(Box::new(crate::EnsemblePlay::seeded(seed).solving_up_to(solved)));
                 let seed = i as u64;
@@ -3123,7 +3101,7 @@ mod tests {
     #[test]
     #[ignore]
     fn score_on_the_playout_yardstick() {
-        use crate::ai::playout::{copy_of, one_of_each_run, run_of};
+        use crate::ai::playout::{one_of_each_run, run_of};
         let competitor = read_model(&std::env::var("PLAY_YARD_COMPETITOR").expect("PLAY_YARD_COMPETITOR"));
         let mut models: Vec<(String, Model)> = vec![("the competitor".to_string(), competitor.clone())];
         for name in var("PLAY_YARD_MODELS", "").split(',').map(str::trim).filter(|n| !n.is_empty()) {
@@ -3150,7 +3128,7 @@ mod tests {
                 .map(|(i, game)| {
                     let convention: &Convention = game.system.table();
                     let mut rng = StdRng::seed_from_u64(i as u64);
-                    let mut game = copy_of(game);
+                    let mut game = game.without_connections();
                     let mut kept = Vec::new();
                     while !game.hand_done {
                         let runs: Vec<Card> = one_of_each_run(&game).collect();
@@ -3163,7 +3141,7 @@ mod tests {
                                     other => panic!("PLAY_YARD_DEALER is ensemble, bounds or play, not {other}"),
                                 };
                                 if !dealt.is_empty() {
-                                    kept.push((copy_of(&game), runs, dealt));
+                                    kept.push((game.without_connections(), runs, dealt));
                                 }
                             }
                         }
@@ -3360,7 +3338,7 @@ mod tests {
     #[ignore]
     fn report_the_play_weighted_dealer() {
         use crate::ai::ensemble::effective_size;
-        use crate::ai::playout::{copy_of, one_of_each_run};
+        use crate::ai::playout::{one_of_each_run};
         use std::time::{Duration, Instant};
         let competitor = read_model(&std::env::var("PLAY_YARD_COMPETITOR").expect("PLAY_YARD_COMPETITOR"));
         let games = number("PLAY_YARD_GAMES", 200);
@@ -3372,10 +3350,10 @@ mod tests {
         for (i, game) in crate::ai::opening_lead::candidates::opening_leads(23, games).iter().enumerate() {
             let convention: &Convention = game.system.table();
             let mut rng = StdRng::seed_from_u64(i as u64);
-            let mut game = copy_of(game);
+            let mut game = game.without_connections();
             while !game.hand_done {
                 if one_of_each_run(&game).len() > 1 && View::new(&game, convention).is_some() && rng.gen_range(0.0..1.0) < share {
-                    positions.push(copy_of(&game));
+                    positions.push(game.without_connections());
                 }
                 let card = model_card(&competitor, &game, convention);
                 game.play(card);
@@ -3553,7 +3531,7 @@ mod tests {
     #[test]
     #[ignore]
     fn report_the_speed_of_drawing() {
-        use crate::ai::playout::{copy_of, one_of_each_run};
+        use crate::ai::playout::{one_of_each_run};
         let competitor = read_model(&std::env::var("PLAY_YARD_COMPETITOR").expect("PLAY_YARD_COMPETITOR"));
         let miss = chance_of_a_miss(&var("PLAY_YARD_MISS", "0.1")).expect("a chance of a miss, not none");
         let games = number("PLAY_YARD_GAMES", 30);
@@ -3561,7 +3539,7 @@ mod tests {
         let (mut tried, mut drawn, mut compile, mut draw, mut n) = (0, 0, std::time::Duration::ZERO, std::time::Duration::ZERO, 0);
         for (i, game) in crate::ai::opening_lead::candidates::opening_leads(23, games).iter().enumerate() {
             let convention: &Convention = game.system.table();
-            let mut game = copy_of(game);
+            let mut game = game.without_connections();
             let mut coin = StdRng::seed_from_u64(i as u64);
             while !game.hand_done {
                 if one_of_each_run(&game).len() > 1 && View::new(&game, convention).is_some() && coin.gen_range(0.0..1.0) < 0.25 {
@@ -3658,7 +3636,7 @@ mod tests {
     #[test]
     #[ignore]
     fn check_the_loss_for_the_winners_curse() {
-        use crate::ai::playout::{copy_of, one_of_each_run, run_of, weighted_card_values};
+        use crate::ai::playout::{one_of_each_run, run_of, weighted_card_values};
         let competitor = read_model(&std::env::var("PLAY_YARD_COMPETITOR").expect("PLAY_YARD_COMPETITOR"));
         let games = number("PLAY_YARD_GAMES", 40);
         let share: f64 = var("PLAY_YARD_SHARE", "0.25").parse().unwrap();
@@ -3676,12 +3654,12 @@ mod tests {
                 .map(|(i, game)| {
                     let convention: &Convention = game.system.table();
                     let mut rng = StdRng::seed_from_u64(i as u64);
-                    let mut game = copy_of(game);
+                    let mut game = game.without_connections();
                     let mut kept = Vec::new();
                     while !game.hand_done {
                         let runs: Vec<Card> = one_of_each_run(&game).collect();
                         if runs.len() > 1 && View::new(&game, convention).is_some() && rng.gen_range(0.0..1.0) < share {
-                            kept.push((copy_of(&game), runs));
+                            kept.push((game.without_connections(), runs));
                         }
                         let card = model_card(&competitor, &game, convention);
                         game.play(card);
@@ -3752,16 +3730,13 @@ mod tests {
         let count = number("PLAY_TIME_DEALS", 30);
         let model = read_model(&std::env::var("PLAY_TIME_MODEL").expect("PLAY_TIME_MODEL"));
         let deals = crate::ai::opening_lead::candidates::opening_leads(13, count);
-        let tricks_left =
-            |game: &GameState<()>| game.hands.iter().map(|hand| hand.len()).max().unwrap_or(0);
         let positions: Vec<GameState<()>> = deals
             .iter()
             .filter_map(|game| {
                 let convention = game.system.convention();
-                let mut game: GameState<()> =
-                    serde_json::from_str(&serde_json::to_string(game).unwrap()).unwrap();
+                let mut game = game.without_connections();
                 while !game.hand_done
-                    && !(game.current_trick().is_empty() && tricks_left(&game) == tricks)
+                    && !(game.current_trick().is_empty() && game.tricks_left() == tricks)
                 {
                     let card = model_card(&model, &game, &convention);
                     game.play(card);
@@ -3821,14 +3796,11 @@ mod tests {
                 .map(|deals| {
                     let (model, other) = (&model, other.as_ref());
                     scope.spawn(move || {
-                        let mut conventions = std::collections::HashMap::new();
                         deals
                             .iter()
                             .map(|json| {
                                 let game: GameState<()> = serde_json::from_str(json).unwrap();
-                                let convention = conventions
-                                    .entry(format!("{:?}", game.system))
-                                    .or_insert_with(|| game.system.convention());
+                                let convention = game.system.table();
                                 // North and south's tricks with the model
                                 // playing them, less with the other player.
                                 let model_ns = play_at_a_table(json, convention, model, 0, other);
@@ -3841,15 +3813,12 @@ mod tests {
                 .collect();
             handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
-        let n = gains.len() as f64;
-        let mean = gains.iter().sum::<f64>() / n;
-        let spread = (gains.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt();
+        let (mean, error) = mean_and_error(&gains);
         println!(
-            "{} deals in {:.0} s: the model's sides took {mean:+.3} tricks a deal more than {}'s, standard error {:.3}",
+            "{} deals in {:.0} s: the model's sides took {mean:+.3} tricks a deal more than {}'s, standard error {error:.3}",
             gains.len(),
             started.elapsed().as_secs_f64(),
             if other.is_some() { "the other model" } else { "the robot" },
-            spread / n.sqrt(),
         );
     }
 }

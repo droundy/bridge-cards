@@ -29,7 +29,7 @@
 use super::fitted_play::{play_likelihood_above, Model};
 use super::opening_lead::{likely_opening_leads, Auction, Unseen};
 use super::{CallMatcher, Convention, PlayAI, RandomPlay};
-use crate::{Bid, BiddingSystem, GameState, Seat};
+use crate::{Bid, GameState, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 #[cfg(test)]
 use bridge_solver::Naive;
@@ -81,12 +81,6 @@ impl Hidden {
             .filter(|&seat| seat != viewer && seat != dummy)
             .collect();
         let seats = [seats[0], seats[1]];
-        // The bids of a seat are every fourth bid, and `shown` wants to know
-        // how many seats before the next bidder they were made.
-        let bid_offset = |seat: Seat| {
-            let first = (seat as usize + 4 - game.dealer as usize) % 4;
-            (game.bids.len() + 4 - first) % 4
-        };
         let hands = |seats: [Seat; 2]| seats.map(|seat| game.hands[seat]);
         let [first, second] = hands(seats);
         Some(Hidden {
@@ -95,13 +89,9 @@ impl Hidden {
             pool: first + second,
             forbidden: seats.map(|seat| game.shown_out[seat]),
             played: seats.map(|seat| game.original_hands[seat] - game.hands[seat]),
-            bounds: seats.map(|seat| convention.shown_bounds(&game.bids, bid_offset(seat))),
+            bounds: seats.map(|seat| convention.shown_by(game, seat)),
             bids: game.bids.clone(),
-            calls: seats.map(|seat| {
-                (0..game.bids.len())
-                    .filter(|&i| game.dealer + i == seat)
-                    .collect()
-            }),
+            calls: seats.map(|seat| game.calls_of(seat)),
         })
     }
 
@@ -154,8 +144,11 @@ impl Hidden {
         } else {
             count
         };
+        let Some(proposer) = self.proposer() else {
+            return Vec::new();
+        };
         let mut deals: Vec<[Cards; 2]> = (0..sampled)
-            .map_while(|_| self.sample(rng).map(|(deal, _)| deal))
+            .map(|_| self.sample_from(&proposer, rng).0)
             .collect();
         if let Some(convention) = replay {
             deals = self.closest_to_the_auction(deals, convention, count);
@@ -569,17 +562,22 @@ impl Hidden {
     /// is one that has the right cards in each hand and nothing else.  `None`
     /// only when the cards cannot be dealt at all, which says that what is
     /// known does not agree with itself.
+    #[cfg(test)]
     pub(crate) fn sample(&self, rng: &mut impl Rng) -> Option<([Cards; 2], bool)> {
-        let proposer = self.proposer()?;
+        Some(self.sample_from(&self.proposer()?, rng))
+    }
+
+    /// [`Hidden::sample`] with the proposer that it would make.
+    fn sample_from(&self, proposer: &Proposer, rng: &mut impl Rng) -> ([Cards; 2], bool) {
         let mut last = None;
         for _ in 0..ATTEMPTS {
             let hands = proposer.deal(rng);
             if self.fit_the_bidding(&hands) {
-                return Some((hands, true));
+                return (hands, true);
             }
             last = Some(hands);
         }
-        last.map(|hands| (hands, false))
+        (last.expect("ATTEMPTS is not zero"), false)
     }
 }
 
@@ -848,7 +846,7 @@ pub(crate) fn starting_with<C>(
             Some(i) => deal[i],
             None => game.hands[seat],
         };
-        hands[(seat as usize + 4 - lead as usize) % 4] = cards;
+        hands[seat - lead] = cards;
     }
     for (i, &card) in in_trick.iter().enumerate() {
         hands[i] += Cards::singleton(card);
@@ -862,12 +860,12 @@ pub(crate) fn starting_with<C>(
     ))
 }
 
-/// The trump suit of the contract, if there is one.
-pub(crate) fn trump_of<C>(game: &GameState<C>) -> Option<Suit> {
-    match game.highest_contract_bid() {
-        Some(crate::Bid::Suit(_, trump)) => Some(trump),
-        _ => None,
-    }
+/// Of `cards`, the cheapest to play: the lowest, and a trump only when there
+/// is nothing else.
+pub(crate) fn cheapest(cards: impl IntoIterator<Item = Card>, trump: Option<Suit>) -> Option<Card> {
+    cards
+        .into_iter()
+        .min_by_key(|card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 })
 }
 
 /// For each card in `legal`, the tricks that the side of whoever leads this
@@ -1041,11 +1039,6 @@ pub(crate) fn closest<D>(mut deals: Vec<D>, count: usize, missed: impl Fn(&D) ->
     deals
 }
 
-/// The convention of `system`, shared (see [`BiddingSystem::table`]).
-fn convention_of(system: BiddingSystem) -> &'static Convention {
-    system.table()
-}
-
 impl EnsemblePlay {
     pub fn new() -> Self {
         Self::with_rng(StdRng::from_entropy())
@@ -1088,7 +1081,7 @@ impl EnsemblePlay {
         game: &GameState<C>,
         count: usize,
     ) -> Option<(Hidden, Vec<[Cards; 2]>)> {
-        let convention = convention_of(game.system);
+        let convention = game.system.table();
         let hidden = Hidden::new(game, convention)?;
         let deals = if self.replay {
             let replay = hidden.replay(convention);
@@ -1107,7 +1100,7 @@ impl EnsemblePlay {
     /// leader cannot see.  Solving a lead with every trick left takes most
     /// of a second a deal, so only a few leads are tried, on a few deals.
     fn opening_lead<C>(&mut self, game: &GameState<C>) -> Option<Card> {
-        let convention = convention_of(game.system);
+        let convention = game.system.table();
         let unseen = Unseen::new(game, convention)?;
         let hand = game.hands[game.turn()?];
         let leads = likely_opening_leads(&Auction::new(game)?, hand);
@@ -1118,7 +1111,7 @@ impl EnsemblePlay {
             OPENING_LEAD_DEALS,
             self.replay.then_some(convention),
         );
-        let trump = trump_of(game);
+        let trump = game.trump();
         let mut totals = vec![0; leads.len()];
         for deal in deals {
             let mut solver = DoubleDummy::new(trump);
@@ -1150,7 +1143,7 @@ impl Default for EnsemblePlay {
 impl PlayAI for EnsemblePlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         let legal = game.could_be_played();
-        let tricks_left = game.hands.iter().map(|hand| hand.len()).max().unwrap_or(0);
+        let tricks_left = game.tricks_left();
         if legal.len() == 1 {
             return legal.min().unwrap();
         }
@@ -1163,7 +1156,7 @@ impl PlayAI for EnsemblePlay {
         let Some((hidden, deals)) = self.ensemble(game, deals_for(tricks_left)) else {
             return RandomPlay.play(game);
         };
-        let trump = trump_of(game);
+        let trump = game.trump();
         let mut totals: Vec<(Card, f64)> = legal.map(|card| (card, 0.0)).collect();
         let mut dealt = 0;
         for deal in deals {
@@ -1193,13 +1186,14 @@ impl PlayAI for EnsemblePlay {
                 _ => Some(total),
             })
             .unwrap();
-        let cost = |card: Card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 };
-        totals
-            .iter()
-            .filter(|&&(_, total)| (total - best).abs() < 1e-9)
-            .map(|&(card, _)| card)
-            .min_by_key(|&card| cost(card))
-            .unwrap()
+        cheapest(
+            totals
+                .iter()
+                .filter(|&&(_, total)| (total - best).abs() < 1e-9)
+                .map(|&(card, _)| card),
+            trump,
+        )
+        .unwrap()
     }
 }
 
@@ -1207,7 +1201,7 @@ impl PlayAI for EnsemblePlay {
 mod tests {
     use super::*;
     use crate::situations::Generator;
-    use crate::{Bid, Seated};
+    use crate::{Bid, BiddingSystem, Seated};
     use std::str::FromStr;
 
     /// Some situations with `tricks_left` tricks left.
@@ -1317,7 +1311,7 @@ mod tests {
                 let (deal, _) = hidden.sample(&mut rng).unwrap();
                 let (starting, in_trick) = starting_with(&game, &hidden, deal).unwrap();
                 let started = std::time::Instant::now();
-                card_values(starting, trump_of(&game), &in_trick, game.could_be_played());
+                card_values(starting, game.trump(), &in_trick, game.could_be_played());
                 times.push(started.elapsed().as_secs_f64());
                 eprintln!("{tricks_left} tricks left: {:.3} s", times.last().unwrap());
             }
@@ -1798,7 +1792,7 @@ mod tests {
                 let (deal, _) = hidden.sample(&mut rng).unwrap();
                 let (starting, in_trick) = starting_with(&game, &hidden, deal).unwrap();
                 let legal = game.could_be_played();
-                let trump = trump_of(&game);
+                let trump = game.trump();
                 assert_eq!(
                     naive_card_values(starting, trump, &in_trick, legal),
                     card_values(starting, trump, &in_trick, legal),
@@ -1844,7 +1838,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(52);
         for tricks_left in [11, 7, 3] {
             for game in games(tricks_left, 4) {
-                let convention = convention_of(game.system);
+                let convention = game.system.table();
                 let hidden = Hidden::new(&game, convention).unwrap();
                 for (miss, steps) in [(None, 0), (Some(0.1), 0), (Some(0.1), 3), (None, 3)] {
                     let reading = Reading {
@@ -1878,7 +1872,7 @@ mod tests {
         let model = random_model(9);
         let mut rng = StdRng::seed_from_u64(55);
         let game = games(9, 1).remove(0);
-        let convention = convention_of(game.system);
+        let convention = game.system.table();
         let hidden = Hidden::new(&game, convention).unwrap();
         let reading = |worth| Reading {
             model: &model,
@@ -1905,7 +1899,7 @@ mod tests {
         let model = random_model(7);
         let mut rng = StdRng::seed_from_u64(53);
         for game in games(9, 6) {
-            let convention = convention_of(game.system);
+            let convention = game.system.table();
             let hidden = Hidden::new(&game, convention).unwrap();
             let reading = Reading {
                 model: &model,
@@ -1939,7 +1933,7 @@ mod tests {
         let model = random_model(8);
         let mut rng = StdRng::seed_from_u64(54);
         for game in games(4, 3) {
-            let convention = convention_of(game.system);
+            let convention = game.system.table();
             let hidden = Hidden::new(&game, convention).unwrap();
             let deals = hidden.within_bounds(&mut rng, 3).deals;
             if deals.len() < 3 {
@@ -1985,7 +1979,7 @@ mod tests {
             BiddingSystem::Sayc,
             BiddingSystem::TwoOverOne,
         ] {
-            convention_of(system);
+            system.table();
         }
         eprintln!("WARMUP secs={:.3}", warm.elapsed().as_secs_f64());
         let started = std::time::Instant::now();

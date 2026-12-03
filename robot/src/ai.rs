@@ -474,12 +474,8 @@ pub struct RandomPlay;
 impl PlayAI for RandomPlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         let starting = game.starting().expect("playing at the wrong time");
-        let nt_or_trump = if let Some(Bid::Suit(_, trump)) = game.highest_contract_bid() {
-            Some(trump)
-        } else {
-            None
-        };
-        let tricks_left = game.hands.iter().map(|h| h.len()).max().unwrap();
+        let nt_or_trump = game.trump();
+        let tricks_left = game.tricks_left();
         if game.played.len().is_multiple_of(4) && starting.hands[0].len() == 13 {
             opening_lead(nt_or_trump, starting.hands[0])
         } else if tricks_left < 14 && game.could_be_played().clone().len() > 1 {

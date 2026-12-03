@@ -275,6 +275,48 @@ impl<C> GameState<C> {
         }
     }
 
+    /// A copy of the game without its players or connections, for a robot
+    /// to try plays on.
+    pub fn without_connections(&self) -> GameState<()> {
+        GameState {
+            names: Default::default(),
+            connections: Default::default(),
+            ai: None,
+            hands: self.hands,
+            original_hands: self.original_hands,
+            count_for_me: Default::default(),
+            hand_done: self.hand_done,
+            dealer: self.dealer,
+            bids: self.bids.clone(),
+            lead: self.lead,
+            played: self.played.clone(),
+            ns_tricks: self.ns_tricks,
+            ew_tricks: self.ew_tricks,
+            shown_out: self.shown_out,
+            tricks: self.tricks.clone(),
+            last_action: None,
+            system: self.system,
+        }
+    }
+
+    /// The trump suit of the contract, if there is one.
+    pub fn trump(&self) -> Option<bridge_deck::Suit> {
+        match self.highest_contract_bid() {
+            Some(Bid::Suit(_, trump)) => Some(trump),
+            _ => None,
+        }
+    }
+
+    /// How many tricks are still to be finished.
+    pub fn tricks_left(&self) -> usize {
+        self.hands.iter().map(|hand| hand.len()).max().unwrap()
+    }
+
+    /// Which of the bids `seat` made, by their places in the auction.
+    pub fn calls_of(&self, seat: Seat) -> Vec<usize> {
+        (0..self.bids.len()).filter(|&i| self.dealer + i == seat).collect()
+    }
+
     /// Switch to another bidding system.  Players should do this only before
     /// the first bid.
     pub fn set_system(&mut self, system: BiddingSystem) {
@@ -301,7 +343,7 @@ impl<C> GameState<C> {
             + self.hands[Seat::West];
         let mut hands = [Cards::EMPTY, Cards::EMPTY, Cards::EMPTY, Cards::EMPTY];
         // The solver's hands start with the leader of the trick.
-        let place = |seat: Seat| (seat as usize + 4 - lead as usize) % 4;
+        let place = |seat: Seat| seat - lead;
         unknown -= self.hands[playing];
         hands[place(playing)] = self.hands[playing];
         if self.played.len() < 4 {
@@ -577,7 +619,7 @@ impl<C> GameState<C> {
                 cards += Cards::singleton(c);
             }
             let mut winner = cards.in_suit(led).next_back().unwrap();
-            if let Some(Bid::Suit(_, trump)) = self.highest_contract_bid() {
+            if let Some(trump) = self.trump() {
                 if let Some(trump_winner) = cards.in_suit(trump).next_back() {
                     winner = trump_winner;
                 }
@@ -669,6 +711,15 @@ impl std::ops::Add<usize> for Seat {
 
     fn add(self, rhs: usize) -> Self::Output {
         (self as usize + rhs).into()
+    }
+}
+/// How many seats clockwise `rhs` is from `self`, so that
+/// `rhs + (self - rhs) == self`.
+impl std::ops::Sub for Seat {
+    type Output = usize;
+
+    fn sub(self, rhs: Seat) -> usize {
+        (self as usize + 4 - rhs as usize) % 4
     }
 }
 impl Seat {
