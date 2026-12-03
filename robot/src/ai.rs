@@ -60,10 +60,13 @@ impl BiddingSystem {
     }
 }
 
+/// The robot: it bids by its convention, and plays the cards by the play
+/// model that self-play learned ([`fitted_play::ModelPlay`]), which chooses
+/// without searching.
 #[derive(Debug)]
 pub struct BridgeAi {
     bidder: ConventionalBid,
-    player: RandomPlay,
+    player: fitted_play::ModelPlay,
 }
 
 impl Default for BridgeAi {
@@ -79,7 +82,7 @@ impl BridgeAi {
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
         let bidder = ConventionalBid(system.convention());
-        let player = RandomPlay;
+        let player = fitted_play::ModelPlay;
         BridgeAi { bidder, player }
     }
     /// Decide which play to make.
@@ -98,21 +101,6 @@ pub fn choose_play(serialized_game: &str) -> Option<String> {
     let game = serde_json::from_str::<GameState<()>>(serialized_game).ok()?;
     let mut ai = BridgeAi::with_system(game.system);
     serde_json::to_string(&ai.play(&game)).ok()
-}
-
-/// What [`choose_play`] chooses, except that the cards are played by the
-/// play model learned by self-play ([`fitted_play::ModelPlay`]), which
-/// chooses without searching.  The bids are the same.
-#[wasm_bindgen]
-pub fn choose_play_by_model(serialized_game: &str) -> Option<String> {
-    crate::utils::set_panic_hook();
-    let game = serde_json::from_str::<GameState<()>>(serialized_game).ok()?;
-    let action = if game.bidder().is_some() {
-        BridgeAi::with_system(game.system).play(&game)
-    } else {
-        Action::Play(game.hand_playing()?, fitted_play::ModelPlay.play(&game))
-    };
-    serde_json::to_string(&action).ok()
 }
 
 pub trait BidAI: std::fmt::Debug {

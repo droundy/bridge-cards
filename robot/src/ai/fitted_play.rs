@@ -1147,8 +1147,8 @@ pub(crate) fn model() -> Option<&'static Model> {
 /// A player that chooses each card by the play model, without searching:
 /// the card that it scores highest, from what the player can see.  The
 /// opening lead, before the dummy is seen, is the first of
-/// `likely_opening_leads`.  Without weights (see [`MODEL`]) it plays as the
-/// robot does.
+/// `likely_opening_leads`.  Without weights (see [`MODEL`]) it plays as
+/// [`RandomPlay`](super::RandomPlay) does, by searching.
 #[derive(Debug, Default)]
 pub struct ModelPlay;
 
