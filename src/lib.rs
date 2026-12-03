@@ -579,7 +579,7 @@ impl Cards {
             rest &= rest - 1;
             // How many of the cards left are below this one in its suit.
             let suit = card & !15;
-            let below = left.bits & ((1 << card) - 1) & (0xffff << suit);
+            let below = left.bits & ((1 << card) - (1 << suit));
             bits |= 1 << (suit + 2 + below.count_ones());
         }
         Cards { bits }
@@ -1344,34 +1344,6 @@ impl HandValuation {
     pub fn with_kings(mut self, kings: u8) -> Self {
         self.kings = kings;
         self
-    }
-}
-
-/// A data type to hold a mapping of Cards
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CardMap {
-    internal: [Card; 64],
-}
-impl Default for CardMap {
-    /// Create an empty CardMap
-    fn default() -> Self {
-        CardMap {
-            internal: [Card::new(Suit::Clubs, 0); 64],
-        }
-    }
-}
-
-impl std::ops::Index<Card> for CardMap {
-    type Output = Card;
-
-    fn index(&self, index: Card) -> &Card {
-        &self.internal[index.offset as usize]
-    }
-}
-
-impl std::ops::IndexMut<Card> for CardMap {
-    fn index_mut(&mut self, index: Card) -> &mut Card {
-        &mut self.internal[index.offset as usize]
     }
 }
 
