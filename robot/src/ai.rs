@@ -4574,7 +4574,7 @@ fn sheets_opener_bids_game_after_a_game_forcing_raise() {
     }
 
     // However it is held, the hand does not pass.
-    let mut bidder = ConventionalBid(Convention::sheets());
+    let mut bidder = ConventionalBid(BiddingSystem::Sheets.convention());
     let mut rng = rand::rngs::StdRng::seed_from_u64(0);
     for major in [Hearts, Spades] {
         let mut tested = 0;
@@ -4628,7 +4628,7 @@ fn sheets_opener_bids_game_after_a_minor_splinter() {
 
     // However it is held, the hand does not pass, and bids 3NT exactly when
     // it stops the short suit.
-    let mut bidder = ConventionalBid(Convention::sheets());
+    let mut bidder = ConventionalBid(BiddingSystem::Sheets.convention());
     let mut rng = rand::rngs::StdRng::seed_from_u64(0);
     for opening in [Clubs, Diamonds] {
         for short in [Diamonds, Hearts, Spades] {
