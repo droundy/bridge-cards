@@ -830,18 +830,8 @@ pub(crate) fn hands_at<C>(game: &GameState<C>, seats: [Seat; 2], deal: [Cards; 2
 /// order.
 pub(crate) fn chances(view: &View, model: &Model, temperature: f64) -> Vec<(Card, f64)> {
     let cards: Vec<Card> = view.legal().collect();
-    let chances = softmax(cards.iter().map(|&card| model.score(view, card) / temperature));
+    let chances = super::fitting::softmax(cards.iter().map(|&card| model.score(view, card) / temperature));
     cards.into_iter().zip(chances).collect()
-}
-
-#[cfg(test)]
-/// The softmax of `scores`: each one's exponential, as a share of them all.
-fn softmax(scores: impl IntoIterator<Item = f64>) -> Vec<f64> {
-    let scores: Vec<f64> = scores.into_iter().collect();
-    let most = scores.iter().copied().fold(f64::MIN, f64::max);
-    let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
-    let sum: f64 = odds.iter().sum();
-    odds.into_iter().map(|o| o / sum).collect()
 }
 
 #[cfg(test)]
@@ -1538,13 +1528,7 @@ mod tests {
             let total: f64 = test
                 .iter()
                 .map(|s| {
-                    let scores: Vec<f64> = s
-                        .choice
-                        .iter()
-                        .map(|(e, _)| weights.score(e) / temperature)
-                        .collect();
-                    let most = scores.iter().copied().fold(f64::MIN, f64::max);
-                    let odds: Vec<f64> = scores.iter().map(|x| (x - most).exp()).collect();
+                    let odds = fitting::softmax(s.choice.iter().map(|(e, _)| weights.score(e) / temperature));
                     let best = s.choice.iter().map(|c| c.1).fold(f64::MIN, f64::max);
                     let on_best: f64 = odds
                         .iter()
@@ -1552,7 +1536,7 @@ mod tests {
                         .filter(|(_, c)| c.1 >= best - 1e-9)
                         .map(|(o, _)| o)
                         .sum();
-                    (on_best / odds.iter().sum::<f64>()).ln()
+                    on_best.ln()
                 })
                 .sum();
             println!("temperature {temperature}: mean log chance of a best card {:.4}", total / test.len() as f64);
@@ -1863,7 +1847,7 @@ mod tests {
             let card = if let Some((weights, learning)) = weights {
                 // Each card's entries and its chance, as `chances` has it.
                 let entries: Vec<Vec<usize>> = legal.iter().map(|&card| weights.entries(&view, card)).collect();
-                let odds = softmax(entries.iter().map(|e| weights.network.score(e) / temperature));
+                let odds = fitting::softmax(entries.iter().map(|e| weights.network.score(e) / temperature));
                 let cards: Vec<(Vec<usize>, f64)> = entries.into_iter().zip(odds).collect();
                 let mut pick = rng.gen_range(0.0..1.0);
                 let mut chosen = cards.len() - 1;

@@ -641,9 +641,7 @@ impl Fit {
         }
     }
     fn holds(&self, hand: &HandValuation) -> bool {
-        !hand.exceeds(self.max)
-            && !self.min.exceeds(*hand)
-            && self.shape.iter().all(|r| r.holds(hand))
+        hand.within(self.min, self.max) && self.shape.iter().all(|r| r.holds(hand))
     }
     fn describe(&self) -> FormattedString<HTML> {
         let mut shape = String::new();
@@ -1052,7 +1050,7 @@ impl Convention {
             Convention::SlamAsk { asking, .. } => asking_fits(asking, hand),
             _ => {
                 let (min, max) = self.bounds();
-                !hand.exceeds(max) && !min.exceeds(*hand)
+                hand.within(min, max)
             }
         }
     }
@@ -1063,7 +1061,7 @@ impl Convention {
     fn describes(&self, hand: &HandValuation) -> bool {
         match self {
             Convention::Contracted { min, max, .. } | Convention::Explored { min, max, .. } => {
-                !hand.exceeds(*max) && !min.exceeds(*hand)
+                hand.within(*min, *max)
             }
             Convention::SlamAsk { .. } => true,
             Convention::Either(options) => options.iter().any(|c| c.describes(hand)),

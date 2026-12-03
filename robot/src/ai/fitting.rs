@@ -363,6 +363,16 @@ impl Adam {
     }
 }
 
+/// The softmax of `scores`: each one's exponential, as a share of them all.
+#[cfg(test)]
+pub(crate) fn softmax(scores: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let scores: Vec<f64> = scores.into_iter().collect();
+    let most = scores.iter().copied().fold(f64::MIN, f64::max);
+    let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
+    let sum: f64 = odds.iter().sum();
+    odds.into_iter().map(|o| o / sum).collect()
+}
+
 /// `network` fitted to `choices` by `steps` steps of Adam, with a step that
 /// shrinks to nothing, less `penalty` times the squares of the parameters.
 #[cfg(test)]
@@ -376,13 +386,10 @@ pub(crate) fn fit(
     for step in 1..=steps {
         let mut gradient: Vec<f64> = network.params.iter().map(|w| -penalty * w).collect();
         for candidates in choices {
-            let scores: Vec<f64> = candidates.iter().map(|(e, _)| network.score(e)).collect();
-            let most = scores.iter().copied().fold(f64::MIN, f64::max);
-            let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
-            let sum: f64 = odds.iter().sum();
-            let mean: f64 = odds.iter().zip(*candidates).map(|(p, c)| p * c.1).sum::<f64>() / sum;
+            let odds = softmax(candidates.iter().map(|(e, _)| network.score(e)));
+            let mean: f64 = odds.iter().zip(*candidates).map(|(p, c)| p * c.1).sum();
             for ((entries, value), p) in candidates.iter().zip(&odds) {
-                let g = p / sum * (value - mean) / choices.len() as f64;
+                let g = p * (value - mean) / choices.len() as f64;
                 network.add_gradient(entries, g, &mut gradient);
             }
         }

@@ -229,10 +229,7 @@ impl Hidden {
     /// Whether `bid`, the values of the hands that bid, are within the
     /// bounds that their calls showed.
     fn fit_the_bounds(&self, bid: &[HandValuation; 2]) -> bool {
-        (0..2).all(|i| {
-            let (min, max) = self.bounds[i];
-            !min.exceeds(bid[i]) && !bid[i].exceeds(max)
-        })
+        (0..2).all(|i| bid[i].within(self.bounds[i].0, self.bounds[i].1))
     }
 
     /// How the cards that are not in sight can be dealt to the two hands, so

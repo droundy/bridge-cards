@@ -67,9 +67,8 @@ impl Unseen {
     /// Whether `deal` fits what the auction showed of each hand.
     fn fits(&self, deal: &[Cards; 3]) -> bool {
         (0..3).all(|i| {
-            let values = deal[i].values();
             let (min, max) = self.bounds[i];
-            !min.exceeds(values) && !values.exceeds(max)
+            deal[i].values().within(min, max)
         })
     }
 
@@ -803,18 +802,11 @@ mod tests {
                     .iter()
                     .map(|f| f.iter().zip(&weights).map(|(f, w)| f * w).sum())
                     .collect();
-                let most = scores.iter().copied().fold(f64::MIN, f64::max);
-                let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
-                let sum: f64 = odds.iter().sum();
-                let mean: f64 = odds
-                    .iter()
-                    .zip(&lead.values)
-                    .map(|(p, v)| p * v.1)
-                    .sum::<f64>()
-                    / sum;
+                let odds = fitting::softmax(scores);
+                let mean: f64 = odds.iter().zip(&lead.values).map(|(p, v)| p * v.1).sum();
                 for ((p, (_, value)), f) in odds.iter().zip(&lead.values).zip(&features) {
                     for k in 0..FEATURES.len() {
-                        gradient[k] += p / sum * (value - mean) * f[k] / leads.len() as f64;
+                        gradient[k] += p * (value - mean) * f[k] / leads.len() as f64;
                     }
                 }
             }
