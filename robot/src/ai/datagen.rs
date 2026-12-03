@@ -106,7 +106,8 @@ pub struct Player {
 impl Player {
     /// A player that plays every seat with the model in the file `model`, which
     /// is a play model's weights in a file named for its shape, as the
-    /// contest's players read.  Its hidden cards are scrambled with `seed`.
+    /// contest's players read.  Its hidden cards are scrambled with `seed`,
+    /// or, in [`deal_record`], with the deal's own seed.
     pub fn new(model: &str, seed: u64) -> Self {
         Player {
             model: fitted_play::contest::Player::read(model, model, model),
@@ -259,6 +260,8 @@ pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> 
 /// each of [`STRAINS`], and how they were scored: `"played"` out by the
 /// play model, or `"double dummy after the lead"`.
 pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> serde_json::Value {
+    // The same seed gives the same record, whichever thread makes it.
+    player.rng = rand::rngs::StdRng::seed_from_u64(seed);
     let (hands, dealer) = deal(seed);
     let bids = table_auction(&system.convention(), hands, dealer);
     let mut tricks = serde_json::Map::new();
