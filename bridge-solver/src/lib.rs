@@ -749,7 +749,7 @@ impl Naive {
                     .unwrap()
             });
             let last_winner = (winner + trick_winner(last, self.trump)) % 4;
-            let ours = |seat: usize| (seat & 1 == 0) as u8 as f64;
+            let ours = |seat: usize| f64::from(seat & 1 == 0);
             Score {
                 tricks: ours(winner) + ours(last_winner),
             }
@@ -770,19 +770,23 @@ impl Naive {
     /// rehashed) over and over as the search fills it.
     ///
     /// Each trick that is left multiplies the number of positions by about
-    /// five.
+    /// five.  One round of play never uses the cache, and a cache that has
+    /// room already is left alone.
     fn reserve_for(&mut self, starting: Starting) {
+        if self.care == Thoroughness::OneRound {
+            return;
+        }
         let tricks = starting.tricks_remaining();
-        let positions = 4 * 5usize.pow(tricks.saturating_sub(2) as u32);
-        self.cache.reserve(positions.min(1 << 17));
+        let wanted = (4 * 5usize.pow(tricks.saturating_sub(2) as u32)).min(1 << 17);
+        let free = self.cache.capacity() - self.cache.len();
+        if free < wanted {
+            self.cache.reserve(wanted);
+        }
     }
 
     /// [`Naive::score`] for a position that has been checked already, as
     /// every position reached from a position that was checked is.
     fn solve(&mut self, starting: Starting) -> Score {
-        if cfg!(debug_assertions) {
-            starting.check();
-        }
         if let Some(score) = self.cache.get(&starting) {
             // println!("found score {:?}", score);
             return *score;
