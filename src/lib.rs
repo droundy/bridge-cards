@@ -1178,6 +1178,8 @@ mod markup;
 #[cfg(feature = "benchmarks")]
 mod benches;
 
+mod tuples;
+
 #[test]
 fn all_cards() {
     for c in Cards::ALL {
@@ -1273,6 +1275,12 @@ impl HandValuation {
         hcp_in_suit: PerSuit { internal: [0; 4] },
         hcp_outside_suit: PerSuit { internal: [0; 4] },
     };
+    /// Am I between `min` and `max`, exceeding `max` on no parameter and
+    /// exceeded by `min` on none?
+    #[inline]
+    pub fn within(self, min: HandValuation, max: HandValuation) -> bool {
+        !self.exceeds(max) && !min.exceeds(self)
+    }
     /// Am I greater than or equal on any parameter?
     #[inline]
     pub fn exceeds(self, upper: HandValuation) -> bool {

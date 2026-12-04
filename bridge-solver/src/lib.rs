@@ -18,25 +18,9 @@ pub struct Starting {
     pub unknown: Cards,
 }
 
-/// Which of these plays wins the trick, counting from the leader
-fn trick_winner(plays: [Card; 4], trump: Option<Suit>) -> usize {
-    let played = Cards::singleton(plays[0])
-        + Cards::singleton(plays[1])
-        + Cards::singleton(plays[2])
-        + Cards::singleton(plays[3]);
-    // The highest trump wins, and when nobody trumped, the highest card of
-    // the suit that was led.
-    let winning_suit = match trump {
-        Some(t) if !played.in_suit(t).is_empty() => t,
-        _ => plays[0].suit(),
-    };
-    let best = played.in_suit(winning_suit).max().unwrap();
-    plays.iter().position(|&c| c == best).unwrap()
-}
-
 /// Whether `card`, played to a trick that `winning` is winning so far, beats
 /// it.
-fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
+pub fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
     if card.suit() == winning.suit() {
         card.rank() > winning.rank()
     } else {
@@ -46,7 +30,7 @@ fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
 
 /// Which of the `plays` made so far to a trick, counting from the leader, is
 /// winning it.
-fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
+pub fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
     (1..plays.len()).fold(0, |winner, i| {
         if beats(plays[i], plays[winner], trump) {
             i
@@ -203,7 +187,7 @@ impl Starting {
             + Cards::singleton(plays[1])
             + Cards::singleton(plays[2])
             + Cards::singleton(plays[3]);
-        let winner = trick_winner(plays, trump);
+        let winner = winner_so_far(&plays, trump);
         let tricks_left = self.tricks_remaining();
         let unknown_in_suit = self.unknown.in_suit(plays[0].suit());
         if !unknown_in_suit.is_empty() {
@@ -691,7 +675,7 @@ impl Naive {
     fn score_trick(&mut self, starting: Starting, plays: [Card; 4]) -> Score {
         if self.care == Thoroughness::OneRound {
             // We only count this trick, so all we need is who won it.
-            let tricks = if trick_winner(plays, self.trump) & 1 == 1 {
+            let tricks = if winner_so_far(&plays, self.trump) & 1 == 1 {
                 0.0
             } else {
                 1.0
@@ -700,14 +684,14 @@ impl Naive {
         } else if starting.unknown.is_empty() && starting.hands[0].len() == 2 {
             // The trick after this one is the last, and it is decided by the
             // cards that are left, so there is no need to look it up.
-            let winner = trick_winner(plays, self.trump);
+            let winner = winner_so_far(&plays, self.trump);
             let last = [0, 1, 2, 3].map(|i| {
                 let seat = (winner + i) % 4;
                 (starting.hands[seat] - Cards::singleton(plays[seat]))
                     .min()
                     .unwrap()
             });
-            let last_winner = (winner + trick_winner(last, self.trump)) % 4;
+            let last_winner = (winner + winner_so_far(&last, self.trump)) % 4;
             let ours = |seat: usize| f64::from(seat & 1 == 0);
             Score {
                 tricks: ours(winner) + ours(last_winner),

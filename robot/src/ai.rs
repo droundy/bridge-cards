@@ -1,6 +1,7 @@
 use crate::{bid_follows, Action, Bid, GameState};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
 use wasm_bindgen::prelude::*;
 
 /// The bidding system a table plays.
@@ -38,20 +39,34 @@ impl BiddingSystem {
             BiddingSystem::TwoOverOne => "two-over-one",
         }
     }
-    /// The conventions this system bids by.
-    pub fn convention(self) -> Convention {
-        match self {
-            BiddingSystem::Sheets => Convention::sheets(),
-            BiddingSystem::Sayc => Convention::sayc(),
-            BiddingSystem::TwoOverOne => Convention::two_over_one(),
-        }
+    /// The conventions this system bids by, shared.
+    pub fn convention(self) -> Arc<Convention> {
+        self.table().clone()
+    }
+    /// The conventions this system bids by.  A table takes a while to build
+    /// and remembers the meanings it has found, so each system's is built
+    /// once and shared by every game and robot.
+    pub(crate) fn table(self) -> &'static Arc<Convention> {
+        static TABLES: [OnceLock<Arc<Convention>>; BiddingSystem::ALL.len()] =
+            [const { OnceLock::new() }; BiddingSystem::ALL.len()];
+        let index = BiddingSystem::ALL.iter().position(|&s| s == self).unwrap();
+        TABLES[index].get_or_init(|| {
+            Arc::new(match self {
+                BiddingSystem::Sheets => Convention::sheets(),
+                BiddingSystem::Sayc => Convention::sayc(),
+                BiddingSystem::TwoOverOne => Convention::two_over_one(),
+            })
+        })
     }
 }
 
+/// The robot: it bids by its convention, and plays the cards by the play
+/// model that self-play learned ([`fitted_play::ModelPlay`]), which chooses
+/// without searching.
 #[derive(Debug)]
 pub struct BridgeAi {
     bidder: ConventionalBid,
-    player: RandomPlay,
+    player: fitted_play::ModelPlay,
 }
 
 impl Default for BridgeAi {
@@ -67,7 +82,7 @@ impl BridgeAi {
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
         let bidder = ConventionalBid(system.convention());
-        let player = RandomPlay;
+        let player = fitted_play::ModelPlay;
         BridgeAi { bidder, player }
     }
     /// Decide which play to make.
@@ -120,47 +135,50 @@ fn all_bids() -> Vec<Bid> {
 /// entry describes several legal bids the highest is chosen.  With no such
 /// entry it passes.
 #[derive(Clone, Debug)]
-pub struct ConventionalBid(pub Convention);
+pub struct ConventionalBid(pub Arc<Convention>);
 impl ConventionalBid {
     /// The bid that this table makes with `hand` after `history`, and what it
     /// means, or `None` to pass.
+    #[cfg(any(test, feature = "benchmarks"))]
     fn choose(&self, history: &[Bid], hand: Cards) -> Option<(Bid, Convention)> {
-        let hand = hand.values();
+        self.0.choose(history, &hand.values())
+    }
+}
+
+impl BidAI for ConventionalBid {
+    fn bid(&mut self, history: &[Bid], hand: Cards) -> Bid {
+        self.0.bid_for(history, &hand.values())
+    }
+}
+
+impl Convention {
+    /// The bid that the robot makes by this table with `hand` after
+    /// `history`, as [`ConventionalBid`] says.
+    pub(crate) fn bid_for(&self, history: &[Bid], hand: &HandValuation) -> Bid {
+        self.choose(history, hand).map_or(Bid::Pass, |(b, _)| b)
+    }
+
+    /// The bid that this table makes with `hand` after `history`, and what it
+    /// means, or `None` to pass.
+    fn choose(&self, history: &[Bid], hand: &HandValuation) -> Option<(Bid, Convention)> {
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let mut best: Option<(usize, Bid, Convention)> = None;
         for b in legal_bids(history).into_iter().rev() {
             *bids.last_mut().unwrap() = b;
             let before = best.as_ref().map_or(usize::MAX, |&(j, _, _)| j);
-            if let Some((i, c)) = self.0.first_fit(&bids, &hand, before) {
+            if let Some((i, c)) = self.first_fit(&bids, hand, before) {
                 best = Some((i, b, c));
             }
         }
         if best.is_none() {
             best = self
-                .0
-                .contract_known(history, &hand)
+                .contract_known(history, hand)
                 .map(|(b, c)| (usize::MAX, b, c));
         }
         best.map(|(_, b, c)| (b, c))
     }
-}
 
-impl BidAI for ConventionalBid {
-    fn bid(&mut self, history: &[Bid], hand: Cards) -> Bid {
-        if let Some((b, c)) = self.choose(history, hand) {
-            println!(
-                "Bidding {b:?} with convention {}",
-                format_as!(HTML, c.description()).into_string()
-            );
-            b
-        } else {
-            Bid::Pass
-        }
-    }
-}
-
-impl Convention {
     /// Forget the meanings found so far, so that a benchmark finds them again.
     #[cfg(feature = "benchmarks")]
     fn forget_meanings(&self) {
@@ -168,6 +186,49 @@ impl Convention {
             meanings.forget();
         }
     }
+
+    #[cfg(any(test, feature = "benchmarks"))]
+    /// What this table makes of the bids that may follow `history`, worked out
+    /// once so that it can be tried on many hands: [`CallMatcher::bid_for`]
+    /// says what [`Convention::bid_for`] does, for the cost of comparing the
+    /// hand with some bounds, where `bid_for` matches every entry of the
+    /// table against the auction of every legal bid.
+    pub(crate) fn matcher(&self, history: &[Bid]) -> CallMatcher {
+        let mut bids = history.to_vec();
+        bids.push(Bid::Pass);
+        let mut entries: Vec<(usize, Bid, Convention)> = Vec::new();
+        let mut known: Vec<(Bid, Convention)> = Vec::new();
+        // Highest bid first, so that of entries with the same index the
+        // stable sort below keeps the highest, as `bid_for` does.
+        for b in legal_bids(history).into_iter().rev() {
+            *bids.last_mut().unwrap() = b;
+            let auction = bids_string(&bids);
+            let default = self.default_for(&auction, &bids);
+            let mut found: Vec<(usize, Convention)> = Vec::new();
+            for i in self.candidates(&auction) {
+                if !self.entries()[i].matches(&bids) {
+                    continue;
+                }
+                if let Some(c) = self.resolve(i, &bids, default) {
+                    found.push((i, c));
+                }
+            }
+            // What the contract rules make of the bid is what `refine` finds
+            // when one entry describes it, which is worked out here, and not
+            // asked of `refine`, so that the meanings that it remembers (and
+            // forgets all of at 1000) are left to what the play asks for.
+            if let [(_, c @ Convention::Contracted { .. })] = found.as_slice() {
+                known.push((b, c.clone()));
+            }
+            entries.extend(found.into_iter().map(|(i, c)| (i, b, c)));
+        }
+        entries.sort_by_key(|&(i, _, _)| i);
+        CallMatcher {
+            entries: entries.into_iter().map(|(_, b, c)| (b, c)).collect(),
+            known,
+        }
+    }
+
     /// When no entry fits `hand` after `history`, the contract the rules know
     /// for it, though they would rather have explored: the highest bid of
     /// the rules that fits it, if any.  A game with no fit, in a suit the hand
@@ -223,6 +284,51 @@ impl Convention {
             }
         }
         None
+    }
+}
+
+#[cfg(any(test, feature = "benchmarks"))]
+/// What a table makes of the calls that may follow one auction, from
+/// [`Convention::matcher`]: the entries that describe a legal bid, in the
+/// order of the table, which is the order that the robot prefers them in.
+/// What it takes of a hand is only the comparison of the hand with the bounds
+/// of each entry, so it costs microseconds where finding the entries costs a
+/// millisecond.
+#[derive(Debug)]
+pub(crate) struct CallMatcher {
+    /// The bids that the entries describe, in the order of the table, with
+    /// what the entry says of the bid.  Of entries with one index, the
+    /// highest bid is first.
+    entries: Vec<(Bid, Convention)>,
+    /// What the contract rules make of each legal bid, highest bid first.
+    known: Vec<(Bid, Convention)>,
+}
+
+#[cfg(any(test, feature = "benchmarks"))]
+impl CallMatcher {
+    /// The bid that the robot makes with `hand` after the auction that this
+    /// is for, which is what [`Convention::bid_for`] says.
+    pub(crate) fn bid_for(&self, hand: &HandValuation) -> Bid {
+        if let Some((b, _)) = self.entries.iter().find(|(_, c)| c.fits(hand)) {
+            return *b;
+        }
+        // No entry fits, so the contract the rules know for the hand, though
+        // they would rather have explored: the highest bid that fits it,
+        // unless that is a game with no fit in a suit that the hand has not
+        // shown, which is bid only if no other contract fits.
+        let mut last = None;
+        for (b, c) in &self.known {
+            if !c.fits_when_nothing_explores(hand) {
+                continue;
+            }
+            match c {
+                Convention::Contracted { choice, .. } if comes_last(choice, hand) => {
+                    last = last.or(Some(*b));
+                }
+                _ => return *b,
+            }
+        }
+        last.unwrap_or(Bid::Pass)
     }
 }
 
@@ -359,26 +465,13 @@ pub struct RandomPlay;
 impl PlayAI for RandomPlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         let starting = game.starting().expect("playing at the wrong time");
-        let nt_or_trump = if let Some(Bid::Suit(_, trump)) = game.highest_contract_bid() {
-            Some(trump)
-        } else {
-            None
-        };
-        println!("trump is {nt_or_trump:?}");
-        let tricks_left = game.hands.iter().map(|h| h.len()).max().unwrap();
+        let nt_or_trump = game.trump();
+        let tricks_left = game.tricks_left();
         if game.played.len().is_multiple_of(4) && starting.hands[0].len() == 13 {
             opening_lead(nt_or_trump, starting.hands[0])
         } else if tricks_left < 14 && game.could_be_played().clone().len() > 1 {
-            let cards_played: &[Card] = if game.played.len() == 4 {
-                &[]
-            } else {
-                &game.played
-            };
+            let cards_played = game.current_trick();
             let starting = game.starting().unwrap();
-            for (i, hand) in starting.hands.iter().enumerate() {
-                println!("   {i}: {hand}");
-            }
-            println!("   extra: {}", starting.unknown);
             starting.check();
             let mut solver = if tricks_left < 5 {
                 bridge_solver::Naive::statistical(nt_or_trump, 16)
@@ -396,7 +489,6 @@ impl PlayAI for RandomPlay {
             solver.score_after(starting, cards_played).1
         } else {
             // The follwoing should just unwrap, since there should always be a card to pick
-            println!("could be played: {}", game.could_be_played());
             game.could_be_played()
                 .pick(1)
                 .unwrap()
@@ -412,6 +504,17 @@ mod auction;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
+#[cfg(any(test, feature = "benchmarks"))]
+pub(crate) mod ensemble;
+pub(crate) mod opening_lead;
+mod fitting;
+pub(crate) mod fitted_play;
+#[cfg(any(test, feature = "benchmarks"))]
+pub use ensemble::EnsemblePlay;
+#[cfg(any(test, feature = "benchmarks"))]
+mod playout;
+#[cfg(any(test, feature = "benchmarks"))]
+pub use playout::PlayoutPlay;
 #[cfg(test)]
 mod daily_columns;
 pub(crate) mod rules;
@@ -538,9 +641,7 @@ impl Fit {
         }
     }
     fn holds(&self, hand: &HandValuation) -> bool {
-        !hand.exceeds(self.max)
-            && !self.min.exceeds(*hand)
-            && self.shape.iter().all(|r| r.holds(hand))
+        hand.within(self.min, self.max) && self.shape.iter().all(|r| r.holds(hand))
     }
     fn describe(&self) -> FormattedString<HTML> {
         let mut shape = String::new();
@@ -754,29 +855,119 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
 }
 
 /// What the auctions a table has been asked about mean, remembered.  A copy
-/// of a table starts with none remembered.
-#[derive(Default)]
-pub struct Meanings(std::sync::Mutex<std::collections::HashMap<String, Option<Convention>>>);
+/// of a table starts with none remembered.  It forgets them all once it holds
+/// [`Meanings::MOST`], since a table that lives long, such as the one a robot
+/// tab or self-play bids every deal with, would otherwise remember every
+/// auction it has seen.
+pub struct Meanings {
+    found: std::sync::Mutex<std::collections::HashMap<String, Option<Convention>>>,
+    /// Which table's meanings these are, and since when: it changes whenever
+    /// the meanings are forgotten, so that a thread's [`ShownMemo`] never
+    /// outlives what it was worked out from.
+    id: std::sync::atomic::AtomicU64,
+}
+
+impl Default for Meanings {
+    fn default() -> Self {
+        Meanings {
+            found: Default::default(),
+            id: std::sync::atomic::AtomicU64::new(Meanings::fresh_id()),
+        }
+    }
+}
+
+/// What a thread last worked out about who has shown what in one auction:
+/// the bounds that the bids of each player show, by how many seats before the
+/// next bidder they sat.  Once the auction is over, the play asks again and
+/// again, from every position of every playout, and finding the bounds takes a
+/// lookup of each earlier bid, so the last answers are kept here, where no
+/// thread waits for another.
+struct ShownMemo {
+    /// The [`Meanings::id`] they were found with.
+    table: u64,
+    bids: Vec<Bid>,
+    bounds: [Option<(HandValuation, HandValuation)>; 4],
+}
+
+thread_local! {
+    static SHOWN_MEMO: std::cell::RefCell<ShownMemo> = const {
+        std::cell::RefCell::new(ShownMemo { table: 0, bids: Vec::new(), bounds: [None; 4] })
+    };
+}
 
 impl Meanings {
+    /// The most auctions remembered at once.
+    const MOST: usize = 1000;
+    /// An id that no other table has or has had.  It is never 0, which a
+    /// thread's memo starts with.
+    fn fresh_id() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+    /// The bounds that the bids `offset` seats before the next bidder in
+    /// `bids` show, from `find` when this thread has not just been asked.
+    fn shown_bounds(
+        &self,
+        bids: &[Bid],
+        offset: usize,
+        find: impl FnOnce() -> (HandValuation, HandValuation),
+    ) -> (HandValuation, HandValuation) {
+        let id = self.id.load(std::sync::atomic::Ordering::Relaxed);
+        let remembered = SHOWN_MEMO.with(|memo| {
+            let memo = memo.borrow();
+            if memo.table == id && memo.bids == bids {
+                memo.bounds[offset % 4]
+            } else {
+                None
+            }
+        });
+        if let Some(bounds) = remembered {
+            return bounds;
+        }
+        // Not holding the memo, since finding the bounds asks about meanings.
+        let bounds = find();
+        SHOWN_MEMO.with(|memo| {
+            let mut memo = memo.borrow_mut();
+            if memo.table != id || memo.bids != bids {
+                memo.table = id;
+                memo.bids.clear();
+                memo.bids.extend_from_slice(bids);
+                memo.bounds = [None; 4];
+            }
+            memo.bounds[offset % 4] = Some(bounds);
+        });
+        bounds
+    }
     /// What `bids` mean, from `find` the first time.
     fn get(&self, bids: &[Bid], find: impl FnOnce() -> Option<Convention>) -> Option<Convention> {
         let key = bids_string(bids);
-        if let Some(meaning) = self.0.lock().unwrap().get(&key) {
+        if let Some(meaning) = self.found.lock().unwrap().get(&key) {
             return meaning.clone();
         }
         // Not holding the lock, since finding a meaning asks about others.
         let meaning = find();
-        self.0.lock().unwrap().insert(key, meaning.clone());
+        let mut remembered = self.found.lock().unwrap();
+        if remembered.len() >= Self::MOST {
+            remembered.clear();
+        }
+        remembered.insert(key, meaning.clone());
         meaning
     }
     fn clear(&mut self) {
-        self.0.get_mut().unwrap().clear();
+        self.found.get_mut().unwrap().clear();
+        *self.id.get_mut() = Meanings::fresh_id();
+    }
+    /// How many auctions are remembered.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.found.lock().unwrap().len()
     }
     /// Forget what has been found, so that a benchmark can find it again.
     #[cfg(feature = "benchmarks")]
     fn forget(&self) {
-        self.0.lock().unwrap().clear();
+        self.found.lock().unwrap().clear();
+        self.id
+            .store(Meanings::fresh_id(), std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -859,7 +1050,7 @@ impl Convention {
             Convention::SlamAsk { asking, .. } => asking_fits(asking, hand),
             _ => {
                 let (min, max) = self.bounds();
-                !hand.exceeds(max) && !min.exceeds(*hand)
+                hand.within(min, max)
             }
         }
     }
@@ -870,7 +1061,7 @@ impl Convention {
     fn describes(&self, hand: &HandValuation) -> bool {
         match self {
             Convention::Contracted { min, max, .. } | Convention::Explored { min, max, .. } => {
-                !hand.exceeds(*max) && !min.exceeds(*hand)
+                hand.within(*min, *max)
             }
             Convention::SlamAsk { .. } => true,
             Convention::Either(options) => options.iter().any(|c| c.describes(hand)),
@@ -2918,7 +3109,7 @@ fn test_bidai() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sheets = ConventionalBid(Convention::sheets());
+    let mut sheets = ConventionalBid(BiddingSystem::Sheets.convention());
     let weak_hand = Cards::from_str("C 2345 D 234 H 234 S 234").unwrap();
     assert_eq!(
         Bid::NT(1),
@@ -2938,7 +3129,7 @@ fn test_bidai_rebids_after_strong_two() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sheets = ConventionalBid(Convention::sheets());
+    let mut sheets = ConventionalBid(BiddingSystem::Sheets.convention());
     // Each of these opens 2C with 23 lhcp, and must not pass partner's 2D.
     for (hand, rebid) in [
         ("S AK3 H KQ4 D AQ5 C AJ32", NT(2)),
@@ -2960,7 +3151,7 @@ fn test_bidai_third_seat_rule_of_20() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sheets = ConventionalBid(Convention::sheets());
+    let mut sheets = ConventionalBid(BiddingSystem::Sheets.convention());
     // With 12 lhcp, third seat opens a five-card major.
     let spades = Cards::from_str("S AQ432 H 32 D KJ2 C J32").unwrap();
     assert_eq!(Suit(1, Spades), sheets.bid(&[Pass, Pass], spades));
@@ -2993,7 +3184,7 @@ fn test_sheets() {
 /// Bid `deals` seeded deals with the robot in all four seats.  Each result is
 /// the seed, the hands (dealer first) and the auction.
 #[cfg(any(test, feature = "benchmarks"))]
-fn seeded_deals(convention: Convention, deals: u64) -> Vec<(u64, Vec<Cards>, Vec<Bid>)> {
+fn seeded_deals(convention: Arc<Convention>, deals: u64) -> Vec<(u64, Vec<Cards>, Vec<Bid>)> {
     use rand::SeedableRng;
     let bidder = ConventionalBid(convention);
     let mut out = Vec::new();
@@ -3024,7 +3215,7 @@ fn seeded_deals(convention: Convention, deals: u64) -> Vec<(u64, Vec<Cards>, Vec
 
 /// One line per deal with the seed and the auction.
 #[cfg(test)]
-fn seeded_auctions(convention: Convention, deals: u64) -> String {
+fn seeded_auctions(convention: Arc<Convention>, deals: u64) -> String {
     let mut out = String::new();
     for (seed, _, bids) in seeded_deals(convention, deals) {
         out.push_str(&format!("{} {}\n", seed, bids_string(&bids)));
@@ -3134,13 +3325,117 @@ fn dump_matches() {
     std::fs::write(std::env::var("MATCH_DUMP").unwrap(), out).unwrap();
 }
 
+/// The memo of what bids show, kept by each thread, must answer as a table
+/// that has never been asked would, however the questions are interleaved with
+/// those of another table.
+#[test]
+fn shown_bounds_are_the_same_remembered_or_not() {
+    let sayc = Arc::new(Convention::sayc());
+    let other = Convention::two_over_one();
+    for (seed, _, bids) in seeded_deals(sayc.clone(), 12) {
+        for n in 0..=bids.len() {
+            for offset in 0..4 {
+                // A copy of a table starts with nothing remembered, here or in
+                // the thread's memo.
+                let expected = Convention::clone(&sayc).shown_bounds(&bids[..n], offset);
+                // Ask twice, so that the second answer comes from the memo, with
+                // another table asking in between.
+                let first = sayc.shown_bounds(&bids[..n], offset);
+                other.shown_bounds(&bids[..n], offset);
+                let second = sayc.shown_bounds(&bids[..n], offset);
+                assert_eq!(first, expected, "seed {seed}, {n} bids, offset {offset}");
+                assert_eq!(second, expected, "seed {seed}, {n} bids, offset {offset}");
+            }
+        }
+    }
+}
+
+/// How long the play's questions about what the auction showed take, with the
+/// thread's memo and without it: `cargo test -p robot --release
+/// shown_bounds_timing -- --ignored --nocapture`.
+#[test]
+#[ignore = "a timing"]
+fn shown_bounds_timing() {
+    let convention = Arc::new(Convention::sayc());
+    let deals = seeded_deals(convention.clone(), 20);
+    // A playout asks about the same auction again and again, from every
+    // position of every game, on every thread of the trainer.
+    let run = |threads: usize, memo: bool| {
+        let start = std::time::Instant::now();
+        let sums: Vec<usize> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut sum = 0usize;
+                        for (_, _, bids) in &deals {
+                            for _ in 0..2000 {
+                                for offset in 0..4 {
+                                    let (min, _) = if memo {
+                                        convention.shown_bounds(bids, offset)
+                                    } else {
+                                        convention.shown_bounds_unmemoised(bids, offset)
+                                    };
+                                    sum += min.hcp as usize;
+                                }
+                            }
+                        }
+                        sum
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        (start.elapsed(), sums[0])
+    };
+    for threads in [1, 8] {
+        let (before, a) = run(threads, false);
+        let (after, b) = run(threads, true);
+        assert_eq!(a, b);
+        println!(
+            "{threads} threads: without the memo {before:?}, with it {after:?}, {:.1} times as fast",
+            before.as_secs_f64() / after.as_secs_f64()
+        );
+    }
+}
+
+#[test]
+fn a_matcher_leaves_the_remembered_meanings_to_what_is_asked() {
+    use bridge_deck::Suit::*;
+    use Bid::*;
+    // Tables of their own, since the shared one is asked by every test.
+    let convention = Convention::sayc();
+    let Convention::Ordered { meanings, .. } = &convention else {
+        panic!("the table is ordered");
+    };
+    let histories = [vec![], vec![Suit(1, Clubs), Pass], vec![NT(1), Pass, Suit(2, Clubs), Pass]];
+    let before = meanings.len();
+    for history in &histories {
+        convention.matcher(history);
+    }
+    let added = meanings.len() - before;
+    // Asking `refine` for the meaning of every legal bid, as the matcher
+    // once did besides, remembers far more.
+    let asked = Convention::sayc();
+    let Convention::Ordered { meanings: asked_meanings, .. } = &asked else {
+        panic!("the table is ordered");
+    };
+    for history in &histories {
+        for b in legal_bids(history) {
+            let mut bids = history.clone();
+            bids.push(b);
+            asked.refine(&bids);
+        }
+    }
+    assert!(added * 3 < asked_meanings.len(), "{added} against {}", asked_meanings.len());
+}
+
 #[test]
 fn test_sayc_openings() {
     use bridge_deck::Suit::*;
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sayc = ConventionalBid(Convention::sayc());
+    let mut sayc = ConventionalBid(BiddingSystem::Sayc.convention());
     for (hand, opening) in [
         ("S AK3 H KQ4 D QJ5 C J932", NT(1)),
         ("S AQ432 H K32 D KJ2 C 32", Suit(1, Spades)),
@@ -3163,7 +3458,7 @@ fn test_sayc_responses() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sayc = ConventionalBid(Convention::sayc());
+    let mut sayc = ConventionalBid(BiddingSystem::Sayc.convention());
     for (hand, response) in [
         ("S Q32 H K54 D J543 C 654", Suit(2, Spades)),
         ("S AJ43 H Q32 D K32 C 432", Suit(3, Spades)),
@@ -3185,7 +3480,7 @@ fn test_sayc_opener_rebids() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sayc = ConventionalBid(Convention::sayc());
+    let mut sayc = ConventionalBid(BiddingSystem::Sayc.convention());
     // Opening 1H, partner responds 1S.
     for (hand, rebid) in [
         ("S K432 H AQ876 D 32 C K2", Suit(2, Spades)),
@@ -3207,8 +3502,8 @@ fn test_two_over_one_differs_from_sayc() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut sayc = ConventionalBid(Convention::sayc());
-    let mut two_over_one = ConventionalBid(Convention::two_over_one());
+    let mut sayc = ConventionalBid(BiddingSystem::Sayc.convention());
+    let mut two_over_one = ConventionalBid(BiddingSystem::TwoOverOne.convention());
     let auction = [Suit(1, Spades), Pass];
     // Ten points with a five card suit: a two level response in SAYC, a
     // forcing notrump in two over one.
@@ -3240,8 +3535,8 @@ fn test_major_raise_with_three_card_support() {
     use Bid::*;
 
     for (name, mut system) in [
-        ("SAYC", ConventionalBid(Convention::sayc())),
-        ("2/1", ConventionalBid(Convention::two_over_one())),
+        ("SAYC", ConventionalBid(BiddingSystem::Sayc.convention())),
+        ("2/1", ConventionalBid(BiddingSystem::TwoOverOne.convention())),
     ] {
         // Three card support and a minimum raises the major, even though
         // the two over one forcing notrump is also available.
@@ -3267,8 +3562,8 @@ fn test_two_over_one_forcing_notrump_and_limit_raise() {
     use std::str::FromStr;
     use Bid::*;
 
-    let mut two_over_one = ConventionalBid(Convention::two_over_one());
-    let mut sayc = ConventionalBid(Convention::sayc());
+    let mut two_over_one = ConventionalBid(BiddingSystem::TwoOverOne.convention());
+    let mut sayc = ConventionalBid(BiddingSystem::Sayc.convention());
     // Eleven points with a doubleton in the major still start with 1NT.
     for (hand, opening) in [
         ("S 32 H KQ4 D QJ543 C K54", Spades),
@@ -3786,7 +4081,7 @@ fn bids_with_several_entries_describe_them_all() {
 /// not defaults describe the same bid, or where a default is listed before an
 /// entry that is not, with how often each occurs.
 #[cfg(test)]
-fn overlaps(convention: &Convention, deals: u64) -> Vec<(usize, String)> {
+fn overlaps(convention: &Arc<Convention>, deals: u64) -> Vec<(usize, String)> {
     let mut seen = std::collections::BTreeMap::new();
     for (_, _, bids) in seeded_deals(convention.clone(), deals) {
         for n in 0..bids.len() {
@@ -3829,7 +4124,7 @@ fn overlaps(convention: &Convention, deals: u64) -> Vec<(usize, String)> {
 /// bid forces, for want of anything that fits, and a call whose meaning does
 /// not cover the hand that made it, so that partner is told something false.
 #[cfg(test)]
-fn holes(convention: &Convention, deals: u64) -> Vec<String> {
+fn holes(convention: &Arc<Convention>, deals: u64) -> Vec<String> {
     let mut holes = Vec::new();
     for (seed, hands, bids) in seeded_deals(convention.clone(), deals) {
         for n in 0..bids.len() {
@@ -3955,7 +4250,7 @@ fn a_strong_two_rebids_the_longer_suit() {
 fn sheets_entries_do_not_overlap() {
     assert_eq!(
         Vec::<(usize, String)>::new(),
-        overlaps(&Convention::sheets(), 200)
+        overlaps(&BiddingSystem::Sheets.convention(), 200)
     );
 }
 
@@ -4262,7 +4557,7 @@ fn sheets_opener_bids_game_after_a_game_forcing_raise() {
     }
 
     // However it is held, the hand does not pass.
-    let mut bidder = ConventionalBid(Convention::sheets());
+    let mut bidder = ConventionalBid(BiddingSystem::Sheets.convention());
     let mut rng = rand::rngs::StdRng::seed_from_u64(0);
     for major in [Hearts, Spades] {
         let mut tested = 0;
@@ -4316,7 +4611,7 @@ fn sheets_opener_bids_game_after_a_minor_splinter() {
 
     // However it is held, the hand does not pass, and bids 3NT exactly when
     // it stops the short suit.
-    let mut bidder = ConventionalBid(Convention::sheets());
+    let mut bidder = ConventionalBid(BiddingSystem::Sheets.convention());
     let mut rng = rand::rngs::StdRng::seed_from_u64(0);
     for opening in [Clubs, Diamonds] {
         for short in [Diamonds, Hearts, Spades] {

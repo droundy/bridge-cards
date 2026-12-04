@@ -334,6 +334,43 @@ impl Convention {
         shown
     }
 
+    /// The bounds on the hand that the bids of the player `offset` seats before
+    /// the next bidder show, which are a minimum and a maximum of every count
+    /// that a `HandValuation` has.
+    pub(super) fn shown_bounds(
+        &self,
+        history: &[Bid],
+        offset: usize,
+    ) -> (HandValuation, HandValuation) {
+        match self {
+            Convention::Ordered { meanings, .. } => meanings.shown_bounds(history, offset, || {
+                self.shown_bounds_unmemoised(history, offset)
+            }),
+            _ => self.shown_bounds_unmemoised(history, offset),
+        }
+    }
+
+    /// The bounds that the calls `seat` has made in `game` show.
+    pub(super) fn shown_by<C>(
+        &self,
+        game: &crate::GameState<C>,
+        seat: crate::Seat,
+    ) -> (HandValuation, HandValuation) {
+        let next_bidder = game.dealer + game.bids.len();
+        self.shown_bounds(&game.bids, next_bidder - seat)
+    }
+
+    /// [`Convention::shown_bounds`], found afresh from the meaning of each
+    /// earlier bid.
+    pub(super) fn shown_bounds_unmemoised(
+        &self,
+        history: &[Bid],
+        offset: usize,
+    ) -> (HandValuation, HandValuation) {
+        let shown = self.shown(history, offset);
+        (shown.min, shown.max)
+    }
+
     /// A sentence on what `who` has shown with their bids, if they have bid
     /// anything but pass, or are partner.
     fn what_was_shown(&self, history: &[Bid], who: &str, offset: usize) -> Option<Text> {

@@ -13,11 +13,26 @@
 //! and so are the many positions in which the side on lead has enough top
 //! cards to take the target without any search.
 
-use crate::{beats, likely_plays, winner_so_far, PositionHasher, Starting};
-
+#[cfg(test)]
+use crate::ordering::fitted::plays as plays_to_try;
+use crate::{beats, winner_so_far, PositionHasher, Starting};
 use bridge_deck::{Card, Cards, Suit};
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
+
+/// The plays to try for the next player to `trick`: those of
+/// [`likely_plays`](crate::likely_plays), since only the tests try a fitted
+/// order (see [`DoubleDummy::with_play_weights`]), which keeps it out of the
+/// solver's search.
+#[cfg(not(test))]
+fn plays_to_try(
+    trump: Option<Suit>,
+    _weights: Option<&[f32]>,
+    hands: &[Cards; 4],
+    trick: &[Card],
+) -> impl Iterator<Item = Card> {
+    crate::likely_plays(trump, hands, trick)
+}
 
 /// How the cards of some `hands` are renumbered, so that the gaps that the
 /// cards played before them leave are closed up, as they are after each trick
@@ -103,6 +118,11 @@ struct Known {
 pub struct DoubleDummy {
     trump: Option<Suit>,
     bounds: Bounds,
+    /// The weights of a fitted order of plays, if it is to be used instead
+    /// of the tiers of [`likely_plays`](crate::likely_plays), which only the
+    /// tests try.
+    #[cfg(test)]
+    weights: Option<std::sync::Arc<[f32]>>,
 }
 
 impl DoubleDummy {
@@ -111,7 +131,27 @@ impl DoubleDummy {
         DoubleDummy {
             trump,
             bounds: Bounds::default(),
+            #[cfg(test)]
+            weights: None,
         }
+    }
+
+    /// The weights of the fitted order of plays to try, if there are any.
+    fn weights(&self) -> Option<&[f32]> {
+        #[cfg(test)]
+        return self.weights.as_deref();
+        #[cfg(not(test))]
+        None
+    }
+
+    /// This solver, trying plays in the order of the network fitted in
+    /// `ordering::fitted` with `weights`, one for each of its entries.  The
+    /// order changes only how long it takes, never what it finds.
+    #[cfg(test)]
+    pub(crate) fn with_play_weights(mut self, weights: Vec<f32>) -> Self {
+        assert_eq!(weights.len(), crate::ordering::fitted::ENTRIES);
+        self.weights = Some(weights.into());
+        self
     }
 
     /// The tricks that the side on lead takes with best play by everyone,
@@ -138,6 +178,36 @@ impl DoubleDummy {
         self.search_after(renumbering.hands(), &plays, None)
     }
 
+    /// Whether the side that led this trick takes at least `target` of the
+    /// tricks that are left, with best play by everyone, after `plays` have
+    /// been made to it from `hands`, which are the hands as they were before
+    /// the trick.  There may be from one to four plays.
+    ///
+    /// This is the one question that [`DoubleDummy::tricks_after`] asks
+    /// several times over, so it is several times cheaper.
+    pub fn takes_at_least_after(
+        &mut self,
+        hands: [Cards; 4],
+        plays: &[Card],
+        target: usize,
+    ) -> bool {
+        let renumbering = Renumbering::new(hands);
+        let plays: Vec<Card> = plays.iter().map(|&card| renumbering.card(card)).collect();
+        self.makes_after_plays(renumbering.hands(), &plays, target)
+    }
+
+    /// Whether the side that led this trick takes at least `target` of the
+    /// tricks that are left after `plays`, from `hands`, both renumbered.
+    fn makes_after_plays(&mut self, hands: [Cards; 4], plays: &[Card], target: usize) -> bool {
+        if target > hands[0].len() {
+            return false;
+        }
+        let winner = winner_so_far(plays, self.trump);
+        let mut trick = [plays[0]; 4];
+        trick[..plays.len()].copy_from_slice(plays);
+        target == 0 || self.makes_from(hands, &mut trick, plays.len(), winner, target)
+    }
+
     /// The tricks that the side that led this trick takes, with best play by
     /// everyone after it, after each card that the next player could play to
     /// `plays`, from `hands`, which are the hands as they were before the
@@ -153,7 +223,7 @@ impl DoubleDummy {
         let renumbered_hands = renumbering.hands();
         // The lowest of each run of cards that touch, likeliest best first.
         let mut runs: Vec<(Card, usize)> = Vec::new();
-        for card in likely_plays(self.trump, &renumbered_hands, &trick) {
+        for card in plays_to_try(self.trump, self.weights(), &renumbered_hands, &trick) {
             trick.push(card);
             let guess = runs.last().map(|&(_, tricks)| tricks);
             runs.push((card, self.search_after(renumbered_hands, &trick, guess)));
@@ -181,11 +251,8 @@ impl DoubleDummy {
     /// `hands`, both renumbered, searching from `guess` if there is one.
     fn search_after(&mut self, hands: [Cards; 4], plays: &[Card], guess: Option<usize>) -> usize {
         let n = hands[0].len();
-        let winner = winner_so_far(plays, self.trump);
-        let mut trick = [plays[0]; 4];
-        trick[..plays.len()].copy_from_slice(plays);
         most_tricks(n, guess, |target| {
-            target == 0 || self.makes_from(hands, &mut { trick }, plays.len(), winner, target)
+            self.makes_after_plays(hands, plays, target)
         })
     }
 
@@ -223,7 +290,8 @@ impl DoubleDummy {
         // The lead that made a target before is tried first.
         let tried = known.lead;
         let leads = tried.into_iter().chain(
-            likely_plays(self.trump, &position.hands, &[]).filter(|&card| Some(card) != tried),
+            plays_to_try(self.trump, self.weights(), &position.hands, &[])
+                .filter(|&card| Some(card) != tried),
         );
         let mut trick = [Card::S2; 4];
         let mut lead = tried;
@@ -272,7 +340,7 @@ impl DoubleDummy {
         let wants_it = played & 1 == 0;
         // Once one card settles the question, the others need not be tried,
         // so the likeliest to are tried first.
-        for card in likely_plays(self.trump, &hands, &trick[..played]) {
+        for card in plays_to_try(self.trump, self.weights(), &hands, &trick[..played]) {
             trick[played] = card;
             let winner = if beats(card, trick[winner], self.trump) {
                 played
@@ -352,40 +420,38 @@ impl DoubleDummy {
             }
             tops
         };
-        // The others can ruff unless the leader can draw their trumps with
-        // top trumps first.
-        let others_can_ruff = |suit: Suit| match self.trump {
-            Some(trump) if trump != suit => {
-                let longest = hands[1]
-                    .in_suit(trump)
-                    .len()
-                    .max(hands[3].in_suit(trump).len());
-                longest > 0 && tops(hands[0], trump) < longest
-            }
-            _ => false,
-        };
+        // The others can ruff the other suits unless the leader can draw
+        // their trumps with top trumps first.
+        let ruffing = self.trump.filter(|&trump| {
+            let longest = hands[1]
+                .in_suit(trump)
+                .len()
+                .max(hands[3].in_suit(trump).len());
+            longest > 0 && tops(hands[0], trump) < longest
+        });
         let mut own = 0;
         let mut partners = 0;
-        for suit in Suit::ALL {
-            if others_can_ruff(suit) {
+        // Partner's top cards in each suit that the leader can lead to them
+        // and that the others cannot ruff, and none in the rest.
+        let mut partner_tops = [0; 4];
+        for (i, &suit) in Suit::ALL.iter().enumerate() {
+            if ruffing.is_some_and(|trump| trump != suit) {
                 continue;
             }
             own += tops(hands[0], suit);
             if !hands[0].in_suit(suit).is_empty() {
-                partners = partners.max(tops(hands[2], suit));
+                partner_tops[i] = tops(hands[2], suit);
+                partners = partners.max(partner_tops[i]);
             }
         }
         let n = hands[0].len();
         // The leader cashes their own winners first, and then leads to
         // partner, as long as partner has other cards to play to the leader's
         // winners than the ones that win their suit.
-        let partner_can_wait = |suit: Suit| {
-            !hands[0].in_suit(suit).is_empty()
-                && !others_can_ruff(suit)
-                && tops(hands[2], suit) == partners
-                && (hands[2] - hands[2].in_suit(suit)).len() >= own
+        let partner_can_wait = |i: usize| {
+            partner_tops[i] == partners && (hands[2] - hands[2].in_suit(Suit::ALL[i])).len() >= own
         };
-        let sure = if partners > 0 && Suit::ALL.iter().any(|&suit| partner_can_wait(suit)) {
+        let sure = if partners > 0 && (0..4).any(partner_can_wait) {
             own + partners
         } else {
             own.max(partners)
@@ -423,6 +489,12 @@ mod tests {
         }
     }
 
+    fn plays_with(plays: &[Card], card: Card) -> Vec<Card> {
+        let mut plays = plays.to_vec();
+        plays.push(card);
+        plays
+    }
+
     #[test]
     fn tricks_after_each_card_agree_with_tricks_after_it() {
         let mut rng = SmallRng::seed_from_u64(9);
@@ -446,6 +518,17 @@ mod tests {
                         let alone = DoubleDummy::new(trump).tricks_after(hands, &plays);
                         plays.pop();
                         assert_eq!(alone, tricks, "{hands:?} {plays:?} {card:?}");
+                        let mut solver = DoubleDummy::new(trump);
+                        assert!(solver.takes_at_least_after(
+                            hands,
+                            &plays_with(&plays, card),
+                            tricks
+                        ));
+                        assert!(!solver.takes_at_least_after(
+                            hands,
+                            &plays_with(&plays, card),
+                            tricks + 1
+                        ));
                     }
                     let mut legal = legal;
                     plays.push(legal.pick_rng(&mut rng, 1).unwrap().max().unwrap());

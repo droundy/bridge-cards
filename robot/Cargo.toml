@@ -9,8 +9,8 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["console_error_panic_hook"]
-# Registers the benchmarks in src/ai/benches.rs with scaling.  benchmarks/ runs
-# them.
+# Registers the benchmarks in src/benches.rs and src/ai/benches.rs with
+# scaling.  benchmarks/ runs them.
 benchmarks = ["dep:scaling"]
 
 [dependencies]
@@ -35,4 +35,5 @@ console_error_panic_hook = { version = "0.1.7", optional = true }
 
 [dev-dependencies]
 expect-test = "1.5"
+rayon = "1.12.0"
 wasm-bindgen-test = "0.3.34"
