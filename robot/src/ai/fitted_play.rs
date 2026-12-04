@@ -656,8 +656,8 @@ impl View {
         };
         let trumps_index = ((trumps_in(mine).min(3) * 4 + trumps_in(other).min(3)) * 4 + hidden_trumps) * 2
             + trump.is_none() as usize;
-        let later: Vec<Seat> = (1..4 - place).map(|n| seat + n).collect();
-        let hidden_later: Vec<Seat> = later.iter().copied().filter(|&s| s != in_sight).collect();
+        let later = (1..4 - place).map(|n| seat + n);
+        let hidden_later = later.clone().filter(|&s| s != in_sight);
         Some(View {
             role,
             place,
@@ -674,9 +674,9 @@ impl View {
             contract,
             shown,
             history,
-            other_later: later.contains(&in_sight),
-            hidden_later: !hidden_later.is_empty(),
-            hidden_later_void: hidden_later.iter().fold(Cards::EMPTY, |void, &s| void + shown_out[s]),
+            other_later: later.clone().any(|s| s == in_sight),
+            hidden_later: hidden_later.clone().next().is_some(),
+            hidden_later_void: hidden_later.fold(Cards::EMPTY, |void, s| void + shown_out[s]),
         })
     }
 
