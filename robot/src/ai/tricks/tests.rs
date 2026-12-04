@@ -82,10 +82,10 @@ fn stoppers_are_counted_as_players_count_them() {
 #[test]
 fn a_model_reads_back_what_it_wrote() {
     let mut rng = StdRng::seed_from_u64(1);
-    for shape in Shape::ALL {
-        let model = TricksModel { shape, params: (0..shape.size()).map(|_| rng.gen_range(-0.1..0.1)).collect() };
+    for (form, shape) in Form::ALL.into_iter().flat_map(|f| Shape::ALL.map(|s| (f, s))) {
+        let model = TricksModel { form, shape, params: (0..form.size(shape)).map(|_| rng.gen_range(-0.1..0.1)).collect() };
         let back = TricksModel::from_text(&model.to_text()).unwrap();
-        assert_eq!((model.shape, &model.params), (back.shape, &back.params));
+        assert_eq!((model.form, model.shape, &model.params), (back.form, back.shape, &back.params));
         let north = knowledge("S KQ852 H 93 D K74 C 852", "1N P", Seat::North);
         let chances = back.chances(&north, Some(Suit::Spades), Declarer::Me);
         assert!((chances.iter().sum::<f64>() - 1.0).abs() < 1e-12);
@@ -146,9 +146,11 @@ enum Loss {
 const FEWEST: usize = 4;
 
 /// The mean of `loss` over `rows` by `network`'s numbers, those of a model
-/// of `shape`, less `penalty` over 2 times their sum of squares, and its
-/// gradient; on `threads` threads.
-fn objective(loss: Loss, shape: Shape, rows: &[Row], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
+/// of `form` and `shape`, less `penalty` over 2 times their sum of squares,
+/// and its gradient; on `threads` threads.  A model of [`Form::Steps`] is
+/// fitted only by [`Loss::Likelihood`].
+fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
+    assert!(form == Form::Gaussian || loss == Loss::Likelihood, "a model of steps is fitted by its likelihood");
     let params = &network.params;
     let spread = KINDS * shape.tables();
     let chunk = rows.len().div_ceil(threads.max(1)).max(1);
@@ -162,7 +164,26 @@ fn objective(loss: Loss, shape: Shape, rows: &[Row], network: &Network, penalty:
                     let mut value = 0.0;
                     for row in part {
                         let kind = row.kind as usize;
-                        let p = chances(shape, params, &row.entries, kind);
+                        if form == Form::Steps {
+                            // The questions that took more than k tricks went
+                            // on at step k, and the one that took k stopped.
+                            let y = row.tricks as usize;
+                            let w = f64::from(row.weight);
+                            let exponents = step_exponents(shape, params, &row.entries, kind);
+                            for (k, &x) in exponents.iter().enumerate().take(y + 1) {
+                                let softplus = |x: f64| x.max(0.0) + (-x.abs()).exp().ln_1p();
+                                let stop = 1.0 / (1.0 + (-x).exp());
+                                let (log, slope) = if k < y { (-softplus(x), -stop) } else { (-softplus(-x), 1.0 - stop) };
+                                value += w * log;
+                                let g = w * slope / n;
+                                gradient[STEPS * spread + kind * STEPS + k] += g;
+                                for &e in &row.entries {
+                                    gradient[k * spread + e as usize] += g;
+                                }
+                            }
+                            continue;
+                        }
+                        let p = chances(form, shape, params, &row.entries, kind);
                         let y = row.tricks as usize;
                         let w = f64::from(row.weight);
                         // The slope of the row's value in each of the 14 exponents.
@@ -224,24 +245,29 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
             Row { entries, kind: kind as u8, tricks: rng.gen_range(0..14), weight: rng.gen_range(0.05..1.0) }
         })
         .collect();
-    let mut network = Network::new(shape.size(), &[], 1);
-    // Only the numbers that the rows use, so that the check is quick.
-    let used: Vec<usize> = rows
-        .iter()
-        .flat_map(|r| r.entries.iter().flat_map(|&e| [e as usize, spread + e as usize]))
-        .chain((0..KINDS * 14).map(|i| 2 * spread + i))
-        .collect();
-    for &i in &used {
-        network.params[i] = rng.gen_range(-0.3..0.3);
-    }
-    for loss in [Loss::Likelihood, Loss::Ranked] {
-        let (_, gradient) = objective(loss, shape, &rows, &network, 0.01, 2);
+    for (form, loss) in [(Form::Gaussian, Loss::Likelihood), (Form::Gaussian, Loss::Ranked), (Form::Steps, Loss::Likelihood)] {
+        let mut network = Network::new(form.size(shape), &[], 1);
+        // Only the numbers that the rows use, so that the check is quick.
+        let sets = match form {
+            Form::Gaussian => 2,
+            Form::Steps => STEPS,
+        };
+        let numbers = form.size(shape) - sets * spread;
+        let used: Vec<usize> = rows
+            .iter()
+            .flat_map(|r| r.entries.iter().flat_map(|&e| (0..sets).map(move |set| set * spread + e as usize)))
+            .chain((0..numbers).map(|i| sets * spread + i))
+            .collect();
+        for &i in &used {
+            network.params[i] = rng.gen_range(-0.3..0.3);
+        }
+        let (_, gradient) = objective(loss, form, shape, &rows, &network, 0.01, 2);
         for &i in used.iter().step_by(7) {
             let (mut up, mut down) = (network.clone(), network.clone());
             up.params[i] += 1e-6;
             down.params[i] -= 1e-6;
-            let slope = (objective(loss, shape, &rows, &up, 0.01, 1).0 - objective(loss, shape, &rows, &down, 0.01, 1).0) / 2e-6;
-            assert!((slope - gradient[i]).abs() < 1e-6, "{loss:?} {i}: {slope} and {}", gradient[i]);
+            let slope = (objective(loss, form, shape, &rows, &up, 0.01, 1).0 - objective(loss, form, shape, &rows, &down, 0.01, 1).0) / 2e-6;
+            assert!((slope - gradient[i]).abs() < 1e-6, "{form:?} {loss:?} {i}: {slope} and {}", gradient[i]);
         }
     }
 }
@@ -306,7 +332,8 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: boo
     })
 }
 
-/// Fits a model of tricks of the shape `TRICKS_SHAPE` (`full` or `small`) to the deals of `TRICKS_DATA` (comma-separated
+/// Fits a model of tricks of the form `TRICKS_FORM` (`gaussian` or `steps`)
+/// and the shape `TRICKS_SHAPE` (`full` or `small`) to the deals of `TRICKS_DATA` (comma-separated
 /// files of `bid-data`), at most `TRICKS_DEALS` of them (all), with
 /// `TRICKS_POINTS` (1) moments of each deal's auction; and evaluates it.  The
 /// deals whose seed is 0 mod 5 are kept for the test and those 1 mod 5 choose
@@ -349,6 +376,8 @@ fn fit_tricks_model() {
     let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
     let shape_name = var("TRICKS_SHAPE", "full");
     let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp or small-classic");
+    let form_name = var("TRICKS_FORM", "gaussian");
+    let form = Form::ALL.into_iter().find(|f| f.name() == form_name).expect("TRICKS_FORM is gaussian or steps");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {
         "likelihood" => Loss::Likelihood,
         "ranked" => Loss::Ranked,
@@ -414,21 +443,21 @@ fn fit_tricks_model() {
     // A model already fitted (TRICKS_MODEL), or one fitted here.
     let model = if let Ok(path) = std::env::var("TRICKS_MODEL") {
         let model = TricksModel::from_text(&std::fs::read_to_string(&path).unwrap()).expect("TRICKS_MODEL");
-        assert_eq!(model.shape, shape, "TRICKS_SHAPE is the shape of TRICKS_MODEL");
+        assert_eq!((model.form, model.shape), (form, shape), "TRICKS_FORM and TRICKS_SHAPE are those of TRICKS_MODEL");
         model
     } else {
         // From a fitted model (TRICKS_START), or from nothing.
-        let mut network = Network::new(shape.size(), &[], 1);
+        let mut network = Network::new(form.size(shape), &[], 1);
         if let Ok(path) = std::env::var("TRICKS_START") {
             let start = TricksModel::from_text(&std::fs::read_to_string(&path).unwrap()).expect("TRICKS_START");
-            assert_eq!(start.shape, shape, "TRICKS_SHAPE is the shape of TRICKS_START");
+            assert_eq!((start.form, start.shape), (form, shape), "TRICKS_FORM and TRICKS_SHAPE are those of TRICKS_START");
             network.params = start.params;
         }
         let mut best = (f64::MIN, 0.0, network.clone());
         for &penalty in &penalties {
             let started = std::time::Instant::now();
-            let (fit, how) = fitting::climb(network, &|n: &Network| objective(loss, shape, &train, n, penalty, threads), tolerance, steps, None);
-            let held_out = objective(loss, shape, &held, &fit, 0.0, threads).0;
+            let (fit, how) = fitting::climb(network, &|n: &Network| objective(loss, form, shape, &train, n, penalty, threads), tolerance, steps, None);
+            let held_out = objective(loss, form, shape, &held, &fit, 0.0, threads).0;
             println!(
                 "penalty {penalty:.0e}: held out {held_out:.4} a question, fitted {:.4} ({} steps, largest gradient {:.1e}, {:.0} s)",
                 how.end,
@@ -442,7 +471,7 @@ fn fit_tricks_model() {
             network = fit;
         }
         println!("chose penalty {:.0e}", best.1);
-        let model = TricksModel { shape, params: best.2.params };
+        let model = TricksModel { form, shape, params: best.2.params };
         if let Ok(path) = std::env::var("TRICKS_OUT") {
             std::fs::write(&path, model.to_text()).unwrap();
             println!("wrote {path}");
@@ -457,12 +486,12 @@ fn fit_tricks_model() {
             let k = d * 2 + usize::from(notrump);
             let rows: Vec<&Row> = test.iter().filter(|r| r.kind as usize == k).collect();
             let n = rows.len() as f64;
-            let ours: f64 = rows.iter().map(|r| chances(shape, &model.params, &r.entries, k)[r.tricks as usize].ln()).sum::<f64>() / n;
+            let ours: f64 = rows.iter().map(|r| chances(model.form, shape, &model.params, &r.entries, k)[r.tricks as usize].ln()).sum::<f64>() / n;
             let base: f64 = rows.iter().map(|r| alone[k][r.tricks as usize].ln()).sum::<f64>() / n;
             let square: f64 = rows
                 .iter()
                 .map(|r| {
-                    let mean: f64 = chances(shape, &model.params, &r.entries, k).iter().enumerate().map(|(t, p)| t as f64 * p).sum();
+                    let mean: f64 = chances(model.form, shape, &model.params, &r.entries, k).iter().enumerate().map(|(t, p)| t as f64 * p).sum();
                     (mean - r.tricks as f64).powi(2)
                 })
                 .sum::<f64>()

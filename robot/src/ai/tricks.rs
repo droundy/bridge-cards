@@ -18,6 +18,22 @@
 //! so a fit has one best answer.  Each of the eight kinds of question (who
 //! declares, and notrump or a suit) has its own tables.
 //!
+//! That is the [`Form::Gaussian`].  A model of the [`Form::Steps`] instead
+//! has a logistic regression for each step from `k` tricks to `k + 1`, for
+//! `k` from 0 to 12, on the same tables: the chance `h_k` that the declarer's
+//! side, having taken `k` tricks, takes no more is
+//!
+//! ```text
+//! h_k = 1 / (1 + exp(−b_k − w_k)),   P(k) = h_k (1 − h_0) ⋯ (1 − h_{k−1}),
+//! ```
+//!
+//! where `w_k` is a sum of one entry from each of the step's own tables and
+//! the `b_k` are thirteen numbers, and `h_13` is 1.  Any chances of 0 to 13
+//! tricks can be written so, and the log-likelihood is the sum of the 13
+//! regressions', each fitted on the questions that took at least `k` tricks,
+//! so that it too is concave and has one best answer.  Each kind of question
+//! has its own tables and `b_k` here as well.
+//!
 //! Which tables a model has is its [`Shape`]: the full shape looks at each
 //! suit's holding beside what the others have shown, as a yardstick of what
 //! the data allow, and the small one at the few things a player counts.
@@ -189,9 +205,9 @@ impl Shape {
         }
     }
 
-    /// How many numbers a model of this shape has.
+    /// How many numbers a Gaussian model of this shape has.
     pub fn size(self) -> usize {
-        2 * KINDS * self.tables() + KINDS * 14
+        Form::Gaussian.size(self)
     }
 
     /// The entries of the tables of `s` that a question about `strain`
@@ -201,6 +217,56 @@ impl Shape {
         match self {
             Shape::Full => full_entries(knowledge, strain, declarer),
             Shape::Small(count) => small_entries(knowledge, strain, declarer, count),
+        }
+    }
+}
+
+/// How a model's chances of 0 to 13 tricks are made from its tables (see the
+/// module's description).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// A Gaussian on the tricks, its mean and spread moved by the tables.
+    Gaussian,
+    /// A logistic regression for each step from `k` tricks to `k + 1`.
+    Steps,
+}
+
+/// The steps from `k` tricks to `k + 1` of [`Form::Steps`], for `k` from 0
+/// to 12.
+const STEPS: usize = 13;
+
+impl Form {
+    /// Both, in order.
+    pub const ALL: [Form; 2] = [Form::Gaussian, Form::Steps];
+
+    /// Its name in a model's file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Form::Gaussian => "gaussian",
+            Form::Steps => "steps",
+        }
+    }
+
+    /// How many sets of tables a model of this form has: `s` and `v`, or
+    /// one for each step.
+    fn sets(self) -> usize {
+        match self {
+            Form::Gaussian => 2,
+            Form::Steps => STEPS,
+        }
+    }
+
+    /// How many numbers a model of this form and `shape` has: its tables,
+    /// and for each kind the `a_k` or the `b_k`.
+    pub fn size(self, shape: Shape) -> usize {
+        self.sets() * KINDS * shape.tables() + KINDS * self.numbers()
+    }
+
+    /// How many numbers each kind has beside its tables.
+    fn numbers(self) -> usize {
+        match self {
+            Form::Gaussian => 14,
+            Form::Steps => STEPS,
         }
     }
 }
@@ -404,9 +470,38 @@ fn full_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer)
     out.into_iter().map(|e| e as u32).collect()
 }
 
-/// The chances of 0 to 13 tricks by `params`, of a model of `shape`, for
+/// The chances of 0 to 13 tricks by `params`, of a model of `form` and
+/// `shape`, for the entries `entries` of a question of kind `kind`.
+fn chances(form: Form, shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 14] {
+    match form {
+        Form::Gaussian => gaussian_chances(shape, params, entries, kind),
+        Form::Steps => {
+            let stops = stops_at(shape, params, entries, kind);
+            let mut going = 1.0;
+            std::array::from_fn(|k| {
+                let p = going * stops.get(k).copied().unwrap_or(1.0);
+                going *= 1.0 - stops.get(k).copied().unwrap_or(1.0);
+                p
+            })
+        }
+    }
+}
+
+/// The exponents `b_k + w_k` of a model of [`Form::Steps`] and `shape`, for
 /// the entries `entries` of a question of kind `kind`.
-fn chances(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 14] {
+fn step_exponents(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; STEPS] {
+    let spread = KINDS * shape.tables();
+    std::array::from_fn(|k| params[STEPS * spread + kind * STEPS + k] + entries.iter().map(|&e| params[k * spread + e as usize]).sum::<f64>())
+}
+
+/// The chances `h_k` that the declarer's side, having taken `k` tricks,
+/// takes no more, by a model of [`Form::Steps`].
+fn stops_at(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; STEPS] {
+    step_exponents(shape, params, entries, kind).map(|x| 1.0 / (1.0 + (-x).exp()))
+}
+
+/// [`chances`] for [`Form::Gaussian`].
+fn gaussian_chances(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 14] {
     let spread = KINDS * shape.tables();
     let s: f64 = entries.iter().map(|&e| params[e as usize]).sum();
     let v: f64 = entries.iter().map(|&e| params[spread + e as usize]).sum();
@@ -423,6 +518,7 @@ fn chances(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 
 /// A fitted model of tricks (see the module's description).
 #[derive(Clone, Debug)]
 pub struct TricksModel {
+    form: Form,
     shape: Shape,
     params: Vec<f64>,
 }
@@ -431,7 +527,7 @@ impl TricksModel {
     /// The chances that `declarer`'s side takes 0 to 13 tricks in `strain`
     /// (`None` for notrump), by what the seat of `knowledge` knows.
     pub fn chances(&self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> [f64; 14] {
-        chances(self.shape, &self.params, &self.shape.entries(knowledge, strain, declarer), kind(strain, declarer))
+        chances(self.form, self.shape, &self.params, &self.shape.entries(knowledge, strain, declarer), kind(strain, declarer))
     }
 
     /// The chance that `declarer`'s side takes at least `tricks` tricks.
@@ -450,16 +546,25 @@ impl TricksModel {
     /// The model written by [`TricksModel::write`] to `text`.
     pub fn from_text(text: &str) -> Option<TricksModel> {
         let mut lines = text.lines();
-        let name = lines.next()?.strip_prefix("TRICKS1 ")?;
+        let mut header = lines.next()?.strip_prefix("TRICKS1 ")?.split(' ');
+        let name = header.next()?;
         let shape = Shape::ALL.into_iter().find(|s| s.name() == name)?;
+        let form = match header.next() {
+            None => Form::Gaussian,
+            Some(name) => Form::ALL.into_iter().find(|f| f.name() == name)?,
+        };
         let params: Vec<f64> = lines.map(|l| l.trim().parse().ok()).collect::<Option<_>>()?;
-        (params.len() == shape.size()).then_some(TricksModel { shape, params })
+        (params.len() == form.size(shape)).then_some(TricksModel { form, shape, params })
     }
 
-    /// The model as text: a header with its shape's name, then one number a
-    /// line.
+    /// The model as text: a header with its shape's name and its form's
+    /// (none for [`Form::Gaussian`], as before there were others), then one
+    /// number a line.
     pub fn to_text(&self) -> String {
-        let mut out = format!("TRICKS1 {}\n", self.shape.name());
+        let mut out = match self.form {
+            Form::Gaussian => format!("TRICKS1 {}\n", self.shape.name()),
+            form => format!("TRICKS1 {} {}\n", self.shape.name(), form.name()),
+        };
         for p in &self.params {
             out.push_str(&format!("{p}\n"));
         }
