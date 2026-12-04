@@ -16,7 +16,8 @@
 //! mean and `v` their spread, so a hand and an auction can make the tricks
 //! both more and more certain.  Its log-likelihood is concave in all of them,
 //! so a fit has one best answer.  Each of the eight kinds of question (who
-//! declares, and notrump or a suit) has its own tables.
+//! declares, and notrump or a suit) has its own `a_k`, and its own tables
+//! in every shape but the shared one.
 //!
 //! That is the [`Form::Gaussian`].  A model of the [`Form::Tree`] instead
 //! asks a [`Tree`] of yes-or-no questions, each whether the declarer's side
@@ -35,11 +36,14 @@
 //! tricks can be written with any tree, and the log-likelihood is the sum
 //! of the 13 regressions', each fitted on the questions whose tricks reach
 //! it, so that it too is concave and has one best answer.  Each kind of
-//! question has its own tree, tables and `b` here as well.
+//! question has its own tree, tables and `b` here as well, except that the
+//! shared shape's tables are the same for every kind.
 //!
 //! Which tables a model has is its [`Shape`]: the full shape looks at each
 //! suit's holding beside what the others have shown, as a yardstick of what
-//! the data allow, and the small one at the few things a player counts.
+//! the data allow, the small one at the few things a player counts, and the
+//! shared one at those things from the declaring side's point of view, with
+//! one set of tables for every kind of question.
 
 use super::Convention;
 use crate::{Bid, Seat};
@@ -155,6 +159,16 @@ pub enum Shape {
     /// and partner's together, by the known fit.  Some 5,800 numbers.  How
     /// it counts the seat's points is its [`Count`].
     Small(Count),
+    /// One set of tables for every kind of question, from the declaring
+    /// side's point of view, crossed with a suit or notrump, or with whose
+    /// side declares, only where a table needs it: the declaring side's
+    /// expected points, how wide the range of them is that it has shown,
+    /// and its known fit; the seat's long cards and unprotected high cards;
+    /// at a suit, the seat's short suits and top trumps; at notrump, how many
+    /// suits the seat stops and how many long suits are open (see
+    /// [`SHARED_SIZES`]).  Each kind has only its own fourteen `a_k`.  Some
+    /// 430 numbers.
+    Shared,
 }
 
 /// How [`Shape::Small`] counts the seat's own points, in its table of them
@@ -178,13 +192,14 @@ pub enum Count {
 
 impl Shape {
     /// All of them, in order.
-    pub const ALL: [Shape; 6] = [
+    pub const ALL: [Shape; 7] = [
         Shape::Full,
         Shape::Small(Count::Parts),
         Shape::Small(Count::Hcp),
         Shape::Small(Count::Lhcp),
         Shape::Small(Count::Shcp),
         Shape::Small(Count::Classic),
+        Shape::Shared,
     ];
 
     /// Its name in a model's file.
@@ -196,15 +211,30 @@ impl Shape {
             Shape::Small(Count::Lhcp) => "small-lhcp",
             Shape::Small(Count::Shcp) => "small-shcp",
             Shape::Small(Count::Classic) => "small-classic",
+            Shape::Shared => "shared",
         }
     }
 
-    /// How many entries each kind of question has in the tables of `s`, and
-    /// in those of `v`.
-    fn tables(self) -> usize {
+    /// How many entries the tables of `s` have, and those of `v`, for all
+    /// kinds of question.
+    fn spread(self) -> usize {
         match self {
-            Shape::Full => TABLES,
-            Shape::Small(_) => SMALL_TABLES,
+            Shape::Full => KINDS * TABLES,
+            Shape::Small(_) => KINDS * SMALL_TABLES,
+            Shape::Shared => SHARED_TABLES,
+        }
+    }
+
+    /// The entries that questions of `kind` can look up: their own tables,
+    /// or for [`Shape::Shared`] all of them.
+    #[cfg(test)]
+    fn kind_entries(self, kind: usize) -> std::ops::Range<usize> {
+        match self {
+            Shape::Shared => 0..SHARED_TABLES,
+            _ => {
+                let tables = self.spread() / KINDS;
+                kind * tables..(kind + 1) * tables
+            }
         }
     }
 
@@ -220,6 +250,7 @@ impl Shape {
         match self {
             Shape::Full => full_entries(knowledge, strain, declarer),
             Shape::Small(count) => small_entries(knowledge, strain, declarer, count),
+            Shape::Shared => shared_entries(knowledge, strain, declarer),
         }
     }
 }
@@ -258,7 +289,7 @@ impl Form {
     /// How many numbers a model of this form and `shape` has: its tables,
     /// and for each kind the `a_k` or each question's `b`.
     pub fn size(self, shape: Shape) -> usize {
-        self.sets() * KINDS * shape.tables() + KINDS * self.numbers()
+        self.sets() * shape.spread() + KINDS * self.numbers()
     }
 
     /// How many numbers each kind has beside its tables.
@@ -418,6 +449,106 @@ const SMALL_TABLES: usize = SMALL_POINTS
     + SMALL_LONG
     + SMALL_UNPROTECTED;
 
+/// The shared shape's tables, by their sizes in order: the declaring side's
+/// expected points (0 to 40, see [`expected_points`]); how wide the range
+/// of points is that the declaring side has shown, in steps of 2 (0 to 40);
+/// the declaring side's known fit (0 to 13: at a suit its trumps, at
+/// notrump its longest suit, by the seat's own hand and the least lengths
+/// that the calls have shown of the others), at a suit and at notrump;
+/// and, for the seat's side declaring and for the other side, the seat's
+/// long-card points (0 to 6 or more) and its high-card points that are not
+/// protected (0 to 6 or more), at a suit its short-suit points outside
+/// trumps (0 to 9) and its ace, king and queen of trumps, and at notrump
+/// how many suits it stops and how many suits are open (0, 1, 2 or more):
+/// when its side declares, those that the opponents have shown five or
+/// more cards in between them and the seat does not stop, and when the
+/// other side does, those that the seat's side is known to hold five or
+/// more cards in.
+const SHARED_SIZES: [usize; 9] = [41, 21, 2 * 14, 2 * 7, 2 * 7, 2 * 10, 2 * 4, 2 * 5, 2 * 3];
+const SHARED_TABLES: usize = 41 + 21 + 2 * 14 + 2 * 7 + 2 * 7 + 2 * 10 + 2 * 4 + 2 * 5 + 2 * 3;
+
+/// The points that partner, the opponent on the left and the opponent on
+/// the right are each expected to hold, by what the seat of `knowledge`
+/// knows: each the least it has shown, and the points that the seat cannot
+/// place (40 less its own and those least) shared out evenly, but none past
+/// the most that a hand has shown.
+pub fn expected_points(knowledge: &Knowledge) -> [f64; 3] {
+    let bounds = [&knowledge.partner, &knowledge.left, &knowledge.right].map(|shown| {
+        let (least, most) = Knowledge::points(shown);
+        (f64::from(least), f64::from(most))
+    });
+    let mut points = bounds.map(|b| b.0);
+    let mut rest = 40.0 - f64::from(knowledge.hand.values().hcp) - points.iter().sum::<f64>();
+    while rest > 1e-9 {
+        let open: Vec<usize> = (0..3).filter(|&i| points[i] < bounds[i].1 - 1e-9).collect();
+        if open.is_empty() {
+            break;
+        }
+        let share = rest / open.len() as f64;
+        for i in open {
+            let more = share.min(bounds[i].1 - points[i]);
+            points[i] += more;
+            rest -= more;
+        }
+    }
+    points
+}
+
+/// [`Shape::Shared`]'s entries.
+fn shared_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
+    let entry = |table: usize, index: usize| (SHARED_SIZES[..table].iter().sum::<usize>() + index.min(SHARED_SIZES[table] - 1)) as u32;
+    let hand = knowledge.hand;
+    let values = hand.values();
+    let ours = declarer.ours();
+    // The tables crossed with whose side declares: the seat's first.
+    let side = usize::from(!ours);
+    let expected = expected_points(knowledge);
+    let points = if ours { f64::from(values.hcp) + expected[0] } else { expected[1] + expected[2] };
+    let width = |shown: &(HandValuation, HandValuation)| {
+        let (least, most) = Knowledge::points(shown);
+        usize::from(most - least)
+    };
+    let wide = if ours { width(&knowledge.partner) } else { width(&knowledge.left) + width(&knowledge.right) };
+    let length = |suit: Suit| {
+        if ours {
+            hand.in_suit(suit).len() + knowledge.partner.0.length[suit] as usize
+        } else {
+            knowledge.left.0.length[suit] as usize + knowledge.right.0.length[suit] as usize
+        }
+    };
+    let fit = match strain {
+        Some(trumps) => length(trumps),
+        None => Suit::ALL.into_iter().map(length).max().unwrap(),
+    };
+    let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
+    let unprotected = values.hcp - (values.shcp - short_points);
+    let mut out = vec![
+        entry(0, points.round() as usize),
+        entry(1, wide / 2),
+        entry(2, 14 * usize::from(strain.is_none()) + fit.min(13)),
+        entry(3, 7 * side + usize::from(values.lhcp - values.hcp).min(6)),
+        entry(4, 7 * side + usize::from(unprotected).min(6)),
+    ];
+    match strain {
+        Some(trumps) => {
+            let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(hand.in_suit(s).len())).sum();
+            let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count();
+            out.extend([entry(5, 10 * side + short.min(9)), entry(6, 4 * side + top)]);
+        }
+        None => {
+            let stopped = Suit::ALL.into_iter().filter(|&s| stops(hand.in_suit(s), s)).count();
+            let open = if ours {
+                let theirs = |s: Suit| knowledge.left.0.length[s] as usize + knowledge.right.0.length[s] as usize;
+                Suit::ALL.into_iter().filter(|&s| theirs(s) >= 5 && !stops(hand.in_suit(s), s)).count()
+            } else {
+                Suit::ALL.into_iter().filter(|&s| hand.in_suit(s).len() + knowledge.partner.0.length[s] as usize >= 5).count()
+            };
+            out.extend([entry(7, 5 * side + stopped), entry(8, 3 * side + open.min(2))]);
+        }
+    }
+    out
+}
+
 /// The kinds of question: who declares, and notrump or a suit.
 const KINDS: usize = 8;
 
@@ -563,13 +694,13 @@ fn chances(form: Form, shape: Shape, params: &[f64], entries: &[u32], kind: usiz
 /// The exponent `b + w` of question `j` of a model of [`Form::Tree`] and
 /// `shape`, for the entries `entries` of a question of kind `kind`.
 fn question_exponent(shape: Shape, params: &[f64], entries: &[u32], kind: usize, j: usize) -> f64 {
-    let spread = KINDS * shape.tables();
+    let spread = shape.spread();
     params[QUESTIONS * spread + kind * QUESTIONS + j] + entries.iter().map(|&e| params[j * spread + e as usize]).sum::<f64>()
 }
 
 /// [`chances`] for [`Form::Gaussian`].
 fn gaussian_chances(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 14] {
-    let spread = KINDS * shape.tables();
+    let spread = shape.spread();
     let s: f64 = entries.iter().map(|&e| params[e as usize]).sum();
     let v: f64 = entries.iter().map(|&e| params[spread + e as usize]).sum();
     let scores: [f64; 14] = std::array::from_fn(|k| {

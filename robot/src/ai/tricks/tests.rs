@@ -54,15 +54,25 @@ fn points_are_shown_in_any_count() {
 }
 
 #[test]
+fn the_points_nobody_has_shown_are_shared_out() {
+    // A 15-17 notrump on the right, and 10 points of my own: the 15 that
+    // nobody has shown are shared evenly, but the right hand takes only 2.
+    let west = knowledge("S AK52 H QJ93 D 84 C 852", "1N", Seat::West);
+    assert_eq!(10, west.hand.values().hcp);
+    let [partner, left, right] = expected_points(&west);
+    assert_eq!((6.5, 6.5, 17.0), (partner, left, right));
+}
+
+#[test]
 fn every_entry_is_in_its_kinds_tables() {
     for hand in ["S AKQJT98765432 H - D - C -", "S - H - D AKQJT98765432 C -", "S AKQ2 H AKQ D AKQ C AKQ"] {
         let north = knowledge(hand, "1N P", Seat::North);
         for shape in Shape::ALL {
             for declarer in Declarer::ALL {
                 for strain in STRAINS {
-                    let base = kind(strain, declarer) * shape.tables();
+                    let range = shape.kind_entries(kind(strain, declarer));
                     for e in shape.entries(&north, strain, declarer) {
-                        assert!((base..base + shape.tables()).contains(&(e as usize)), "{shape:?} {e}");
+                        assert!(range.contains(&(e as usize)), "{shape:?} {e}");
                     }
                 }
             }
@@ -169,7 +179,7 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
     assert!(smoothing == 0.0 || form != Form::Gaussian, "only a tree's questions are smoothed");
     assert!(form == Form::Gaussian || loss == Loss::Likelihood, "a tree is fitted by its likelihood");
     let params = &network.params;
-    let spread = KINDS * shape.tables();
+    let spread = shape.spread();
     let chunk = rows.len().div_ceil(threads.max(1)).max(1);
     let n: f64 = rows.iter().map(|r| f64::from(r.weight)).sum();
     let parts: Vec<(f64, Vec<f64>)> = std::thread::scope(|scope| {
@@ -243,7 +253,6 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
     let mut value = -0.5 * penalty * params.iter().map(|w| w * w).sum::<f64>();
     let mut gradient: Vec<f64> = params.iter().map(|w| -penalty * w).collect();
     if let (Form::Tree(tree), true) = (form, smoothing > 0.0) {
-        let tables = shape.tables();
         for (kind, splits) in tree.0.iter().enumerate() {
             // The question of each split s, by its place in the preorder.
             let mut question = [0; QUESTIONS + 1];
@@ -252,7 +261,7 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
             }
             for s in 1..QUESTIONS {
                 let (a, b) = (question[s] * spread, question[s + 1] * spread);
-                for e in kind * tables..(kind + 1) * tables {
+                for e in shape.kind_entries(kind) {
                     let d = params[b + e] - params[a + e];
                     value -= 0.5 * smoothing * d * d;
                     gradient[b + e] -= smoothing * d;
@@ -421,9 +430,11 @@ fn fit_tricks_model() {
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
     let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
     let shape_name = var("TRICKS_SHAPE", "full");
-    let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp or small-classic");
+    let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic or shared");
     let form_name = var("TRICKS_FORM", "gaussian");
     assert!(["gaussian", "up", "down", "balanced"].contains(&form_name.as_str()), "TRICKS_FORM is gaussian, up, down or balanced");
+    // A tree's question j asks a different count of each kind but one.
+    assert!(shape != Shape::Shared || form_name == "gaussian", "the shared shape is a Gaussian");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {
         "likelihood" => Loss::Likelihood,
         "ranked" => Loss::Ranked,
