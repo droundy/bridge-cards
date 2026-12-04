@@ -1384,7 +1384,7 @@ mod tests {
         }
         let mut checksum = 0u64;
         let mut plays = 0;
-        let warm = std::time::Instant::now();
+        // Build the tables first, so that the timing leaves that out.
         for system in [
             BiddingSystem::Sheets,
             BiddingSystem::Sayc,
@@ -1392,7 +1392,6 @@ mod tests {
         ] {
             system.table();
         }
-        eprintln!("WARMUP secs={:.3}", warm.elapsed().as_secs_f64());
         let started = std::time::Instant::now();
         for (tricks_left, games) in &all {
             let mut player = EnsemblePlay::seeded(*tricks_left as u64);
