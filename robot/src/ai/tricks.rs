@@ -18,21 +18,24 @@
 //! so a fit has one best answer.  Each of the eight kinds of question (who
 //! declares, and notrump or a suit) has its own tables.
 //!
-//! That is the [`Form::Gaussian`].  A model of the [`Form::Steps`] instead
-//! has a logistic regression for each step from `k` tricks to `k + 1`, for
-//! `k` from 0 to 12, on the same tables: the chance `h_k` that the declarer's
-//! side, having taken `k` tricks, takes no more is
+//! That is the [`Form::Gaussian`].  A model of the [`Form::Tree`] instead
+//! asks a [`Tree`] of yes-or-no questions, each whether the declarer's side
+//! takes at least `s` tricks of those it can still take, and answers each
+//! by a logistic regression on the same tables:
 //!
 //! ```text
-//! h_k = 1 / (1 + exp(−b_k − w_k)),   P(k) = h_k (1 − h_0) ⋯ (1 − h_{k−1}),
+//! P(at least s | between lo and hi) = 1 / (1 + exp(−b − w)),
 //! ```
 //!
-//! where `w_k` is a sum of one entry from each of the step's own tables and
-//! the `b_k` are thirteen numbers, and `h_13` is 1.  Any chances of 0 to 13
-//! tricks can be written so, and the log-likelihood is the sum of the 13
-//! regressions', each fitted on the questions that took at least `k` tricks,
-//! so that it too is concave and has one best answer.  Each kind of question
-//! has its own tables and `b_k` here as well.
+//! where `w` is a sum of one entry from each of the question's own tables
+//! and `b` is one number.  The chance of `k` tricks is the product of the
+//! answers on the way to `k`.  Any 13 questions that tell the 14 counts
+//! apart make a tree, from asking one count at a time from 0 up or from 13
+//! down to splitting each range of counts in two; any chances of 0 to 13
+//! tricks can be written with any tree, and the log-likelihood is the sum
+//! of the 13 regressions', each fitted on the questions whose tricks reach
+//! it, so that it too is concave and has one best answer.  Each kind of
+//! question has its own tree, tables and `b` here as well.
 //!
 //! Which tables a model has is its [`Shape`]: the full shape looks at each
 //! suit's holding beside what the others have shown, as a yardstick of what
@@ -227,37 +230,33 @@ impl Shape {
 pub enum Form {
     /// A Gaussian on the tricks, its mean and spread moved by the tables.
     Gaussian,
-    /// A logistic regression for each step from `k` tricks to `k + 1`.
-    Steps,
+    /// A logistic regression for each question of a tree.
+    Tree(Tree),
 }
 
-/// The steps from `k` tricks to `k + 1` of [`Form::Steps`], for `k` from 0
-/// to 12.
-const STEPS: usize = 13;
+/// The questions of a [`Tree`]: one fewer than the counts of tricks.
+const QUESTIONS: usize = 13;
 
 impl Form {
-    /// Both, in order.
-    pub const ALL: [Form; 2] = [Form::Gaussian, Form::Steps];
-
     /// Its name in a model's file.
     pub fn name(self) -> &'static str {
         match self {
             Form::Gaussian => "gaussian",
-            Form::Steps => "steps",
+            Form::Tree(_) => "tree",
         }
     }
 
     /// How many sets of tables a model of this form has: `s` and `v`, or
-    /// one for each step.
+    /// one for each question.
     fn sets(self) -> usize {
         match self {
             Form::Gaussian => 2,
-            Form::Steps => STEPS,
+            Form::Tree(_) => QUESTIONS,
         }
     }
 
     /// How many numbers a model of this form and `shape` has: its tables,
-    /// and for each kind the `a_k` or the `b_k`.
+    /// and for each kind the `a_k` or each question's `b`.
     pub fn size(self, shape: Shape) -> usize {
         self.sets() * KINDS * shape.tables() + KINDS * self.numbers()
     }
@@ -266,8 +265,83 @@ impl Form {
     fn numbers(self) -> usize {
         match self {
             Form::Gaussian => 14,
-            Form::Steps => STEPS,
+            Form::Tree(_) => QUESTIONS,
         }
+    }
+}
+
+/// For each kind of question, a binary tree of questions that tells the
+/// counts of tricks from 0 to 13 apart: each asks, of counts from `lo` to
+/// `hi`, whether the tricks are at least `s`, for `s` from `lo + 1` to
+/// `hi`, and then asks those below `s` and those from `s` on in turn.  It
+/// is kept as the 13 values of `s` in preorder: a question, the questions
+/// below it with fewer tricks, then those with more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tree([[u8; QUESTIONS]; KINDS]);
+
+impl Tree {
+    /// One count at a time from 0 up: at least 1?  If so, at least 2? …
+    pub fn counting_up() -> Tree {
+        Tree([std::array::from_fn(|j| j as u8 + 1); KINDS])
+    }
+
+    /// One count at a time from 13 down: all 13?  If not, at least 12? …
+    pub fn counting_down() -> Tree {
+        Tree([std::array::from_fn(|j| 13 - j as u8); KINDS])
+    }
+
+    /// For each kind, each range of counts split where the `weights` of
+    /// the counts (of that kind's questions in a fit) on its two sides come
+    /// nearest to even, so that each question's answer is as near an even
+    /// chance as it can be until the ranges are small.
+    pub fn balanced(weights: &[[f64; 14]; KINDS]) -> Tree {
+        fn split(weights: &[f64; 14], lo: usize, hi: usize, out: &mut Vec<u8>) {
+            if lo >= hi {
+                return;
+            }
+            let total: f64 = weights[lo..=hi].iter().sum();
+            let s = (lo + 1..=hi).min_by(|&a, &b| (2.0 * weights[a..=hi].iter().sum::<f64>() - total).abs().total_cmp(&(2.0 * weights[b..=hi].iter().sum::<f64>() - total).abs())).unwrap();
+            out.push(s as u8);
+            split(weights, lo, s - 1, out);
+            split(weights, s, hi, out);
+        }
+        Tree(std::array::from_fn(|kind| {
+            let mut out = Vec::with_capacity(QUESTIONS);
+            split(&weights[kind], 0, 13, &mut out);
+            out.try_into().unwrap()
+        }))
+    }
+
+    /// Calls `visit` with each question on the way to `tricks` in the tree
+    /// of `kind`, and whether the tricks are at least its `s`.
+    fn walk(&self, kind: usize, tricks: usize, mut visit: impl FnMut(usize, bool)) {
+        let (mut j, mut lo, mut hi) = (0, 0, 13);
+        while lo < hi {
+            let s = self.0[kind][j] as usize;
+            let yes = tricks >= s;
+            visit(j, yes);
+            if yes {
+                j += s - lo;
+                lo = s;
+            } else {
+                j += 1;
+                hi = s - 1;
+            }
+        }
+    }
+
+    /// Whether each kind's 13 values of `s` make a tree.
+    fn is_whole(&self) -> bool {
+        fn read(splits: &[u8], at: &mut usize, lo: usize, hi: usize) -> bool {
+            if lo >= hi {
+                return true;
+            }
+            let Some(&s) = splits.get(*at) else { return false };
+            let s = s as usize;
+            *at += 1;
+            (lo + 1..=hi).contains(&s) && read(splits, at, lo, s - 1) && read(splits, at, s, hi)
+        }
+        self.0.iter().all(|splits| read(splits, &mut 0, 0, 13))
     }
 }
 
@@ -475,29 +549,22 @@ fn full_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer)
 fn chances(form: Form, shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; 14] {
     match form {
         Form::Gaussian => gaussian_chances(shape, params, entries, kind),
-        Form::Steps => {
-            let stops = stops_at(shape, params, entries, kind);
-            let mut going = 1.0;
+        Form::Tree(tree) => {
+            let yes: [f64; QUESTIONS] = std::array::from_fn(|j| 1.0 / (1.0 + (-question_exponent(shape, params, entries, kind, j)).exp()));
             std::array::from_fn(|k| {
-                let p = going * stops.get(k).copied().unwrap_or(1.0);
-                going *= 1.0 - stops.get(k).copied().unwrap_or(1.0);
+                let mut p = 1.0;
+                tree.walk(kind, k, |j, at_least| p *= if at_least { yes[j] } else { 1.0 - yes[j] });
                 p
             })
         }
     }
 }
 
-/// The exponents `b_k + w_k` of a model of [`Form::Steps`] and `shape`, for
-/// the entries `entries` of a question of kind `kind`.
-fn step_exponents(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; STEPS] {
+/// The exponent `b + w` of question `j` of a model of [`Form::Tree`] and
+/// `shape`, for the entries `entries` of a question of kind `kind`.
+fn question_exponent(shape: Shape, params: &[f64], entries: &[u32], kind: usize, j: usize) -> f64 {
     let spread = KINDS * shape.tables();
-    std::array::from_fn(|k| params[STEPS * spread + kind * STEPS + k] + entries.iter().map(|&e| params[k * spread + e as usize]).sum::<f64>())
-}
-
-/// The chances `h_k` that the declarer's side, having taken `k` tricks,
-/// takes no more, by a model of [`Form::Steps`].
-fn stops_at(shape: Shape, params: &[f64], entries: &[u32], kind: usize) -> [f64; STEPS] {
-    step_exponents(shape, params, entries, kind).map(|x| 1.0 / (1.0 + (-x).exp()))
+    params[QUESTIONS * spread + kind * QUESTIONS + j] + entries.iter().map(|&e| params[j * spread + e as usize]).sum::<f64>()
 }
 
 /// [`chances`] for [`Form::Gaussian`].
@@ -551,19 +618,31 @@ impl TricksModel {
         let shape = Shape::ALL.into_iter().find(|s| s.name() == name)?;
         let form = match header.next() {
             None => Form::Gaussian,
-            Some(name) => Form::ALL.into_iter().find(|f| f.name() == name)?,
+            Some("tree") => {
+                let mut kind = || -> Option<[u8; QUESTIONS]> { lines.next()?.split(' ').map(|s| s.parse().ok()).collect::<Option<Vec<u8>>>()?.try_into().ok() };
+                let tree = Tree([(); KINDS].map(|_| kind()).into_iter().collect::<Option<Vec<_>>>()?.try_into().ok()?);
+                tree.is_whole().then_some(Form::Tree(tree))?
+            }
+            Some(_) => return None,
         };
         let params: Vec<f64> = lines.map(|l| l.trim().parse().ok()).collect::<Option<_>>()?;
         (params.len() == form.size(shape)).then_some(TricksModel { form, shape, params })
     }
 
     /// The model as text: a header with its shape's name and its form's
-    /// (none for [`Form::Gaussian`], as before there were others), then one
-    /// number a line.
+    /// (none for [`Form::Gaussian`], as before there were others), for a
+    /// tree a line of each kind's 13 values of `s`, then one number a line.
     pub fn to_text(&self) -> String {
         let mut out = match self.form {
             Form::Gaussian => format!("TRICKS1 {}\n", self.shape.name()),
-            form => format!("TRICKS1 {} {}\n", self.shape.name(), form.name()),
+            Form::Tree(tree) => {
+                let mut out = format!("TRICKS1 {} tree\n", self.shape.name());
+                for splits in tree.0 {
+                    out.push_str(&splits.map(|s| s.to_string()).join(" "));
+                    out.push('\n');
+                }
+                out
+            }
         };
         for p in &self.params {
             out.push_str(&format!("{p}\n"));

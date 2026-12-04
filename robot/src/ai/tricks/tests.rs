@@ -82,7 +82,9 @@ fn stoppers_are_counted_as_players_count_them() {
 #[test]
 fn a_model_reads_back_what_it_wrote() {
     let mut rng = StdRng::seed_from_u64(1);
-    for (form, shape) in Form::ALL.into_iter().flat_map(|f| Shape::ALL.map(|s| (f, s))) {
+    let weights: [[f64; 14]; KINDS] = std::array::from_fn(|kind| std::array::from_fn(|k| (k * kind + 1) as f64));
+    let forms = [Form::Gaussian, Form::Tree(Tree::counting_up()), Form::Tree(Tree::counting_down()), Form::Tree(Tree::balanced(&weights))];
+    for (form, shape) in forms.into_iter().flat_map(|f| Shape::ALL.map(|s| (f, s))) {
         let model = TricksModel { form, shape, params: (0..form.size(shape)).map(|_| rng.gen_range(-0.1..0.1)).collect() };
         let back = TricksModel::from_text(&model.to_text()).unwrap();
         assert_eq!((model.form, model.shape, &model.params), (back.form, back.shape, &back.params));
@@ -147,10 +149,10 @@ const FEWEST: usize = 4;
 
 /// The mean of `loss` over `rows` by `network`'s numbers, those of a model
 /// of `form` and `shape`, less `penalty` over 2 times their sum of squares,
-/// and its gradient; on `threads` threads.  A model of [`Form::Steps`] is
+/// and its gradient; on `threads` threads.  A model of [`Form::Tree`] is
 /// fitted only by [`Loss::Likelihood`].
 fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
-    assert!(form == Form::Gaussian || loss == Loss::Likelihood, "a model of steps is fitted by its likelihood");
+    assert!(form == Form::Gaussian || loss == Loss::Likelihood, "a tree is fitted by its likelihood");
     let params = &network.params;
     let spread = KINDS * shape.tables();
     let chunk = rows.len().div_ceil(threads.max(1)).max(1);
@@ -164,23 +166,22 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
                     let mut value = 0.0;
                     for row in part {
                         let kind = row.kind as usize;
-                        if form == Form::Steps {
-                            // The questions that took more than k tricks went
-                            // on at step k, and the one that took k stopped.
-                            let y = row.tricks as usize;
+                        if let Form::Tree(tree) = form {
+                            // Each question on the way to the tricks taken,
+                            // answered yes if they were at least its `s`.
                             let w = f64::from(row.weight);
-                            let exponents = step_exponents(shape, params, &row.entries, kind);
-                            for (k, &x) in exponents.iter().enumerate().take(y + 1) {
+                            tree.walk(kind, row.tricks as usize, |j, yes| {
+                                let x = question_exponent(shape, params, &row.entries, kind, j);
                                 let softplus = |x: f64| x.max(0.0) + (-x.abs()).exp().ln_1p();
-                                let stop = 1.0 / (1.0 + (-x).exp());
-                                let (log, slope) = if k < y { (-softplus(x), -stop) } else { (-softplus(-x), 1.0 - stop) };
+                                let chance = 1.0 / (1.0 + (-x).exp());
+                                let (log, slope) = if yes { (-softplus(-x), 1.0 - chance) } else { (-softplus(x), -chance) };
                                 value += w * log;
                                 let g = w * slope / n;
-                                gradient[STEPS * spread + kind * STEPS + k] += g;
+                                gradient[QUESTIONS * spread + kind * QUESTIONS + j] += g;
                                 for &e in &row.entries {
-                                    gradient[k * spread + e as usize] += g;
+                                    gradient[j * spread + e as usize] += g;
                                 }
-                            }
+                            });
                             continue;
                         }
                         let p = chances(form, shape, params, &row.entries, kind);
@@ -245,12 +246,19 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
             Row { entries, kind: kind as u8, tricks: rng.gen_range(0..14), weight: rng.gen_range(0.05..1.0) }
         })
         .collect();
-    for (form, loss) in [(Form::Gaussian, Loss::Likelihood), (Form::Gaussian, Loss::Ranked), (Form::Steps, Loss::Likelihood)] {
+    let balanced = Tree::balanced(&std::array::from_fn(|kind| std::array::from_fn(|k| (k * (kind + 1)) as f64 + 1.0)));
+    for (form, loss) in [
+        (Form::Gaussian, Loss::Likelihood),
+        (Form::Gaussian, Loss::Ranked),
+        (Form::Tree(Tree::counting_up()), Loss::Likelihood),
+        (Form::Tree(Tree::counting_down()), Loss::Likelihood),
+        (Form::Tree(balanced), Loss::Likelihood),
+    ] {
         let mut network = Network::new(form.size(shape), &[], 1);
         // Only the numbers that the rows use, so that the check is quick.
         let sets = match form {
             Form::Gaussian => 2,
-            Form::Steps => STEPS,
+            Form::Tree(_) => QUESTIONS,
         };
         let numbers = form.size(shape) - sets * spread;
         let used: Vec<usize> = rows
@@ -332,7 +340,8 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: boo
     })
 }
 
-/// Fits a model of tricks of the form `TRICKS_FORM` (`gaussian` or `steps`)
+/// Fits a model of tricks of the form `TRICKS_FORM` (`gaussian`, or a tree
+/// of questions: `up`, `down`, or `balanced` by the counts of the fit)
 /// and the shape `TRICKS_SHAPE` (`full` or `small`) to the deals of `TRICKS_DATA` (comma-separated
 /// files of `bid-data`), at most `TRICKS_DEALS` of them (all), with
 /// `TRICKS_POINTS` (1) moments of each deal's auction; and evaluates it.  The
@@ -377,7 +386,7 @@ fn fit_tricks_model() {
     let shape_name = var("TRICKS_SHAPE", "full");
     let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp or small-classic");
     let form_name = var("TRICKS_FORM", "gaussian");
-    let form = Form::ALL.into_iter().find(|f| f.name() == form_name).expect("TRICKS_FORM is gaussian or steps");
+    assert!(["gaussian", "up", "down", "balanced"].contains(&form_name.as_str()), "TRICKS_FORM is gaussian, up, down or balanced");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {
         "likelihood" => Loss::Likelihood,
         "ranked" => Loss::Ranked,
@@ -440,18 +449,34 @@ fn fit_tricks_model() {
         counts[row.kind as usize][row.tricks as usize] += 1.0;
     }
     let alone: Vec<[f64; 14]> = counts.iter().map(|c| c.map(|x| x / c.iter().sum::<f64>())).collect();
+    // The form, a balanced tree by the weights of the counts fitted.
+    let mut weights = [[0.0f64; 14]; KINDS];
+    for row in &train {
+        weights[row.kind as usize][row.tricks as usize] += f64::from(row.weight);
+    }
+    let form = match form_name.as_str() {
+        "gaussian" => Form::Gaussian,
+        "up" => Form::Tree(Tree::counting_up()),
+        "down" => Form::Tree(Tree::counting_down()),
+        _ => Form::Tree(Tree::balanced(&weights)),
+    };
     // A model already fitted (TRICKS_MODEL), or one fitted here.
     let model = if let Ok(path) = std::env::var("TRICKS_MODEL") {
         let model = TricksModel::from_text(&std::fs::read_to_string(&path).unwrap()).expect("TRICKS_MODEL");
-        assert_eq!((model.form, model.shape), (form, shape), "TRICKS_FORM and TRICKS_SHAPE are those of TRICKS_MODEL");
+        assert_eq!((model.form.name(), model.shape), (form.name(), shape), "TRICKS_FORM and TRICKS_SHAPE are those of TRICKS_MODEL");
         model
     } else {
         // From a fitted model (TRICKS_START), or from nothing.
         let mut network = Network::new(form.size(shape), &[], 1);
+        let mut form = form;
         if let Ok(path) = std::env::var("TRICKS_START") {
             let start = TricksModel::from_text(&std::fs::read_to_string(&path).unwrap()).expect("TRICKS_START");
-            assert_eq!((start.form, start.shape), (form, shape), "TRICKS_FORM and TRICKS_SHAPE are those of TRICKS_START");
+            assert_eq!((start.form.name(), start.shape), (form.name(), shape), "TRICKS_FORM and TRICKS_SHAPE are those of TRICKS_START");
             network.params = start.params;
+            form = start.form;
+        }
+        if let Form::Tree(tree) = form {
+            println!("the tree of each kind, its questions in preorder: {:?}", tree.0);
         }
         let mut best = (f64::MIN, 0.0, network.clone());
         for &penalty in &penalties {
