@@ -54,13 +54,22 @@ fn points_are_shown_in_any_count() {
 }
 
 #[test]
-fn the_points_nobody_has_shown_are_shared_out() {
-    // A 15-17 notrump on the right, and 10 points of my own: the 15 that
-    // nobody has shown are shared evenly, but the right hand takes only 2.
+fn each_side_has_its_least_points_by_its_looser_hand() {
+    // A 15-17 notrump on the right, and 10 points of my own: when the
+    // opponents declare they have 15 and are known within 6 points only if
+    // partner is too, which is not so, and we have 10 with partner unknown.
     let west = knowledge("S AK52 H QJ93 D 84 C 852", "1N", Seat::West);
     assert_eq!(10, west.hand.values().hcp);
-    let [partner, left, right] = expected_points(&west);
-    assert_eq!((6.5, 6.5, 17.0), (partner, left, right));
+    let entries = Shape::Shared.entries(&west, None, Declarer::Right);
+    assert_eq!(2 * DECLARING + 15, entries[0] as usize, "theirs: 15, one hand unknown");
+    assert_eq!(CLASSES * DECLARING + 2 * DEFENDING + 10, entries[1] as usize, "ours: 10, partner unknown");
+    let entries = Shape::Shared.entries(&west, None, Declarer::Me);
+    assert_eq!(2 * DECLARING + 10, entries[0] as usize);
+    assert_eq!(CLASSES * DECLARING + 2 * DEFENDING + 15, entries[1] as usize);
+    assert_eq!(0, class(0));
+    assert_eq!(0, class(2));
+    assert_eq!(1, class(12));
+    assert_eq!(2, class(24));
 }
 
 #[test]
@@ -174,9 +183,11 @@ struct Penalty {
 /// least s + 1" of the same kind (an elastic energy along the questions,
 /// or a Gaussian random walk as the prior): with no smoothing each question
 /// is free, and with a great deal they all share their tables and differ
-/// only in their intercepts, which are not smoothed.
+/// only in their intercepts, which are not smoothed.  The same `smoothing`
+/// ties the neighbouring entries of the shape's own tables
+/// ([`Shape::neighbours`]), in each set of them.
 fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Network, Penalty { plain: penalty, smoothing }: Penalty, threads: usize) -> (f64, Vec<f64>) {
-    assert!(smoothing == 0.0 || form != Form::Gaussian, "only a tree's questions are smoothed");
+    assert!(smoothing == 0.0 || form != Form::Gaussian || !shape.neighbours().is_empty(), "nothing to smooth");
     assert!(form == Form::Gaussian || loss == Loss::Likelihood, "a tree is fitted by its likelihood");
     let params = &network.params;
     let spread = shape.spread();
@@ -252,6 +263,16 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
     });
     let mut value = -0.5 * penalty * params.iter().map(|w| w * w).sum::<f64>();
     let mut gradient: Vec<f64> = params.iter().map(|w| -penalty * w).collect();
+    // Neighbouring entries of the shape's tables, in each set of them.
+    for set in 0..form.sets() {
+        for (a, b) in shape.neighbours() {
+            let (a, b) = (set * spread + a, set * spread + b);
+            let d = params[b] - params[a];
+            value -= 0.5 * smoothing * d * d;
+            gradient[b] -= smoothing * d;
+            gradient[a] += smoothing * d;
+        }
+    }
     if let (Form::Tree(tree), true) = (form, smoothing > 0.0) {
         for (kind, splits) in tree.0.iter().enumerate() {
             // The question of each split s, by its place in the preorder.
@@ -280,23 +301,26 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
 #[test]
 fn the_gradient_is_the_slope_of_the_likelihood() {
     let mut rng = StdRng::seed_from_u64(4);
-    let shape = Shape::Full;
-    let spread = KINDS * TABLES;
-    let rows: Vec<Row> = (0..30)
-        .map(|_| {
-            let kind = rng.gen_range(0..KINDS);
-            let entries = (0..5).map(|_| (kind * TABLES + rng.gen_range(0..40)) as u32).collect();
-            Row { entries, kind: kind as u8, tricks: rng.gen_range(0..14), weight: rng.gen_range(0.05..1.0) }
-        })
-        .collect();
     let balanced = Tree::balanced(&std::array::from_fn(|kind| std::array::from_fn(|k| (k * (kind + 1)) as f64 + 1.0)));
-    for (form, loss) in [
-        (Form::Gaussian, Loss::Likelihood),
-        (Form::Gaussian, Loss::Ranked),
-        (Form::Tree(Tree::counting_up()), Loss::Likelihood),
-        (Form::Tree(Tree::counting_down()), Loss::Likelihood),
-        (Form::Tree(balanced), Loss::Likelihood),
+    for (shape, form, loss) in [
+        (Shape::Full, Form::Gaussian, Loss::Likelihood),
+        (Shape::Full, Form::Gaussian, Loss::Ranked),
+        (Shape::Full, Form::Tree(Tree::counting_up()), Loss::Likelihood),
+        (Shape::Full, Form::Tree(Tree::counting_down()), Loss::Likelihood),
+        (Shape::Full, Form::Tree(balanced), Loss::Likelihood),
+        (Shape::Shared, Form::Gaussian, Loss::Likelihood),
+        (Shape::Shared, Form::Gaussian, Loss::Ranked),
     ] {
+        let spread = shape.spread();
+        // Rows that look up the first entries of their kind's tables, so
+        // that the shared shape's neighbouring least points are among them.
+        let rows: Vec<Row> = (0..30)
+            .map(|_| {
+                let kind = rng.gen_range(0..KINDS);
+                let entries = (0..5).map(|_| (shape.kind_entries(kind).start + rng.gen_range(0..40)) as u32).collect();
+                Row { entries, kind: kind as u8, tricks: rng.gen_range(0..14), weight: rng.gen_range(0.05..1.0) }
+            })
+            .collect();
         let mut network = Network::new(form.size(shape), &[], 1);
         // Only the numbers that the rows use, so that the check is quick.
         let sets = match form {
@@ -312,15 +336,15 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
         for &i in &used {
             network.params[i] = rng.gen_range(-0.3..0.3);
         }
-        // Smoothing as well, for a tree.
-        let smoothing = if form == Form::Gaussian { 0.0 } else { 0.3 };
+        // Smoothing as well, where the model has neighbours to smooth.
+        let smoothing = if form == Form::Gaussian && shape != Shape::Shared { 0.0 } else { 0.3 };
         let (_, gradient) = objective(loss, form, shape, &rows, &network, Penalty { plain: 0.01, smoothing }, 2);
         for &i in used.iter().step_by(7) {
             let (mut up, mut down) = (network.clone(), network.clone());
             up.params[i] += 1e-6;
             down.params[i] -= 1e-6;
             let slope = (objective(loss, form, shape, &rows, &up, Penalty { plain: 0.01, smoothing }, 1).0 - objective(loss, form, shape, &rows, &down, Penalty { plain: 0.01, smoothing }, 1).0) / 2e-6;
-            assert!((slope - gradient[i]).abs() < 1e-6, "{form:?} {loss:?} {i}: {slope} and {}", gradient[i]);
+            assert!((slope - gradient[i]).abs() < 1e-6, "{shape:?} {form:?} {loss:?} {i}: {slope} and {}", gradient[i]);
         }
     }
 }
@@ -458,7 +482,7 @@ fn fit_tricks_model() {
     penalties.sort_by(|a, b| b.total_cmp(a));
     let mut smoothings: Vec<f64> = var("TRICKS_SMOOTH", "0").split(',').map(|p| p.trim().parse().unwrap()).collect();
     smoothings.sort_by(|a, b| b.total_cmp(a));
-    assert!(form_name != "gaussian" || smoothings == [0.0], "TRICKS_SMOOTH is for a tree");
+    assert!(form_name != "gaussian" || smoothings == [0.0] || shape == Shape::Shared, "TRICKS_SMOOTH is for a tree or the shared shape");
     let started = std::time::Instant::now();
     let lines: Vec<String> = data
         .split(',')

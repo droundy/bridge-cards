@@ -161,13 +161,13 @@ pub enum Shape {
     Small(Count),
     /// One set of tables for every kind of question, from the declaring
     /// side's point of view, crossed with a suit or notrump, or with whose
-    /// side declares, only where a table needs it: the declaring side's
-    /// expected points, how wide the range of them is that it has shown,
-    /// and its known fit; the seat's long cards and unprotected high cards;
-    /// at a suit, the seat's short suits and top trumps; at notrump, how many
-    /// suits the seat stops and how many long suits are open (see
-    /// [`SHARED_SIZES`]).  Each kind has only its own fourteen `a_k`.  Some
-    /// 430 numbers.
+    /// side declares, only where a table needs it: the declaring and the
+    /// defending side's least points, each by how well its looser hand is
+    /// known, and the declaring side's known fit; the seat's long cards and
+    /// unprotected high cards; at a suit, the seat's short suits and top
+    /// trumps; at notrump, how many suits the seat stops and how many long
+    /// suits are open (see [`SHARED_SIZES`]).  Each kind has only its own
+    /// fourteen `a_k`.  Some 670 numbers.
     Shared,
 }
 
@@ -222,6 +222,16 @@ impl Shape {
             Shape::Full => KINDS * TABLES,
             Shape::Small(_) => KINDS * SMALL_TABLES,
             Shape::Shared => SHARED_TABLES,
+        }
+    }
+
+    /// The pairs of neighbouring entries that a fit can tie together in each
+    /// set of tables: none but [`Shape::Shared`]'s least points.
+    #[cfg(test)]
+    fn neighbours(self) -> Vec<(usize, usize)> {
+        match self {
+            Shape::Shared => shared_neighbours(),
+            _ => Vec::new(),
         }
     }
 
@@ -449,66 +459,76 @@ const SMALL_TABLES: usize = SMALL_POINTS
     + SMALL_LONG
     + SMALL_UNPROTECTED;
 
-/// The shared shape's tables, by their sizes in order: the declaring side's
-/// expected points (0 to 40, see [`expected_points`]); how wide the range
-/// of points is that the declaring side has shown, in steps of 2 (0 to 40);
-/// the declaring side's known fit (0 to 13: at a suit its trumps, at
-/// notrump its longest suit, by the seat's own hand and the least lengths
-/// that the calls have shown of the others), at a suit and at notrump;
-/// and, for the seat's side declaring and for the other side, the seat's
-/// long-card points (0 to 6 or more) and its high-card points that are not
-/// protected (0 to 6 or more), at a suit its short-suit points outside
-/// trumps (0 to 9) and its ace, king and queen of trumps, and at notrump
-/// how many suits it stops and how many suits are open (0, 1, 2 or more):
-/// when its side declares, those that the opponents have shown five or
-/// more cards in between them and the seat does not stop, and when the
+/// The shared shape's tables, by their sizes in order: the declaring
+/// side's least points (0 to 31, and 32 or more) and the defending side's
+/// (0 to 24, and 25 or more), each by the [`class`] of the side's hand that
+/// is less well known; the declaring side's known fit (0 to 13: at a suit
+/// its trumps, at notrump its longest suit, by the seat's own hand and the
+/// least lengths that the calls have shown of the others), at a suit and at
+/// notrump; and, for the seat's side declaring and for the other side, the
+/// seat's long-card points (0 to 6 or more) and its high-card points that
+/// are not protected (0 to 6 or more), at a suit its short-suit points
+/// outside trumps (0 to 9) and its ace, king and queen of trumps, and at
+/// notrump how many suits it stops and how many suits are open (0, 1, 2 or
+/// more): when its side declares, those that the opponents have shown five
+/// or more cards in between them and the seat does not stop, and when the
 /// other side does, those that the seat's side is known to hold five or
-/// more cards in.
-const SHARED_SIZES: [usize; 9] = [41, 21, 2 * 14, 2 * 7, 2 * 7, 2 * 10, 2 * 4, 2 * 5, 2 * 3];
-const SHARED_TABLES: usize = 41 + 21 + 2 * 14 + 2 * 7 + 2 * 7 + 2 * 10 + 2 * 4 + 2 * 5 + 2 * 3;
+/// more cards in.  A side's least points are the least that its two hands
+/// have shown, with the seat's own high-card points for its own hand.
+const SHARED_SIZES: [usize; 9] = [CLASSES * DECLARING, CLASSES * DEFENDING, 2 * 14, 2 * 7, 2 * 7, 2 * 10, 2 * 4, 2 * 5, 2 * 3];
+const SHARED_TABLES: usize = CLASSES * (DECLARING + DEFENDING) + 2 * 14 + 2 * 7 + 2 * 7 + 2 * 10 + 2 * 4 + 2 * 5 + 2 * 3;
+/// The values of the declaring and the defending side's least points.
+const DECLARING: usize = 33;
+const DEFENDING: usize = 26;
+/// The classes of how well a hand's points are known.
+const CLASSES: usize = 3;
 
-/// The points that partner, the opponent on the left and the opponent on
-/// the right are each expected to hold, by what the seat of `knowledge`
-/// knows: each the least it has shown, and the points that the seat cannot
-/// place (40 less its own and those least) shared out evenly, but none past
-/// the most that a hand has shown.
-pub fn expected_points(knowledge: &Knowledge) -> [f64; 3] {
-    let bounds = [&knowledge.partner, &knowledge.left, &knowledge.right].map(|shown| {
-        let (least, most) = Knowledge::points(shown);
-        (f64::from(least), f64::from(most))
-    });
-    let mut points = bounds.map(|b| b.0);
-    let mut rest = 40.0 - f64::from(knowledge.hand.values().hcp) - points.iter().sum::<f64>();
-    while rest > 1e-9 {
-        let open: Vec<usize> = (0..3).filter(|&i| points[i] < bounds[i].1 - 1e-9).collect();
-        if open.is_empty() {
-            break;
-        }
-        let share = rest / open.len() as f64;
-        for i in open {
-            let more = share.min(bounds[i].1 - points[i]);
-            points[i] += more;
-            rest -= more;
-        }
+/// How well a hand's points are known, by the width of the range that its
+/// calls have shown: 0 within 6 points (the seat's own hand, a notrump
+/// opening, a preempt), 1 within 15 (a pass, a limited bid), 2 more widely
+/// or not at all.  These are where the widths that the calls show fall in
+/// the data, and the few wide ranges below "not at all" are lumped with it.
+fn class(width: u8) -> usize {
+    match width {
+        0..=6 => 0,
+        7..=15 => 1,
+        _ => 2,
     }
-    points
+}
+
+/// The pairs of neighbouring entries of [`Shape::Shared`]'s least points,
+/// a point apart in the same class, that a fit can tie together.
+#[cfg(test)]
+fn shared_neighbours() -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for values in [DECLARING, DEFENDING] {
+        for c in 0..CLASSES {
+            let row = start + c * values;
+            out.extend((row..row + values - 1).map(|e| (e, e + 1)));
+        }
+        start += CLASSES * values;
+    }
+    out
 }
 
 /// [`Shape::Shared`]'s entries.
 fn shared_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> Vec<u32> {
-    let entry = |table: usize, index: usize| (SHARED_SIZES[..table].iter().sum::<usize>() + index.min(SHARED_SIZES[table] - 1)) as u32;
+    let entry = |table: usize, index: usize| (SHARED_SIZES[..table].iter().sum::<usize>() + index) as u32;
     let hand = knowledge.hand;
     let values = hand.values();
     let ours = declarer.ours();
     // The tables crossed with whose side declares: the seat's first.
     let side = usize::from(!ours);
-    let expected = expected_points(knowledge);
-    let points = if ours { f64::from(values.hcp) + expected[0] } else { expected[1] + expected[2] };
-    let width = |shown: &(HandValuation, HandValuation)| {
-        let (least, most) = Knowledge::points(shown);
-        usize::from(most - least)
+    // Each side's least points and the class of its hand less well known.
+    let shown = |hand: &(HandValuation, HandValuation)| {
+        let (least, most) = Knowledge::points(hand);
+        (usize::from(least), class(most - least))
     };
-    let wide = if ours { width(&knowledge.partner) } else { width(&knowledge.left) + width(&knowledge.right) };
+    let (partner, left, right) = (shown(&knowledge.partner), shown(&knowledge.left), shown(&knowledge.right));
+    let mine = (usize::from(values.hcp) + partner.0, partner.1);
+    let theirs = (left.0 + right.0, left.1.max(right.1));
+    let (declaring, defending) = if ours { (mine, theirs) } else { (theirs, mine) };
     let length = |suit: Suit| {
         if ours {
             hand.in_suit(suit).len() + knowledge.partner.0.length[suit] as usize
@@ -523,8 +543,8 @@ fn shared_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declare
     let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
     let unprotected = values.hcp - (values.shcp - short_points);
     let mut out = vec![
-        entry(0, points.round() as usize),
-        entry(1, wide / 2),
+        entry(0, declaring.1 * DECLARING + declaring.0.min(DECLARING - 1)),
+        entry(1, defending.1 * DEFENDING + defending.0.min(DEFENDING - 1)),
         entry(2, 14 * usize::from(strain.is_none()) + fit.min(13)),
         entry(3, 7 * side + usize::from(values.lhcp - values.hcp).min(6)),
         entry(4, 7 * side + usize::from(unprotected).min(6)),
