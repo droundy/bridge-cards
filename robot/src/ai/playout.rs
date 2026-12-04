@@ -116,7 +116,7 @@ impl PlayAI for PlayoutPlay {
         }
         let candidates: Vec<Card> = one_of_each_run(game).collect();
         let deals = hidden.ensemble(&mut self.rng, self.deals, self.replay.then_some(convention));
-        let Some(totals) = card_values(game, &candidates, &deals, [model, model], convention) else {
+        let Some(totals) = playout_values(game, &candidates, &deals, [model, model], convention) else {
             return RandomPlay.play(game);
         };
         let totals: Vec<(Card, f64)> = candidates.into_iter().zip(totals).collect();
@@ -155,7 +155,7 @@ pub(crate) fn run_of(runs: &[Card], card: Card) -> usize {
 /// card from what its player can see.  Each deal is played out after each
 /// card, so that the cards are compared on the same deals.  `None` if
 /// there are no deals, or no one is to play.
-pub(crate) fn card_values<C>(
+pub(crate) fn playout_values<C>(
     game: &GameState<C>,
     cards: &[Card],
     deals: &[[Cards; 2]],
@@ -163,12 +163,12 @@ pub(crate) fn card_values<C>(
     convention: &super::Convention,
 ) -> Option<Vec<f64>> {
     let weighted: Vec<Weighted> = deals.iter().map(|&deal| (deal, 1.0)).collect();
-    weighted_card_values(game, cards, &weighted, models, convention)
+    weighted_playout_values(game, cards, &weighted, models, convention)
 }
 
-/// As [`card_values`], with the mean weighted by how much each of `deals`
+/// As [`playout_values`], with the mean weighted by how much each of `deals`
 /// counts for, so that a deal that counts for many is played out once.
-pub(crate) fn weighted_card_values<C>(
+pub(crate) fn weighted_playout_values<C>(
     game: &GameState<C>,
     cards: &[Card],
     deals: &[Weighted],
