@@ -255,6 +255,8 @@ struct Point {
     knowledge: Knowledge,
     tricks: [[u8; 5]; 4],
     won: Option<bool>,
+    /// Partner's real high-card points.
+    partner_hcp: u8,
 }
 
 /// Up to `per_deal` moments of the auction (each a call but the last three
@@ -285,7 +287,7 @@ fn points_of(line: &str, per_deal: usize, actual: bool) -> Vec<Point> {
             }
         }
         let tricks = Declarer::ALL.map(|d| std::array::from_fn(|s| taken(d.seat(seat), s)));
-        out.push(Point { seed, knowledge, tricks, won: winner.map(|w| w == seat || w == seat + 2) });
+        out.push(Point { seed, knowledge, tricks, won: winner.map(|w| w == seat || w == seat + 2), partner_hcp: hand(seat + 2).values().hcp });
     }
     out
 }
@@ -335,7 +337,11 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: boo
 /// calibrated (for every game, and for the major-suit games and 3N where
 /// the side has a known fit), how a choice of game by the model's expected
 /// score does beside simple rules and the best choice there was, and
-/// whether it bids game or a part score better than a count of points.
+/// whether it bids game or a part score better than a count of points, at
+/// every moment and where partner has limited their hand to a range of 4
+/// points or fewer; and, for each count, partner's real points and how
+/// often game makes, since where partner has not limited their hand their
+/// least is far below what they hold.
 #[test]
 #[ignore = "fits a model for minutes"]
 fn fit_tricks_model() {
@@ -676,6 +682,58 @@ fn fit_tricks_model() {
             let (gain, gain_error) = mean_and_error(&gains);
             println!(
                 "    of {count:?} points, partner's least and {bonus} more when the opponents have shown none, which bids game at {threshold}: {mean:.3} ({error:.3}); the count gains {gain:.3} ({gain_error:.3}) over always bidding game"
+            );
+        }
+    }
+
+    // The count's threshold where partner has limited their hand to a range
+    // of 4 points or fewer, so that their least is near what they hold.
+    let limited = |point: &&Point| {
+        let (least, most) = Knowledge::points(&point.knowledge.partner);
+        most - least <= 4
+    };
+    let tuning_limited: Vec<&Point> = tuning.iter().copied().filter(limited).collect();
+    let limited_at: Vec<(&Point, i32)> = chosen.iter().copied().zip(ours.iter().copied()).filter(|(p, _)| limited(p)).collect();
+    let over_game: Vec<f64> = limited_at.iter().map(|&(point, ours)| f64::from(imps(ours - actual_at(point, contract(point, true))))).collect();
+    let (game_mean, game_error) = mean_and_error(&over_game);
+    println!("game or a part score where partner is limited ({}): the model gains {game_mean:.3} ({game_error:.3}) IMPs over always bidding game", limited_at.len());
+    for bonus in 0..=3 {
+        let threshold = (10..=40).map(f64::from).max_by_key(|&t| tuning_limited.iter().map(|p| i64::from(by_count(1, bonus, p, t))).sum::<i64>()).unwrap();
+        let over: Vec<f64> = limited_at.iter().map(|&(point, ours)| f64::from(imps(ours - by_count(1, bonus, point, threshold)))).collect();
+        let (mean, error) = mean_and_error(&over);
+        println!("    of Lhcp points, partner's least and {bonus} more when the opponents have shown none, which bids game at {threshold}: the model gains {mean:.3} ({error:.3})");
+    }
+
+    // What a count means: for each count of `lhcp`, partner's least and 2
+    // more when the opponents have shown none, the moments' real points,
+    // how often game makes and how often the model bids it, apart for
+    // moments where partner has shown a range of at most 4 points and the rest.
+    for (title, limited) in [("partner limited to 4 points or fewer", true), ("partner not limited", false)] {
+        println!("by count, {title}: count, moments, partner's least, partner's real hcp, my hcp, our real hcp, game makes, the model bids game");
+        for c in 12..=30u8 {
+            let at: Vec<&&Point> = chosen
+                .iter()
+                .filter(|p| count_by(1, 2, p) == f64::from(c))
+                .filter(|p| {
+                    let (least, most) = Knowledge::points(&p.knowledge.partner);
+                    (most - least <= 4) == limited
+                })
+                .collect();
+            if at.len() < 20 {
+                continue;
+            }
+            let n = at.len() as f64;
+            let mean = |f: &dyn Fn(&Point) -> f64| at.iter().map(|p| f(p)).sum::<f64>() / n;
+            let need = |p: &Point| game_in(STRAINS[rule(p).1]).level().unwrap() + 6;
+            println!(
+                "    {c:>2} {:>6} {:>5.1} {:>5.1} {:>5.1} {:>5.1} {:>5.2} {:>5.2}",
+                at.len(),
+                mean(&|p| f64::from(Knowledge::points(&p.knowledge.partner).0)),
+                mean(&|p| f64::from(p.partner_hcp)),
+                mean(&|p| f64::from(p.knowledge.hand.values().hcp)),
+                mean(&|p| f64::from(p.partner_hcp + p.knowledge.hand.values().hcp)),
+                mean(&|p| f64::from(u8::from(p.tricks[0][rule(p).1] as usize >= need(p)))),
+                mean(&|p| f64::from(u8::from(expected_at(p, contract(p, true)) > expected_at(p, contract(p, false))))),
             );
         }
     }
