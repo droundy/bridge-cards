@@ -147,11 +147,26 @@ enum Loss {
 /// three down, but the chances of fewer tricks matter to no contract.
 const FEWEST: usize = 4;
 
+/// How [`objective`] holds a model's numbers back: `plain` on every number
+/// and `smoothing` between a tree's neighbouring questions.
+#[derive(Clone, Copy)]
+struct Penalty {
+    plain: f64,
+    smoothing: f64,
+}
+
 /// The mean of `loss` over `rows` by `network`'s numbers, those of a model
-/// of `form` and `shape`, less `penalty` over 2 times their sum of squares,
+/// of `form` and `shape`, less the penalty's `plain` over 2 times their sum of squares,
 /// and its gradient; on `threads` threads.  A model of [`Form::Tree`] is
-/// fitted only by [`Loss::Likelihood`].
-fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Network, penalty: f64, threads: usize) -> (f64, Vec<f64>) {
+/// fitted only by [`Loss::Likelihood`], and its table entries are further
+/// tied by `smoothing` over 2 times the sum of the squares of the
+/// difference between each entry of the questions "at least s" and "at
+/// least s + 1" of the same kind (an elastic energy along the questions,
+/// or a Gaussian random walk as the prior): with no smoothing each question
+/// is free, and with a great deal they all share their tables and differ
+/// only in their intercepts, which are not smoothed.
+fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Network, Penalty { plain: penalty, smoothing }: Penalty, threads: usize) -> (f64, Vec<f64>) {
+    assert!(smoothing == 0.0 || form != Form::Gaussian, "only a tree's questions are smoothed");
     assert!(form == Form::Gaussian || loss == Loss::Likelihood, "a tree is fitted by its likelihood");
     let params = &network.params;
     let spread = KINDS * shape.tables();
@@ -227,6 +242,25 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
     });
     let mut value = -0.5 * penalty * params.iter().map(|w| w * w).sum::<f64>();
     let mut gradient: Vec<f64> = params.iter().map(|w| -penalty * w).collect();
+    if let (Form::Tree(tree), true) = (form, smoothing > 0.0) {
+        let tables = shape.tables();
+        for (kind, splits) in tree.0.iter().enumerate() {
+            // The question of each split s, by its place in the preorder.
+            let mut question = [0; QUESTIONS + 1];
+            for (j, &s) in splits.iter().enumerate() {
+                question[s as usize] = j;
+            }
+            for s in 1..QUESTIONS {
+                let (a, b) = (question[s] * spread, question[s + 1] * spread);
+                for e in kind * tables..(kind + 1) * tables {
+                    let d = params[b + e] - params[a + e];
+                    value -= 0.5 * smoothing * d * d;
+                    gradient[b + e] -= smoothing * d;
+                    gradient[a + e] += smoothing * d;
+                }
+            }
+        }
+    }
     for (v, g) in parts {
         value += v;
         gradient.iter_mut().zip(g).for_each(|(a, b)| *a += b);
@@ -269,12 +303,14 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
         for &i in &used {
             network.params[i] = rng.gen_range(-0.3..0.3);
         }
-        let (_, gradient) = objective(loss, form, shape, &rows, &network, 0.01, 2);
+        // Smoothing as well, for a tree.
+        let smoothing = if form == Form::Gaussian { 0.0 } else { 0.3 };
+        let (_, gradient) = objective(loss, form, shape, &rows, &network, Penalty { plain: 0.01, smoothing }, 2);
         for &i in used.iter().step_by(7) {
             let (mut up, mut down) = (network.clone(), network.clone());
             up.params[i] += 1e-6;
             down.params[i] -= 1e-6;
-            let slope = (objective(loss, form, shape, &rows, &up, 0.01, 1).0 - objective(loss, form, shape, &rows, &down, 0.01, 1).0) / 2e-6;
+            let slope = (objective(loss, form, shape, &rows, &up, Penalty { plain: 0.01, smoothing }, 1).0 - objective(loss, form, shape, &rows, &down, Penalty { plain: 0.01, smoothing }, 1).0) / 2e-6;
             assert!((slope - gradient[i]).abs() < 1e-6, "{form:?} {loss:?} {i}: {slope} and {}", gradient[i]);
         }
     }
@@ -346,7 +382,8 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: boo
 /// files of `bid-data`), at most `TRICKS_DEALS` of them (all), with
 /// `TRICKS_POINTS` (1) moments of each deal's auction; and evaluates it.  The
 /// deals whose seed is 0 mod 5 are kept for the test and those 1 mod 5 choose
-/// the penalty among `TRICKS_PENALTY` (comma-separated), fitted from the
+/// the penalty among `TRICKS_PENALTY` (comma-separated) and, for a tree, the
+/// smoothing of its questions among `TRICKS_SMOOTH` (0), each pair fitted from the
 /// largest down, each from the last, by L-BFGS until the gradient is below
 /// `PLAY_CONVERGE` (1e-7) or for `PLAY_STEPS` (2000) steps, on `PLAY_THREADS`
 /// (8) threads, by `TRICKS_LOSS` (`likelihood`, or `ranked` for the ranked
@@ -408,6 +445,9 @@ fn fit_tricks_model() {
     let steps: usize = var("PLAY_STEPS", "2000").parse().unwrap();
     let mut penalties: Vec<f64> = var("TRICKS_PENALTY", "1e-5,3e-6,1e-6,3e-7").split(',').map(|p| p.trim().parse().unwrap()).collect();
     penalties.sort_by(|a, b| b.total_cmp(a));
+    let mut smoothings: Vec<f64> = var("TRICKS_SMOOTH", "0").split(',').map(|p| p.trim().parse().unwrap()).collect();
+    smoothings.sort_by(|a, b| b.total_cmp(a));
+    assert!(form_name != "gaussian" || smoothings == [0.0], "TRICKS_SMOOTH is for a tree");
     let started = std::time::Instant::now();
     let lines: Vec<String> = data
         .split(',')
@@ -478,25 +518,27 @@ fn fit_tricks_model() {
         if let Form::Tree(tree) = form {
             println!("the tree of each kind, its questions in preorder: {:?}", tree.0);
         }
-        let mut best = (f64::MIN, 0.0, network.clone());
+        let mut best = (f64::MIN, 0.0, 0.0, network.clone());
         for &penalty in &penalties {
-            let started = std::time::Instant::now();
-            let (fit, how) = fitting::climb(network, &|n: &Network| objective(loss, form, shape, &train, n, penalty, threads), tolerance, steps, None);
-            let held_out = objective(loss, form, shape, &held, &fit, 0.0, threads).0;
-            println!(
-                "penalty {penalty:.0e}: held out {held_out:.4} a question, fitted {:.4} ({} steps, largest gradient {:.1e}, {:.0} s)",
-                how.end,
-                how.steps,
-                how.gradient,
-                started.elapsed().as_secs_f64()
-            );
-            if held_out > best.0 {
-                best = (held_out, penalty, fit.clone());
+            for &smoothing in &smoothings {
+                let started = std::time::Instant::now();
+                let (fit, how) = fitting::climb(network, &|n: &Network| objective(loss, form, shape, &train, n, Penalty { plain: penalty, smoothing }, threads), tolerance, steps, None);
+                let held_out = objective(loss, form, shape, &held, &fit, Penalty { plain: 0.0, smoothing: 0.0 }, threads).0;
+                println!(
+                    "penalty {penalty:.0e}, smoothing {smoothing:.0e}: held out {held_out:.4} a question, fitted {:.4} ({} steps, largest gradient {:.1e}, {:.0} s)",
+                    how.end,
+                    how.steps,
+                    how.gradient,
+                    started.elapsed().as_secs_f64()
+                );
+                if held_out > best.0 {
+                    best = (held_out, penalty, smoothing, fit.clone());
+                }
+                network = fit;
             }
-            network = fit;
         }
-        println!("chose penalty {:.0e}", best.1);
-        let model = TricksModel { form, shape, params: best.2.params };
+        println!("chose penalty {:.0e}, smoothing {:.0e}", best.1, best.2);
+        let model = TricksModel { form, shape, params: best.3.params };
         if let Ok(path) = std::env::var("TRICKS_OUT") {
             std::fs::write(&path, model.to_text()).unwrap();
             println!("wrote {path}");
