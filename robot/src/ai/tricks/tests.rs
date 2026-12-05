@@ -881,6 +881,171 @@ fn fit_tricks_model() {
     }
 }
 
+/// A feature of what the seat knows of a question, for
+/// [`compare_tricks_models`]: its name, and its value.
+type Feature = (&'static str, Box<dyn Fn(&Knowledge, Option<Suit>, Declarer) -> i64 + Sync>);
+
+/// The features that [`compare_tricks_models`] sorts questions by: what the
+/// small and the shared shapes read, and some that neither does.
+fn features() -> Vec<Feature> {
+    fn points(k: &Knowledge, who: usize) -> (i64, i64) {
+        let (least, most) = Knowledge::points([&k.partner, &k.left, &k.right][who]);
+        (i64::from(least), i64::from(most))
+    }
+    fn hcp(k: &Knowledge) -> i64 {
+        i64::from(k.hand.values().hcp)
+    }
+    // A side's least points as the shared shape counts them, and its known
+    // length in a suit.
+    fn least(k: &Knowledge, ours: bool) -> i64 {
+        if ours { hcp(k) + points(k, 0).0 } else { points(k, 1).0 + points(k, 2).0 }
+    }
+    fn length(k: &Knowledge, ours: bool, suit: Suit) -> i64 {
+        if ours {
+            (k.hand.in_suit(suit).len() + k.partner.0.length[suit] as usize) as i64
+        } else {
+            i64::from(k.left.0.length[suit]) + i64::from(k.right.0.length[suit])
+        }
+    }
+    fn fit(k: &Knowledge, strain: Option<Suit>, ours: bool) -> i64 {
+        match strain {
+            Some(trumps) => length(k, ours, trumps),
+            None => Suit::ALL.into_iter().map(|s| length(k, ours, s)).max().unwrap(),
+        }
+    }
+    // A feature of the trump suit, -1 at notrump.
+    fn trumps(strain: Option<Suit>, f: impl Fn(Suit) -> i64) -> i64 {
+        strain.map_or(-1, f)
+    }
+    vec![
+        ("strain", Box::new(|_, strain, _| strain.map_or(4, |s| Suit::ALL.iter().position(|&t| t == s).unwrap() as i64))),
+        ("my hcp", Box::new(|k, _, _| hcp(k))),
+        ("partner's least", Box::new(|k, _, _| points(k, 0).0)),
+        ("partner's most / 2", Box::new(|k, _, _| points(k, 0).1.min(40) / 2)),
+        ("partner's width / 2", Box::new(|k, _, _| (points(k, 0).1 - points(k, 0).0) / 2)),
+        ("left's least", Box::new(|k, _, _| points(k, 1).0)),
+        ("right's least", Box::new(|k, _, _| points(k, 2).0)),
+        ("their least", Box::new(|k, _, _| points(k, 1).0 + points(k, 2).0)),
+        ("their most / 3", Box::new(|k, _, _| (points(k, 1).1 + points(k, 2).1).min(60) / 3)),
+        ("declaring side's least", Box::new(|k, _, d| least(k, d.ours()))),
+        ("defending side's least", Box::new(|k, _, d| least(k, !d.ours()))),
+        ("40 less defending side's least", Box::new(|k, _, d| 40 - least(k, !d.ours()))),
+        ("declaring side's fit", Box::new(|k, strain, d| fit(k, strain, d.ours()))),
+        ("declaring least / 3 x fit", Box::new(|k, strain, d| least(k, d.ours()) / 3 * 100 + fit(k, strain, d.ours()))),
+        ("my hcp / 3 x partner's least / 3", Box::new(|k, _, _| hcp(k) / 3 * 100 + points(k, 0).0 / 3)),
+        ("my trumps", Box::new(|k, strain, _| trumps(strain, |t| k.hand.in_suit(t).len() as i64))),
+        ("partner's least trumps", Box::new(|k, strain, _| trumps(strain, |t| i64::from(k.partner.0.length[t])))),
+        ("partner's most trumps", Box::new(|k, strain, _| trumps(strain, |t| i64::from(k.partner.1.length[t])))),
+        ("their least trumps", Box::new(|k, strain, _| trumps(strain, |t| length(k, false, t)))),
+        ("my trumps x partner's least", Box::new(|k, strain, _| trumps(strain, |t| k.hand.in_suit(t).len() as i64 * 100 + i64::from(k.partner.0.length[t])))),
+        ("my trump honours AKQJ", Box::new(|k, strain, _| trumps(strain, |t| (11..=14).filter(|&r| k.hand.contains(Card::new(t, r))).count() as i64))),
+        ("my longest", Box::new(|k, _, _| Suit::ALL.into_iter().map(|s| k.hand.in_suit(s).len() as i64).max().unwrap())),
+        ("my shortest", Box::new(|k, _, _| Suit::ALL.into_iter().map(|s| k.hand.in_suit(s).len() as i64).min().unwrap())),
+        ("my long points", Box::new(|k, _, _| i64::from(k.hand.values().lhcp - k.hand.values().hcp))),
+        ("opener", Box::new(|k, _, _| i64::from(k.opener))),
+        ("position", Box::new(|k, _, _| i64::from(k.position))),
+        ("calls: ours x partner's", Box::new(|k, _, _| i64::from(k.calls.0) * 10 + i64::from(k.calls.1))),
+    ]
+}
+
+/// Compares two fitted models of tricks, `TRICKS_A` and `TRICKS_B` (as
+/// `fit_tricks_model` writes them), on the test deals of `TRICKS_DATA`
+/// (seed 0 mod 5, a moment of each, as that test chooses them), to find
+/// what one knows that the other does not.  For each group of questions (our
+/// side's or theirs, a suit or notrump) and each of [`features`], how much
+/// of each model's error in the mean tricks the feature's values account
+/// for: the weighted mean over the values of the square of the mean error
+/// in the questions of each value, leaving out values with fewer than 200
+/// questions, beside the noise that alone would give.  A feature that
+/// accounts for much more of A's error than of B's is one that A lacks.
+/// Then the values of the features that tell most against A: the questions,
+/// each model's mean error and how much more B's log-likelihood is.
+/// Questions are weighed as the fit weighs them.
+#[test]
+#[ignore = "reads the data for a minute"]
+fn compare_tricks_models() {
+    let read = |name: &str| TricksModel::from_text(&std::fs::read_to_string(std::env::var(name).expect(name)).unwrap()).expect(name);
+    let (a, b) = (read("TRICKS_A"), read("TRICKS_B"));
+    let lines: Vec<String> = std::env::var("TRICKS_DATA")
+        .expect("TRICKS_DATA")
+        .split(',')
+        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
+        .collect();
+    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, 1, false)).filter(|p| p.seed % 5 == 0).collect();
+    let features = features();
+    // For each group, each feature, each value: the weight, and the weighted
+    // sums of A's error, B's error, the square of A's, and B's gain in
+    // log-likelihood.
+    type Sums = std::collections::BTreeMap<i64, [f64; 5]>;
+    let groups = ["our side, a suit", "our side, notrump", "their side, a suit", "their side, notrump"];
+    let empty = || vec![vec![Sums::new(); features.len()]; groups.len()];
+    let sums = points
+        .par_iter()
+        .fold(empty, |mut sums, point| {
+            for declarer in Declarer::ALL {
+                for (s, strain) in STRAINS.into_iter().enumerate() {
+                    let k = &point.knowledge;
+                    let w = f64::from(weight(k, strain, declarer, Some((NoFit::Known, 0.05))));
+                    let t = point.tricks[declarer as usize][s] as usize;
+                    let (pa, pb) = (a.chances(k, strain, declarer), b.chances(k, strain, declarer));
+                    let mean = |p: &[f64; 14]| p.iter().enumerate().map(|(t, p)| t as f64 * p).sum::<f64>();
+                    let (ea, eb) = (t as f64 - mean(&pa), t as f64 - mean(&pb));
+                    let gain = pb[t].max(1e-300).ln() - pa[t].max(1e-300).ln();
+                    let group = 2 * usize::from(!declarer.ours()) + usize::from(strain.is_none());
+                    for (f, (_, feature)) in features.iter().enumerate() {
+                        let at = sums[group][f].entry(feature(k, strain, declarer)).or_insert([0.0; 5]);
+                        for (x, y) in at.iter_mut().zip([w, w * ea, w * eb, w * ea * ea, w * gain]) {
+                            *x += y;
+                        }
+                    }
+                }
+            }
+            sums
+        })
+        .reduce(empty, |mut x, y| {
+            for (gx, gy) in x.iter_mut().zip(y) {
+                for (fx, fy) in gx.iter_mut().zip(gy) {
+                    for (value, sy) in fy {
+                        let sx = fx.entry(value).or_insert([0.0; 5]);
+                        sx.iter_mut().zip(sy).for_each(|(a, b)| *a += b);
+                    }
+                }
+            }
+            x
+        });
+    for (g, group) in groups.iter().enumerate() {
+        // Every feature has every question, so the first gives the totals.
+        let total = sums[g][0].values().fold([0.0; 5], |mut t, s| {
+            t.iter_mut().zip(s).for_each(|(a, b)| *a += b);
+            t
+        });
+        let w = total[0];
+        println!("\n{group}: weight {w:.0}, B gains {:.4} a question; mean error A {:.3}, B {:.3}; mean square error A {:.3}", total[4] / w, total[1] / w, total[2] / w, total[3] / w);
+        // How much of each model's error a feature's values account for.
+        let mut by: Vec<(f64, f64, f64, usize, usize)> = (0..features.len())
+            .map(|f| {
+                let kept: Vec<&[f64; 5]> = sums[g][f].values().filter(|s| s[0] >= 200.0).collect();
+                let of = |i: usize| kept.iter().map(|s| s[i] * s[i] / s[0]).sum::<f64>() / w;
+                // Each value's mean error has a variance of about the mean
+                // square error over its weight.
+                let noise = kept.len() as f64 * total[3] / w / w;
+                (of(1), of(2), noise, kept.len(), f)
+            })
+            .collect();
+        by.sort_by(|x, y| (y.0 - y.1).total_cmp(&(x.0 - x.1)));
+        println!("{:>34} {:>6} {:>9} {:>9} {:>9}", "feature (by A's less B's)", "values", "A", "B", "noise");
+        for &(ea, eb, noise, values, f) in &by {
+            println!("{:>34} {values:>6} {ea:>9.5} {eb:>9.5} {noise:>9.5}", features[f].0);
+        }
+        for &(_, _, _, _, f) in by.iter().take(4) {
+            println!("  {}: value, weight, mean error A, B, B's gain a question", features[f].0);
+            for (value, s) in sums[g][f].iter().filter(|(_, s)| s[0] >= 200.0) {
+                println!("    {value:>6} {:>8.0} {:>7.3} {:>7.3} {:>8.4}", s[0], s[1] / s[0], s[2] / s[0], s[4] / s[0]);
+            }
+        }
+    }
+}
+
 /// The mean of `xs` and its standard error.
 fn mean_and_error(xs: &[f64]) -> (f64, f64) {
     let n = xs.len().max(1) as f64;
