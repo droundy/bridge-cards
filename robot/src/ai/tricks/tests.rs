@@ -118,11 +118,11 @@ fn the_exact_shape_sees_each_side_from_the_declarers() {
     assert_eq!(start + 7 + 4, short.entries(&exact, spades, Declarer::Me)[1] as usize);
     assert_eq!(start + (7 + 1) * 7 + 4, short.entries(&exact, spades, Declarer::Left)[1] as usize);
     // Names read back.
-    for name in ["exact", "exact+short+top", "exact-lhcp+unprotected+stops"] {
+    for name in ["exact", "exact+short+top", "exact-lhcp+unprotected+top"] {
         assert_eq!(name, Shape::from_name(name).unwrap().name());
     }
     assert_eq!(Some(Shape::Exact(Count::Hcp, Extras(6))), Shape::from_name("exact+short+top"));
-    assert_eq!(None, Shape::from_name("exact+long"));
+    assert_eq!(None, Shape::from_name("exact+stops"));
 }
 
 #[test]
@@ -515,7 +515,7 @@ fn fit_tricks_model() {
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
     let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
     let shape_name = var("TRICKS_SHAPE", "full");
-    let shape = Shape::from_name(&shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic, shared, or exact or exact-lhcp with +unprotected, +short, +top or +stops");
+    let shape = Shape::from_name(&shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic, shared, or exact or exact-lhcp with +unprotected, +short or +top");
     let form_name = var("TRICKS_FORM", "gaussian");
     assert!(["gaussian", "up", "down", "balanced"].contains(&form_name.as_str()), "TRICKS_FORM is gaussian, up, down or balanced");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {

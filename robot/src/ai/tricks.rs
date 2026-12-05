@@ -213,13 +213,15 @@ impl Extras {
     /// None of them.
     pub const NONE: Extras = Extras(0);
     /// All of them.
-    pub const ALL: Extras = Extras(15);
+    pub const ALL: Extras = Extras(7);
     /// Each table's name and size, every one crossed with whose side
     /// declares: the seat's high-card points that are not protected (0 to 6
     /// or more); at a suit, its short-suit points outside trumps (0 to 6 or
     /// more) by its trumps (0 to 6 or more), and its ace, king and queen of
-    /// trumps (0 to 3); at notrump, how many suits it stops (0 to 4).
-    pub const TABLES: [(&'static str, usize); 4] = [("unprotected", 2 * 7), ("short", 2 * 7 * 7), ("top", 2 * 4), ("stops", 2 * 5)];
+    /// trumps (0 to 3).  Added one at a time to the points as a balanced
+    /// tree, each helped, short suits most; how many suits the seat stops at
+    /// notrump did not, as partner's stoppers matter as much as its own.
+    pub const TABLES: [(&'static str, usize); 3] = [("unprotected", 2 * 7), ("short", 2 * 7 * 7), ("top", 2 * 4)];
 
     /// Whether it has table `i` of [`Extras::TABLES`].
     fn has(self, i: usize) -> bool {
@@ -679,10 +681,10 @@ const FITS: usize = 9;
 /// The sizes of [`Shape::Exact`]'s tables, in order: the points by the
 /// trumps, the points at notrump, and the [`Extras::TABLES`] (none where
 /// `extras` lacks them).
-fn exact_sizes(count: Count, extras: Extras) -> [usize; 6] {
+fn exact_sizes(count: Count, extras: Extras) -> [usize; 5] {
     let (points, sides) = exact_points(count);
     let extra = |i: usize| if extras.has(i) { Extras::TABLES[i].1 } else { 0 };
-    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3)]
+    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2)]
 }
 
 /// [`Shape::Exact`]'s entries.  Partner's points and trumps are the least
@@ -728,13 +730,7 @@ fn exact_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
                 out.push(entry(4, 4 * side + top));
             }
         }
-        None => {
-            out.push(entry(1, row));
-            if extras.has(3) {
-                let stopped = Suit::ALL.into_iter().filter(|&s| stops(hand.in_suit(s), s)).count();
-                out.push(entry(5, 5 * side + stopped));
-            }
-        }
+        None => out.push(entry(1, row)),
     }
     out
 }
