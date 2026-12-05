@@ -68,7 +68,7 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// | Adjustment | [`Counting::Decimal`] | [`Counting::Whole`] |
 /// |---|---|---|
 /// | partner's trumps beyond 3 | 1.04 each | 1 each |
-/// | a short point, by the seat's trumps | 0.28 × (trumps − 1) | 2 trumps: a void 1; 3: a singleton 1, a void 2; 4 or more: 1, 2, 3 |
+/// | a short suit, by the seat's trumps | 0.28 × (trumps − 1) a point | its short points, less 1 for each trump fewer than 4 |
 /// | not protected, at a suit | −0.59 a point | −1 an honour |
 /// | the seat's ace, king and queen of trumps | +0.25 each | none |
 /// | not protected, at notrump | −0.35 a point | −½ an honour |
@@ -129,15 +129,10 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
 }
 
 /// The whole points of a side suit of `length` cards when the seat has
-/// `trumps` trumps to ruff with.
+/// `trumps` trumps to ruff with: its short points (a doubleton 1, a
+/// singleton 2, a void 3) less 1 for each trump fewer than 4.
 fn whole_short_points(trumps: usize, length: usize) -> usize {
-    let short = 3usize.saturating_sub(length);
-    match trumps {
-        0 | 1 => 0,
-        2 => usize::from(short == 3),
-        3 => short.saturating_sub(1),
-        _ => short,
-    }
+    3usize.saturating_sub(length).saturating_sub(4usize.saturating_sub(trumps))
 }
 
 /// How many of `hand`'s honours are not protected: a singleton king, queen
