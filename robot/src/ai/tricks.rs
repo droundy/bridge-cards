@@ -46,10 +46,19 @@
 //! one set of tables for every kind of question, and the exact one at the
 //! seat's hand and partner's exact points and trumps, the first stage of a
 //! model in two.
+//!
+//! The second stage of that model has nothing to fit: the chances of the
+//! tricks are the mean of the first stage's over partner's hands, dealt at
+//! random with the other two hands that the seat cannot see and kept when
+//! each fits what its calls have shown ([`Knowledge::deals`] and
+//! [`TricksModel::chances_over`]).  That is the chance of a deal given the
+//! seat's hand, restricted to the deals that the auction allows.
 
+use super::opening_lead::Unseen;
 use super::Convention;
 use crate::{Bid, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
+use rand::Rng;
 
 /// What a seat knows when it is about to call: its hand, and what the calls
 /// so far show of the other three hands, by its system's table.
@@ -124,6 +133,24 @@ impl Knowledge {
             position: 0,
             calls: (0, 0),
         }
+    }
+
+    /// `count` deals of the three hands that the seat cannot see, at random,
+    /// each fitting what the calls so far have shown of it, as the four
+    /// hands from the seat: its own, the one on its left, partner's and the
+    /// one on its right.  When many tries give no deal that fits, one that
+    /// does not is taken, as for the opening lead.
+    pub fn deals(&self, rng: &mut impl Rng, count: usize) -> Vec<[Cards; 4]> {
+        Unseen::within(self.hand, [self.left, self.partner, self.right]).ensemble(rng, self.hand, count, None)
+    }
+
+    /// Whether the three hands of `deal` that the seat cannot see, as
+    /// [`Knowledge::deals`] gives them, fit what the calls have shown.
+    pub fn fits(&self, deal: &[Cards; 4]) -> bool {
+        [self.left, self.partner, self.right].iter().zip(&deal[1..]).all(|((min, max), hand)| {
+            let values = hand.values();
+            !min.exceeds(values) && !values.exceeds(*max)
+        })
     }
 }
 
@@ -967,6 +994,19 @@ impl TricksModel {
     /// (`None` for notrump), by what the seat of `knowledge` knows.
     pub fn chances(&self, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> [f64; 14] {
         chances(self.form, self.shape, &self.params, &self.shape.entries(knowledge, strain, declarer), kind(strain, declarer))
+    }
+
+    /// The chances that `declarer`'s side takes 0 to 13 tricks in `strain`,
+    /// by a model of [`Shape::Exact`] as the first stage of a model in two:
+    /// the mean of its chances over `deals` of the four hands from the seat
+    /// ([`Knowledge::deals`]), each told the seat's hand and partner's.
+    pub fn chances_over(&self, deals: &[[Cards; 4]], strain: Option<Suit>, declarer: Declarer) -> [f64; 14] {
+        let mut sum = [0.0; 14];
+        for &[mine, _, partner, _] in deals {
+            let chances = self.chances(&Knowledge::exact(mine, partner), strain, declarer);
+            sum.iter_mut().zip(chances).for_each(|(s, p)| *s += p);
+        }
+        sum.map(|s| s / deals.len() as f64)
     }
 
     /// The chance that `declarer`'s side takes at least `tricks` tricks.

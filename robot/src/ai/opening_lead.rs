@@ -64,6 +64,18 @@ impl Unseen {
         })
     }
 
+    /// The three hands that a seat holding `hand` cannot see, in the order of
+    /// play from it, which the calls so far have shown to be within `bounds`,
+    /// with no auction to replay.
+    pub(crate) fn within(hand: Cards, bounds: [(HandValuation, HandValuation); 3]) -> Unseen {
+        Unseen {
+            pool: Cards::ALL - hand,
+            bounds,
+            bids: Vec::new(),
+            calls: Default::default(),
+        }
+    }
+
     /// What the auction of `game` showed of the dummy, partner and the
     /// declarer, in the order of play from `leader`, as a minimum and a
     /// maximum, by the tables of `convention`.
