@@ -49,6 +49,32 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
     assert_eq!(17.0 - 1.0, count(Counting::Whole, &knowledge, Some(Suit::Hearts), Declarer::Left));
 }
 
+#[test]
+fn the_bidder_weighs_what_the_sheet_prints() {
+    // 4M on 8 trumps in real play: the line is 24.8 + 0.5, the width 2.64.
+    let chance = |points| chance_at(Counting::Whole, Play::Real, true, Some(8), 10, points).unwrap();
+    assert_eq!([0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.85, 0.9], [22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0].map(chance));
+    let sheet = sheet();
+    assert!(sheet.contains("  4: ") && sheet.contains("| 25 45% | 26 60% |"), "{sheet}");
+    // Whole points in real play are rounded to 5%, and nothing else is.
+    let me: Cards = "S AK52 H QJ93 D 84 C 852".parse().unwrap();
+    let partner: Cards = "S QJ43 H K2 D AK75 C 643".parse().unwrap();
+    let knowledge = Knowledge::exact(me, partner);
+    let spades = Some(Suit::Spades);
+    let real = chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
+    assert_eq!(chance(25.0), real);
+    let decimal = chance_of_making(Counting::Decimal, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
+    assert_ne!(0.0, (decimal * 20.0).fract());
+    assert_eq!(None, chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 11));
+}
+
+/// Writes the [`sheet`] to `POINTS_SHEET`.
+#[test]
+#[ignore = "writes a file"]
+fn write_points_sheet() {
+    std::fs::write(std::env::var("POINTS_SHEET").expect("POINTS_SHEET"), sheet()).unwrap();
+}
+
 /// What [`score_points_formula`] adds up for one group of questions: for
 /// each model, the log loss and the squared error of its chance of making,
 /// how many of its chances were in doubt (above 10% and below 90%) and how

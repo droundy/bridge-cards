@@ -227,9 +227,30 @@ pub fn game_tricks(strain: Option<Suit>) -> usize {
 
 /// The chance that `declarer`'s side takes at least `tricks` tricks in
 /// `strain`, by the seat's `knowledge` counted by `counting`, for a contract
-/// from the one level (7 tricks) to game, or `None` for any other.
+/// from the one level (7 tricks) to game (in a major, the four level), or
+/// `None` for any other.  In whole points and real play it is the chance that [`sheet`] prints, to
+/// the nearest 5%, so that what the bidder weighs is what it can explain.
 pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, tricks: usize) -> Option<f64> {
-    if !(7..=game_tricks(strain)).contains(&tricks) {
+    if tricks > game_tricks(strain) {
+        return None;
+    }
+    let fit = strain.map(|trumps| {
+        let ours = knowledge.hand.in_suit(trumps).len() + usize::from(knowledge.partner.0.length[trumps]);
+        if declarer.ours() { ours } else { 13usize.saturating_sub(ours) }
+    });
+    chance_at(counting, play, declarer.ours(), fit, tricks, count(counting, knowledge, strain, declarer))
+}
+
+/// The chance that the declaring side, with `fit` trumps (`None` at
+/// notrump), takes at least `tricks` tricks when it counts `points`, as
+/// [`chance_of_making`] gives it; `ours` is whether the seat's side
+/// declares.  A suit goes to the five level, a minor's game.
+pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+    let game = match fit {
+        None => 9,
+        Some(_) => 11,
+    };
+    if !(7..=game).contains(&tricks) {
         return None;
     }
     let table = match counting {
@@ -237,21 +258,52 @@ pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, s
         Counting::Decimal => &DECIMAL,
         Counting::Whole => &WHOLE,
     };
-    let side = usize::from(!declarer.ours());
-    let (line, width, real) = match strain {
+    let side = usize::from(!ours);
+    let (line, width, real) = match fit {
         None => {
             let (lines, width) = table.notrump[side];
             (lines[tricks - 7], width, REAL_PLAY_NOTRUMP)
         }
-        Some(trumps) => {
-            let ours = knowledge.hand.in_suit(trumps).len() + usize::from(knowledge.partner.0.length[trumps]);
-            let fit = if declarer.ours() { ours } else { 13usize.saturating_sub(ours) };
+        Some(fit) => {
             let (lines, width) = table.suit[side][fit.clamp(6, 10) - 6];
             (lines[tricks - 7], width, REAL_PLAY_SUIT)
         }
     };
     let line = if play == Play::Real { line + real } else { line };
-    Some(normal((count(counting, knowledge, strain, declarer) - line) / width))
+    let chance = normal((points - line) / width);
+    Some(if (counting, play) == (Counting::Whole, Play::Real) { (chance * 20.0).round() / 20.0 } else { chance })
+}
+
+/// The sheet of the chances of making each contract from the one level to
+/// game in real play, by the whole count of [`count`]: for our side
+/// declaring and for theirs, at a suit by the declaring side's trumps and at
+/// notrump, each level's counts from where it makes 5% of the time to where
+/// it makes 95%.  The bidder weighs the same chances
+/// ([`chance_of_making`]).
+pub fn sheet() -> String {
+    let mut out = String::new();
+    out.push_str("Chances of making, real play, by the declaring side's count (high-card points, adjusted for my hand in whole points).\n");
+    let fits: [(Option<usize>, &str); 6] =
+        [(Some(6), "6 trumps or fewer"), (Some(7), "7 trumps"), (Some(8), "8 trumps"), (Some(9), "9 trumps"), (Some(10), "10 trumps or more"), (None, "notrump")];
+    for (ours, side) in [(true, "We declare"), (false, "They declare")] {
+        for (fit, name) in fits {
+            out.push_str(&format!("\n{side}, {name}\n"));
+            let levels = if fit.is_some() { 5 } else { 3 };
+            // Notrump counts halves, for the honours that are not protected.
+            let step = if fit.is_some() { 1.0 } else { 0.5 };
+            for level in 1..=levels {
+                let chance = |points: f64| chance_at(Counting::Whole, Play::Real, ours, fit, level + 6, points).unwrap();
+                let cells: Vec<String> = (0..=100)
+                    .map(|i| f64::from(i) * step)
+                    .map(|points| (points, chance(points)))
+                    .filter(|&(_, chance)| (0.05..=0.95).contains(&chance))
+                    .map(|(points, chance)| format!("{points} {:.0}%", 100.0 * chance))
+                    .collect();
+                out.push_str(&format!("  {level}: {}\n", cells.join(" | ")));
+            }
+        }
+    }
+    out
 }
 
 /// The standard normal distribution's chance of a value below `x`.
