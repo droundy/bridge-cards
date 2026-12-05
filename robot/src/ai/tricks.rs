@@ -167,8 +167,10 @@ pub enum Shape {
     /// unprotected high cards; at a suit, the seat's short suits and top
     /// trumps; at notrump, how many suits the seat stops and how many long
     /// suits are open; at a suit, the defending side's known trumps (see
-    /// [`SHARED_SIZES`]).  Each kind has only its own fourteen `a_k`.  Some
-    /// 690 numbers.
+    /// [`SHARED_SIZES`]).  Each kind has only its own fourteen `a_k`, or
+    /// as a tree its thirteen `b`.  Some 690 numbers as a Gaussian; a tree
+    /// has the tables once for each count of tricks that it asks about, as
+    /// every kind's question of that count shares them, some 3,900 numbers.
     Shared,
 }
 
@@ -705,7 +707,7 @@ fn chances(form: Form, shape: Shape, params: &[f64], entries: &[u32], kind: usiz
     match form {
         Form::Gaussian => gaussian_chances(shape, params, entries, kind),
         Form::Tree(tree) => {
-            let yes: [f64; QUESTIONS] = std::array::from_fn(|j| 1.0 / (1.0 + (-question_exponent(shape, params, entries, kind, j)).exp()));
+            let yes: [f64; QUESTIONS] = std::array::from_fn(|j| 1.0 / (1.0 + (-question_exponent(&tree, shape, params, entries, kind, j)).exp()));
             std::array::from_fn(|k| {
                 let mut p = 1.0;
                 tree.walk(kind, k, |j, at_least| p *= if at_least { yes[j] } else { 1.0 - yes[j] });
@@ -715,11 +717,24 @@ fn chances(form: Form, shape: Shape, params: &[f64], entries: &[u32], kind: usiz
     }
 }
 
-/// The exponent `b + w` of question `j` of a model of [`Form::Tree`] and
-/// `shape`, for the entries `entries` of a question of kind `kind`.
-fn question_exponent(shape: Shape, params: &[f64], entries: &[u32], kind: usize, j: usize) -> f64 {
+/// The exponent `b + w` of question `j` of `tree` and `shape`, for the
+/// entries `entries` of a question of kind `kind`.
+fn question_exponent(tree: &Tree, shape: Shape, params: &[f64], entries: &[u32], kind: usize, j: usize) -> f64 {
     let spread = shape.spread();
-    params[QUESTIONS * spread + kind * QUESTIONS + j] + entries.iter().map(|&e| params[j * spread + e as usize]).sum::<f64>()
+    let set = question_set(tree, shape, kind, j);
+    params[QUESTIONS * spread + kind * QUESTIONS + j] + entries.iter().map(|&e| params[set * spread + e as usize]).sum::<f64>()
+}
+
+/// Which set of tables question `j` of the tree of `kind` looks up: for
+/// [`Shape::Shared`], whose tables every kind shares, the set of the count
+/// `s` that it asks about (at least `s` tricks), so that a set asks the same
+/// of every kind, whose trees may differ; for the other shapes, whose kinds
+/// have tables of their own, the question's place in the tree.
+fn question_set(tree: &Tree, shape: Shape, kind: usize, j: usize) -> usize {
+    match shape {
+        Shape::Shared => tree.0[kind][j] as usize - 1,
+        _ => j,
+    }
 }
 
 /// [`chances`] for [`Form::Gaussian`].

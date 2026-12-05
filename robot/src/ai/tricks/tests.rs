@@ -214,15 +214,16 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
                             // answered yes if they were at least its `s`.
                             let w = f64::from(row.weight);
                             tree.walk(kind, row.tricks as usize, |j, yes| {
-                                let x = question_exponent(shape, params, &row.entries, kind, j);
+                                let x = question_exponent(&tree, shape, params, &row.entries, kind, j);
                                 let softplus = |x: f64| x.max(0.0) + (-x.abs()).exp().ln_1p();
                                 let chance = 1.0 / (1.0 + (-x).exp());
                                 let (log, slope) = if yes { (-softplus(-x), 1.0 - chance) } else { (-softplus(x), -chance) };
                                 value += w * log;
                                 let g = w * slope / n;
                                 gradient[QUESTIONS * spread + kind * QUESTIONS + j] += g;
+                                let set = question_set(&tree, shape, kind, j);
                                 for &e in &row.entries {
-                                    gradient[j * spread + e as usize] += g;
+                                    gradient[set * spread + e as usize] += g;
                                 }
                             });
                             continue;
@@ -281,11 +282,14 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
         }
     }
     if let (Form::Tree(tree), true) = (form, smoothing > 0.0) {
-        for (kind, splits) in tree.0.iter().enumerate() {
-            // The question of each split s, by its place in the preorder.
+        // The shared shape's sets are the same for every kind, so they are
+        // tied once.
+        let kinds = if shape == Shape::Shared { 1 } else { KINDS };
+        for (kind, splits) in tree.0.iter().enumerate().take(kinds) {
+            // The set of each split s, by its question's place in the preorder.
             let mut question = [0; QUESTIONS + 1];
             for (j, &s) in splits.iter().enumerate() {
-                question[s as usize] = j;
+                question[s as usize] = question_set(&tree, shape, kind, j);
             }
             for s in 1..QUESTIONS {
                 let (a, b) = (question[s] * spread, question[s + 1] * spread);
@@ -317,6 +321,8 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
         (Shape::Full, Form::Tree(balanced), Loss::Likelihood),
         (Shape::Shared, Form::Gaussian, Loss::Likelihood),
         (Shape::Shared, Form::Gaussian, Loss::Ranked),
+        (Shape::Shared, Form::Tree(Tree::counting_down()), Loss::Likelihood),
+        (Shape::Shared, Form::Tree(balanced), Loss::Likelihood),
     ] {
         let spread = shape.spread();
         // Rows that look up the first entries of their kind's tables, so
@@ -464,8 +470,6 @@ fn fit_tricks_model() {
     let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic or shared");
     let form_name = var("TRICKS_FORM", "gaussian");
     assert!(["gaussian", "up", "down", "balanced"].contains(&form_name.as_str()), "TRICKS_FORM is gaussian, up, down or balanced");
-    // A tree's question j asks a different count of each kind but one.
-    assert!(shape != Shape::Shared || form_name == "gaussian", "the shared shape is a Gaussian");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {
         "likelihood" => Loss::Likelihood,
         "ranked" => Loss::Ranked,
