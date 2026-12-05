@@ -84,7 +84,7 @@ impl Example {
         let notrump = count(Counting::Whole, &knowledge, None, Declarer::Me);
         let spades_threshold = threshold(Play::Real, true, Some(8), 10).unwrap();
         let notrump_threshold = threshold(Play::Real, true, None, 9).unwrap();
-        let percent = |count: f64, threshold: i32| 100.0 * chance_by_offset(count - f64::from(threshold));
+        let percent = |count: f64, threshold: i32| (100.0 * chance_by_offset(count - f64::from(threshold))).round();
         Example {
             hand,
             partner_hcp: partner.values().hcp,
@@ -98,16 +98,10 @@ impl Example {
     }
 }
 
-/// A count or a chance as the sheet writes it: a whole number, or one and
-/// a half.
+/// A count or a chance as the sheet writes it: a whole number and any
+/// eighths of one, as 26⅞.
 fn number(x: f64) -> String {
-    let whole = x.trunc().abs();
-    let sign = if x < 0.0 { "−" } else { "" };
-    match (whole, x.fract() != 0.0) {
-        (0.0, true) => format!("{sign}½"),
-        (_, true) => format!("{sign}{whole}½"),
-        (_, false) => format!("{sign}{whole}"),
-    }
+    super::in_eighths(x)
 }
 
 /// An offset from the threshold, with its sign.
@@ -136,9 +130,10 @@ mod tests {
         // 13 and 11 high-card points, partner's fourth spade, the singleton
         // diamond, less the singleton king.
         assert_eq!((13, 11), (example.hand.values().hcp, example.partner_hcp));
-        assert_eq!(13.0 + 11.0 + 1.0 + 2.0 - 1.0, example.spades);
+        assert_eq!(13.0 + 11.0 + 1.0 + 2.0 - 1.0 + 0.875, example.spades);
         assert_eq!(13.0 + 11.0 - 1.0, example.notrump);
-        assert_eq!((25, 64.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((26, 62.0), (example.spades_threshold, example.spades_percent));
         assert_eq!((24, 36.0), (example.notrump_threshold, example.notrump_percent));
+        assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }
 }

@@ -2169,11 +2169,13 @@ impl Convention {
               card points, partner's as many as they are likely to be, given what partner's \
               calls have shown and your own; one more for each of partner's trumps beyond \
               three; your short suits, a doubleton 1, a singleton 2 and a void 3, each less \
-              one for each trump you hold fewer than four; and half a point less for each of \
-              your high card points that is not protected.  For theirs: 40 less our high card \
-              points, half a point more for each of yours that is not protected, and one less \
+              one for each trump you hold fewer than four; half a point less for each of your \
+              high card points outside trumps that is not protected; and an eighth of a point \
+              more for each of your high card points in trumps.  For theirs: 40 less our high \
+              card points, half a point more for each of yours that is not protected, one less \
               for each trump of a stack, more than half of our trumps in their suit in one \
-              hand.  Each count, set against the contract's threshold, gives the chances of \
+              hand, and an eighth of a point less for each of your high card points in their \
+              trumps.  Each count, set against the contract's threshold, gives the chances of \
               each number of tricks, and so the score of our contract and of letting theirs \
               be played.",
                 "It does not double.  It leaves to the other bids the pass that would end the \

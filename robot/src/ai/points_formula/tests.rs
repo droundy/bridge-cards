@@ -48,13 +48,15 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
     // In whole points real play raises the thresholds, but not always by
     // enough to round to another.
     assert_eq!(Some(25), threshold(Play::DoubleDummy, true, Some(8), 10));
-    assert_eq!(Some(25), threshold(Play::Real, true, Some(8), 10));
+    assert_eq!(Some(26), threshold(Play::Real, true, Some(8), 10));
     assert_eq!(Some(24), threshold(Play::Real, true, None, 9));
-    assert_eq!(Some(23), threshold(Play::DoubleDummy, true, None, 9));
-    // Partner's four trumps add 1 and my doubleton diamond with four trumps 1.
-    assert_eq!(25.0, count(Counting::Whole, &knowledge, spades, Declarer::Me));
-    // Against their hearts my four of our six are a stack of one.
-    assert_eq!(17.0 - 1.0, count(Counting::Whole, &knowledge, Some(Suit::Hearts), Declarer::Left));
+    assert_eq!(Some(24), threshold(Play::DoubleDummy, true, None, 9));
+    // Partner's four trumps add 1, my doubleton diamond with four trumps 1,
+    // and my ace and king of trumps ⅞.
+    assert_eq!(25.875, count(Counting::Whole, &knowledge, spades, Declarer::Me));
+    // Against their hearts my four of our six are a stack of one, and my
+    // queen and jack of them take ⅜ more.
+    assert_eq!(17.0 - 1.0 - 0.375, count(Counting::Whole, &knowledge, Some(Suit::Hearts), Declarer::Left));
 }
 
 #[test]
@@ -62,21 +64,24 @@ fn the_bidder_weighs_what_the_sheet_prints() {
     let row: Vec<u8> = (-SHEET_OFFSETS..=SHEET_OFFSETS).map(percent_by_offset).collect();
     assert_eq!(vec![1, 2, 4, 8, 14, 24, 36, 50, 64, 76, 86, 92, 96, 98, 99], row);
     assert_eq!((1, 99), (percent_by_offset(-20), percent_by_offset(20)));
-    // A half at notrump is halfway between: 36% and 50%.
-    assert_eq!(0.43, chance_by_offset(-0.5));
-    // 4M on 8 trumps in real play: the line is 24.8 + 0.5, so the threshold is 25.
-    assert_eq!(Some(25), threshold(Play::Real, true, Some(8), 10));
+    // A count between whole points takes the chance as far between: a half
+    // between 36% and 50% is 43%.
+    assert!((chance_by_offset(-0.5) - 0.43).abs() < 1e-12);
+    // 4M on 8 trumps in real play: the line is 25.3 + 0.5, so the threshold is 26.
+    assert_eq!(Some(26), threshold(Play::Real, true, Some(8), 10));
     let chance = |points| chance_at(Counting::Whole, Play::Real, true, Some(8), 10, points).unwrap();
-    assert_eq!([0.14, 0.5, 0.76], [22.0, 25.0, 27.0].map(chance));
+    assert_eq!([0.08, 0.36, 0.64], [22.0, 25.0, 27.0].map(chance));
     let me: Cards = "S AK52 H QJ93 D 84 C 852".parse().unwrap();
     let partner: Cards = "S QJ43 H K2 D AK75 C 643".parse().unwrap();
     let knowledge = Knowledge::exact(me, partner);
     let spades = Some(Suit::Spades);
-    assert_eq!(Some(0.5), chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10));
+    // 25⅞ is an eighth below the threshold of 26.
+    let made = chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
+    assert!((made - (0.5 - 0.14 / 8.0)).abs() < 1e-12, "{made}");
     assert_eq!(None, chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 11));
     // The sheet prints the same thresholds and row.
     let html = format_as!(HTML, Sheet::new()).into_string();
-    assert!(html.contains("<td class=\"game\">25</td>") && html.contains("<td class=\"zero\">50%</td>"), "{html}");
+    assert!(html.contains("<td class=\"game\">26</td>") && html.contains("<td class=\"zero\">50%</td>"), "{html}");
 }
 
 /// Writes the [`Sheet`], as HTML, to `POINTS_SHEET`.

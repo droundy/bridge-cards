@@ -25,7 +25,7 @@ use display_as::{with_template, DisplayAs, Format, FormattedString, LaTeX, HTML,
 use expect_test::{expect, Expect};
 use std::fmt::{self, Formatter};
 use wording::{
-    and, at_least, between, count, numbered, then, Amount, Form, Markup, Number, Text, Word,
+    and, at_least, between, count, numbered, or, then, Amount, Form, Markup, Number, Text, Word,
 };
 
 mod contracts;
@@ -1040,28 +1040,33 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &HandValuation, 
         + call
         + format!(", whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
         + theirs;
-    for (part, instead) in situation.deciding(hand) {
-        let what = part_text(part, situation.part(hand, part, Some(suit), true));
-        let otherwise = if instead == Bid::Pass { Text::from("pass") } else { Text::from("bid") + instead };
-        text = text + "." + Text::from("Without") + what + "you would" + otherwise + "instead";
+    // The parts of the count that made the choice, by the call that the
+    // hand would make without each.
+    let deciding = situation.deciding(hand);
+    let mut instead: Vec<Bid> = deciding.iter().map(|&(_, b)| b).collect();
+    instead.dedup();
+    for otherwise in instead {
+        let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| part_text(part, situation.part(hand, part, Some(suit), true)));
+        let call = if otherwise == Bid::Pass { Text::from("pass") } else { Text::from("bid") + otherwise };
+        text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
     }
     Some(text)
 }
 
 /// A count to the nearest half point, as "25" or "25½".
 fn half_points(count: f64) -> String {
-    let halves = (count * 2.0).round() as i64;
-    if halves % 2 == 0 { format!("{}", halves / 2) } else { format!("{}½", halves.div_euclid(2)) }
+    super::points_formula::in_eighths((count * 2.0).round() / 2.0)
 }
 
 /// A part of the count, with what it adds.
 fn part_text(part: compete::Part, adds: f64) -> Text {
-    let amount = if adds >= 0.0 { format!("+{}", half_points(adds)) } else { format!("−{}", half_points(-adds)) };
+    let amount = if adds >= 0.0 { format!("+{}", super::points_formula::in_eighths(adds)) } else { format!("−{}", super::points_formula::in_eighths(-adds)) };
     let what = match part {
         compete::Part::Short => "your short suits",
         compete::Part::PartnerTrumps => "partner's trumps beyond three",
         compete::Part::Unprotected => "your unprotected honours",
         compete::Part::Stack => "your side's stack of their trumps",
+        compete::Part::TrumpHonours => "your high cards in trumps",
     };
     Text::from(format!("{what} ({amount})"))
 }
@@ -1353,11 +1358,11 @@ fn advice_in_competition() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
-            You should bid: if you passed, their 1♠ would make about 98%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 15 high card points. With your hand that counts 25 for 4♥, whose threshold is 24: it makes about 70%, about 8 IMPs better than passing, where their 1♠ would make about 98%. Without partner's trumps beyond three (+2) you would bid 2♥ instead.
+            You should bid: if you passed, their 1♠ would make about 99%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 15 high card points. With your hand that counts 25½ for 4♥, whose threshold is 25: it makes about 57%, about 7 IMPs better than passing, where their 1♠ would make about 99%. Without your short suits (+1), partner's trumps beyond three (+2) or your high cards in trumps (+⅜) you would bid 2♥ instead.
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
             ♥ 2♥ Competitive judgement: makes about 99%, about 7 IMPs better than passing.
-            ♥ 3♥ Competitive judgement: makes about 94%, about 7 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 89%, about 6 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21)."#]],
     );
 }

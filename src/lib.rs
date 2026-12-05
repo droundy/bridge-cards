@@ -736,11 +736,10 @@ impl Cards {
                 (lanes >> 48) as u8,
             ])
         };
+        let protected = self.suit_protected_high_card_points(lengths);
         HandValuation {
             hcp,
-            shcp: sum_lanes(
-                self.suit_protected_high_card_points(lengths) + shortage_lanes(lengths, 3),
-            ) as u8,
+            shcp: sum_lanes(protected + shortage_lanes(lengths, 3)) as u8,
             nltc2: self.new_losing_trick_count2(lengths) as u8,
             aces: sum_lanes((self.bits >> 14) & LANES) as u8,
             kings: sum_lanes((self.bits >> 13) & LANES) as u8,
@@ -748,6 +747,7 @@ impl Cards {
             length: per_suit(lengths),
             hcp_in_suit: per_suit(hcp_in_suit),
             hcp_outside_suit: per_suit(hcp_outside_suit),
+            unprotected_in_suit: per_suit(hcp_in_suit - protected),
         }
     }
 }
@@ -770,13 +770,15 @@ fn values_by_definition(cards: Cards) -> HandValuation {
         v.kings += has(13) as u8;
         long += len.saturating_sub(4);
         short += 3u8.saturating_sub(len);
-        protected += 4 * has(14) as u8 + has(13) as u8;
+        let mut in_suit = 4 * has(14) as u8 + has(13) as u8;
         if len >= 2 {
-            protected += has(13) as u8 + has(12) as u8;
+            in_suit += has(13) as u8 + has(12) as u8;
         }
         if len >= 3 {
-            protected += has(13) as u8 + has(12) as u8 + has(11) as u8;
+            in_suit += has(13) as u8 + has(12) as u8 + has(11) as u8;
         }
+        protected += in_suit;
+        v.unprotected_in_suit[suit] = hcp - in_suit;
         if len >= 1 && !has(14) {
             nltc2 += 3;
         }
@@ -1248,6 +1250,10 @@ pub struct HandValuation {
     pub hcp_in_suit: PerSuit<u8>,
     /// The number of HCP outside the suit
     pub hcp_outside_suit: PerSuit<u8>,
+    /// The HCP in the suit that are not protected, which `shcp` leaves out:
+    /// 2 of a singleton king or queen, 1 of a singleton jack or of a
+    /// doubleton king, queen or jack
+    pub unprotected_in_suit: PerSuit<u8>,
 }
 
 impl HandValuation {
@@ -1262,6 +1268,7 @@ impl HandValuation {
         length: PerSuit { internal: [13; 4] },
         hcp_in_suit: PerSuit { internal: [10; 4] },
         hcp_outside_suit: PerSuit { internal: [30; 4] },
+        unprotected_in_suit: PerSuit { internal: [2; 4] },
     };
     /// The lowest possible valuation
     pub const MIN: HandValuation = HandValuation {
@@ -1274,6 +1281,7 @@ impl HandValuation {
         length: PerSuit { internal: [0; 4] },
         hcp_in_suit: PerSuit { internal: [0; 4] },
         hcp_outside_suit: PerSuit { internal: [0; 4] },
+        unprotected_in_suit: PerSuit { internal: [0; 4] },
     };
     /// Am I greater than or equal on any parameter?
     #[inline]
@@ -1287,6 +1295,7 @@ impl HandValuation {
             || self.length.exceeds(upper.length)
             || self.hcp_in_suit.exceeds(upper.hcp_in_suit)
             || self.hcp_outside_suit.exceeds(upper.hcp_outside_suit)
+            || self.unprotected_in_suit.exceeds(upper.unprotected_in_suit)
     }
     /// Min of both
     #[inline]
@@ -1302,6 +1311,7 @@ impl HandValuation {
             length: self.length.min_with(other.length),
             hcp_in_suit: self.hcp_in_suit.min_with(other.hcp_in_suit),
             hcp_outside_suit: self.hcp_outside_suit.min_with(other.hcp_outside_suit),
+            unprotected_in_suit: self.unprotected_in_suit.min_with(other.unprotected_in_suit),
         }
     }
     /// Max of both
@@ -1318,6 +1328,7 @@ impl HandValuation {
             length: self.length.max_with(other.length),
             hcp_in_suit: self.hcp_in_suit.max_with(other.hcp_in_suit),
             hcp_outside_suit: self.hcp_outside_suit.max_with(other.hcp_outside_suit),
+            unprotected_in_suit: self.unprotected_in_suit.max_with(other.unprotected_in_suit),
         }
     }
     /// Modify self to have hcp

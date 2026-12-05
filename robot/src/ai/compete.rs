@@ -16,7 +16,7 @@
 //! doubles are left out, as are notrump and slams.
 
 use super::ensemble::{closest, Replay, OVERSAMPLE};
-use super::points_formula::{chance_at, chance_of_making, game_tricks, normal, stack, unprotected_points, whole_count, whole_short_points, Counting, Play};
+use super::points_formula::{chance_at, chance_of_making, game_tricks, normal, stack, trump_points, unprotected_points, whole_count, whole_short_points, Counting, Play};
 use super::tricks::{imps, score, Declarer, Knowledge};
 use super::{legal_bids, Convention};
 use crate::{Bid, Seat};
@@ -166,11 +166,13 @@ pub(crate) enum Part {
     Unprotected,
     /// A stack of our trumps in the opponents' suit.
     Stack,
+    /// The seat's high cards in trumps, ours or theirs.
+    TrumpHonours,
 }
 
 impl Part {
     /// Every part.
-    pub(crate) const ALL: [Part; 4] = [Part::Short, Part::PartnerTrumps, Part::Unprotected, Part::Stack];
+    pub(crate) const ALL: [Part; 5] = [Part::Short, Part::PartnerTrumps, Part::Unprotected, Part::Stack, Part::TrumpHonours];
 }
 
 /// Whether a pass after `history` would end the auction.  The judgement
@@ -248,7 +250,9 @@ impl Situation {
     pub(crate) fn part(&self, mine: &HandValuation, part: Part, strain: Option<Suit>, ours: bool) -> f64 {
         let unprotected = unprotected_points(mine) / 2.0;
         match (part, strain) {
+            (Part::Unprotected, Some(trumps)) if ours => f64::from(mine.unprotected_in_suit[trumps]) / 2.0 - unprotected,
             (Part::Unprotected, _) => if ours { -unprotected } else { unprotected },
+            (Part::TrumpHonours, Some(trumps)) => if ours { trump_points(mine, trumps) } else { -trump_points(mine, trumps) },
             (Part::Short, Some(trumps)) if ours => {
                 let mine_trumps = usize::from(mine.length[trumps]);
                 Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine_trumps, usize::from(mine.length[s])) as f64).sum()

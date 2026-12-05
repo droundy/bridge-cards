@@ -26,15 +26,16 @@
 //! made half the time in the double-dummy data (the training deals, seed 2
 //! to 4 mod 5), but with the tricks of the better declarer of the two hands.
 
-use super::{chance_at, game_tricks, normal, unprotected_points, whole_short_points, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
+use super::{chance_at, game_tricks, normal, trump_points, unprotected_points, whole_short_points, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
 use bridge_deck::{Cards, Suit};
 
 /// A hand's own part of our side's whole count in `strain` (`None` for
 /// notrump): at a suit, its high-card points, and its short suits outside
 /// trumps (a doubleton 1, a singleton 2, a void 3, less 1 for each trump it
 /// holds fewer than 4, never below 0), less ½ for each of its high-card
-/// points that `shcp` leaves out as not protected; at notrump, its high-card
-/// points less that ½ a point.
+/// points outside trumps that `shcp` leaves out as not protected, and ⅛ more
+/// for each of its high-card points in trumps; at notrump, its high-card
+/// points less ½ for each that is not protected.
 pub fn own_points(hand: Cards, strain: Option<Suit>) -> f64 {
     let values = hand.values();
     let hcp = f64::from(values.hcp);
@@ -44,7 +45,8 @@ pub fn own_points(hand: Cards, strain: Option<Suit>) -> f64 {
     };
     let mine = hand.in_suit(trumps).len();
     let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine, hand.in_suit(s).len())).sum();
-    hcp + short as f64 - unprotected
+    let unprotected = unprotected - f64::from(values.unprotected_in_suit[trumps]) / 2.0;
+    hcp + short as f64 - unprotected + trump_points(&values, trumps)
 }
 
 /// A hand's part of its partner's whole count in `strain` (`None` for
@@ -58,19 +60,19 @@ pub fn partner_points(hand: Cards, strain: Option<Suit>) -> f64 {
 
 /// The pair lines (7 to 11 tricks) and the width at a suit, by our side's
 /// trumps (6 or fewer, 7, 8, 9, 10 or more): the pair count at which the
-/// contract made half the time, double dummy, on 210,000 deals' training
-/// part.  The width is the median over the levels of the spread of counts
-/// between a quarter and three quarters, over 1.349.
+/// contract made half the time, double dummy, by the better of our two
+/// declarers, fitted by maximum likelihood with one width for the five
+/// levels, on the training part of 100,000 deals.
 const PAIR_SUIT: [([f64; 5], f64); 5] = [
-    ([23.4, 25.9, 28.3, 30.5, 33.1], 3.25),
-    ([19.3, 21.5, 24.0, 26.2, 28.9], 2.30),
-    ([17.0, 19.5, 21.9, 24.4, 27.1], 2.38),
-    ([14.9, 17.8, 20.5, 23.1, 25.9], 2.66),
-    ([13.0, 16.5, 19.6, 22.7, 25.6], 2.88),
+    ([24.6, 27.0, 29.4, 31.7, 34.0], 2.99),
+    ([20.0, 22.4, 24.8, 27.2, 29.6], 2.36),
+    ([17.7, 20.2, 22.7, 25.3, 28.0], 2.48),
+    ([15.6, 18.5, 21.2, 24.1, 26.9], 2.70),
+    ([14.1, 17.2, 20.2, 23.4, 26.4], 2.95),
 ];
 
 /// The pair lines (7 to 9 tricks) and the width at notrump.
-const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.0, 20.7, 22.4], 2.28);
+const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.1, 20.9, 22.6], 2.47);
 
 /// The chance that our side, with `fit` trumps (`None` at notrump), takes at
 /// least `tricks` tricks when the pair count (both hands' [`own_points`]) is

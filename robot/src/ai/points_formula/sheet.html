@@ -73,7 +73,9 @@ point</em> is one of a high card that is too short to be sure to take a trick, i
 <li>+1 for each of partner's trumps beyond three,</li>
 <li>+ my short suits outside trumps: a doubleton 1, a singleton 2, a void 3, each less 1
 for each trump I hold fewer than four, and never below 0,</li>
-<li>−½ for each of my unprotected points.</li>
+<li>−½ for each of my unprotected points outside trumps (honours in trumps are never
+wasted),</li>
+<li>+⅛ for each of my high-card points in trumps.</li>
 </ul>
 <h3>When we declare notrump</h3>
 <ul>
@@ -87,7 +89,8 @@ for each trump I hold fewer than four, and never below 0,</li>
 <li>their points are 40 less our high-card points,</li>
 <li>+½ for each of my unprotected points,</li>
 <li>−1 for each trump of a stack: half the difference between my trumps in their suit
-and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none).</li>
+and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none),</li>
+<li>−⅛ for each of my high-card points in their trumps.</li>
 </ul>
 <h3>When they declare notrump</h3>
 <ul>
@@ -100,8 +103,9 @@ and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 
 for suit in Suit::ALL.into_iter().rev() { %] [% suit %][% for c in self.example.hand.in_suit(*suit).rev() { c.rankname() } } %]</span>
 opposite partner's [% self.example.partner_hcp %] high-card points and four spades: for
 spades, [% self.example.hand.values().hcp + self.example.partner_hcp %] high-card points, +1
-for partner's fourth spade, +2 for the singleton diamond (four trumps to ruff with) and −1 for
-the singleton king, is [% number(self.example.spades) %]. Four spades with eight trumps has
+for partner's fourth spade, +2 for the singleton diamond (four trumps to ruff with), −1 for
+the singleton king and +⅞ for the seven points of the ace and king of spades, is
+[% number(self.example.spades) %]. Four spades with eight trumps has
 a threshold of [% self.example.spades_threshold %], so it makes
 [% number(self.example.spades_percent) %]% of the time. At notrump the singleton king
 costs 1 as well, for [% number(self.example.notrump) %] against 3NT's
@@ -135,9 +139,8 @@ costs 1 as well, for [% number(self.example.notrump) %] against 3NT's
 <tr><th>Defence sets it</th>[% for (o, p) in self.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% 100 - *p %]%</td>[% } %]</tr>
 </tbody>
 </table>
-<p>A count can end in a half: take the chance halfway between, as
-[% number(self.half_below) %]%
-for ½ below the threshold.</p>
+<p>A count can end in a fraction: take the chance as far between the whole counts on either
+side, as [% number(self.half_below) %]% for ½ below the threshold.</p>
 </section>
 
 <section>
@@ -146,9 +149,10 @@ for ½ below the threshold.</p>
 declarer next to double dummy, [% cost(REAL_PLAY_SUIT) %] of a point at a suit and
 [% cost(REAL_PLAY_NOTRUMP) %] at notrump (about a sixth of a trick and a third). The
 chances are the normal curve of one width, [% format!("{SHEET_WIDTH}") %]
-points, for every contract. They were measured on 210,000 deals played double dummy after a
-robot's opening lead: the count at which each contract made half the time on four fifths of
-them, and the one width that fits them best. Slams are left out.</p>
+points, for every contract. They were fitted to 100,000 deals played double dummy after a
+robot's opening lead, four fifths of them: for each number of trumps, the count at which each
+contract makes half the time, as the data make most likely, and then the one width that fits
+every contract best. Slams are left out.</p>
 </section>
 </main>
 </body>

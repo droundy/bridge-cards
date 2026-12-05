@@ -81,11 +81,11 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// |---|---|---|
 /// | partner's trumps beyond 3 | 1.04 each | 1 each |
 /// | a short suit, by the seat's trumps | 0.28 × (trumps − 1) a point | its short points, less 1 for each trump fewer than 4 |
-/// | not protected, at a suit | −0.59 a point | −½ a point |
-/// | the seat's ace, king and queen of trumps | +0.25 each | none |
+/// | not protected, at a suit | −0.59 a point | −½ a point, but none in trumps |
+/// | the seat's ace, king and queen of trumps | +0.25 each | ⅛ for each of its high-card points in trumps |
 /// | not protected, at notrump | −0.35 a point | −½ a point |
 /// | defending a suit, not protected | +0.42 a point | +½ a point |
-/// | defending a suit, top trumps | −0.31 each | none |
+/// | defending a suit, top trumps | −0.31 each | −⅛ for each of the seat's high-card points in their trumps |
 /// | defending a suit, a stack | −1.16 a trump | −1 a trump |
 /// | defending notrump, not protected | +0.45 a point | +½ a point |
 /// | defending notrump, a short point | −0.24 | none |
@@ -138,10 +138,29 @@ pub fn whole_count(mine: &HandValuation, partner: &HandValuation, strain: Option
     let (trumps_mine, his) = (usize::from(mine.length[trumps]), usize::from(partner.length[trumps]));
     if ours {
         let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(trumps_mine, usize::from(mine.length[s]))).sum();
-        points + his.saturating_sub(3) as f64 + short as f64 - unprotected
+        // Honours in trumps are never wasted, whatever their length.
+        let unprotected = unprotected - f64::from(mine.unprotected_in_suit[trumps]) / 2.0;
+        points + his.saturating_sub(3) as f64 + short as f64 - unprotected + trump_points(mine, trumps)
     } else {
-        points + unprotected - stack(trumps_mine, his)
+        points + unprotected - stack(trumps_mine, his) - trump_points(mine, trumps)
     }
+}
+
+/// What the high-card points of a hand with `values` in `trumps` add to the
+/// side that holds them, beyond their worth as high cards: an eighth of a
+/// point each.
+pub(crate) fn trump_points(values: &HandValuation, trumps: Suit) -> f64 {
+    f64::from(values.hcp_in_suit[trumps]) / 8.0
+}
+
+/// `x` to the nearest eighth, written as a whole number and a fraction, as
+/// 26⅞ or −⅜.
+pub fn in_eighths(x: f64) -> String {
+    const EIGHTHS: [&str; 8] = ["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"];
+    let eighths = (x.abs() * 8.0).round() as u64;
+    let (whole, part) = (eighths / 8, EIGHTHS[(eighths % 8) as usize]);
+    let sign = if x < 0.0 && eighths > 0 { "−" } else { "" };
+    if whole == 0 && !part.is_empty() { format!("{sign}{part}") } else { format!("{sign}{whole}{part}") }
 }
 
 /// The high-card points of a hand with `values` that are not protected, as
@@ -206,25 +225,27 @@ const DECIMAL: Table = Table {
     notrump: [([19.9, 21.7, 23.6], 2.50), ([20.0, 21.8, 23.6], 2.51)],
 };
 
-/// [`Counting::Whole`]'s table.
+/// [`Counting::Whole`]'s table.  Its lines and widths are fitted by
+/// maximum likelihood, one width for the five levels of each fit and side,
+/// on the training part of 100,000 deals (the `rules/mle_lines.py` script).
 const WHOLE: Table = Table {
     suit: [
         [
-            ([23.9, 26.2, 28.6, 31.1, 33.2], 3.11),
-            ([19.6, 22.0, 24.3, 26.5, 29.2], 2.46),
-            ([17.3, 19.8, 22.3, 24.9, 27.6], 2.52),
-            ([15.1, 18.1, 20.9, 23.8, 26.7], 2.98),
-            ([12.9, 16.8, 19.8, 23.0, 26.6], 3.41),
+            ([24.5, 26.9, 29.3, 31.6, 33.9], 3.01),
+            ([20.0, 22.3, 24.7, 27.1, 29.5], 2.47),
+            ([17.6, 20.1, 22.7, 25.3, 28.0], 2.68),
+            ([15.5, 18.4, 21.3, 24.1, 27.0], 3.01),
+            ([13.8, 17.0, 20.2, 23.5, 26.7], 3.40),
         ],
         [
-            ([23.2, 25.4, 27.9, 30.3, 32.6], 3.45),
-            ([17.7, 20.0, 22.4, 24.7, 27.2], 2.30),
-            ([15.1, 17.7, 20.0, 22.7, 25.5], 2.69),
-            ([11.7, 14.8, 17.7, 20.6, 23.5], 3.12),
-            ([9.1, 12.7, 15.6, 19.3, 22.4], 3.81),
+            ([23.1, 25.5, 27.9, 30.2, 32.5], 3.19),
+            ([17.3, 19.7, 22.1, 24.4, 26.8], 2.42),
+            ([14.7, 17.3, 19.8, 22.4, 25.1], 2.76),
+            ([11.4, 14.4, 17.3, 20.2, 23.1], 3.21),
+            ([9.0, 12.4, 15.7, 19.0, 22.3], 3.78),
         ],
     ],
-    notrump: [([19.7, 21.4, 23.4], 2.40), ([20.4, 22.1, 23.9], 2.39)],
+    notrump: [([19.9, 21.7, 23.6], 2.59), ([20.4, 22.2, 24.1], 2.57)],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
@@ -295,12 +316,14 @@ pub fn percent_by_offset(offset: i32) -> u8 {
 
 /// The chance of making a contract when the count is `offset` points above
 /// its threshold, as the [`Sheet`] prints it ([`percent_by_offset`]); a
-/// count can end in a half, for the unprotected points, which takes the
-/// chance halfway between those of the whole counts on either side.
+/// count can end in a fraction, for unprotected points and points in trumps,
+/// which takes the chance as far between those of the whole counts on
+/// either side.
 pub fn chance_by_offset(offset: f64) -> f64 {
-    let below = percent_by_offset(offset.floor() as i32);
-    let above = percent_by_offset(offset.ceil() as i32);
-    f64::from(u16::from(below) + u16::from(above)) / 200.0
+    let below = f64::from(percent_by_offset(offset.floor() as i32));
+    let above = f64::from(percent_by_offset(offset.ceil() as i32));
+    let between = offset - offset.floor();
+    ((1.0 - between) * below + between * above) / 100.0
 }
 
 /// The normal curve of the count less the contract's line, over its width.
