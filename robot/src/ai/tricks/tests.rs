@@ -428,6 +428,8 @@ struct Point {
     dealer: Seat,
     history: Vec<Bid>,
     system: BiddingSystem,
+    /// How many moments the deal's auction has to choose from.
+    moments: usize,
 }
 
 /// What a fit tells the seat of partner's hand.
@@ -483,6 +485,7 @@ fn points_of(line: &str, per_deal: usize, partner: Partner) -> Vec<Point> {
             dealer,
             history: bids[..i].to_vec(),
             system,
+            moments: bids.len() - 3,
         });
     }
     out
@@ -1208,10 +1211,11 @@ struct Dealt {
     misfits: f64,
 }
 
-/// A moment of [`score_two_stage_tricks`]: its questions, what partner has
-/// done (of [`PARTNER_DID`]), and how the hands dealt by the bounds and
-/// those replayed place partner's real hand.
+/// A moment of [`score_two_stage_tricks`]: its weight, its questions, what
+/// partner has done (of [`PARTNER_DID`]), and how the hands dealt by the
+/// bounds and those replayed place partner's real hand.
 struct Moment {
+    weight: f64,
     questions: Vec<Scored>,
     partner_did: usize,
     dealt: [Option<Dealt>; 2],
@@ -1222,13 +1226,13 @@ struct Moment {
 /// mean beside the root of the mean dealt variance (the two are the same
 /// when the real hands are drawn as the dealt ones are), how often the
 /// transform falls in the central 50% and 90%, and its histogram in tenths,
-/// in percent.
-fn diagnostic(placed: &[&Placed]) -> String {
-    let n = placed.len().max(1) as f64;
-    let mean = |f: &dyn Fn(&Placed) -> f64| placed.iter().map(|p| f(p)).sum::<f64>() / n;
-    let mut histogram = [0usize; 10];
-    for p in placed {
-        histogram[((p.pit * 10.0) as usize).min(9)] += 1;
+/// in percent; each of `placed` with its weight.
+fn diagnostic(placed: &[(&Placed, f64)]) -> String {
+    let n = placed.iter().map(|(_, w)| w).sum::<f64>().max(1e-300);
+    let mean = |f: &dyn Fn(&Placed) -> f64| placed.iter().map(|(p, w)| w * f(p)).sum::<f64>() / n;
+    let mut histogram = [0.0; 10];
+    for (p, w) in placed {
+        histogram[((p.pit * 10.0) as usize).min(9)] += w;
     }
     format!(
         "{:>6} {:>6.2} {:>6.2} {:>5.2} {:>5.2} {:>5.1}% {:>5.1}%  {}",
@@ -1239,7 +1243,7 @@ fn diagnostic(placed: &[&Placed]) -> String {
         mean(&|p| p.variance).sqrt(),
         100.0 * mean(&|p| f64::from(u8::from((0.25..0.75).contains(&p.pit)))),
         100.0 * mean(&|p| f64::from(u8::from((0.05..0.95).contains(&p.pit)))),
-        histogram.map(|h| format!("{:>3.0}", 100.0 * h as f64 / n)).join(" ")
+        histogram.map(|h| format!("{:>3.0}", 100.0 * h / n)).join(" ")
     )
 }
 
@@ -1263,7 +1267,12 @@ fn diagnostic(placed: &[&Placed]) -> String {
 /// replayed; how well each calibrates the chance of making game for the
 /// seat's side; and, for the second stage alone, how the dealt hands of
 /// partner place partner's real high-card points and lengths, by what
-/// partner has done by the moment.  On `PLAY_THREADS` (6) threads.
+/// partner has done by the moment.  With `TRICKS_MOMENTS=every` (rather
+/// than `deal`), each moment is weighed by how many its deal's auction has
+/// to choose from, so that every moment of every auction counts alike, as
+/// a robot meets them, and not each deal: one moment of each deal favours
+/// the moments of short auctions, whose hands are weak.  On `PLAY_THREADS`
+/// (6) threads.
 #[test]
 #[ignore = "deals hands for every test moment for minutes"]
 fn score_two_stage_tricks() {
@@ -1276,6 +1285,11 @@ fn score_two_stage_tricks() {
     let replayed: usize = var("TRICKS_REPLAYED", "5000").parse().unwrap();
     let deals: usize = var("TRICKS_DEALS", "1000000000").parse().unwrap();
     let threads: usize = var("PLAY_THREADS", "6").parse().unwrap();
+    let every = match var("TRICKS_MOMENTS", "deal").as_str() {
+        "deal" => false,
+        "every" => true,
+        other => panic!("TRICKS_MOMENTS is deal or every, not {other}"),
+    };
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     let started = std::time::Instant::now();
     let lines: Vec<String> = std::env::var("TRICKS_DATA")
@@ -1302,6 +1316,7 @@ fn score_two_stage_tricks() {
                     closest(knowledge.deals(&mut rng, dealt * OVERSAMPLE), dealt, |d| replay.calls_missed(&[d[1], d[2], d[3]]))
                 });
                 let real = Knowledge::exact(knowledge.hand, point.partner);
+                let weight_of_moment = if every { point.moments as f64 } else { 1.0 };
                 let mut questions = Vec::with_capacity(20);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
@@ -1318,7 +1333,7 @@ fn score_two_stage_tricks() {
                         });
                         questions.push(Scored {
                             kind: kind(strain, declarer),
-                            weights: [1.0, f64::from(weight(knowledge, strain, declarer, Some((NoFit::Known, 0.05))))],
+                            weights: [1.0, f64::from(weight(knowledge, strain, declarer, Some((NoFit::Known, 0.05))))].map(|w| w * weight_of_moment),
                             logs: chances.map(|c| c.map(|c| c[tricks].max(1e-300).ln())),
                             game,
                         });
@@ -1347,7 +1362,7 @@ fn score_two_stage_tricks() {
                 if count.is_multiple_of(5000) {
                     println!("    {count} moments in {:.0} s", started.elapsed().as_secs_f64());
                 }
-                Moment { questions, partner_did, dealt }
+                Moment { weight: weight_of_moment, questions, partner_did, dealt }
             })
             .collect()
     });
@@ -1375,20 +1390,23 @@ fn score_two_stage_tricks() {
     // How well each model calibrates the chance of making game, when the
     // seat's side declares.
     for (m, name) in MODELS.iter().enumerate() {
-        let mut bins = [(0.0f64, 0.0f64, 0usize); 10];
-        for (made, chances) in moments.iter().flat_map(|m| &m.questions).filter_map(|q| q.game) {
-            let Some(p) = chances[m] else { continue };
-            let bin = ((p * 10.0) as usize).min(9);
-            bins[bin].0 += p;
-            bins[bin].1 += f64::from(u8::from(made));
-            bins[bin].2 += 1;
+        let mut bins = [(0.0f64, 0.0f64, 0.0f64, 0usize); 10];
+        for moment in &moments {
+            for (made, chances) in moment.questions.iter().filter_map(|q| q.game) {
+                let Some(p) = chances[m] else { continue };
+                let (bin, w) = (((p * 10.0) as usize).min(9), moment.weight);
+                bins[bin].0 += w * p;
+                bins[bin].1 += w * f64::from(u8::from(made));
+                bins[bin].2 += w;
+                bins[bin].3 += 1;
+            }
         }
-        if bins.iter().all(|b| b.2 == 0) {
+        if bins.iter().all(|b| b.3 == 0) {
             continue;
         }
         println!("\nthe chance of making game by {name}, against how often it made, every game of the seat's side:");
-        for (b, (p, made, n)) in bins.iter().enumerate().filter(|(_, b)| b.2 > 0) {
-            println!("    {:.1}-{:.1}: {n:>9} games, predicted {:.3}, made {:.3}", b as f64 / 10.0, (b + 1) as f64 / 10.0, p / *n as f64, made / *n as f64);
+        for (b, (p, made, w, n)) in bins.iter().enumerate().filter(|(_, b)| b.3 > 0) {
+            println!("    {:.1}-{:.1}: {n:>9} games, predicted {:.3}, made {:.3}", b as f64 / 10.0, (b + 1) as f64 / 10.0, p / w, made / w);
         }
     }
 
@@ -1399,9 +1417,9 @@ fn score_two_stage_tricks() {
         for (what, of) in [("high-card points", 0), ("length in each suit", 1)] {
             println!("  {what}:");
             for (d, did) in PARTNER_DID.iter().chain(["at any moment"].iter()).enumerate() {
-                let at: Vec<&Dealt> = chosen.iter().filter(|m| d == PARTNER_DID.len() || m.partner_did == d).filter_map(|m| m.dealt[e].as_ref()).collect();
-                let placed: Vec<&Placed> = if of == 0 { at.iter().map(|d| &d.hcp).collect() } else { at.iter().flat_map(|d| &d.lengths).collect() };
-                let misfits = at.iter().map(|d| d.misfits).sum::<f64>() / at.len().max(1) as f64;
+                let at: Vec<(&Dealt, f64)> = chosen.iter().filter(|m| d == PARTNER_DID.len() || m.partner_did == d).filter_map(|m| Some((m.dealt[e].as_ref()?, m.weight))).collect();
+                let placed: Vec<(&Placed, f64)> = if of == 0 { at.iter().map(|&(d, w)| (&d.hcp, w)).collect() } else { at.iter().flat_map(|&(d, w)| d.lengths.iter().map(move |p| (p, w))).collect() };
+                let misfits = at.iter().map(|(d, w)| w * d.misfits).sum::<f64>() / at.iter().map(|(_, w)| w).sum::<f64>().max(1e-300);
                 println!("    {did:>18} {}  {:.2}% misfit", diagnostic(&placed), 100.0 * misfits);
             }
         }
