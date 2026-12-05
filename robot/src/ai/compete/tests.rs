@@ -137,3 +137,96 @@ fn score_competitive_judgement() {
     }
     println!("IMPs of the changed auctions: {histogram:?}");
 }
+
+#[test]
+#[ignore = "prints what the judgement weighs"]
+fn print_a_judgement() {
+    let table = BiddingSystem::Sayc.convention();
+    let hand: Cards = "S K72 H J92 D 754 C QJT6".parse().unwrap();
+    let history = calls("1S 2H");
+    let situation = table.situation(&history).unwrap();
+    println!("{situation:?}");
+    for w in situation.weigh(&hand.values()) {
+        println!("{w:?}");
+    }
+}
+
+/// `table` without its `Judged` entries: the table as it bid before them.
+fn without_judgement(table: &Convention) -> Convention {
+    let mut old = Convention::new("without judgement");
+    for entry in table.entries() {
+        if !matches!(entry, Convention::Judged { .. }) {
+            old.add(entry.clone());
+        }
+    }
+    old
+}
+
+/// Scores the `Judged` entries on the test deals (seed 0 mod 5) of
+/// `TRICKS_DATA`, at most `COMPETE_DEALS` of them: each deal is bid by its
+/// system's table, with one side's seats using the table as it is and the
+/// other's the table without its `Judged` entries, and the other way round,
+/// against all four without them; the final contracts are scored in double
+/// dummy as the data give them.  Sheets has no `Judged` entries, so its
+/// deals are left out.
+#[test]
+#[ignore = "bids thousands of deals for minutes"]
+fn score_judged_entries() {
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
+    let lines: Vec<String> = std::env::var("TRICKS_DATA")
+        .expect("TRICKS_DATA")
+        .split(',')
+        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
+        .filter(|line| !line.contains(r#""system":"sheets""#) && serde_json::from_str::<serde_json::Value>(line).unwrap()["seed"].as_u64().unwrap().is_multiple_of(5))
+        .take(deals)
+        .collect();
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne]
+        .into_iter()
+        .map(|system| {
+            let table = system.convention();
+            let old = without_judgement(&table);
+            (system, table, old)
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let gains: Vec<[Option<i32>; 2]> = lines
+        .par_iter()
+        .map(|line| {
+            let record: serde_json::Value = serde_json::from_str(line).unwrap();
+            let system = parse_system(record["system"].as_str().unwrap()).unwrap();
+            let dealer = parse_seat(record["dealer"].as_str().unwrap()).unwrap();
+            let hand = |seat: Seat| record["hands"][seat.name()].as_str().unwrap().parse::<Cards>().unwrap();
+            let hands = Seated::new([Seat::South, Seat::West, Seat::North, Seat::East].map(hand));
+            let (_, table, old) = tables.iter().find(|(s, _, _)| *s == system).unwrap();
+            let bid = |judging: [bool; 4]| {
+                let mut bids: Vec<Bid> = Vec::new();
+                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                    let seat = dealer + bids.len();
+                    let by: &Convention = if judging[seat as usize] { table } else { old };
+                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].values()) });
+                }
+                bids
+            };
+            let plain = bid([false; 4]);
+            [Seat::South, Seat::West].map(|side| {
+                let judged = bid(std::array::from_fn(|i| i == side as usize || i == (side + 2) as usize));
+                (judged != plain).then(|| imps(our_score(&record, &judged, dealer, side) - our_score(&record, &plain, dealer, side)))
+            })
+        })
+        .collect();
+    let changed: Vec<f64> = gains.iter().flatten().flatten().map(|&g| f64::from(g)).collect();
+    let n = (gains.len() * 2) as f64;
+    let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
+    let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
+    println!(
+        "{} deals, each side judging in turn, in {:.0} s: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
+        gains.len(),
+        started.elapsed().as_secs_f64(),
+        changed.len(),
+        n,
+        100.0 * changed.len() as f64 / n,
+        mean,
+        (variance / changed.len().max(1) as f64).sqrt(),
+        changed.iter().sum::<f64>() / n
+    );
+}

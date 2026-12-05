@@ -15,7 +15,7 @@
 //! counts, lists and verbs agree wherever a phrase ends up, and the advice
 //! reads the same as HTML or plain text.
 use super::rules::Rule;
-use super::{bids_string, legal_bids, Convention, Fit, Forcing, ShapeRule};
+use super::{bids_string, compete, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
 use bridge_deck::{Cards, HandValuation, Suit};
 #[cfg(test)]
@@ -215,6 +215,9 @@ impl Convention {
                 "Partner's bid is game forcing, so keep bidding until you reach game.",
             )),
             (Forcing::Forcing, _) => Some(Text::from("Partner's bid is forcing, so you must bid.")),
+            (_, Some(pass)) if !pass.fits() && pass.judged.is_some() => Some(
+                Text::from("You should bid: if you passed,") + pass.judged.clone().unwrap_or_default() + ".",
+            ),
             (_, Some(pass)) if !pass.fits() => Some(
                 Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
             ),
@@ -231,6 +234,8 @@ impl Convention {
             // contracts, and why not to pass above.  An ask for aces shows
             // nothing, so it is mentioned only when it fits.
             .filter(|c| c.needs.is_none() && !c.places() && (c.bid != Bid::Pass || c.fits()))
+            // A call that the competitive judgement does not weigh is not one.
+            .filter(|c| c.judged.is_some() || !matches!(c.meaning, Convention::Judging { .. }))
             .filter(|c| c.fits() || !matches!(c.meaning, Convention::SlamAsk { .. }))
             .collect();
         closest.sort_by_key(|c| (!c.fits(), c.distance));
@@ -469,6 +474,8 @@ struct Candidate {
     /// How far the hand is from fitting, to find the closest misses.
     distance: u32,
     strain: Strain,
+    /// For a call of the competitive judgement, what it weighs.
+    judged: Option<Text>,
 }
 
 impl Candidate {
@@ -486,6 +493,10 @@ impl Candidate {
             Some(Convention::Natural { min, .. }) => Some(*min),
             _ => None,
         };
+        let judged = match &meaning {
+            Convention::Judging { call, situation, .. } => judged_text(*call, situation, hand, rank.is_some()),
+            _ => None,
+        };
         Candidate {
             bid,
             needs: together.map(|t| {
@@ -499,6 +510,7 @@ impl Candidate {
             // shown, so its entry says better what it is about.
             strain: Strain::of(bid, together.as_ref().unwrap_or(&min)),
             meaning,
+            judged,
         }
     }
 
@@ -545,6 +557,9 @@ impl Candidate {
 
     /// Why the robot makes this bid, which fits the hand.
     fn reason(&self, hand: &HandValuation) -> Text {
+        if let Some(judged) = &self.judged {
+            return judged.clone() + ".";
+        }
         if let Some(needs) = &self.needs {
             return needs.clone().capitalized() + ", and you have that.";
         }
@@ -575,6 +590,7 @@ impl Candidate {
                 title + ": also fits, but the system prefers" + chosen.bid + "."
             }
             (None, ..) if self.fits() => title + ": fits.",
+            _ if self.judged.is_some() => title + ":" + self.judged.clone().unwrap_or_default() + ".",
             (_, Some(needs), Some(verdict)) => {
                 title + ":" + needs.clone() + ";" + verdict.clone() + "."
             }
@@ -990,6 +1006,66 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
     }
 }
 
+/// What the competitive judgement weighs for `call` in its `situation` with
+/// `hand`, or nothing for a call that it does not weigh.  For a bid: the
+/// chance that its contract makes and the IMPs that it is expected to gain
+/// over passing; with `full`, for the bid that the hand makes, also partner's
+/// likely high-card points, the count and the threshold that the chance
+/// comes from, the opponents' contract, and the parts of the count without
+/// which the hand would call otherwise.  For a pass, how often the
+/// opponents' contract makes.
+fn judged_text(call: Bid, situation: &compete::Situation, hand: &HandValuation, full: bool) -> Option<Text> {
+    use super::points_formula::{threshold, Play};
+    let weighed = situation.weigh(hand);
+    let pass = &weighed[0];
+    let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
+    let theirs = Text::from("their") + pass.contract + "would make about" + percent(pass.chance);
+    if call == Bid::Pass {
+        return Some(theirs);
+    }
+    let w = weighed.iter().find(|w| w.call == call)?;
+    let gain = if w.score >= 0.0 {
+        format!("about {:.0} IMPs better than passing", w.score)
+    } else {
+        format!("about {:.0} IMPs worse than passing", -w.score)
+    };
+    if !full {
+        return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
+    }
+    let Bid::Suit(level, suit) = call else { return None };
+    let fit = usize::from(hand.length[suit]) + situation.fewest(suit);
+    let line = threshold(Play::Real, true, Some(fit), level + 6)?;
+    let mut text = Text::from(format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand.hcp)))
+        + format!("With your hand that counts {} for", half_points(w.count))
+        + call
+        + format!(", whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
+        + theirs;
+    for (part, instead) in situation.deciding(hand) {
+        let what = part_text(part, situation.part(hand, part, Some(suit), true));
+        let otherwise = if instead == Bid::Pass { Text::from("pass") } else { Text::from("bid") + instead };
+        text = text + "." + Text::from("Without") + what + "you would" + otherwise + "instead";
+    }
+    Some(text)
+}
+
+/// A count to the nearest half point, as "25" or "25½".
+fn half_points(count: f64) -> String {
+    let halves = (count * 2.0).round() as i64;
+    if halves % 2 == 0 { format!("{}", halves / 2) } else { format!("{}½", halves.div_euclid(2)) }
+}
+
+/// A part of the count, with what it adds.
+fn part_text(part: compete::Part, adds: f64) -> Text {
+    let amount = if adds >= 0.0 { format!("+{}", half_points(adds)) } else { format!("−{}", half_points(-adds)) };
+    let what = match part {
+        compete::Part::Short => "your short suits",
+        compete::Part::PartnerTrumps => "partner's trumps beyond three",
+        compete::Part::Unprotected => "your unprotected honours",
+        compete::Part::Stack => "your side's stack of their trumps",
+    };
+    Text::from(format!("{what} ({amount})"))
+}
+
 /// The shape rules of the way that `hand` fits `meaning`.
 fn fitting_rules(meaning: &Convention, hand: &HandValuation) -> Vec<ShapeRule> {
     match meaning {
@@ -1267,7 +1343,8 @@ fn advice_on_a_rebid_after_one_notrump() {
 fn advice_in_competition() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
-    // With nine trumps the three level is safe.
+    // With nine trumps and partner opening, the competitive judgement bids
+    // game over their overcall, as three would leave it only a part-score.
     check(
         &[Suit(1, Hearts), Suit(1, Spades)],
         "S 32 H K432 D A432 C 432",
@@ -1276,7 +1353,11 @@ fn advice_in_competition() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
-            Suggested: 3♥ Law of total tricks. It needs 9+ hearts between you, and you have that.
+            You should bid: if you passed, their 1♠ would make about 98%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 15 high card points. With your hand that counts 25 for 4♥, whose threshold is 24: it makes about 70%, about 8 IMPs better than passing, where their 1♠ would make about 98%. Without partner's trumps beyond three (+2) you would bid 2♥ instead.
+            ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
+            ♥ 2♥ Competitive judgement: makes about 99%, about 7 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 94%, about 7 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21)."#]],
     );
 }

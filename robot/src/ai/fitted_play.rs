@@ -8055,7 +8055,7 @@ mod tests {
                         assert!((total - 1.0).abs() < 1e-9, "the odds sum to {total}");
                         let planned: f64 = view.run_plan(card).iter().sum();
                         assert!((planned - 1.0).abs() < 1e-9, "the planned odds sum to {planned}");
-                        let least = odds.iter().position(|&p| p > 1e-12).unwrap();
+                        let least = odds.iter().position(|&p| p > 0.0).unwrap();
                         assert_eq!(least, sure, "{odds:?}");
                         runs[sure] += 1;
                         checked += 1;

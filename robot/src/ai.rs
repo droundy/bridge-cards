@@ -757,6 +757,21 @@ pub enum Convention {
         the_name: &'static str,
         auctions: Auctions,
     },
+    /// A pass, or a natural bid in a suit up to game, when the opponents have
+    /// bid last, which means whatever the competitive judgement makes it
+    /// mean (see `compete`).  Like `Natural`, it is a default, and only where
+    /// the judgement weighs the calls ([`compete::judges`]).
+    Judged {
+        the_name: &'static str,
+        auctions: Auctions,
+    },
+    /// What the competitive judgement makes of a call: the hands with which
+    /// it makes that call in the `situation` of the auction.
+    Judging {
+        the_name: &'static str,
+        call: Bid,
+        situation: Arc<compete::Situation>,
+    },
     /// What the contract rules make of a bid: the hands that make it, and
     /// why.  Placing a contract opposite a limit bid shows nothing, so then
     /// its bounds say only when the robot bids it.
@@ -940,6 +955,11 @@ thread_local! {
     static SHOWN_MEMO: std::cell::RefCell<ShownMemo> = const {
         std::cell::RefCell::new(ShownMemo { table: 0, bids: Vec::new(), bounds: [None; 4] })
     };
+    /// The last situation of the competitive judgement found on this
+    /// thread: the table's id, the auction, and the situation.
+    static SITUATION_MEMO: std::cell::RefCell<(u64, Vec<Bid>, Option<Arc<compete::Situation>>)> = const {
+        std::cell::RefCell::new((0, Vec::new(), None))
+    };
 }
 
 impl Meanings {
@@ -1071,7 +1091,8 @@ impl Convention {
                 (*min, *max)
             }
             Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
-            Convention::Ordered { .. } | Convention::Contract { .. } => {
+            Convention::Judging { call, situation, .. } => situation.bounds(*call),
+            Convention::Ordered { .. } | Convention::Contract { .. } | Convention::Judged { .. } => {
                 (HandValuation::MIN, HandValuation::MAX)
             }
         }
@@ -1095,6 +1116,7 @@ impl Convention {
                 ..
             } => explored_fits(min, max, exploration, hand),
             Convention::SlamAsk { asking, .. } => asking_fits(asking, hand),
+            Convention::Judging { call, situation, .. } => situation.best(hand) == *call,
             _ => {
                 let (min, max) = self.bounds();
                 !hand.exceeds(max) && !min.exceeds(*hand)
@@ -1109,6 +1131,10 @@ impl Convention {
         match self {
             Convention::Contracted { min, max, .. } | Convention::Explored { min, max, .. } => {
                 !hand.exceeds(*max) && !min.exceeds(*hand)
+            }
+            Convention::Judging { .. } => {
+                let (min, max) = self.bounds();
+                !hand.exceeds(max) && !min.exceeds(*hand)
             }
             Convention::SlamAsk { .. } => true,
             Convention::Either(options) => options.iter().any(|c| c.describes(hand)),
@@ -1184,10 +1210,36 @@ impl Convention {
                 {
                     default = Some(i);
                 }
+                Convention::Judged { auctions, .. }
+                    if default.is_none()
+                        && auctions.matches(bids)
+                        && compete::judges(&bids[..bids.len() - 1])
+                        && !(bids.last() == Some(&Bid::Pass) && compete::passes_out(&bids[..bids.len() - 1])) =>
+                {
+                    default = Some(i);
+                }
                 _ => (),
             }
         }
         default
+    }
+    /// The situation that the competitive judgement weighs after `history`,
+    /// if it weighs it; remembered for the last auction asked about on this
+    /// thread.  It weighs every legal call it knows, so that when its best is
+    /// one that another entry describes, no `Judged` entry fits.
+    fn situation(&self, history: &[Bid]) -> Option<Arc<compete::Situation>> {
+        let Convention::Ordered { meanings, .. } = self else { return None };
+        let id = meanings.id.load(std::sync::atomic::Ordering::Relaxed);
+        let remembered = SITUATION_MEMO.with(|memo| {
+            let memo = memo.borrow();
+            (memo.0 == id && memo.1 == history).then(|| memo.2.clone())
+        });
+        if let Some(situation) = remembered {
+            return situation;
+        }
+        let situation = compete::Situation::new(self, history, legal_bids(history)).map(Arc::new);
+        SITUATION_MEMO.with(|memo| *memo.borrow_mut() = (id, history.to_vec(), situation.clone()));
+        situation
     }
     /// What the entry at `index` of this table says about the last of
     /// `bids`, whose `bids_string` is `auction`, if it describes it.
@@ -1222,6 +1274,20 @@ impl Convention {
                     .collect(),
                 forcing: *forcing,
             }),
+            Convention::Judged { the_name, auctions } if auctions.matches(bids) => {
+                if !in_table {
+                    return Some(entry.clone());
+                }
+                if !is_default {
+                    return None;
+                }
+                let situation = self.situation(&bids[..bids.len() - 1])?;
+                Some(Convention::Judging {
+                    the_name,
+                    call: *bids.last().unwrap(),
+                    situation,
+                })
+            }
             Convention::Natural {
                 the_name,
                 auctions,
@@ -1408,8 +1474,21 @@ impl Convention {
                     suit_ranges(min, max)
                 )
             }
-            Convention::Contract { the_name, .. } => {
+            Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
+            }
+            Convention::Judging { the_name, call, .. } => {
+                let (min, max) = self.bounds();
+                let what = if *call == Bid::Pass {
+                    "Passing scores best: defending their contract, by the chances of the points sheet."
+                } else {
+                    "It scores best of the bids up to game and passing, by the chances of the points sheet."
+                };
+                format_as!(HTML,
+                    "<strong>" the_name "</strong><br/>"
+                    suit_ranges(&min, &max) ""
+                    what
+                )
             }
             Convention::Contracted {
                 the_name, reason, ..
@@ -1462,6 +1541,8 @@ impl Convention {
             | Convention::Contracted { the_name, .. }
             | Convention::Explored { the_name, .. }
             | Convention::SlamAsk { the_name, .. }
+            | Convention::Judged { the_name, .. }
+            | Convention::Judging { the_name, .. }
             | Convention::Ordered { the_name, .. } => the_name,
             Convention::Either(options) => options[0].the_name(),
         }
@@ -1476,7 +1557,9 @@ impl Convention {
             Convention::Contract { the_name, .. }
             | Convention::Contracted { the_name, .. }
             | Convention::Explored { the_name, .. }
-            | Convention::SlamAsk { the_name, .. } => format_as!(HTML, the_name),
+            | Convention::SlamAsk { the_name, .. }
+            | Convention::Judged { the_name, .. }
+            | Convention::Judging { the_name, .. } => format_as!(HTML, the_name),
             Convention::Ordered { the_name, .. } => format_as!(HTML, the_name),
             Convention::Either(options) => options[0].name(),
         }
@@ -1488,7 +1571,9 @@ impl Convention {
             Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } => *forcing,
             Convention::Natural { .. }
             | Convention::Contract { .. }
-            | Convention::Contracted { .. } => Forcing::Passable,
+            | Convention::Contracted { .. }
+            | Convention::Judged { .. }
+            | Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
             Convention::SlamAsk { .. } => Forcing::Forcing,
@@ -1598,7 +1683,8 @@ impl Convention {
             | Convention::Rule { auctions, .. }
             | Convention::Natural { auctions, .. }
             | Convention::Forced { auctions, .. }
-            | Convention::Contract { auctions, .. } => Some(auctions),
+            | Convention::Contract { auctions, .. }
+            | Convention::Judged { auctions, .. } => Some(auctions),
             _ => None,
         }
     }
@@ -1610,7 +1696,8 @@ impl Convention {
             | Convention::Rule { auctions, .. }
             | Convention::Natural { auctions, .. }
             | Convention::Forced { auctions, .. }
-            | Convention::Contract { auctions, .. } => *auctions = Auctions::of(pattern.clone()),
+            | Convention::Contract { auctions, .. }
+            | Convention::Judged { auctions, .. } => *auctions = Auctions::of(pattern.clone()),
             _ => unreachable!(),
         }
         entry
@@ -2066,6 +2153,19 @@ impl Convention {
     }
 
     /// Natural fallbacks for competitive and slam auctions.
+    /// After the opponents have bid, passing and natural bids in a suit up
+    /// to game, weighed by the competitive judgement (see `compete`), ahead
+    /// of the natural bids, which they are to replace.
+    fn add_judged_bids(&mut self) {
+        let calls: Vec<String> = std::iter::once("P$".to_string())
+            .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+            .collect();
+        self.add(Convention::Judged {
+            the_name: "Competitive judgement",
+            auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
+        });
+    }
+
     fn add_natural_bids(&mut self) {
         let sheets = self;
         sheets.explain(Explanation::new(

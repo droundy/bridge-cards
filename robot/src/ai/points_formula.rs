@@ -153,14 +153,14 @@ pub(crate) fn unprotected_points(values: &HandValuation) -> f64 {
 
 /// The trumps of a stack, against the opponents' suit: how many more than
 /// half of our `mine` and `his` trumps in it one of our hands holds.
-fn stack(mine: usize, his: usize) -> f64 {
+pub(crate) fn stack(mine: usize, his: usize) -> f64 {
     mine.max(his) as f64 - ((mine + his) as f64 / 2.0).ceil()
 }
 
 /// The whole points of a side suit of `length` cards when the seat has
 /// `trumps` trumps to ruff with: its short points (a doubleton 1, a
 /// singleton 2, a void 3) less 1 for each trump fewer than 4.
-fn whole_short_points(trumps: usize, length: usize) -> usize {
+pub(crate) fn whole_short_points(trumps: usize, length: usize) -> usize {
     3usize.saturating_sub(length).saturating_sub(4usize.saturating_sub(trumps))
 }
 
@@ -341,7 +341,7 @@ fn line(counting: Counting, ours: bool, fit: Option<usize>, tricks: usize) -> Op
 }
 
 /// The standard normal distribution's chance of a value below `x`.
-fn normal(x: f64) -> f64 {
+pub(crate) fn normal(x: f64) -> f64 {
     0.5 * erfc(-x / std::f64::consts::SQRT_2)
 }
 

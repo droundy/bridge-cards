@@ -1779,12 +1779,15 @@ mod tests {
         let replay = hidden.replay(&convention);
         let mut rng = StdRng::seed_from_u64(46);
         let dealt = hidden.posterior(&mut rng, 100, &replay, MISS);
-        assert_eq!(0, dealt.padded);
         let exact = dealt
             .deals
             .iter()
             .filter(|deal| replay.calls_missed(deal) == 0)
             .count();
+        // The passes over 1NT mean what the competitive judgement makes them
+        // mean, which few of the hands dealt to fit their bounds miss, so a
+        // few deals may come from beyond them.
+        assert!(dealt.padded * 5 <= dealt.deals.len(), "{} padded", dealt.padded);
         assert!(exact * 3 >= dealt.deals.len() * 2, "{exact} of 100");
     }
 
