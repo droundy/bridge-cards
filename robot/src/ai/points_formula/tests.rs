@@ -51,11 +51,20 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
 
 /// What [`score_points_formula`] adds up for one group of questions: for
 /// each model, the log loss and the squared error of its chance of making,
-/// and how many chances there were.
+/// how many of its chances were in doubt (above 10% and below 90%) and how
+/// many of those called the contract right (made when above 50%); how many
+/// it called right of all the chances, and of those where high-card points
+/// alone are in doubt; and how many chances there were, and how many of
+/// those high-card points alone are in doubt.
 #[derive(Clone, Copy, Default)]
 struct Sums {
     loss: [f64; 4],
     squared: [f64; 4],
+    doubt: [f64; 4],
+    right: [f64; 4],
+    right_anywhere: [f64; 4],
+    common: f64,
+    right_in_common: [f64; 4],
     count: f64,
 }
 
@@ -64,17 +73,29 @@ impl Sums {
         for m in 0..4 {
             self.loss[m] += other.loss[m];
             self.squared[m] += other.squared[m];
+            self.doubt[m] += other.doubt[m];
+            self.right[m] += other.right[m];
+            self.right_anywhere[m] += other.right_anywhere[m];
+            self.right_in_common[m] += other.right_in_common[m];
         }
+        self.common += other.common;
         self.count += other.count;
     }
 }
+
+/// The groups of [`score_points_formula`]: four by whose side declares and
+/// notrump or a suit, then one for each level at a suit (1 to 5) and at
+/// notrump (1 to 3).
+const GROUPS: usize = 4 + 5 + 3;
 
 /// Scores the points formula, by each counting, beside the stage-one model
 /// in `TRICKS_MODEL`, on the test deals (seed 0 mod 5) of `TRICKS_DATA`:
 /// every seat with partner's points and trumps known exactly, every
 /// declarer and strain, and every contract from the one level to game, by
 /// the log loss and the squared error of the chance of making it, double
-/// dummy as the data are.
+/// dummy as the data are; and, for each level, where a model's chance was
+/// above 10% and below 90%, how often its call (to make when above 50%) was
+/// right.
 #[test]
 #[ignore = "reads the data for a minute"]
 fn score_points_formula() {
@@ -89,7 +110,7 @@ fn score_points_formula() {
     let sums = lines
         .par_iter()
         .map(|line| {
-            let mut sums = [Sums::default(); 4];
+            let mut sums = [Sums::default(); GROUPS];
             let record: serde_json::Value = serde_json::from_str(line).unwrap();
             if !record["seed"].as_u64().unwrap().is_multiple_of(5) {
                 return sums;
@@ -101,19 +122,37 @@ fn score_points_formula() {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
                         let taken = record["tricks"][declarer.seat(me).name()][s].as_u64().unwrap() as usize;
                         let chances = model.chances(&knowledge, strain, declarer);
-                        let group = &mut sums[2 * usize::from(!declarer.ours()) + usize::from(strain.is_none())];
                         for tricks in 7..=game_tricks(strain) {
-                            let made = f64::from(u8::from(taken >= tricks));
+                            let level = if strain.is_none() { 9 } else { 4 } + tricks - 7;
+                            let groups = [2 * usize::from(!declarer.ours()) + usize::from(strain.is_none()), level];
+                            let made = taken >= tricks;
+                            let hcp = chance_of_making(Counting::Hcp, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap();
+                            let common = hcp > 0.1 && hcp < 0.9;
                             let mut add = |m: usize, p: f64| {
                                 let p = p.clamp(1e-6, 1.0 - 1e-6);
-                                group.loss[m] -= made * p.ln() + (1.0 - made) * (1.0 - p).ln();
-                                group.squared[m] += (p - made).powi(2);
+                                let y = f64::from(u8::from(made));
+                                for g in groups {
+                                    sums[g].loss[m] -= y * p.ln() + (1.0 - y) * (1.0 - p).ln();
+                                    sums[g].squared[m] += (p - y).powi(2);
+                                    let right = f64::from(u8::from((p > 0.5) == made));
+                                    sums[g].right_anywhere[m] += right;
+                                    if p > 0.1 && p < 0.9 {
+                                        sums[g].doubt[m] += 1.0;
+                                        sums[g].right[m] += right;
+                                    }
+                                    if common {
+                                        sums[g].right_in_common[m] += right;
+                                    }
+                                }
                             };
                             for (m, &counting) in countings.iter().enumerate() {
                                 add(m, chance_of_making(counting, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap());
                             }
                             add(3, chances[tricks..].iter().sum());
-                            group.count += 1.0;
+                            for g in groups {
+                                sums[g].count += 1.0;
+                                sums[g].common += f64::from(u8::from(common));
+                            }
                         }
                     }
                 }
@@ -121,7 +160,7 @@ fn score_points_formula() {
             sums
         })
         .reduce(
-            || [Sums::default(); 4],
+            || [Sums::default(); GROUPS],
             |mut a, b| {
                 for (a, b) in a.iter_mut().zip(&b) {
                     a.add(b);
@@ -132,11 +171,23 @@ fn score_points_formula() {
     let mut all = Sums::default();
     println!("log loss (and squared error) of the chance of making each contract from the one level to game, a chance:");
     println!("{:>14} {:>17} {:>17} {:>17} {:>17}", "", "hcp only", "decimal", "whole", "stage one");
-    for (name, sums) in ["we declare a suit", "we declare NT", "they declare a suit", "they declare NT"].iter().zip(&sums) {
+    for (name, sums) in ["we declare a suit", "we declare NT", "they declare a suit", "they declare NT"].iter().zip(&sums[..4]) {
         all.add(sums);
         let cells: Vec<String> = (0..4).map(|m| format!("{:.4} ({:.4})", sums.loss[m] / sums.count, sums.squared[m] / sums.count)).collect();
         println!("{name:>20} {}   [{} chances]", cells.join(" "), sums.count);
     }
     let cells: Vec<String> = (0..4).map(|m| format!("{:.4} ({:.4})", all.loss[m] / all.count, all.squared[m] / all.count)).collect();
     println!("{:>20} {}", "all", cells.join(" "));
+    println!("where a model's chance is above 10% and below 90%: the share of the chances there, and how often its call was right:");
+    println!("{:>14} {:>17} {:>17} {:>17} {:>17}", "", "hcp only", "decimal", "whole", "stage one");
+    let names = ["1 of a suit", "2 of a suit", "3 of a suit", "4 of a suit", "5 of a suit", "1NT", "2NT", "3NT"];
+    for (name, sums) in names.iter().zip(&sums[4..]) {
+        let cells: Vec<String> = (0..4).map(|m| format!("{:5.1}%: {:5.1}%", 100.0 * sums.doubt[m] / sums.count, 100.0 * sums.right[m] / sums.doubt[m])).collect();
+        println!("{name:>14} {}", cells.join("  "));
+    }
+    println!("how often each model's call was right, of all the chances and of those where high-card points alone are in doubt (their share):");
+    for (name, sums) in names.iter().zip(&sums[4..]) {
+        let cells: Vec<String> = (0..4).map(|m| format!("{:5.1}%  {:5.1}%", 100.0 * sums.right_anywhere[m] / sums.count, 100.0 * sums.right_in_common[m] / sums.common)).collect();
+        println!("{name:>14} {}   ({:.1}%)", cells.join("   "), 100.0 * sums.common / sums.count);
+    }
 }
