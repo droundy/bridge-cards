@@ -1,0 +1,281 @@
+//! A formula, in points, for the chance that a contract up to game makes:
+//! what a player can count at the table, and what a bidder can explain.
+//!
+//! The declaring side's points, counted from one seat's hand and partner's
+//! points and trumps (as [`Knowledge::exact`] tells them), are compared with
+//! the points that the contract needs to make half the time, its line, and
+//! the chance is the normal curve of the difference over a width:
+//!
+//! ```text
+//! P(make) = Φ((points − line) / width)
+//! ```
+//!
+//! Each line is the count at which the contract made half the time in the
+//! double-dummy data, and each width the spread of counts between a quarter
+//! and three quarters, over 1.349; they are by the declaring side's trumps
+//! and whose side declares, since the count of the seat's own hand is not
+//! the same when it declares as when it defends.  Real play takes about a
+//! sixth of a trick fewer than double dummy after a robot's lead at a suit
+//! and a third at notrump ([`super::tricks::as_experts_play`]), which costs
+//! the points of [`REAL_PLAY_SUIT`] and [`REAL_PLAY_NOTRUMP`]; [`Play::Real`]
+//! adds them to the lines, and the tests leave them out, as the data are
+//! double dummy.  Slams are left to other means.
+
+use super::tricks::{Declarer, Knowledge};
+use bridge_deck::{Card, Cards, Suit};
+
+/// How the seat counts the declaring side's points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counting {
+    /// The two hands' high-card points alone.
+    Hcp,
+    /// High-card points, adjusted for the seat's hand by values fitted to
+    /// the data (see [`count`]).
+    Decimal,
+    /// The same adjustments in whole points (and halves at notrump), for a
+    /// player to count.
+    Whole,
+}
+
+/// What the chances are of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Play {
+    /// Double dummy after the opening lead, as the data are.
+    DoubleDummy,
+    /// Real play.
+    Real,
+}
+
+/// The points that real play costs the declarer at a suit.
+pub const REAL_PLAY_SUIT: f64 = 0.5;
+/// The points that real play costs the declarer at notrump.
+pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
+
+/// The points that the declaring side counts, with the seat's hand and
+/// partner's points and trumps from `knowledge`, for `strain` declared by
+/// `declarer`.
+///
+/// When the seat's side declares a suit, to the two hands' high-card points
+/// add partner's trumps beyond three, and the seat's short suits outside
+/// trumps (a doubleton 1, a singleton 2, a void 3) by how many trumps the
+/// seat has to ruff with, and take away its honours that are not protected;
+/// at notrump only the honours that are not protected count.  When the
+/// opponents declare, their points are 40 less ours, and the seat's honours
+/// that are not protected help them, as do its top trumps against them, and
+/// a stack of trumps (more than half of our trumps in their suit in one of
+/// our hands) costs them.
+///
+/// | Adjustment | [`Counting::Decimal`] | [`Counting::Whole`] |
+/// |---|---|---|
+/// | partner's trumps beyond 3 | 1.04 each | 1 each |
+/// | a short point, by the seat's trumps | 0.28 × (trumps − 1) | 2 trumps: a void 1; 3: a singleton 1, a void 2; 4 or more: 1, 2, 3 |
+/// | not protected, at a suit | −0.59 a point | −1 an honour |
+/// | the seat's ace, king and queen of trumps | +0.25 each | none |
+/// | not protected, at notrump | −0.35 a point | −½ an honour |
+/// | defending a suit, not protected | +0.42 a point | +1 an honour |
+/// | defending a suit, top trumps | −0.31 each | none |
+/// | defending a suit, a stack | −1.16 a trump | −1 a trump |
+/// | defending notrump, not protected | +0.45 a point | +½ an honour |
+/// | defending notrump, a short point | −0.24 | none |
+///
+/// A point is not protected when it is a singleton king, queen or jack's,
+/// or a doubleton queen or jack's, as `shcp` counts them (a singleton king
+/// counts 2, a doubleton queen 1); an honour is any of those cards.
+pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> f64 {
+    let hand = knowledge.hand;
+    let values = hand.values();
+    let partner = &knowledge.partner.0;
+    let ours = declarer.ours();
+    let our_points = f64::from(values.hcp) + f64::from(partner.hcp);
+    let points = if ours { our_points } else { 40.0 - our_points };
+    if counting == Counting::Hcp {
+        return points;
+    }
+    let length = |suit: Suit| hand.in_suit(suit).len();
+    let all_short: usize = Suit::ALL.into_iter().map(|s| 3usize.saturating_sub(length(s))).sum();
+    let unprotected = f64::from(values.hcp) - (f64::from(values.shcp) - all_short as f64);
+    let honours = unprotected_honours(hand) as f64;
+    let decimal = counting == Counting::Decimal;
+    let Some(trumps) = strain else {
+        return match (ours, decimal) {
+            (true, true) => points - 0.35 * unprotected,
+            (true, false) => points - 0.5 * honours,
+            (false, true) => points + 0.45 * unprotected - 0.24 * all_short as f64,
+            (false, false) => points + 0.5 * honours,
+        };
+    };
+    let mine = length(trumps);
+    let his = usize::from(partner.length[trumps]);
+    let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count() as f64;
+    if ours {
+        let beyond = his.saturating_sub(3) as f64;
+        let sides = Suit::ALL.into_iter().filter(|&s| s != trumps);
+        if decimal {
+            let short: usize = sides.map(|s| 3usize.saturating_sub(length(s))).sum();
+            points + 1.04 * beyond + 0.28 * (short * mine.saturating_sub(1)) as f64 - 0.59 * unprotected + 0.25 * top
+        } else {
+            let short: usize = sides.map(|s| whole_short_points(mine, length(s))).sum();
+            points + beyond + short as f64 - honours
+        }
+    } else {
+        // More than half of our trumps in their suit in one hand.
+        let stack = mine.max(his) as f64 - ((mine + his) as f64 / 2.0).ceil();
+        if decimal {
+            points + 0.42 * unprotected - 0.31 * top - 1.16 * stack
+        } else {
+            points + honours - stack
+        }
+    }
+}
+
+/// The whole points of a side suit of `length` cards when the seat has
+/// `trumps` trumps to ruff with.
+fn whole_short_points(trumps: usize, length: usize) -> usize {
+    let short = 3usize.saturating_sub(length);
+    match trumps {
+        0 | 1 => 0,
+        2 => usize::from(short == 3),
+        3 => short.saturating_sub(1),
+        _ => short,
+    }
+}
+
+/// How many of `hand`'s honours are not protected: a singleton king, queen
+/// or jack, or a doubleton queen or jack.
+fn unprotected_honours(hand: Cards) -> usize {
+    Suit::ALL
+        .into_iter()
+        .map(|suit| {
+            let length = hand.in_suit(suit).len();
+            let has = |rank: u8| usize::from(hand.contains(Card::new(suit, rank)));
+            match length {
+                1 => has(13) + has(12) + has(11),
+                2 => has(12) + has(11),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+/// The lines (7 to 11 tricks) and the width at a suit, by the declaring
+/// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (7 to 9
+/// tricks), for our side declaring and for theirs, of one counting.
+struct Table {
+    suit: [[([f64; 5], f64); 5]; 2],
+    notrump: [([f64; 3], f64); 2],
+}
+
+/// [`Counting::Hcp`]'s table: the same for either side.
+const HCP: Table = Table {
+    suit: [HCP_SUIT, HCP_SUIT],
+    notrump: [([20.0, 21.8, 23.7], 2.51), ([20.0, 21.8, 23.7], 2.51)],
+};
+const HCP_SUIT: [([f64; 5], f64); 5] = [
+    ([23.6, 26.0, 28.6, 31.1, 33.6], 3.87),
+    ([18.2, 20.6, 22.9, 25.3, 27.9], 2.53),
+    ([15.2, 17.7, 20.1, 22.8, 25.6], 2.78),
+    ([12.0, 15.1, 18.0, 20.9, 23.9], 3.29),
+    ([9.2, 12.5, 15.7, 19.2, 22.8], 3.88),
+];
+
+/// [`Counting::Decimal`]'s table.
+const DECIMAL: Table = Table {
+    suit: [
+        [
+            ([24.1, 26.5, 29.0, 31.3, 33.7], 3.24),
+            ([19.9, 22.2, 24.6, 27.1, 29.7], 2.48),
+            ([17.6, 20.2, 22.7, 25.4, 28.1], 2.69),
+            ([15.7, 18.6, 21.4, 24.4, 27.3], 3.03),
+            ([14.3, 17.5, 20.6, 24.1, 27.5], 3.33),
+        ],
+        [
+            ([22.9, 25.3, 27.7, 30.2, 32.4], 3.59),
+            ([17.4, 19.7, 22.1, 24.5, 27.0], 2.36),
+            ([14.8, 17.4, 19.8, 22.5, 25.3], 2.76),
+            ([11.4, 14.4, 17.3, 20.3, 23.2], 3.23),
+            ([8.8, 12.4, 15.5, 19.1, 22.5], 3.86),
+        ],
+    ],
+    notrump: [([19.9, 21.7, 23.6], 2.50), ([20.0, 21.8, 23.6], 2.51)],
+};
+
+/// [`Counting::Whole`]'s table.
+const WHOLE: Table = Table {
+    suit: [
+        [
+            ([23.8, 26.2, 28.7, 31.0, 33.5], 3.29),
+            ([19.5, 21.9, 24.2, 26.6, 29.2], 2.48),
+            ([17.2, 19.7, 22.2, 24.8, 27.5], 2.64),
+            ([14.9, 18.0, 20.8, 23.7, 26.6], 3.02),
+            ([12.9, 16.5, 19.7, 23.0, 26.3], 3.43),
+        ],
+        [
+            ([23.3, 25.6, 28.0, 30.5, 32.6], 3.62),
+            ([17.8, 20.1, 22.5, 24.8, 27.4], 2.35),
+            ([15.1, 17.7, 20.1, 22.8, 25.6], 2.70),
+            ([11.7, 14.8, 17.7, 20.6, 23.6], 3.23),
+            ([9.2, 12.5, 15.8, 19.4, 22.7], 3.76),
+        ],
+    ],
+    notrump: [([19.9, 21.7, 23.6], 2.52), ([20.2, 22.0, 23.9], 2.52)],
+};
+
+/// The most tricks a contract up to game needs in `strain`: 11 in a minor,
+/// 10 in a major, 9 at notrump.
+pub fn game_tricks(strain: Option<Suit>) -> usize {
+    match strain {
+        None => 9,
+        Some(Suit::Clubs | Suit::Diamonds) => 11,
+        Some(_) => 10,
+    }
+}
+
+/// The chance that `declarer`'s side takes at least `tricks` tricks in
+/// `strain`, by the seat's `knowledge` counted by `counting`, for a contract
+/// from the one level (7 tricks) to game, or `None` for any other.
+pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, tricks: usize) -> Option<f64> {
+    if !(7..=game_tricks(strain)).contains(&tricks) {
+        return None;
+    }
+    let table = match counting {
+        Counting::Hcp => &HCP,
+        Counting::Decimal => &DECIMAL,
+        Counting::Whole => &WHOLE,
+    };
+    let side = usize::from(!declarer.ours());
+    let (line, width, real) = match strain {
+        None => {
+            let (lines, width) = table.notrump[side];
+            (lines[tricks - 7], width, REAL_PLAY_NOTRUMP)
+        }
+        Some(trumps) => {
+            let ours = knowledge.hand.in_suit(trumps).len() + usize::from(knowledge.partner.0.length[trumps]);
+            let fit = if declarer.ours() { ours } else { 13usize.saturating_sub(ours) };
+            let (lines, width) = table.suit[side][fit.clamp(6, 10) - 6];
+            (lines[tricks - 7], width, REAL_PLAY_SUIT)
+        }
+    };
+    let line = if play == Play::Real { line + real } else { line };
+    Some(normal((count(counting, knowledge, strain, declarer) - line) / width))
+}
+
+/// The standard normal distribution's chance of a value below `x`.
+fn normal(x: f64) -> f64 {
+    0.5 * erfc(-x / std::f64::consts::SQRT_2)
+}
+
+/// The complementary error function, to a relative error below 1.2e-7
+/// (Numerical Recipes' `erfcc`).
+fn erfc(x: f64) -> f64 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.5 * z);
+    let poly = -z * z - 1.265_512_23
+        + t * (1.000_023_68
+            + t * (0.374_091_96
+                + t * (0.096_784_18 + t * (-0.186_288_06 + t * (0.278_868_07 + t * (-1.135_203_98 + t * (1.488_515_87 + t * (-0.822_152_23 + t * 0.170_872_77))))))));
+    let r = t * poly.exp();
+    if x >= 0.0 { r } else { 2.0 - r }
+}
+
+#[cfg(test)]
+mod tests;

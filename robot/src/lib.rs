@@ -7,7 +7,7 @@ use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
 
 mod ai;
-pub use ai::{datagen, tricks};
+pub use ai::{datagen, points_formula, tricks};
 pub use ai::fitted_play::contest;
 #[cfg(feature = "benchmarks")]
 pub mod benches;
