@@ -31,6 +31,7 @@
 use super::tricks::{Declarer, Knowledge};
 use bridge_deck::{Card, Cards, Suit};
 
+pub mod pair;
 mod sheet;
 
 pub use sheet::Sheet;
