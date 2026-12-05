@@ -1,4 +1,5 @@
 use super::*;
+use display_as::{format_as, HTML};
 use crate::ai::datagen::STRAINS;
 use crate::ai::tricks::TricksModel;
 use crate::Seat;
@@ -40,9 +41,13 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
     let game = |counting, play| chance_of_making(counting, play, &knowledge, spades, Declarer::Me, 10).unwrap();
     // 23 against a line of 22.8.
     assert!((game(Counting::Hcp, Play::DoubleDummy) - normal(0.2 / 2.78)).abs() < 1e-12);
-    for counting in [Counting::Hcp, Counting::Decimal, Counting::Whole] {
+    for counting in [Counting::Hcp, Counting::Decimal] {
         assert!(game(counting, Play::Real) < game(counting, Play::DoubleDummy));
     }
+    // In whole points real play raises the thresholds, here not by enough to round to another.
+    assert_eq!(Some(25), threshold(Play::DoubleDummy, true, Some(8), 10));
+    assert_eq!(Some(21), threshold(Play::Real, true, None, 7));
+    assert_eq!(Some(20), threshold(Play::DoubleDummy, true, None, 7));
     // Partner's four trumps add 1 and my doubleton diamond with four trumps 1.
     assert_eq!(25.0, count(Counting::Whole, &knowledge, spades, Declarer::Me));
     // Against their hearts my four of our six are a stack of one.
@@ -51,52 +56,55 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
 
 #[test]
 fn the_bidder_weighs_what_the_sheet_prints() {
-    // 4M on 8 trumps in real play: the line is 24.8 + 0.5, the width 2.64.
+    let row: Vec<u8> = (-SHEET_OFFSETS..=SHEET_OFFSETS).map(percent_by_offset).collect();
+    assert_eq!(vec![1, 2, 4, 8, 14, 24, 36, 50, 64, 76, 86, 92, 96, 98, 99], row);
+    assert_eq!((1, 99), (percent_by_offset(-20), percent_by_offset(20)));
+    // A half at notrump is halfway between: 36% and 50%.
+    assert_eq!(0.43, chance_by_offset(-0.5));
+    // 4M on 8 trumps in real play: the line is 24.8 + 0.5, so the threshold is 25.
+    assert_eq!(Some(25), threshold(Play::Real, true, Some(8), 10));
     let chance = |points| chance_at(Counting::Whole, Play::Real, true, Some(8), 10, points).unwrap();
-    assert_eq!([0.1, 0.2, 0.3, 0.45, 0.6, 0.75, 0.85, 0.9], [22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0].map(chance));
-    let sheet = sheet();
-    assert!(sheet.contains("  4: ") && sheet.contains("| 25 45% | 26 60% |"), "{sheet}");
-    // Whole points in real play are rounded to 5%, and nothing else is.
+    assert_eq!([0.14, 0.5, 0.76], [22.0, 25.0, 27.0].map(chance));
     let me: Cards = "S AK52 H QJ93 D 84 C 852".parse().unwrap();
     let partner: Cards = "S QJ43 H K2 D AK75 C 643".parse().unwrap();
     let knowledge = Knowledge::exact(me, partner);
     let spades = Some(Suit::Spades);
-    let real = chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
-    assert_eq!(chance(25.0), real);
-    let decimal = chance_of_making(Counting::Decimal, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
-    assert_ne!(0.0, (decimal * 20.0).fract());
+    assert_eq!(Some(0.5), chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10));
     assert_eq!(None, chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 11));
+    // The sheet prints the same thresholds and row.
+    let html = format_as!(HTML, Sheet::new()).into_string();
+    assert!(html.contains("<td class=\"game\">25</td>") && html.contains("<td class=\"zero\">50%</td>"), "{html}");
 }
 
-/// Writes the [`sheet`] to `POINTS_SHEET`.
+/// Writes the [`Sheet`], as HTML, to `POINTS_SHEET`.
 #[test]
 #[ignore = "writes a file"]
 fn write_points_sheet() {
-    std::fs::write(std::env::var("POINTS_SHEET").expect("POINTS_SHEET"), sheet()).unwrap();
+    std::fs::write(std::env::var("POINTS_SHEET").expect("POINTS_SHEET"), format_as!(HTML, Sheet::new()).into_string()).unwrap();
 }
 
 /// What [`score_points_formula`] adds up for one group of questions: for
 /// each model, the log loss and the squared error of its chance of making,
 /// how many of its chances were in doubt (above 10% and below 90%) and how
-/// many of those called the contract right (made when above 50%); how many
-/// it called right of all the chances, and of those where high-card points
-/// alone are in doubt; and how many chances there were, and how many of
-/// those high-card points alone are in doubt.
+/// many of those called the contract right (made when above 50%, and half
+/// right at 50%); how many it called right of all the chances, and of those
+/// where high-card points alone are in doubt; and how many chances there
+/// were, and how many of those high-card points alone are in doubt.
 #[derive(Clone, Copy, Default)]
 struct Sums {
-    loss: [f64; 4],
-    squared: [f64; 4],
-    doubt: [f64; 4],
-    right: [f64; 4],
-    right_anywhere: [f64; 4],
+    loss: [f64; MODELS],
+    squared: [f64; MODELS],
+    doubt: [f64; MODELS],
+    right: [f64; MODELS],
+    right_anywhere: [f64; MODELS],
     common: f64,
-    right_in_common: [f64; 4],
+    right_in_common: [f64; MODELS],
     count: f64,
 }
 
 impl Sums {
     fn add(&mut self, other: &Sums) {
-        for m in 0..4 {
+        for m in 0..MODELS {
             self.loss[m] += other.loss[m];
             self.squared[m] += other.squared[m];
             self.doubt[m] += other.doubt[m];
@@ -109,12 +117,18 @@ impl Sums {
     }
 }
 
+/// The models of [`score_points_formula`]: high-card points alone,
+/// decimal and whole counting by the normal curve at each count, the
+/// [`Sheet`]'s thresholds and row of chances, and the stage-one model.
+const MODELS: usize = 5;
+
 /// The groups of [`score_points_formula`]: four by whose side declares and
 /// notrump or a suit, then one for each level at a suit (1 to 5) and at
 /// notrump (1 to 3).
 const GROUPS: usize = 4 + 5 + 3;
 
-/// Scores the points formula, by each counting, beside the stage-one model
+/// Scores the points formula, by each counting and by the sheet's
+/// thresholds and row of chances (double dummy), beside the stage-one model
 /// in `TRICKS_MODEL`, on the test deals (seed 0 mod 5) of `TRICKS_DATA`:
 /// every seat with partner's points and trumps known exactly, every
 /// declarer and strain, and every contract from the one level to game, by
@@ -131,7 +145,6 @@ fn score_points_formula() {
         .split(',')
         .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
         .collect();
-    let countings = [Counting::Hcp, Counting::Decimal, Counting::Whole];
     // Groups: our suit, our notrump, their suit, their notrump.
     let sums = lines
         .par_iter()
@@ -160,7 +173,8 @@ fn score_points_formula() {
                                 for g in groups {
                                     sums[g].loss[m] -= y * p.ln() + (1.0 - y) * (1.0 - p).ln();
                                     sums[g].squared[m] += (p - y).powi(2);
-                                    let right = f64::from(u8::from((p > 0.5) == made));
+                                    // A chance of one half calls neither way: half right.
+                                    let right = if p == 0.5 { 0.5 } else { f64::from(u8::from((p > 0.5) == made)) };
                                     sums[g].right_anywhere[m] += right;
                                     if p > 0.1 && p < 0.9 {
                                         sums[g].doubt[m] += 1.0;
@@ -171,10 +185,16 @@ fn score_points_formula() {
                                     }
                                 }
                             };
-                            for (m, &counting) in countings.iter().enumerate() {
-                                add(m, chance_of_making(counting, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap());
-                            }
-                            add(3, chances[tricks..].iter().sum());
+                            add(0, hcp);
+                            add(1, chance_of_making(Counting::Decimal, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap());
+                            let whole = count(Counting::Whole, &knowledge, strain, declarer);
+                            let fit = strain.map(|trumps| {
+                                let ours = knowledge.hand.in_suit(trumps).len() + usize::from(knowledge.partner.0.length[trumps]);
+                                if declarer.ours() { ours } else { 13 - ours }
+                            });
+                            add(2, curve(Counting::Whole, Play::DoubleDummy, declarer.ours(), fit, tricks, whole).unwrap());
+                            add(3, chance_of_making(Counting::Whole, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap());
+                            add(4, chances[tricks..].iter().sum());
                             for g in groups {
                                 sums[g].count += 1.0;
                                 sums[g].common += f64::from(u8::from(common));
@@ -196,24 +216,24 @@ fn score_points_formula() {
         );
     let mut all = Sums::default();
     println!("log loss (and squared error) of the chance of making each contract from the one level to game, a chance:");
-    println!("{:>14} {:>17} {:>17} {:>17} {:>17}", "", "hcp only", "decimal", "whole", "stage one");
+    println!("{:>14} {:>17} {:>17} {:>17} {:>17} {:>17}", "", "hcp only", "decimal", "whole", "sheet", "stage one");
     for (name, sums) in ["we declare a suit", "we declare NT", "they declare a suit", "they declare NT"].iter().zip(&sums[..4]) {
         all.add(sums);
-        let cells: Vec<String> = (0..4).map(|m| format!("{:.4} ({:.4})", sums.loss[m] / sums.count, sums.squared[m] / sums.count)).collect();
+        let cells: Vec<String> = (0..MODELS).map(|m| format!("{:.4} ({:.4})", sums.loss[m] / sums.count, sums.squared[m] / sums.count)).collect();
         println!("{name:>20} {}   [{} chances]", cells.join(" "), sums.count);
     }
-    let cells: Vec<String> = (0..4).map(|m| format!("{:.4} ({:.4})", all.loss[m] / all.count, all.squared[m] / all.count)).collect();
+    let cells: Vec<String> = (0..MODELS).map(|m| format!("{:.4} ({:.4})", all.loss[m] / all.count, all.squared[m] / all.count)).collect();
     println!("{:>20} {}", "all", cells.join(" "));
     println!("where a model's chance is above 10% and below 90%: the share of the chances there, and how often its call was right:");
-    println!("{:>14} {:>17} {:>17} {:>17} {:>17}", "", "hcp only", "decimal", "whole", "stage one");
+    println!("{:>14} {:>17} {:>17} {:>17} {:>17} {:>17}", "", "hcp only", "decimal", "whole", "sheet", "stage one");
     let names = ["1 of a suit", "2 of a suit", "3 of a suit", "4 of a suit", "5 of a suit", "1NT", "2NT", "3NT"];
     for (name, sums) in names.iter().zip(&sums[4..]) {
-        let cells: Vec<String> = (0..4).map(|m| format!("{:5.1}%: {:5.1}%", 100.0 * sums.doubt[m] / sums.count, 100.0 * sums.right[m] / sums.doubt[m])).collect();
+        let cells: Vec<String> = (0..MODELS).map(|m| format!("{:5.1}%: {:5.1}%", 100.0 * sums.doubt[m] / sums.count, 100.0 * sums.right[m] / sums.doubt[m])).collect();
         println!("{name:>14} {}", cells.join("  "));
     }
     println!("how often each model's call was right, of all the chances and of those where high-card points alone are in doubt (their share):");
     for (name, sums) in names.iter().zip(&sums[4..]) {
-        let cells: Vec<String> = (0..4).map(|m| format!("{:5.1}%  {:5.1}%", 100.0 * sums.right_anywhere[m] / sums.count, 100.0 * sums.right_in_common[m] / sums.common)).collect();
+        let cells: Vec<String> = (0..MODELS).map(|m| format!("{:5.1}%  {:5.1}%", 100.0 * sums.right_anywhere[m] / sums.count, 100.0 * sums.right_in_common[m] / sums.common)).collect();
         println!("{name:>14} {}   ({:.1}%)", cells.join("   "), 100.0 * sums.common / sums.count);
     }
 }

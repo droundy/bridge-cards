@@ -20,9 +20,20 @@
 //! the points of [`REAL_PLAY_SUIT`] and [`REAL_PLAY_NOTRUMP`]; [`Play::Real`]
 //! adds them to the lines, and the tests leave them out, as the data are
 //! double dummy.  Slams are left to other means.
+//!
+//! A player counts in whole points ([`Counting::Whole`]) from a sheet
+//! ([`Sheet`]) of two small tables: each contract's threshold, the whole
+//! count at which it makes half the time ([`threshold`]), and one row of the
+//! chance of making by how far the count is above or below the threshold
+//! ([`chance_by_offset`]), the normal curve of one width for every contract.
+//! The bidder weighs exactly what the sheet prints.
 
 use super::tricks::{Declarer, Knowledge};
 use bridge_deck::{Card, Cards, Suit};
+
+mod sheet;
+
+pub use sheet::Sheet;
 
 /// How the seat counts the declaring side's points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,8 +239,8 @@ pub fn game_tricks(strain: Option<Suit>) -> usize {
 /// The chance that `declarer`'s side takes at least `tricks` tricks in
 /// `strain`, by the seat's `knowledge` counted by `counting`, for a contract
 /// from the one level (7 tricks) to game (in a major, the four level), or
-/// `None` for any other.  In whole points and real play it is the chance that [`sheet`] prints, to
-/// the nearest 5%, so that what the bidder weighs is what it can explain.
+/// `None` for any other.  In whole points it is the chance that the
+/// [`Sheet`] prints, so that what the bidder weighs is what it can explain.
 pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, tricks: usize) -> Option<f64> {
     if tricks > game_tricks(strain) {
         return None;
@@ -244,8 +255,65 @@ pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, s
 /// The chance that the declaring side, with `fit` trumps (`None` at
 /// notrump), takes at least `tricks` tricks when it counts `points`, as
 /// [`chance_of_making`] gives it; `ours` is whether the seat's side
-/// declares.  A suit goes to the five level, a minor's game.
+/// declares.  A suit goes to the five level, a minor's game.  In whole
+/// points it is the [`Sheet`]'s chance: the [`chance_by_offset`] of the count
+/// less the contract's [`threshold`].
 pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+    if counting == Counting::Whole {
+        let threshold = threshold(play, ours, fit, tricks)?;
+        return Some(chance_by_offset(points - f64::from(threshold)));
+    }
+    curve(counting, play, ours, fit, tricks, points)
+}
+
+/// The width, in points, of the sheet's one row of chances: the width of
+/// the normal curve for every contract that fits the data best by log loss
+/// (the contracts' own widths are 2.35 to 3.76).
+pub const SHEET_WIDTH: f64 = 2.8;
+
+/// How far from the threshold the sheet's row of chances goes either way:
+/// beyond it the chance stays at 1% or 99%.
+pub const SHEET_OFFSETS: i32 = 7;
+
+/// The whole count at which a contract of `tricks` tricks makes half the
+/// time, as the [`Sheet`] prints it: the line of [`Counting::Whole`], with
+/// what real play costs for [`Play::Real`], to the nearest whole point.  The
+/// arguments are as for [`chance_at`].
+pub fn threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
+    let (line, _, real) = line(Counting::Whole, ours, fit, tricks)?;
+    let line = if play == Play::Real { line + real } else { line };
+    Some(line.round() as i32)
+}
+
+/// The chance, in whole percent, of making a contract when the count is
+/// `offset` points above its threshold (below when negative): the normal
+/// curve of the offset over [`SHEET_WIDTH`], from 1% to 99%.
+pub fn percent_by_offset(offset: i32) -> u8 {
+    (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round().clamp(1.0, 99.0) as u8
+}
+
+/// The chance of making a contract when the count is `offset` points above
+/// its threshold, as the [`Sheet`] prints it ([`percent_by_offset`]); at
+/// notrump the count can end in a half, which takes the chance halfway
+/// between those of the whole counts on either side.
+pub fn chance_by_offset(offset: f64) -> f64 {
+    let below = percent_by_offset(offset.floor() as i32);
+    let above = percent_by_offset(offset.ceil() as i32);
+    f64::from(u16::from(below) + u16::from(above)) / 200.0
+}
+
+/// The normal curve of the count less the contract's line, over its width.
+fn curve(counting: Counting, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+    let (line, width, real) = line(counting, ours, fit, tricks)?;
+    let line = if play == Play::Real { line + real } else { line };
+    Some(normal((points - line) / width))
+}
+
+/// The line and the width of a contract of `tricks` tricks with `fit`
+/// trumps (`None` at notrump), by `counting`, and the points that real play
+/// costs, or `None` for a contract below the one level or above the five
+/// (at notrump, above game).
+fn line(counting: Counting, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
     let game = match fit {
         None => 9,
         Some(_) => 11,
@@ -259,7 +327,7 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
         Counting::Whole => &WHOLE,
     };
     let side = usize::from(!ours);
-    let (line, width, real) = match fit {
+    Some(match fit {
         None => {
             let (lines, width) = table.notrump[side];
             (lines[tricks - 7], width, REAL_PLAY_NOTRUMP)
@@ -268,42 +336,7 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
             let (lines, width) = table.suit[side][fit.clamp(6, 10) - 6];
             (lines[tricks - 7], width, REAL_PLAY_SUIT)
         }
-    };
-    let line = if play == Play::Real { line + real } else { line };
-    let chance = normal((points - line) / width);
-    Some(if (counting, play) == (Counting::Whole, Play::Real) { (chance * 20.0).round() / 20.0 } else { chance })
-}
-
-/// The sheet of the chances of making each contract from the one level to
-/// game in real play, by the whole count of [`count`]: for our side
-/// declaring and for theirs, at a suit by the declaring side's trumps and at
-/// notrump, each level's counts from where it makes 5% of the time to where
-/// it makes 95%.  The bidder weighs the same chances
-/// ([`chance_of_making`]).
-pub fn sheet() -> String {
-    let mut out = String::new();
-    out.push_str("Chances of making, real play, by the declaring side's count (high-card points, adjusted for my hand in whole points).\n");
-    let fits: [(Option<usize>, &str); 6] =
-        [(Some(6), "6 trumps or fewer"), (Some(7), "7 trumps"), (Some(8), "8 trumps"), (Some(9), "9 trumps"), (Some(10), "10 trumps or more"), (None, "notrump")];
-    for (ours, side) in [(true, "We declare"), (false, "They declare")] {
-        for (fit, name) in fits {
-            out.push_str(&format!("\n{side}, {name}\n"));
-            let levels = if fit.is_some() { 5 } else { 3 };
-            // Notrump counts halves, for the honours that are not protected.
-            let step = if fit.is_some() { 1.0 } else { 0.5 };
-            for level in 1..=levels {
-                let chance = |points: f64| chance_at(Counting::Whole, Play::Real, ours, fit, level + 6, points).unwrap();
-                let cells: Vec<String> = (0..=100)
-                    .map(|i| f64::from(i) * step)
-                    .map(|points| (points, chance(points)))
-                    .filter(|&(_, chance)| (0.05..=0.95).contains(&chance))
-                    .map(|(points, chance)| format!("{points} {:.0}%", 100.0 * chance))
-                    .collect();
-                out.push_str(&format!("  {level}: {}\n", cells.join(" | ")));
-            }
-        }
-    }
-    out
+    })
 }
 
 /// The standard normal distribution's chance of a value below `x`.

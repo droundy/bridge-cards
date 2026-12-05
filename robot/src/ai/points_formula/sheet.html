@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Points for a contract</title>
+<style>
+:root { --text: #222; --background: #fff; --faint: #777; --line: #ddd; --shade: #f4f3ef;
+        --mark: #fff3bf; --clubs: #181; --diamonds: #c60; --hearts: #c00; --spades: #222; }
+* { box-sizing: border-box; }
+body { font-family: sans-serif; line-height: 1.4; color: var(--text);
+       background: var(--background); margin: 0; }
+.clubs { color: var(--clubs); } .diamonds { color: var(--diamonds); }
+.hearts { color: var(--hearts); } .spades { color: var(--spades); }
+main { max-width: 46em; margin: 0 auto; padding: 0 1em 3em; }
+h1 { font-size: 1.6em; margin: 0.8em 0 0.2em; }
+h2 { font-size: 1.2em; margin: 1.6em 0 0.4em; padding-top: 0.3em; border-top: 2px solid var(--text); }
+h3 { font-size: 1em; margin: 0.8em 0 0.2em; }
+p { margin: 0.4em 0; }
+table { border-collapse: collapse; width: 100%; margin: 0.4em 0; }
+th, td { padding: 0.2em 0.5em; text-align: center; border-top: 1px solid var(--line); }
+thead th { font-size: 0.8em; color: var(--faint); font-weight: normal; border-top: none;
+           vertical-align: bottom; }
+tbody th { text-align: left; white-space: nowrap; font-weight: normal; }
+thead th:first-child { text-align: left; }
+td { font-variant-numeric: tabular-nums; }
+table.thresholds { table-layout: fixed; }
+table.thresholds th:first-child { width: 9em; }
+table.thresholds td { font-size: 1.1em; }
+td.game { font-weight: bold; background: var(--mark); }
+td.none { color: var(--faint); }
+.note { color: var(--faint); font-size: 0.9em; }
+.counting { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2em; }
+.counting ul { margin: 0.2em 0 0.6em; padding-left: 1.2em; }
+.counting li { margin: 0.1em 0; }
+.example { background: var(--shade); padding: 0.5em 0.8em; margin: 0.8em 0; }
+.hand { white-space: nowrap; font-weight: bold; }
+table.offsets th, table.offsets td { padding: 0.2em 0.2em; }
+table.offsets thead th { color: var(--text); font-size: 0.9em; font-weight: bold; white-space: nowrap; }
+table.offsets tbody th { padding-right: 0.6em; }
+table.offsets td.zero { font-weight: bold; background: var(--mark); }
+section { break-inside: avoid; }
+@page { margin: 14mm; }
+@media print {
+  body { font-size: 10pt; }
+  main { max-width: none; padding: 0; }
+  h1 { margin-top: 0; }
+  section.lookup { break-before: page; }
+  section.lookup h2 { margin-top: 0; }
+  td.game, table.offsets td.zero, .example { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Points for a contract</h1>
+<p>The chance that a contract from the one level up to game makes, in real play, from the
+points that your side counts. Look up the contract's threshold, the count at which it makes
+half the time, then how far your count is above or below it. The robots bid by exactly these
+numbers.</p>
+
+<section>
+<h2>How to count</h2>
+<p>Count from your own hand and what you know of partner's: partner's high-card points
+(ace 4, king 3, queen 2, jack 1) and how many trumps partner holds. An <em>unprotected
+honour</em> is a singleton king, queen or jack, or a doubleton queen or jack, in your own hand.</p>
+<div class="counting">
+<div>
+<h3>When we declare a suit</h3>
+<ul>
+<li>our two hands' high-card points,</li>
+<li>+1 for each of partner's trumps beyond three,</li>
+<li>+ my short suits outside trumps: a doubleton 1, a singleton 2, a void 3, each less 1
+for each trump I hold fewer than four, and never below 0,</li>
+<li>−1 for each of my unprotected honours.</li>
+</ul>
+<h3>When we declare notrump</h3>
+<ul>
+<li>our two hands' high-card points,</li>
+<li>−½ for each of my unprotected honours.</li>
+</ul>
+</div>
+<div>
+<h3>When they declare a suit</h3>
+<ul>
+<li>their points are 40 less our high-card points,</li>
+<li>+1 for each of my unprotected honours,</li>
+<li>−1 for each trump of a stack: half the difference between my trumps in their suit
+and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none).</li>
+</ul>
+<h3>When they declare notrump</h3>
+<ul>
+<li>their points are 40 less our high-card points,</li>
+<li>+½ for each of my unprotected honours.</li>
+</ul>
+</div>
+</div>
+<div class="example">For example, with <span class="hand">[%
+for suit in Suit::ALL.into_iter().rev() { %] [% suit %][% for c in self.example.hand.in_suit(*suit).rev() { c.rankname() } } %]</span>
+opposite partner's [% self.example.partner_hcp %] high-card points and four spades: for
+spades, [% self.example.hand.values().hcp + self.example.partner_hcp %] high-card points, +1
+for partner's fourth spade, +2 for the singleton diamond (four trumps to ruff with) and −1 for
+the singleton king, is [% number(self.example.spades) %]. Four spades with eight trumps has
+a threshold of [% self.example.spades_threshold %], so it makes
+[% number(self.example.spades_percent) %]% of the time. At notrump the singleton king
+costs ½, for [% number(self.example.notrump) %] against 3NT's
+[% self.example.notrump_threshold %]: [% number(self.example.notrump_percent) %]%.</div>
+</section>
+
+[% for side in self.sides.iter() { %]<section[% if side.ours { %] class="lookup"[% } %]>
+<h2>Thresholds: [% if side.ours { %]we[% } else { %]they[% } %] declare</h2>
+<table class="thresholds">
+<thead>
+<tr><th></th><th colspan="5">[% if side.ours { %]Our[% } else { %]Their[% } %] trumps in the suit</th><th></th></tr>
+<tr><th>Level</th><th>6 or fewer</th><th>7</th><th>8</th><th>9</th><th>10 or more</th><th>Notrump</th></tr>
+</thead>
+<tbody>[% for (i, (suit, notrump)) in side.levels.iter().enumerate() { let level = i + 1; %]
+<tr><th>[% level %][%
+  if level == 4 { %] <span class="note">game in <span class="hearts">♥</span> <span class="spades">♠</span></span>[% }
+  if level == 5 { %] <span class="note">game in <span class="clubs">♣</span> <span class="diamonds">♦</span></span>[% } %]</th>
+[% for t in suit.iter() { %]<td[% if level >= 4 { %] class="game"[% } %]>[% *t %]</td>[% } %]
+[% if let Some(t) = notrump { %]<td[% if level == 3 { %] class="game"[% } %]>[% *t %] <span class="note">[% level %]NT</span></td>[% } else { %]<td class="none"></td>[% } %]</tr>[% } %]
+</tbody>
+</table>
+</section>
+[% } %]
+<section>
+<h2>The chance by the count</h2>
+<p>Take the declaring side's count less the contract's threshold:</p>
+<table class="offsets">
+<thead><tr><th>Count − threshold</th>[% for (o, _) in self.offsets.iter() { %]<th>[% offset(*o) %]</th>[% } %]</tr></thead>
+<tbody>
+<tr><th>Declarer makes</th>[% for (o, p) in self.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% *p %]%</td>[% } %]</tr>
+<tr><th>Defence sets it</th>[% for (o, p) in self.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% 100 - *p %]%</td>[% } %]</tr>
+</tbody>
+</table>
+<p>At notrump a count can end in a half: take the chance halfway between, as
+[% number(self.half_below) %]%
+for ½ below the threshold.</p>
+</section>
+
+<section>
+<h2>Where these come from</h2>
+<p class="note">The thresholds are for real play: they include what real play costs the
+declarer next to double dummy, [% cost(REAL_PLAY_SUIT) %] of a point at a suit and
+[% cost(REAL_PLAY_NOTRUMP) %] at notrump (about a sixth of a trick and a third). The
+chances are the normal curve of one width, [% format!("{SHEET_WIDTH}") %]
+points, for every contract. They were measured on 210,000 deals played double dummy after a
+robot's opening lead: the count at which each contract made half the time on four fifths of
+them, and the one width that fits them best. Slams are left out.</p>
+</section>
+</main>
+</body>
+</html>
