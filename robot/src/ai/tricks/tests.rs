@@ -1447,3 +1447,113 @@ fn experts_lose_a_trick_by_chance() {
     let none: [f64; 14] = std::array::from_fn(|k| f64::from(u8::from(k == 0)));
     assert_eq!(as_experts_play(none, None), none);
 }
+
+/// Scores the second stage with the points formula as its first stage, on
+/// the test moments of the deals of `TRICKS_DATA`, beside the first-stage
+/// model in `TRICKS_MODEL` and the direct model in `TRICKS_DIRECT`: for every
+/// declarer and strain, the chance of making each contract from the one
+/// level to game, by its log loss and squared error, by whose side declares
+/// and notrump or a suit.  Partner's hands are dealt `TRICKS_DEALT` (200)
+/// times and replayed by the robot's system on the first `TRICKS_REPLAYED`
+/// (10,000) moments, which are the ones scored, double dummy as the data
+/// are; beside them, each first stage told partner's real hand, the best
+/// that any second stage could do.  On `PLAY_THREADS` (6) threads.
+#[test]
+#[ignore = "deals hands for every test moment for minutes"]
+fn score_two_stage_formula() {
+    use crate::ai::points_formula::{chance_of_making, game_tricks, Counting, Play};
+    let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
+    let read = |path: &str| TricksModel::from_text(&std::fs::read_to_string(path).unwrap()).unwrap_or_else(|| panic!("{path} is not a model"));
+    let model = read(&std::env::var("TRICKS_MODEL").expect("TRICKS_MODEL"));
+    let direct = read(&std::env::var("TRICKS_DIRECT").expect("TRICKS_DIRECT"));
+    let dealt: usize = var("TRICKS_DEALT", "200").parse().unwrap();
+    let replayed: usize = var("TRICKS_REPLAYED", "10000").parse().unwrap();
+    let threads: usize = var("PLAY_THREADS", "6").parse().unwrap();
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+    let started = std::time::Instant::now();
+    let lines: Vec<String> = std::env::var("TRICKS_DATA")
+        .expect("TRICKS_DATA")
+        .split(',')
+        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
+        .collect();
+    let points: Vec<Point> = pool.install(|| lines.par_iter().flat_map_iter(|line| points_of(line, 1, Partner::Shown)).filter(|p| p.seed % 5 == 0).collect());
+    let points: Vec<Point> = points.into_iter().take(replayed).collect();
+    drop(lines);
+    const NAMES: [&str; 8] = ["direct", "stage one", "hcp", "decimal", "whole", "stage one, real", "decimal, real", "whole, real"];
+    let countings = [Counting::Hcp, Counting::Decimal, Counting::Whole];
+    // Sums of the log loss, the squared error and the count, by model and
+    // group (our suit, our notrump, their suit, their notrump).
+    let sums: Vec<[[f64; 3]; 4]> = pool.install(|| {
+        points
+            .par_iter()
+            .map(|point| {
+                let mut sums = [[[0.0; 3]; 4]; NAMES.len()];
+                let knowledge = &point.knowledge;
+                let mut rng = StdRng::seed_from_u64(point.seed ^ 0x2_57a9e);
+                let calls = [1, 2, 3].map(|k| (0..point.history.len()).filter(|&i| point.dealer + i == point.seat + k).collect::<Vec<_>>());
+                let replay = Replay::new(point.system.table(), &point.history, &calls, [Cards::EMPTY; 3]);
+                let deals = closest(knowledge.deals(&mut rng, dealt * OVERSAMPLE), dealt, |d| replay.calls_missed(&[d[1], d[2], d[3]]));
+                let partners: Vec<Knowledge> = deals.iter().map(|d| Knowledge::exact(knowledge.hand, d[2])).collect();
+                let real = Knowledge::exact(knowledge.hand, point.partner);
+                for declarer in Declarer::ALL {
+                    for (s, strain) in STRAINS.into_iter().enumerate() {
+                        let taken = point.tricks[declarer as usize][s] as usize;
+                        let group = 2 * usize::from(!declarer.ours()) + usize::from(strain.is_none());
+                        let by_direct = direct.chances(knowledge, strain, declarer);
+                        let by_stages = model.chances_over(&deals, strain, declarer);
+                        let by_real = model.chances(&real, strain, declarer);
+                        for tricks in 7..=game_tricks(strain) {
+                            let formula = |counting, partner: &Knowledge| chance_of_making(counting, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap();
+                            let mean = |counting| partners.iter().map(|p| formula(counting, p)).sum::<f64>() / partners.len() as f64;
+                            let chances = [
+                                by_direct[tricks..].iter().sum(),
+                                by_stages[tricks..].iter().sum(),
+                                mean(countings[0]),
+                                mean(countings[1]),
+                                mean(countings[2]),
+                                by_real[tricks..].iter().sum(),
+                                formula(Counting::Decimal, &real),
+                                formula(Counting::Whole, &real),
+                            ];
+                            let made = f64::from(u8::from(taken >= tricks));
+                            for (m, &p) in chances.iter().enumerate() {
+                                let p: f64 = p.clamp(1e-6, 1.0 - 1e-6);
+                                let sum = &mut sums[m][group];
+                                sum[0] -= made * p.ln() + (1.0 - made) * (1.0 - p).ln();
+                                sum[1] += (p - made).powi(2);
+                                sum[2] += 1.0;
+                            }
+                        }
+                    }
+                }
+                sums.to_vec()
+            })
+            .reduce(
+                || vec![[[0.0; 3]; 4]; NAMES.len()],
+                |mut a, b| {
+                    for (a, b) in a.iter_mut().zip(&b) {
+                        for (a, b) in a.iter_mut().zip(b) {
+                            for (a, b) in a.iter_mut().zip(b) {
+                                *a += b;
+                            }
+                        }
+                    }
+                    a
+                },
+            )
+    });
+    println!("{} test moments, partner's hands dealt {dealt} times and replayed, in {:.0} s", points.len(), started.elapsed().as_secs_f64());
+    println!("log loss (squared error) of the chance of making each contract from the one level to game, double dummy, a chance:");
+    println!("{:>20} {}", "", NAMES.map(|n| format!("{n:>17}")).join(""));
+    let groups = ["we declare a suit", "we declare NT", "they declare a suit", "they declare NT", "all"];
+    for (g, name) in groups.iter().enumerate() {
+        let cells: Vec<String> = sums
+            .iter()
+            .map(|by_group| {
+                let s = if g == 4 { by_group.iter().fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]) } else { by_group[g] };
+                format!("{:>8.4} ({:.4})", s[0] / s[2], s[1] / s[2])
+            })
+            .collect();
+        println!("{name:>20} {}", cells.join(" "));
+    }
+}
