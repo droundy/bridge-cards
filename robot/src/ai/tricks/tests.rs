@@ -130,8 +130,12 @@ fn the_exact_shape_sees_each_side_from_the_declarers() {
     assert_eq!(start + (3 + 1) * 7 + 4, switched.entries(&exact, spades, Declarer::Me)[1] as usize);
     assert_eq!(start + 3 * 7 + 2, switched.entries(&exact, Some(Suit::Diamonds), Declarer::Me)[1] as usize);
     assert_eq!(start + 2 * SWITCHED * 7 + 2, switched.entries(&exact, None, Declarer::Me)[1] as usize);
+    // shcp less hcp at notrump alone.
+    let notrump = Shape::Exact(Count::Hcp, Extras(32));
+    assert_eq!(vec![(41 * FITS + 17) as u32, (start + SHCP + 2) as u32], notrump.entries(&exact, None, Declarer::Left));
+    assert_eq!(1, notrump.entries(&exact, spades, Declarer::Left).len());
     // Names read back.
-    for name in ["exact", "exact+short+top", "exact-lhcp+unprotected+top", "exact+top+shcp", "exact+top+switched"] {
+    for name in ["exact", "exact+short+top", "exact-lhcp+unprotected+top", "exact+top+shcp", "exact+top+switched", "exact+unprotected+short+top+ntshcp"] {
         assert_eq!(name, Shape::from_name(name).unwrap().name());
     }
     assert_eq!(Some(Shape::Exact(Count::Hcp, Extras(6))), Shape::from_name("exact+short+top"));
@@ -528,7 +532,7 @@ fn fit_tricks_model() {
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
     let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
     let shape_name = var("TRICKS_SHAPE", "full");
-    let shape = Shape::from_name(&shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic, shared, or exact or exact-lhcp with +unprotected, +short, +top, +shcp or +switched");
+    let shape = Shape::from_name(&shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic, shared, or exact or exact-lhcp with +unprotected, +short, +top, +shcp, +switched or +ntshcp");
     let form_name = var("TRICKS_FORM", "gaussian");
     assert!(["gaussian", "up", "down", "balanced"].contains(&form_name.as_str()), "TRICKS_FORM is gaussian, up, down or balanced");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {

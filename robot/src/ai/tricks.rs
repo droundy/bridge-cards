@@ -213,7 +213,7 @@ impl Extras {
     /// None of them.
     pub const NONE: Extras = Extras(0);
     /// All of them.
-    pub const ALL: Extras = Extras(31);
+    pub const ALL: Extras = Extras(63);
     /// Each table's name and size, every one crossed with whose side
     /// declares: the seat's high-card points that are not protected (0 to 6
     /// or more); at a suit, its short-suit points outside trumps (0 to 6 or
@@ -227,9 +227,16 @@ impl Extras {
     /// is to take the place of the first two together.  `switched` is the
     /// same but counts short-suit points at a suit only with 3 or more trumps
     /// to ruff with: with fewer, it is less the unprotected high-card points
-    /// alone (from −3 or less to 4 or more).
-    pub const TABLES: [(&'static str, usize); 5] =
-        [("unprotected", 2 * 7), ("short", 2 * 7 * 7), ("top", 2 * 4), ("shcp", 2 * SHCP * 7 + 2 * SHCP), ("switched", 2 * SWITCHED * 7 + 2 * SHCP)];
+    /// alone (from −3 or less to 4 or more).  `ntshcp` is `shcp`'s table at
+    /// notrump alone, for beside the first two at a suit.
+    pub const TABLES: [(&'static str, usize); 6] = [
+        ("unprotected", 2 * 7),
+        ("short", 2 * 7 * 7),
+        ("top", 2 * 4),
+        ("shcp", 2 * SHCP * 7 + 2 * SHCP),
+        ("switched", 2 * SWITCHED * 7 + 2 * SHCP),
+        ("ntshcp", 2 * SHCP),
+    ];
 
     /// Whether it has table `i` of [`Extras::TABLES`].
     fn has(self, i: usize) -> bool {
@@ -689,10 +696,10 @@ const FITS: usize = 9;
 /// The sizes of [`Shape::Exact`]'s tables, in order: the points by the
 /// trumps, the points at notrump, and the [`Extras::TABLES`] (none where
 /// `extras` lacks them).
-fn exact_sizes(count: Count, extras: Extras) -> [usize; 7] {
+fn exact_sizes(count: Count, extras: Extras) -> [usize; 8] {
     let (points, sides) = exact_points(count);
     let extra = |i: usize| if extras.has(i) { Extras::TABLES[i].1 } else { 0 };
-    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3), extra(4)]
+    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3), extra(4), extra(5)]
 }
 
 /// The values of the `switched` extra at a suit: −3 or less to 4 or more.
@@ -761,6 +768,9 @@ fn exact_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
             }
             if extras.has(4) {
                 out.push(entry(6, 2 * SWITCHED * 7 + SHCP * side + shcp));
+            }
+            if extras.has(5) {
+                out.push(entry(7, SHCP * side + shcp));
             }
         }
     }
