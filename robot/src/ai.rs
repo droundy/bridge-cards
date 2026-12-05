@@ -2157,6 +2157,30 @@ impl Convention {
     /// to game, weighed by the competitive judgement (see `compete`), ahead
     /// of the natural bids, which they are to replace.
     fn add_judged_bids(&mut self) {
+        self.explain(Explanation::new(
+            "Competitive judgement",
+            [
+                "When the opponents have bid last, below game and not doubled, a pass or a \
+              natural bid in a suit up to game that nothing else describes is a matter of \
+              judgement: of every call it could make, the hand makes the one that it expects \
+              to gain the most IMPs over passing.  It bids a suit where it holds six cards, or \
+              eight with the fewest that partner has shown.",
+                "It counts by the points sheet.  For a contract of ours: our two hands' high \
+              card points, partner's as many as they are likely to be, given what partner's \
+              calls have shown and your own; one more for each of partner's trumps beyond \
+              three; your short suits, a doubleton 1, a singleton 2 and a void 3, each less \
+              one for each trump you hold fewer than four; and half a point less for each of \
+              your high card points that is not protected.  For theirs: 40 less our high card \
+              points, half a point more for each of yours that is not protected, and one less \
+              for each trump of a stack, more than half of our trumps in their suit in one \
+              hand.  Each count, set against the contract's threshold, gives the chances of \
+              each number of tricks, and so the score of our contract and of letting theirs \
+              be played.",
+                "It does not double.  It leaves to the other bids the pass that would end the \
+              auction, where a double may be better, and auctions in which our side has \
+              redoubled.",
+            ],
+        ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
             .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
             .collect();
