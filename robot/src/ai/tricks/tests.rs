@@ -66,6 +66,13 @@ fn each_side_has_its_least_points_by_its_looser_hand() {
     let entries = Shape::Shared.entries(&west, None, Declarer::Me);
     assert_eq!(2 * DECLARING + 10, entries[0] as usize);
     assert_eq!(CLASSES * DECLARING + 2 * DEFENDING + 15, entries[1] as usize);
+    // The defending side's known trumps: in spades against our four (and
+    // none from partner), and against them, whose notrump shows two.
+    let trumps = SHARED_SIZES[..9].iter().sum::<usize>();
+    let entries = Shape::Shared.entries(&west, Some(Suit::Spades), Declarer::Right);
+    assert_eq!(trumps + 4, *entries.last().unwrap() as usize);
+    let entries = Shape::Shared.entries(&west, Some(Suit::Spades), Declarer::Me);
+    assert_eq!(trumps + 2, *entries.last().unwrap() as usize);
     assert_eq!(0, class(0));
     assert_eq!(0, class(2));
     assert_eq!(1, class(12));

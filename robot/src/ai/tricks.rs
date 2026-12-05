@@ -166,8 +166,9 @@ pub enum Shape {
     /// known, and the declaring side's known fit; the seat's long cards and
     /// unprotected high cards; at a suit, the seat's short suits and top
     /// trumps; at notrump, how many suits the seat stops and how many long
-    /// suits are open (see [`SHARED_SIZES`]).  Each kind has only its own
-    /// fourteen `a_k`.  Some 670 numbers.
+    /// suits are open; at a suit, the defending side's known trumps (see
+    /// [`SHARED_SIZES`]).  Each kind has only its own fourteen `a_k`.  Some
+    /// 690 numbers.
     Shared,
 }
 
@@ -473,10 +474,11 @@ const SMALL_TABLES: usize = SMALL_POINTS
 /// more): when its side declares, those that the opponents have shown five
 /// or more cards in between them and the seat does not stop, and when the
 /// other side does, those that the seat's side is known to hold five or
-/// more cards in.  A side's least points are the least that its two hands
+/// more cards in; and at a suit the defending side's known trumps (0 to
+/// 13), counted as the declaring side's fit is.  A side's least points are the least that its two hands
 /// have shown, with the seat's own high-card points for its own hand.
-const SHARED_SIZES: [usize; 9] = [CLASSES * DECLARING, CLASSES * DEFENDING, 2 * 14, 2 * 7, 2 * 7, 2 * 10, 2 * 4, 2 * 5, 2 * 3];
-const SHARED_TABLES: usize = CLASSES * (DECLARING + DEFENDING) + 2 * 14 + 2 * 7 + 2 * 7 + 2 * 10 + 2 * 4 + 2 * 5 + 2 * 3;
+const SHARED_SIZES: [usize; 10] = [CLASSES * DECLARING, CLASSES * DEFENDING, 2 * 14, 2 * 7, 2 * 7, 2 * 10, 2 * 4, 2 * 5, 2 * 3, 14];
+const SHARED_TABLES: usize = CLASSES * (DECLARING + DEFENDING) + 2 * 14 + 2 * 7 + 2 * 7 + 2 * 10 + 2 * 4 + 2 * 5 + 2 * 3 + 14;
 /// The values of the declaring and the defending side's least points.
 const DECLARING: usize = 33;
 const DEFENDING: usize = 26;
@@ -529,16 +531,18 @@ fn shared_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declare
     let mine = (usize::from(values.hcp) + partner.0, partner.1);
     let theirs = (left.0 + right.0, left.1.max(right.1));
     let (declaring, defending) = if ours { (mine, theirs) } else { (theirs, mine) };
-    let length = |suit: Suit| {
-        if ours {
+    // The known length of the declaring or the defending side's suit.
+    let length = |declaring: bool, suit: Suit| {
+        if declaring == ours {
             hand.in_suit(suit).len() + knowledge.partner.0.length[suit] as usize
         } else {
             knowledge.left.0.length[suit] as usize + knowledge.right.0.length[suit] as usize
         }
     };
+    let fit = |suit: Suit| length(true, suit);
     let fit = match strain {
-        Some(trumps) => length(trumps),
-        None => Suit::ALL.into_iter().map(length).max().unwrap(),
+        Some(trumps) => fit(trumps),
+        None => Suit::ALL.into_iter().map(fit).max().unwrap(),
     };
     let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
     let unprotected = values.hcp - (values.shcp - short_points);
@@ -553,7 +557,7 @@ fn shared_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declare
         Some(trumps) => {
             let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(hand.in_suit(s).len())).sum();
             let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count();
-            out.extend([entry(5, 10 * side + short.min(9)), entry(6, 4 * side + top)]);
+            out.extend([entry(5, 10 * side + short.min(9)), entry(6, 4 * side + top), entry(9, length(false, trumps).min(13))]);
         }
         None => {
             let stopped = Suit::ALL.into_iter().filter(|&s| stops(hand.in_suit(s), s)).count();
