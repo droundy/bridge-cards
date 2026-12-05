@@ -62,7 +62,7 @@ impl BiddingSystem {
 
 #[derive(Debug)]
 pub struct BridgeAi {
-    bidder: ConventionalBid,
+    bidder: Box<dyn BidAI + Send + Sync>,
     player: RandomPlay,
 }
 
@@ -76,11 +76,19 @@ impl BridgeAi {
     pub fn new() -> Self {
         Self::with_system(BiddingSystem::default())
     }
-    /// A robot that bids according to `system`.
+    /// A robot that bids according to `system`, by its table alone, as the
+    /// situations of the benchmarks and the deals of the play contest are
+    /// bid.
     pub fn with_system(system: BiddingSystem) -> Self {
-        let bidder = ConventionalBid(system.convention());
-        let player = RandomPlay;
-        BridgeAi { bidder, player }
+        let bidder = Box::new(ConventionalBid(system.convention()));
+        BridgeAi { bidder, player: RandomPlay }
+    }
+    /// A robot that bids according to `system`, and by competitive judgement
+    /// where the table has nothing to say after the opponents have bid
+    /// ([`CompetingBid`]): the robot that plays at the tables.
+    pub fn judging(system: BiddingSystem) -> Self {
+        let bidder = Box::new(CompetingBid(ConventionalBid(system.convention())));
+        BridgeAi { bidder, player: RandomPlay }
     }
     /// Decide which play to make.
     pub fn play<C>(&mut self, game: &GameState<C>) -> Action {
@@ -96,7 +104,7 @@ impl BridgeAi {
 pub fn choose_play(serialized_game: &str) -> Option<String> {
     crate::utils::set_panic_hook();
     let game = serde_json::from_str::<GameState<()>>(serialized_game).ok()?;
-    let mut ai = BridgeAi::with_system(game.system);
+    let mut ai = BridgeAi::judging(game.system);
     serde_json::to_string(&ai.play(&game)).ok()
 }
 
@@ -108,7 +116,7 @@ pub fn choose_play_by_model(serialized_game: &str) -> Option<String> {
     crate::utils::set_panic_hook();
     let game = serde_json::from_str::<GameState<()>>(serialized_game).ok()?;
     let action = if game.bidder().is_some() {
-        BridgeAi::with_system(game.system).play(&game)
+        BridgeAi::judging(game.system).play(&game)
     } else {
         Action::Play(game.hand_playing()?, fitted_play::ModelPlay.play(&game))
     };
@@ -160,6 +168,24 @@ impl ConventionalBid {
 impl BidAI for ConventionalBid {
     fn bid(&mut self, history: &[Bid], hand: Cards) -> Bid {
         self.0.bid_for(history, &hand.values())
+    }
+}
+
+/// Bids as [`ConventionalBid`], and where the table has nothing to say after
+/// the opponents have bid, by competitive judgement ([`compete`]).  It is
+/// the bidder of the robot at the tables ([`BridgeAi::judging`]); replaying
+/// an auction, the tests of the systems, the benchmarks and the play contest
+/// use the table alone.
+#[derive(Clone, Debug)]
+pub struct CompetingBid(pub ConventionalBid);
+
+impl BidAI for CompetingBid {
+    fn bid(&mut self, history: &[Bid], hand: Cards) -> Bid {
+        let table = &self.0 .0;
+        match table.choose(history, &hand.values()) {
+            Some((bid, _)) => bid,
+            None => table.judge(history, hand).map_or(Bid::Pass, |judgement| judgement.choice),
+        }
     }
 }
 
@@ -518,6 +544,7 @@ impl PlayAI for RandomPlay {
 use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF8};
 mod advice;
 mod auction;
+mod compete;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
