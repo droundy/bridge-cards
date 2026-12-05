@@ -97,10 +97,6 @@ pub struct Player {
     /// Whether only the opening lead is played, and the rest is best play
     /// double dummy.
     double_dummy: bool,
-    /// The double-dummy solvers of each of [`STRAINS`] for the deal of these
-    /// hands, which share what they learn of the deal's positions among its
-    /// four declarers.
-    solvers: Option<(Seated<Cards>, Vec<bridge_solver::DoubleDummy>)>,
 }
 
 impl Player {
@@ -114,7 +110,6 @@ impl Player {
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             nothing: Convention::new(""),
             double_dummy: false,
-            solvers: None,
         }
     }
 
@@ -141,35 +136,61 @@ impl Player {
         declarer: Seat,
         strain: Option<Suit>,
     ) -> usize {
+        if self.double_dummy {
+            let lead = self.opening_lead(hands, system, dealer, bids, declarer, strain);
+            after_the_lead(hands, declarer, lead, &mut bridge_solver::DoubleDummy::new(strain))
+        } else {
+            let (mut game, by_the_table) = Self::game(hands, system, dealer, bids, declarer, strain);
+            let table = system.convention();
+            let convention = if by_the_table { &table } else { &self.nothing };
+            Self::play_out(&self.model, &mut self.rng, &mut game, convention)
+        }
+    }
+
+    /// The opening lead that the player chooses against `declarer`'s contract
+    /// in `strain`, as [`Player::tricks`] sets it up.
+    fn opening_lead(
+        &mut self,
+        hands: Seated<Cards>,
+        system: BiddingSystem,
+        dealer: Seat,
+        bids: &[Bid],
+        declarer: Seat,
+        strain: Option<Suit>,
+    ) -> Card {
+        let (game, by_the_table) = Self::game(hands, system, dealer, bids, declarer, strain);
         let table = system.convention();
+        let convention = if by_the_table { &table } else { &self.nothing };
+        Self::choose(&self.model, &mut self.rng, &game, convention)
+    }
+
+    /// The game of [`Player::tricks`] at its opening lead, and whether its
+    /// calls are read by the table of `system` (or else by one that gives
+    /// them no meaning).
+    fn game(
+        hands: Seated<Cards>,
+        system: BiddingSystem,
+        dealer: Seat,
+        bids: &[Bid],
+        declarer: Seat,
+        strain: Option<Suit>,
+    ) -> (GameState<()>, bool) {
         let mut game = GameState::<()>::new();
         game.set_system(system);
-        let convention: &Convention = match play_auction(bids, dealer, declarer, strain) {
+        let by_the_table = match play_auction(bids, dealer, declarer, strain) {
             Some((auction, known)) => {
                 (game.dealer, game.bids, game.known_calls) = (dealer, auction, Some(known));
-                &table
+                true
             }
             None => {
                 (game.dealer, game.bids, game.known_calls) = (declarer, vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass], Some(0));
-                &self.nothing
+                false
             }
         };
         game.hands = hands;
         game.original_hands = hands;
         game.lead = Some(declarer.next());
-        if self.double_dummy {
-            let lead = Self::choose(&self.model, &mut self.rng, &game, convention);
-            let leader = declarer.next();
-            let ordered: [Cards; 4] = std::array::from_fn(|n| hands[leader + n]);
-            if self.solvers.as_ref().is_none_or(|(dealt, _)| *dealt != hands) {
-                self.solvers = Some((hands, STRAINS.map(bridge_solver::DoubleDummy::new).to_vec()));
-            }
-            let (_, solvers) = self.solvers.as_mut().unwrap();
-            let s = STRAINS.iter().position(|&s| s == strain).unwrap();
-            13 - solvers[s].tricks_after(ordered, &[lead])
-        } else {
-            Self::play_out(&self.model, &mut self.rng, &mut game, convention)
-        }
+        (game, by_the_table)
     }
 
     /// The card that `model` plays next in `game`, the calls read by
@@ -209,6 +230,13 @@ impl Player {
         }
         fitted_play::contest::declarer_tricks(game)
     }
+}
+
+/// The tricks that `declarer`'s side takes with best play by everyone after
+/// the opening lead `lead`, by a `solver` of the contract's strain.
+fn after_the_lead(hands: Seated<Cards>, declarer: Seat, lead: Card, solver: &mut bridge_solver::DoubleDummy) -> usize {
+    let leader = declarer.next();
+    13 - solver.tricks_after(std::array::from_fn(|n| hands[leader + n]), &[lead])
 }
 
 /// A hand written as "S AKQ H 32 D J1098 C -", with a letter for each suit
@@ -265,10 +293,32 @@ pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> ser
     let (hands, dealer) = deal(seed);
     let bids = table_auction(&system.convention(), hands, dealer);
     let mut tricks = serde_json::Map::new();
-    for declarer in SEATS {
-        let taken: Vec<usize> =
-            STRAINS.iter().map(|&strain| player.tricks(hands, system, dealer, &bids, declarer, strain)).collect();
-        tricks.insert(declarer.name().to_string(), serde_json::json!(taken));
+    if player.double_dummy {
+        // All the leads are chosen first, in the same order as the contracts
+        // are played out, so that the random numbers are drawn as they are
+        // there.  Then one strain is solved at a time, for all four of its
+        // declarers, so that only one solver's table of the deal's positions
+        // is kept at once.  Some deals' tables take hundreds of megabytes.
+        let leads: Vec<Vec<Card>> = SEATS
+            .iter()
+            .map(|&declarer| STRAINS.iter().map(|&strain| player.opening_lead(hands, system, dealer, &bids, declarer, strain)).collect())
+            .collect();
+        let mut taken = vec![vec![0; STRAINS.len()]; SEATS.len()];
+        for (s, &strain) in STRAINS.iter().enumerate() {
+            let mut solver = bridge_solver::DoubleDummy::new(strain);
+            for (d, &declarer) in SEATS.iter().enumerate() {
+                taken[d][s] = after_the_lead(hands, declarer, leads[d][s], &mut solver);
+            }
+        }
+        for (declarer, taken) in SEATS.iter().zip(taken) {
+            tricks.insert(declarer.name().to_string(), serde_json::json!(taken));
+        }
+    } else {
+        for declarer in SEATS {
+            let taken: Vec<usize> =
+                STRAINS.iter().map(|&strain| player.tricks(hands, system, dealer, &bids, declarer, strain)).collect();
+            tricks.insert(declarer.name().to_string(), serde_json::json!(taken));
+        }
     }
     serde_json::json!({
         "seed": seed,
