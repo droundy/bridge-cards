@@ -213,7 +213,7 @@ impl Extras {
     /// None of them.
     pub const NONE: Extras = Extras(0);
     /// All of them.
-    pub const ALL: Extras = Extras(15);
+    pub const ALL: Extras = Extras(31);
     /// Each table's name and size, every one crossed with whose side
     /// declares: the seat's high-card points that are not protected (0 to 6
     /// or more); at a suit, its short-suit points outside trumps (0 to 6 or
@@ -224,8 +224,12 @@ impl Extras {
     /// The last, `shcp`, is the seat's `shcp` less its `hcp` (its short-suit
     /// points less its unprotected high-card points, from −1 or less to 4 or
     /// more): at a suit by its trumps (0 to 6 or more), and at notrump; it
-    /// is to take the place of the first two together.
-    pub const TABLES: [(&'static str, usize); 4] = [("unprotected", 2 * 7), ("short", 2 * 7 * 7), ("top", 2 * 4), ("shcp", 2 * SHCP * 7 + 2 * SHCP)];
+    /// is to take the place of the first two together.  `switched` is the
+    /// same but counts short-suit points at a suit only with 3 or more trumps
+    /// to ruff with: with fewer, it is less the unprotected high-card points
+    /// alone (from −3 or less to 4 or more).
+    pub const TABLES: [(&'static str, usize); 5] =
+        [("unprotected", 2 * 7), ("short", 2 * 7 * 7), ("top", 2 * 4), ("shcp", 2 * SHCP * 7 + 2 * SHCP), ("switched", 2 * SWITCHED * 7 + 2 * SHCP)];
 
     /// Whether it has table `i` of [`Extras::TABLES`].
     fn has(self, i: usize) -> bool {
@@ -685,11 +689,14 @@ const FITS: usize = 9;
 /// The sizes of [`Shape::Exact`]'s tables, in order: the points by the
 /// trumps, the points at notrump, and the [`Extras::TABLES`] (none where
 /// `extras` lacks them).
-fn exact_sizes(count: Count, extras: Extras) -> [usize; 6] {
+fn exact_sizes(count: Count, extras: Extras) -> [usize; 7] {
     let (points, sides) = exact_points(count);
     let extra = |i: usize| if extras.has(i) { Extras::TABLES[i].1 } else { 0 };
-    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3)]
+    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3), extra(4)]
 }
+
+/// The values of the `switched` extra at a suit: −3 or less to 4 or more.
+const SWITCHED: usize = 8;
 
 /// The values of the `shcp` extra's `shcp` less `hcp`: −1 or less to 4 or
 /// more.
@@ -719,10 +726,10 @@ fn exact_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
     let row = row + points.min(range - 1);
     // The seat's shcp less its hcp, from 0 for −1 or less.
     let shcp = (i32::from(values.shcp) - i32::from(values.hcp)).clamp(-1, 4) as usize + 1;
+    let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
+    let unprotected = values.hcp - (values.shcp - short_points);
     let mut out = Vec::new();
     if extras.has(0) {
-        let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
-        let unprotected = values.hcp - (values.shcp - short_points);
         out.push(entry(2, 7 * side + usize::from(unprotected).min(6)));
     }
     match strain {
@@ -742,11 +749,18 @@ fn exact_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer
             if extras.has(3) {
                 out.push(entry(5, (SHCP * side + shcp) * 7 + mine.min(6)));
             }
+            if extras.has(4) {
+                let count = if mine >= 3 { i32::from(values.shcp) - i32::from(values.hcp) } else { -i32::from(unprotected) };
+                out.push(entry(6, (SWITCHED * side + (count.clamp(-3, 4) + 3) as usize) * 7 + mine.min(6)));
+            }
         }
         None => {
             out.push(entry(1, row));
             if extras.has(3) {
                 out.push(entry(5, 2 * SHCP * 7 + SHCP * side + shcp));
+            }
+            if extras.has(4) {
+                out.push(entry(6, 2 * SWITCHED * 7 + SHCP * side + shcp));
             }
         }
     }
