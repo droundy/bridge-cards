@@ -317,13 +317,11 @@ impl Shape {
     }
 
     /// The pairs of neighbouring entries that a fit can tie together in each
-    /// set of tables: [`Shape::Shared`]'s least points and
-    /// [`Shape::Exact`]'s points and trumps.
+    /// set of tables: none but [`Shape::Shared`]'s least points.
     #[cfg(test)]
     fn neighbours(self) -> Vec<(usize, usize)> {
         match self {
             Shape::Shared => shared_neighbours(),
-            Shape::Exact(count, _) => exact_neighbours(count),
             _ => Vec::new(),
         }
     }
@@ -685,31 +683,6 @@ fn exact_sizes(count: Count, extras: Extras) -> [usize; 6] {
     let (points, sides) = exact_points(count);
     let extra = |i: usize| if extras.has(i) { Extras::TABLES[i].1 } else { 0 };
     [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3)]
-}
-
-/// The pairs of neighbouring entries of [`Shape::Exact`]'s points: a point
-/// or a trump apart, at the same trumps or points.
-#[cfg(test)]
-fn exact_neighbours(count: Count) -> Vec<(usize, usize)> {
-    let (points, sides) = exact_points(count);
-    let mut out = Vec::new();
-    for row in 0..sides * points {
-        let last = row % points == points - 1;
-        for f in 0..FITS {
-            let e = row * FITS + f;
-            if f + 1 < FITS {
-                out.push((e, e + 1));
-            }
-            if !last {
-                out.push((e, e + FITS));
-            }
-        }
-        if !last {
-            let e = sides * points * FITS + row;
-            out.push((e, e + 1));
-        }
-    }
-    out
 }
 
 /// [`Shape::Exact`]'s entries.  Partner's points and trumps are the least

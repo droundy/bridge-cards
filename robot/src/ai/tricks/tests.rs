@@ -541,7 +541,7 @@ fn fit_tricks_model() {
     penalties.sort_by(|a, b| b.total_cmp(a));
     let mut smoothings: Vec<f64> = var("TRICKS_SMOOTH", "0").split(',').map(|p| p.trim().parse().unwrap()).collect();
     smoothings.sort_by(|a, b| b.total_cmp(a));
-    assert!(form_name != "gaussian" || smoothings == [0.0] || !shape.neighbours().is_empty(), "TRICKS_SMOOTH is for a tree or the shared or exact shape");
+    assert!(form_name != "gaussian" || smoothings == [0.0] || !shape.neighbours().is_empty(), "TRICKS_SMOOTH is for a tree or the shared shape");
     let started = std::time::Instant::now();
     let lines: Vec<String> = data
         .split(',')
