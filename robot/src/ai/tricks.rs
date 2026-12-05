@@ -37,13 +37,15 @@
 //! of the 13 regressions', each fitted on the questions whose tricks reach
 //! it, so that it too is concave and has one best answer.  Each kind of
 //! question has its own tree, tables and `b` here as well, except that the
-//! shared shape's tables are the same for every kind.
+//! shared and the exact shapes' tables are the same for every kind.
 //!
 //! Which tables a model has is its [`Shape`]: the full shape looks at each
 //! suit's holding beside what the others have shown, as a yardstick of what
 //! the data allow, the small one at the few things a player counts, and the
 //! shared one at those things from the declaring side's point of view, with
-//! one set of tables for every kind of question.
+//! one set of tables for every kind of question, and the exact one at the
+//! seat's hand and partner's exact points and trumps, the first stage of a
+//! model in two.
 
 use super::Convention;
 use crate::{Bid, Seat};
@@ -106,6 +108,22 @@ impl Knowledge {
         let (least, most) = shown;
         let least = least.hcp.max(least.lhcp).max(least.shcp);
         (least, most.hcp.min(most.lhcp).min(most.shcp).max(least))
+    }
+
+    /// What [`Shape::Exact`] is told: the seat's `hand`, and partner's hand
+    /// counted exactly (`partner`'s values as both bounds), of which it reads
+    /// only the points and the length in trumps; nothing of the opponents.
+    pub fn exact(hand: Cards, partner: Cards) -> Knowledge {
+        let partner = partner.values();
+        Knowledge {
+            hand,
+            partner: (partner, partner),
+            left: (HandValuation::MIN, HandValuation::MAX),
+            right: (HandValuation::MIN, HandValuation::MAX),
+            opener: 3,
+            position: 0,
+            calls: (0, 0),
+        }
     }
 }
 
@@ -172,6 +190,41 @@ pub enum Shape {
     /// has the tables once for each count of tricks that it asks about, as
     /// every kind's question of that count shares them, some 3,900 numbers.
     Shared,
+    /// The first stage of a model in two: the tricks from the seat's hand and
+    /// partner's exact points and length in trumps ([`Knowledge::exact`]),
+    /// for a second stage to average over what the auction shows of partner.
+    /// From the declaring side's point of view, as every kind shares the
+    /// tables: its points by its trumps (3 or fewer to 11 or more) at a suit,
+    /// and its points at notrump; the points are high-card points (0 to 40,
+    /// the opponents having 40 less ours), or with [`Count::Lhcp`] ours in
+    /// `lhcp` (0 to 45 or more) crossed with whose side declares, since the
+    /// opponents' long cards are not known.  Beside them, the tables of the
+    /// seat's own hand that its [`Extras`] name.  With none, 932 numbers in
+    /// high-card points and 1,952 in `lhcp`.
+    Exact(Count, Extras),
+}
+
+/// The tables of the seat's own hand that [`Shape::Exact`] has beside its
+/// points, one bit each of [`Extras::TABLES`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extras(pub u8);
+
+impl Extras {
+    /// None of them.
+    pub const NONE: Extras = Extras(0);
+    /// All of them.
+    pub const ALL: Extras = Extras(15);
+    /// Each table's name and size, every one crossed with whose side
+    /// declares: the seat's high-card points that are not protected (0 to 6
+    /// or more); at a suit, its short-suit points outside trumps (0 to 6 or
+    /// more) by its trumps (0 to 6 or more), and its ace, king and queen of
+    /// trumps (0 to 3); at notrump, how many suits it stops (0 to 4).
+    pub const TABLES: [(&'static str, usize); 4] = [("unprotected", 2 * 7), ("short", 2 * 7 * 7), ("top", 2 * 4), ("stops", 2 * 5)];
+
+    /// Whether it has table `i` of [`Extras::TABLES`].
+    fn has(self, i: usize) -> bool {
+        self.0 & (1 << i) != 0
+    }
 }
 
 /// How [`Shape::Small`] counts the seat's own points, in its table of them
@@ -194,8 +247,9 @@ pub enum Count {
 }
 
 impl Shape {
-    /// All of them, in order.
-    pub const ALL: [Shape; 7] = [
+    /// All of them, in order, with [`Shape::Exact`] in high-card points with
+    /// no extra tables and with all of them, and in `lhcp` with all of them.
+    pub const ALL: [Shape; 10] = [
         Shape::Full,
         Shape::Small(Count::Parts),
         Shape::Small(Count::Hcp),
@@ -203,19 +257,52 @@ impl Shape {
         Shape::Small(Count::Shcp),
         Shape::Small(Count::Classic),
         Shape::Shared,
+        Shape::Exact(Count::Hcp, Extras::NONE),
+        Shape::Exact(Count::Hcp, Extras::ALL),
+        Shape::Exact(Count::Lhcp, Extras::ALL),
     ];
 
-    /// Its name in a model's file.
-    pub fn name(self) -> &'static str {
+    /// Its name in a model's file: for [`Shape::Exact`], `exact` or
+    /// `exact-lhcp` followed by `+` and the name of each extra table, as in
+    /// `exact+short+top`.
+    pub fn name(self) -> String {
         match self {
-            Shape::Full => "full",
-            Shape::Small(Count::Parts) => "small",
-            Shape::Small(Count::Hcp) => "small-hcp",
-            Shape::Small(Count::Lhcp) => "small-lhcp",
-            Shape::Small(Count::Shcp) => "small-shcp",
-            Shape::Small(Count::Classic) => "small-classic",
-            Shape::Shared => "shared",
+            Shape::Full => "full".into(),
+            Shape::Small(Count::Parts) => "small".into(),
+            Shape::Small(Count::Hcp) => "small-hcp".into(),
+            Shape::Small(Count::Lhcp) => "small-lhcp".into(),
+            Shape::Small(Count::Shcp) => "small-shcp".into(),
+            Shape::Small(Count::Classic) => "small-classic".into(),
+            Shape::Shared => "shared".into(),
+            Shape::Exact(count, extras) => {
+                let mut name = String::from(if count == Count::Lhcp { "exact-lhcp" } else { "exact" });
+                for (_, (table, _)) in Extras::TABLES.iter().enumerate().filter(|&(i, _)| extras.has(i)) {
+                    name.push('+');
+                    name.push_str(table);
+                }
+                name
+            }
         }
+    }
+
+    /// The shape of [`Shape::name`] `name`.
+    pub fn from_name(name: &str) -> Option<Shape> {
+        let mut parts = name.split('+');
+        let count = match parts.next()? {
+            "exact" => Count::Hcp,
+            "exact-lhcp" => Count::Lhcp,
+            _ => return Shape::ALL.into_iter().find(|s| s.name() == name),
+        };
+        let mut extras = 0;
+        for part in parts {
+            extras |= 1 << Extras::TABLES.iter().position(|&(table, _)| table == part)?;
+        }
+        Some(Shape::Exact(count, Extras(extras)))
+    }
+
+    /// Whether every kind of question shares the tables.
+    fn shares_tables(self) -> bool {
+        matches!(self, Shape::Shared | Shape::Exact(..))
     }
 
     /// How many entries the tables of `s` have, and those of `v`, for all
@@ -225,25 +312,28 @@ impl Shape {
             Shape::Full => KINDS * TABLES,
             Shape::Small(_) => KINDS * SMALL_TABLES,
             Shape::Shared => SHARED_TABLES,
+            Shape::Exact(count, extras) => exact_sizes(count, extras).iter().sum(),
         }
     }
 
     /// The pairs of neighbouring entries that a fit can tie together in each
-    /// set of tables: none but [`Shape::Shared`]'s least points.
+    /// set of tables: [`Shape::Shared`]'s least points and
+    /// [`Shape::Exact`]'s points and trumps.
     #[cfg(test)]
     fn neighbours(self) -> Vec<(usize, usize)> {
         match self {
             Shape::Shared => shared_neighbours(),
+            Shape::Exact(count, _) => exact_neighbours(count),
             _ => Vec::new(),
         }
     }
 
     /// The entries that questions of `kind` can look up: their own tables,
-    /// or for [`Shape::Shared`] all of them.
+    /// or all of them where every kind shares them.
     #[cfg(test)]
     fn kind_entries(self, kind: usize) -> std::ops::Range<usize> {
         match self {
-            Shape::Shared => 0..SHARED_TABLES,
+            _ if self.shares_tables() => 0..self.spread(),
             _ => {
                 let tables = self.spread() / KINDS;
                 kind * tables..(kind + 1) * tables
@@ -264,6 +354,7 @@ impl Shape {
             Shape::Full => full_entries(knowledge, strain, declarer),
             Shape::Small(count) => small_entries(knowledge, strain, declarer, count),
             Shape::Shared => shared_entries(knowledge, strain, declarer),
+            Shape::Exact(count, extras) => exact_entries(knowledge, strain, declarer, count, extras),
         }
     }
 }
@@ -575,6 +666,106 @@ fn shared_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declare
     out
 }
 
+/// The values of the declaring side's points in [`Shape::Exact`]'s tables,
+/// and how many sides they are crossed with: high-card points 0 to 40, the
+/// same for either side, or our `lhcp` 0 to 45 or more, crossed with whose
+/// side declares.
+fn exact_points(count: Count) -> (usize, usize) {
+    if count == Count::Lhcp { (46, 2) } else { (41, 1) }
+}
+
+/// The columns of [`Shape::Exact`]'s declaring side's trumps: 3 or fewer to
+/// 11 or more.
+const FITS: usize = 9;
+
+/// The sizes of [`Shape::Exact`]'s tables, in order: the points by the
+/// trumps, the points at notrump, and the [`Extras::TABLES`] (none where
+/// `extras` lacks them).
+fn exact_sizes(count: Count, extras: Extras) -> [usize; 6] {
+    let (points, sides) = exact_points(count);
+    let extra = |i: usize| if extras.has(i) { Extras::TABLES[i].1 } else { 0 };
+    [sides * points * FITS, sides * points, extra(0), extra(1), extra(2), extra(3)]
+}
+
+/// The pairs of neighbouring entries of [`Shape::Exact`]'s points: a point
+/// or a trump apart, at the same trumps or points.
+#[cfg(test)]
+fn exact_neighbours(count: Count) -> Vec<(usize, usize)> {
+    let (points, sides) = exact_points(count);
+    let mut out = Vec::new();
+    for row in 0..sides * points {
+        let last = row % points == points - 1;
+        for f in 0..FITS {
+            let e = row * FITS + f;
+            if f + 1 < FITS {
+                out.push((e, e + 1));
+            }
+            if !last {
+                out.push((e, e + FITS));
+            }
+        }
+        if !last {
+            let e = sides * points * FITS + row;
+            out.push((e, e + 1));
+        }
+    }
+    out
+}
+
+/// [`Shape::Exact`]'s entries.  Partner's points and trumps are the least
+/// that `knowledge` shows, which [`Knowledge::exact`] makes exact.
+fn exact_entries(knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, count: Count, extras: Extras) -> Vec<u32> {
+    let sizes = exact_sizes(count, extras);
+    let entry = |table: usize, index: usize| (sizes[..table].iter().sum::<usize>() + index) as u32;
+    let hand = knowledge.hand;
+    let values = hand.values();
+    let partner = &knowledge.partner.0;
+    let ours = declarer.ours();
+    // The tables crossed with whose side declares: the seat's first.
+    let side = usize::from(!ours);
+    let (range, _) = exact_points(count);
+    // The declaring side's points, and the row of them that its side's
+    // tables start at.
+    let (points, row) = match count {
+        Count::Lhcp => (usize::from(values.lhcp) + usize::from(partner.lhcp), side * range),
+        _ => {
+            let ours_points = usize::from(values.hcp) + usize::from(partner.hcp);
+            (if ours { ours_points } else { 40usize.saturating_sub(ours_points) }, 0)
+        }
+    };
+    let row = row + points.min(range - 1);
+    let mut out = Vec::new();
+    if extras.has(0) {
+        let short_points: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(hand.in_suit(s).len() as u8)).sum();
+        let unprotected = values.hcp - (values.shcp - short_points);
+        out.push(entry(2, 7 * side + usize::from(unprotected).min(6)));
+    }
+    match strain {
+        Some(trumps) => {
+            let mine = hand.in_suit(trumps).len();
+            let fit = mine + partner.length[trumps] as usize;
+            let fit = if ours { fit } else { 13usize.saturating_sub(fit) };
+            out.push(entry(0, row * FITS + fit.clamp(3, 11) - 3));
+            if extras.has(1) {
+                let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(hand.in_suit(s).len())).sum();
+                out.push(entry(3, (7 * side + short.min(6)) * 7 + mine.min(6)));
+            }
+            if extras.has(2) {
+                let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count();
+                out.push(entry(4, 4 * side + top));
+            }
+        }
+        None => {
+            out.push(entry(1, row));
+            if extras.has(3) {
+                let stopped = Suit::ALL.into_iter().filter(|&s| stops(hand.in_suit(s), s)).count();
+                out.push(entry(5, 5 * side + stopped));
+            }
+        }
+    }
+    out
+}
+
 /// The kinds of question: who declares, and notrump or a suit.
 const KINDS: usize = 8;
 
@@ -726,13 +917,13 @@ fn question_exponent(tree: &Tree, shape: Shape, params: &[f64], entries: &[u32],
 }
 
 /// Which set of tables question `j` of the tree of `kind` looks up: for
-/// [`Shape::Shared`], whose tables every kind shares, the set of the count
+/// a shape whose tables every kind shares, the set of the count
 /// `s` that it asks about (at least `s` tricks), so that a set asks the same
 /// of every kind, whose trees may differ; for the other shapes, whose kinds
 /// have tables of their own, the question's place in the tree.
 fn question_set(tree: &Tree, shape: Shape, kind: usize, j: usize) -> usize {
     match shape {
-        Shape::Shared => tree.0[kind][j] as usize - 1,
+        _ if shape.shares_tables() => tree.0[kind][j] as usize - 1,
         _ => j,
     }
 }
@@ -785,7 +976,7 @@ impl TricksModel {
         let mut lines = text.lines();
         let mut header = lines.next()?.strip_prefix("TRICKS1 ")?.split(' ');
         let name = header.next()?;
-        let shape = Shape::ALL.into_iter().find(|s| s.name() == name)?;
+        let shape = Shape::from_name(name)?;
         let form = match header.next() {
             None => Form::Gaussian,
             Some("tree") => {

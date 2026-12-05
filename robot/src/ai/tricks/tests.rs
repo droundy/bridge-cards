@@ -97,6 +97,35 @@ fn every_entry_is_in_its_kinds_tables() {
 }
 
 #[test]
+fn the_exact_shape_sees_each_side_from_the_declarers() {
+    // 10 points and four spades, opposite 13 points and four spades.
+    let me: Cards = "S AK52 H QJ93 D 84 C 852".parse().unwrap();
+    let partner: Cards = "S QJ43 H K2 D AK75 C 643".parse().unwrap();
+    let exact = Knowledge::exact(me, partner);
+    let spades = Some(Suit::Spades);
+    let points = Shape::Exact(Count::Hcp, Extras::NONE);
+    assert_eq!(vec![(23 * FITS + 8 - 3) as u32], points.entries(&exact, spades, Declarer::Me));
+    assert_eq!(vec![(17 * FITS + 5 - 3) as u32], points.entries(&exact, spades, Declarer::Left), "theirs: 17 points and 5 trumps");
+    assert_eq!(vec![(41 * FITS + 23) as u32], points.entries(&exact, None, Declarer::Partner));
+    // In lhcp the opponents' points are ours, in their side's own tables.
+    let lhcp = Shape::Exact(Count::Lhcp, Extras::NONE);
+    assert_eq!(vec![(23 * FITS + 8 - 3) as u32], lhcp.entries(&exact, spades, Declarer::Me));
+    assert_eq!(vec![((46 + 23) * FITS + 5 - 3) as u32], lhcp.entries(&exact, spades, Declarer::Right));
+    // One short-suit point (the doubleton diamond) with four trumps, as
+    // the declaring side and as defenders.
+    let short = Shape::Exact(Count::Hcp, Extras(2));
+    let start = 41 * FITS + 41;
+    assert_eq!(start + 7 + 4, short.entries(&exact, spades, Declarer::Me)[1] as usize);
+    assert_eq!(start + (7 + 1) * 7 + 4, short.entries(&exact, spades, Declarer::Left)[1] as usize);
+    // Names read back.
+    for name in ["exact", "exact+short+top", "exact-lhcp+unprotected+stops"] {
+        assert_eq!(name, Shape::from_name(name).unwrap().name());
+    }
+    assert_eq!(Some(Shape::Exact(Count::Hcp, Extras(6))), Shape::from_name("exact+short+top"));
+    assert_eq!(None, Shape::from_name("exact+long"));
+}
+
+#[test]
 fn stoppers_are_counted_as_players_count_them() {
     let suit = Suit::Spades;
     for (held, stopped) in [("S A", true), ("S K2", true), ("S K", false), ("S Q32", true), ("S Q2", false), ("S J432", true), ("S T9876", false)] {
@@ -284,7 +313,7 @@ fn objective(loss: Loss, form: Form, shape: Shape, rows: &[Row], network: &Netwo
     if let (Form::Tree(tree), true) = (form, smoothing > 0.0) {
         // The shared shape's sets are the same for every kind, so they are
         // tied once.
-        let kinds = if shape == Shape::Shared { 1 } else { KINDS };
+        let kinds = if shape.shares_tables() { 1 } else { KINDS };
         for (kind, splits) in tree.0.iter().enumerate().take(kinds) {
             // The set of each split s, by its question's place in the preorder.
             let mut question = [0; QUESTIONS + 1];
@@ -323,6 +352,8 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
         (Shape::Shared, Form::Gaussian, Loss::Ranked),
         (Shape::Shared, Form::Tree(Tree::counting_down()), Loss::Likelihood),
         (Shape::Shared, Form::Tree(balanced), Loss::Likelihood),
+        (Shape::Exact(Count::Hcp, Extras::ALL), Form::Gaussian, Loss::Likelihood),
+        (Shape::Exact(Count::Lhcp, Extras::ALL), Form::Tree(Tree::counting_down()), Loss::Likelihood),
     ] {
         let spread = shape.spread();
         // Rows that look up the first entries of their kind's tables, so
@@ -350,7 +381,7 @@ fn the_gradient_is_the_slope_of_the_likelihood() {
             network.params[i] = rng.gen_range(-0.3..0.3);
         }
         // Smoothing as well, where the model has neighbours to smooth.
-        let smoothing = if form == Form::Gaussian && shape != Shape::Shared { 0.0 } else { 0.3 };
+        let smoothing = if form == Form::Gaussian && shape.neighbours().is_empty() { 0.0 } else { 0.3 };
         let (_, gradient) = objective(loss, form, shape, &rows, &network, Penalty { plain: 0.01, smoothing }, 2);
         for &i in used.iter().step_by(7) {
             let (mut up, mut down) = (network.clone(), network.clone());
@@ -375,11 +406,23 @@ struct Point {
     partner_hcp: u8,
 }
 
+/// What a fit tells the seat of partner's hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Partner {
+    /// What the auction has shown.
+    Shown,
+    /// What the auction has shown, but their real high-card points as the
+    /// points shown.
+    Actual,
+    /// Their hand counted exactly, and nothing of the opponents
+    /// ([`Knowledge::exact`]).
+    Exact,
+}
+
 /// Up to `per_deal` moments of the auction (each a call but the last three
-/// passes, chosen at random by the deal's seed) of each deal of `line`;
-/// with `actual`, the points that partner has shown are their real
-/// high-card points, as if the auction had told them exactly.
-fn points_of(line: &str, per_deal: usize, actual: bool) -> Vec<Point> {
+/// passes, chosen at random by the deal's seed) of each deal of `line`,
+/// with what the seat knows of partner by `partner`.
+fn points_of(line: &str, per_deal: usize, partner: Partner) -> Vec<Point> {
     let record: serde_json::Value = serde_json::from_str(line).unwrap();
     let seed = record["seed"].as_u64().unwrap();
     let system = parse_system(record["system"].as_str().unwrap()).unwrap();
@@ -395,8 +438,11 @@ fn points_of(line: &str, per_deal: usize, actual: bool) -> Vec<Point> {
     while out.len() < per_deal && !moments.is_empty() {
         let i = moments.swap_remove(rng.gen_range(0..moments.len()));
         let seat = dealer + i;
-        let mut knowledge = Knowledge::new(&table, dealer, &bids[..i], seat, hand(seat));
-        if actual {
+        let mut knowledge = match partner {
+            Partner::Exact => Knowledge::exact(hand(seat), hand(seat + 2)),
+            _ => Knowledge::new(&table, dealer, &bids[..i], seat, hand(seat)),
+        };
+        if partner == Partner::Actual {
             let hcp = hand(seat + 2).values().hcp;
             for bound in [&mut knowledge.partner.0, &mut knowledge.partner.1] {
                 (bound.hcp, bound.lhcp, bound.shcp) = (hcp, hcp, hcp);
@@ -444,7 +490,9 @@ fn rows_of(shape: Shape, point: &Point, less: Option<(NoFit, f32)>, winners: boo
 /// the contracts of the side that won the real auction are fitted and
 /// tested, and the choices of contract only where the seat's side won it.
 /// With `TRICKS_PARTNER=actual` (rather than `shown`), partner's points are
-/// known exactly, to tell what game needs from what the auction tells.
+/// known exactly, to tell what game needs from what the auction tells; with
+/// `exact`, which the exact shape needs, partner's whole hand is counted
+/// exactly and nothing is known of the opponents ([`Knowledge::exact`]).
 /// With `TRICKS_EXPERTS=1`, the choices of contract are made by the chances
 /// when experts play ([`super::as_experts_play`]), for a model fitted to
 /// double dummy after the lead.
@@ -467,7 +515,7 @@ fn fit_tricks_model() {
     let var = |name: &str, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_string());
     let data = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
     let shape_name = var("TRICKS_SHAPE", "full");
-    let shape = Shape::ALL.into_iter().find(|s| s.name() == shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic or shared");
+    let shape = Shape::from_name(&shape_name).expect("TRICKS_SHAPE is full, small, small-hcp, small-lhcp, small-shcp, small-classic, shared, or exact or exact-lhcp with +unprotected, +short, +top or +stops");
     let form_name = var("TRICKS_FORM", "gaussian");
     assert!(["gaussian", "up", "down", "balanced"].contains(&form_name.as_str()), "TRICKS_FORM is gaussian, up, down or balanced");
     let loss = match var("TRICKS_LOSS", "likelihood").as_str() {
@@ -493,19 +541,21 @@ fn fit_tricks_model() {
     penalties.sort_by(|a, b| b.total_cmp(a));
     let mut smoothings: Vec<f64> = var("TRICKS_SMOOTH", "0").split(',').map(|p| p.trim().parse().unwrap()).collect();
     smoothings.sort_by(|a, b| b.total_cmp(a));
-    assert!(form_name != "gaussian" || smoothings == [0.0] || shape == Shape::Shared, "TRICKS_SMOOTH is for a tree or the shared shape");
+    assert!(form_name != "gaussian" || smoothings == [0.0] || !shape.neighbours().is_empty(), "TRICKS_SMOOTH is for a tree or the shared or exact shape");
     let started = std::time::Instant::now();
     let lines: Vec<String> = data
         .split(',')
         .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
         .take(deals)
         .collect();
-    let actual = match var("TRICKS_PARTNER", "shown").as_str() {
-        "shown" => false,
-        "actual" => true,
-        other => panic!("TRICKS_PARTNER is shown or actual, not {other}"),
+    let partner = match var("TRICKS_PARTNER", "shown").as_str() {
+        "shown" => Partner::Shown,
+        "actual" => Partner::Actual,
+        "exact" => Partner::Exact,
+        other => panic!("TRICKS_PARTNER is shown, actual or exact, not {other}"),
     };
-    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, per_deal, actual)).collect();
+    assert!(!matches!(shape, Shape::Exact(..)) || partner == Partner::Exact, "the exact shape is fitted with TRICKS_PARTNER=exact");
+    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, per_deal, partner)).collect();
     drop(lines);
     let part = |p: &Point| p.seed % 5;
     let winners = match var("TRICKS_SIDE", "all").as_str() {
@@ -971,7 +1021,10 @@ fn compare_tricks_models() {
         .split(',')
         .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
         .collect();
-    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, 1, false)).filter(|p| p.seed % 5 == 0).collect();
+    // The exact shape is told partner's hand exactly, and so then is the other.
+    let exact = [&a, &b].iter().any(|m| matches!(m.shape, Shape::Exact(..)));
+    let partner = if exact { Partner::Exact } else { Partner::Shown };
+    let points: Vec<Point> = lines.par_iter().flat_map_iter(|line| points_of(line, 1, partner)).filter(|p| p.seed % 5 == 0).collect();
     let features = features();
     // For each group, each feature, each value: the weight, and the weighted
     // sums of A's error, B's error, the square of A's, and B's gain in
