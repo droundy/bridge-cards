@@ -137,8 +137,8 @@ mod tests {
         // diamond, less the singleton king.
         assert_eq!((13, 11), (example.hand.values().hcp, example.partner_hcp));
         assert_eq!(13.0 + 11.0 + 1.0 + 2.0 - 1.0, example.spades);
-        assert_eq!(13.0 + 11.0 - 0.5, example.notrump);
+        assert_eq!(13.0 + 11.0 - 1.0, example.notrump);
         assert_eq!((25, 64.0), (example.spades_threshold, example.spades_percent));
-        assert_eq!((24, 43.0), (example.notrump_threshold, example.notrump_percent));
+        assert_eq!((24, 36.0), (example.notrump_threshold, example.notrump_percent));
     }
 }

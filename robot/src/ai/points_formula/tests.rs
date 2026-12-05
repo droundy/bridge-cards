@@ -1,4 +1,5 @@
 use super::*;
+use bridge_deck::Cards;
 use display_as::{format_as, HTML};
 use crate::ai::datagen::STRAINS;
 use crate::ai::tricks::TricksModel;
@@ -15,7 +16,7 @@ fn the_normal_curve_is_right() {
 #[test]
 fn honours_and_short_suits_count_as_the_tables_say() {
     let hand: Cards = "S K H Q2 D J9876 C A98765".parse().unwrap();
-    assert_eq!(2, unprotected_honours(hand), "the singleton king and the doubleton queen");
+    assert_eq!(3.0, unprotected_points(&hand.values()), "2 of the singleton king and 1 of the doubleton queen");
     // A void counts only with two trumps, a singleton from three, a doubleton from four.
     assert_eq!([0, 1, 2, 3], [1, 2, 3, 4].map(|trumps| whole_short_points(trumps, 0)));
     assert_eq!([0, 0, 1, 2], [1, 2, 3, 4].map(|trumps| whole_short_points(trumps, 1)));
@@ -44,10 +45,12 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
     for counting in [Counting::Hcp, Counting::Decimal] {
         assert!(game(counting, Play::Real) < game(counting, Play::DoubleDummy));
     }
-    // In whole points real play raises the thresholds, here not by enough to round to another.
+    // In whole points real play raises the thresholds, but not always by
+    // enough to round to another.
     assert_eq!(Some(25), threshold(Play::DoubleDummy, true, Some(8), 10));
-    assert_eq!(Some(21), threshold(Play::Real, true, None, 7));
-    assert_eq!(Some(20), threshold(Play::DoubleDummy, true, None, 7));
+    assert_eq!(Some(25), threshold(Play::Real, true, Some(8), 10));
+    assert_eq!(Some(24), threshold(Play::Real, true, None, 9));
+    assert_eq!(Some(23), threshold(Play::DoubleDummy, true, None, 9));
     // Partner's four trumps add 1 and my doubleton diamond with four trumps 1.
     assert_eq!(25.0, count(Counting::Whole, &knowledge, spades, Declarer::Me));
     // Against their hearts my four of our six are a stack of one.

@@ -29,7 +29,7 @@
 //! The bidder weighs exactly what the sheet prints.
 
 use super::tricks::{Declarer, Knowledge};
-use bridge_deck::{Card, Cards, Suit};
+use bridge_deck::{Card, HandValuation, Suit};
 
 pub mod pair;
 mod sheet;
@@ -44,7 +44,7 @@ pub enum Counting {
     /// High-card points, adjusted for the seat's hand by values fitted to
     /// the data (see [`count`]).
     Decimal,
-    /// The same adjustments in whole points (and halves at notrump), for a
+    /// The same adjustments in whole points (and halves, for the unprotected points), for a
     /// player to count.
     Whole,
 }
@@ -81,18 +81,19 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// |---|---|---|
 /// | partner's trumps beyond 3 | 1.04 each | 1 each |
 /// | a short suit, by the seat's trumps | 0.28 × (trumps − 1) a point | its short points, less 1 for each trump fewer than 4 |
-/// | not protected, at a suit | −0.59 a point | −1 an honour |
+/// | not protected, at a suit | −0.59 a point | −½ a point |
 /// | the seat's ace, king and queen of trumps | +0.25 each | none |
-/// | not protected, at notrump | −0.35 a point | −½ an honour |
-/// | defending a suit, not protected | +0.42 a point | +1 an honour |
+/// | not protected, at notrump | −0.35 a point | −½ a point |
+/// | defending a suit, not protected | +0.42 a point | +½ a point |
 /// | defending a suit, top trumps | −0.31 each | none |
 /// | defending a suit, a stack | −1.16 a trump | −1 a trump |
-/// | defending notrump, not protected | +0.45 a point | +½ an honour |
+/// | defending notrump, not protected | +0.45 a point | +½ a point |
 /// | defending notrump, a short point | −0.24 | none |
 ///
-/// A point is not protected when it is a singleton king, queen or jack's,
-/// or a doubleton queen or jack's, as `shcp` counts them (a singleton king
-/// counts 2, a doubleton queen 1); an honour is any of those cards.
+/// The points that are not protected are those that `shcp` leaves out: 2
+/// of a singleton king or queen, 1 of a singleton jack or of a doubleton
+/// king, queen or jack.  In whole points everything comes from the hands'
+/// values ([`whole_count`]), so that a table's entry can weigh it.
 pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> f64 {
     let hand = knowledge.hand;
     let values = hand.values();
@@ -105,39 +106,55 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
     }
     let length = |suit: Suit| hand.in_suit(suit).len();
     let all_short: usize = Suit::ALL.into_iter().map(|s| 3usize.saturating_sub(length(s))).sum();
-    let unprotected = f64::from(values.hcp) - (f64::from(values.shcp) - all_short as f64);
-    let honours = unprotected_honours(hand) as f64;
-    let decimal = counting == Counting::Decimal;
+    let unprotected = unprotected_points(&values);
+    if counting == Counting::Whole {
+        return whole_count(&values, partner, strain, ours);
+    }
     let Some(trumps) = strain else {
-        return match (ours, decimal) {
-            (true, true) => points - 0.35 * unprotected,
-            (true, false) => points - 0.5 * honours,
-            (false, true) => points + 0.45 * unprotected - 0.24 * all_short as f64,
-            (false, false) => points + 0.5 * honours,
-        };
+        return if ours { points - 0.35 * unprotected } else { points + 0.45 * unprotected - 0.24 * all_short as f64 };
     };
     let mine = length(trumps);
     let his = usize::from(partner.length[trumps]);
     let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count() as f64;
     if ours {
         let beyond = his.saturating_sub(3) as f64;
-        let sides = Suit::ALL.into_iter().filter(|&s| s != trumps);
-        if decimal {
-            let short: usize = sides.map(|s| 3usize.saturating_sub(length(s))).sum();
-            points + 1.04 * beyond + 0.28 * (short * mine.saturating_sub(1)) as f64 - 0.59 * unprotected + 0.25 * top
-        } else {
-            let short: usize = sides.map(|s| whole_short_points(mine, length(s))).sum();
-            points + beyond + short as f64 - honours
-        }
+        let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(length(s))).sum();
+        points + 1.04 * beyond + 0.28 * (short * mine.saturating_sub(1)) as f64 - 0.59 * unprotected + 0.25 * top
     } else {
-        // More than half of our trumps in their suit in one hand.
-        let stack = mine.max(his) as f64 - ((mine + his) as f64 / 2.0).ceil();
-        if decimal {
-            points + 0.42 * unprotected - 0.31 * top - 1.16 * stack
-        } else {
-            points + honours - stack
-        }
+        points + 0.42 * unprotected - 0.31 * top - 1.16 * stack(mine, his)
     }
+}
+
+/// [`count`] in whole points, from the values of the seat's hand, `mine`,
+/// and of partner's, `partner` (of which only the high-card points and the
+/// length in trumps are read), for `strain` declared by our side if `ours`.
+pub fn whole_count(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
+    let our_points = f64::from(mine.hcp) + f64::from(partner.hcp);
+    let points = if ours { our_points } else { 40.0 - our_points };
+    let unprotected = unprotected_points(mine) / 2.0;
+    let Some(trumps) = strain else {
+        return if ours { points - unprotected } else { points + unprotected };
+    };
+    let (trumps_mine, his) = (usize::from(mine.length[trumps]), usize::from(partner.length[trumps]));
+    if ours {
+        let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(trumps_mine, usize::from(mine.length[s]))).sum();
+        points + his.saturating_sub(3) as f64 + short as f64 - unprotected
+    } else {
+        points + unprotected - stack(trumps_mine, his)
+    }
+}
+
+/// The high-card points of a hand with `values` that are not protected, as
+/// `shcp` leaves them out.
+pub(crate) fn unprotected_points(values: &HandValuation) -> f64 {
+    let short: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(values.length[s])).sum();
+    f64::from(values.hcp) - (f64::from(values.shcp) - f64::from(short))
+}
+
+/// The trumps of a stack, against the opponents' suit: how many more than
+/// half of our `mine` and `his` trumps in it one of our hands holds.
+fn stack(mine: usize, his: usize) -> f64 {
+    mine.max(his) as f64 - ((mine + his) as f64 / 2.0).ceil()
 }
 
 /// The whole points of a side suit of `length` cards when the seat has
@@ -145,23 +162,6 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
 /// singleton 2, a void 3) less 1 for each trump fewer than 4.
 fn whole_short_points(trumps: usize, length: usize) -> usize {
     3usize.saturating_sub(length).saturating_sub(4usize.saturating_sub(trumps))
-}
-
-/// How many of `hand`'s honours are not protected: a singleton king, queen
-/// or jack, or a doubleton queen or jack.
-fn unprotected_honours(hand: Cards) -> usize {
-    Suit::ALL
-        .into_iter()
-        .map(|suit| {
-            let length = hand.in_suit(suit).len();
-            let has = |rank: u8| usize::from(hand.contains(Card::new(suit, rank)));
-            match length {
-                1 => has(13) + has(12) + has(11),
-                2 => has(12) + has(11),
-                _ => 0,
-            }
-        })
-        .sum()
 }
 
 /// The lines (7 to 11 tricks) and the width at a suit, by the declaring
@@ -210,21 +210,21 @@ const DECIMAL: Table = Table {
 const WHOLE: Table = Table {
     suit: [
         [
-            ([23.8, 26.2, 28.7, 31.0, 33.5], 3.29),
-            ([19.5, 21.9, 24.2, 26.6, 29.2], 2.48),
-            ([17.2, 19.7, 22.2, 24.8, 27.5], 2.64),
-            ([14.9, 18.0, 20.8, 23.7, 26.6], 3.02),
-            ([12.9, 16.5, 19.7, 23.0, 26.3], 3.43),
+            ([23.9, 26.2, 28.6, 31.1, 33.2], 3.11),
+            ([19.6, 22.0, 24.3, 26.5, 29.2], 2.46),
+            ([17.3, 19.8, 22.3, 24.9, 27.6], 2.52),
+            ([15.1, 18.1, 20.9, 23.8, 26.7], 2.98),
+            ([12.9, 16.8, 19.8, 23.0, 26.6], 3.41),
         ],
         [
-            ([23.3, 25.6, 28.0, 30.5, 32.6], 3.62),
-            ([17.8, 20.1, 22.5, 24.8, 27.4], 2.35),
-            ([15.1, 17.7, 20.1, 22.8, 25.6], 2.70),
-            ([11.7, 14.8, 17.7, 20.6, 23.6], 3.23),
-            ([9.2, 12.5, 15.8, 19.4, 22.7], 3.76),
+            ([23.2, 25.4, 27.9, 30.3, 32.6], 3.45),
+            ([17.7, 20.0, 22.4, 24.7, 27.2], 2.30),
+            ([15.1, 17.7, 20.0, 22.7, 25.5], 2.69),
+            ([11.7, 14.8, 17.7, 20.6, 23.5], 3.12),
+            ([9.1, 12.7, 15.6, 19.3, 22.4], 3.81),
         ],
     ],
-    notrump: [([19.9, 21.7, 23.6], 2.52), ([20.2, 22.0, 23.9], 2.52)],
+    notrump: [([19.7, 21.4, 23.4], 2.40), ([20.4, 22.1, 23.9], 2.39)],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
@@ -294,9 +294,9 @@ pub fn percent_by_offset(offset: i32) -> u8 {
 }
 
 /// The chance of making a contract when the count is `offset` points above
-/// its threshold, as the [`Sheet`] prints it ([`percent_by_offset`]); at
-/// notrump the count can end in a half, which takes the chance halfway
-/// between those of the whole counts on either side.
+/// its threshold, as the [`Sheet`] prints it ([`percent_by_offset`]); a
+/// count can end in a half, for the unprotected points, which takes the
+/// chance halfway between those of the whole counts on either side.
 pub fn chance_by_offset(offset: f64) -> f64 {
     let below = percent_by_offset(offset.floor() as i32);
     let above = percent_by_offset(offset.ceil() as i32);

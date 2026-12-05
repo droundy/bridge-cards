@@ -29,8 +29,9 @@ fn the_two_parts_make_the_whole_count() {
     let me = hands[0];
     assert_eq!(11.0, own_points(me, Some(Suit::Spades)));
     assert_eq!(11.0, partner_points(me, Some(Suit::Spades)));
-    // The singleton king and the doubleton queen cost ½ each at notrump.
-    assert_eq!(9.0, own_points(hands[2], None));
+    // The singleton king's 2 unprotected points and the doubleton queen's 1
+    // cost ½ each.
+    assert_eq!(8.5, own_points(hands[2], None));
 }
 
 #[test]
@@ -39,8 +40,8 @@ fn pair_lines_rise_with_the_tricks() {
         assert!(lines.windows(2).all(|w| w[0] < w[1]) && width > 0.0);
     }
     assert!(PAIR_NOTRUMP.0.windows(2).all(|w| w[0] < w[1]));
-    assert!((pair_chance(Play::DoubleDummy, Some(8), 10, 24.3).unwrap() - 0.5).abs() < 1e-6);
-    assert!(pair_chance(Play::Real, Some(8), 10, 24.3).unwrap() < 0.5);
+    assert!((pair_chance(Play::DoubleDummy, Some(8), 10, 24.4).unwrap() - 0.5).abs() < 1e-6);
+    assert!(pair_chance(Play::Real, Some(8), 10, 24.4).unwrap() < 0.5);
     assert_eq!(None, pair_chance(Play::DoubleDummy, None, 10, 24.0));
     assert_eq!(None, pair_chance(Play::DoubleDummy, Some(8), 6, 24.0));
 }
@@ -70,8 +71,9 @@ fn partner_swaps_its_own_part_for_what_the_bidder_assumed() {
     let band = shown_band(Play::DoubleDummy, 3, spades, 8).unwrap();
     assert_eq!(band, next.band);
     assert_eq!((band.0 + band.1) / 2.0 - 11.0, next.bidder_own);
-    assert_eq!(14.0, next.own);
-    assert_eq!(next.bidder_own + 14.0, next.pair_count);
+    // 13, the doubleton heart with four trumps, less ½ for the king in it.
+    assert_eq!(13.5, next.own);
+    assert_eq!(next.bidder_own + 13.5, next.pair_count);
     assert_eq!(pair_chance(Play::DoubleDummy, Some(8), 10, next.pair_count), Some(next.chance));
     assert_eq!(None, continuation(Play::DoubleDummy, 4, spades, 8, 11.0, partner));
 }

@@ -26,24 +26,25 @@
 //! made half the time in the double-dummy data (the training deals, seed 2
 //! to 4 mod 5), but with the tricks of the better declarer of the two hands.
 
-use super::{chance_at, game_tricks, normal, unprotected_honours, whole_short_points, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
+use super::{chance_at, game_tricks, normal, unprotected_points, whole_short_points, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
 use bridge_deck::{Cards, Suit};
 
 /// A hand's own part of our side's whole count in `strain` (`None` for
 /// notrump): at a suit, its high-card points, and its short suits outside
 /// trumps (a doubleton 1, a singleton 2, a void 3, less 1 for each trump it
-/// holds fewer than 4, never below 0), less 1 for each honour that is not
-/// protected (a singleton king, queen or jack, a doubleton queen or jack);
-/// at notrump, its high-card points less ½ for each such honour.
+/// holds fewer than 4, never below 0), less ½ for each of its high-card
+/// points that `shcp` leaves out as not protected; at notrump, its high-card
+/// points less that ½ a point.
 pub fn own_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    let hcp = f64::from(hand.values().hcp);
-    let honours = unprotected_honours(hand) as f64;
+    let values = hand.values();
+    let hcp = f64::from(values.hcp);
+    let unprotected = unprotected_points(&values) / 2.0;
     let Some(trumps) = strain else {
-        return hcp - 0.5 * honours;
+        return hcp - unprotected;
     };
     let mine = hand.in_suit(trumps).len();
     let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine, hand.in_suit(s).len())).sum();
-    hcp + short as f64 - honours
+    hcp + short as f64 - unprotected
 }
 
 /// A hand's part of its partner's whole count in `strain` (`None` for
@@ -61,15 +62,15 @@ pub fn partner_points(hand: Cards, strain: Option<Suit>) -> f64 {
 /// part.  The width is the median over the levels of the spread of counts
 /// between a quarter and three quarters, over 1.349.
 const PAIR_SUIT: [([f64; 5], f64); 5] = [
-    ([23.4, 25.8, 28.3, 30.6, 33.1], 3.34),
-    ([19.1, 21.4, 23.8, 26.1, 28.8], 2.41),
-    ([16.8, 19.3, 21.7, 24.3, 27.0], 2.45),
-    ([14.7, 17.6, 20.2, 23.0, 25.8], 2.63),
-    ([13.1, 16.0, 19.1, 22.4, 25.2], 2.89),
+    ([23.4, 25.9, 28.3, 30.5, 33.1], 3.25),
+    ([19.3, 21.5, 24.0, 26.2, 28.9], 2.30),
+    ([17.0, 19.5, 21.9, 24.4, 27.1], 2.38),
+    ([14.9, 17.8, 20.5, 23.1, 25.9], 2.66),
+    ([13.0, 16.5, 19.6, 22.7, 25.6], 2.88),
 ];
 
 /// The pair lines (7 to 9 tricks) and the width at notrump.
-const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.2, 20.9, 22.7], 2.31);
+const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.0, 20.7, 22.4], 2.28);
 
 /// The chance that our side, with `fit` trumps (`None` at notrump), takes at
 /// least `tricks` tricks when the pair count (both hands' [`own_points`]) is

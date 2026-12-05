@@ -63,7 +63,8 @@ numbers.</p>
 <h2>How to count</h2>
 <p>Count from your own hand and what you know of partner's: partner's high-card points
 (ace 4, king 3, queen 2, jack 1) and how many trumps partner holds. An <em>unprotected
-honour</em> is a singleton king, queen or jack, or a doubleton queen or jack, in your own hand.</p>
+point</em> is one of a high card that is too short to be sure to take a trick, in your own hand:
+2 of a singleton king or queen, 1 of a singleton jack or of a doubleton king, queen or jack.</p>
 <div class="counting">
 <div>
 <h3>When we declare a suit</h3>
@@ -72,26 +73,26 @@ honour</em> is a singleton king, queen or jack, or a doubleton queen or jack, in
 <li>+1 for each of partner's trumps beyond three,</li>
 <li>+ my short suits outside trumps: a doubleton 1, a singleton 2, a void 3, each less 1
 for each trump I hold fewer than four, and never below 0,</li>
-<li>−1 for each of my unprotected honours.</li>
+<li>−½ for each of my unprotected points.</li>
 </ul>
 <h3>When we declare notrump</h3>
 <ul>
 <li>our two hands' high-card points,</li>
-<li>−½ for each of my unprotected honours.</li>
+<li>−½ for each of my unprotected points.</li>
 </ul>
 </div>
 <div>
 <h3>When they declare a suit</h3>
 <ul>
 <li>their points are 40 less our high-card points,</li>
-<li>+1 for each of my unprotected honours,</li>
+<li>+½ for each of my unprotected points,</li>
 <li>−1 for each trump of a stack: half the difference between my trumps in their suit
 and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none).</li>
 </ul>
 <h3>When they declare notrump</h3>
 <ul>
 <li>their points are 40 less our high-card points,</li>
-<li>+½ for each of my unprotected honours.</li>
+<li>+½ for each of my unprotected points.</li>
 </ul>
 </div>
 </div>
@@ -103,7 +104,7 @@ for partner's fourth spade, +2 for the singleton diamond (four trumps to ruff wi
 the singleton king, is [% number(self.example.spades) %]. Four spades with eight trumps has
 a threshold of [% self.example.spades_threshold %], so it makes
 [% number(self.example.spades_percent) %]% of the time. At notrump the singleton king
-costs ½, for [% number(self.example.notrump) %] against 3NT's
+costs 1 as well, for [% number(self.example.notrump) %] against 3NT's
 [% self.example.notrump_threshold %]: [% number(self.example.notrump_percent) %]%.</div>
 </section>
 
@@ -134,7 +135,7 @@ costs ½, for [% number(self.example.notrump) %] against 3NT's
 <tr><th>Defence sets it</th>[% for (o, p) in self.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% 100 - *p %]%</td>[% } %]</tr>
 </tbody>
 </table>
-<p>At notrump a count can end in a half: take the chance halfway between, as
+<p>A count can end in a half: take the chance halfway between, as
 [% number(self.half_below) %]%
 for ½ below the threshold.</p>
 </section>
