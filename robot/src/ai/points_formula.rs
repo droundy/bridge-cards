@@ -34,7 +34,7 @@ use bridge_deck::{Card, HandValuation, Suit};
 pub mod pair;
 mod sheet;
 
-pub use sheet::Sheet;
+pub use sheet::{Sheet, SheetBody};
 
 /// How the seat counts the declaring side's points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

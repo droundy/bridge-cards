@@ -46,6 +46,25 @@ td.meaning { width: 28%; }
 .says { display: block; color: var(--faint); font-size: 0.9em; }
 .alt { color: var(--faint); font-style: italic; }
 dl.words dt { font-weight: bold; margin-top: 0.6em; }
+.points h3 { margin-top: 1.2em; }
+.points h4 { margin: 0.8em 0 0.2em; }
+.points th, .points td { text-align: center; vertical-align: bottom; }
+.points tbody th, .points thead th:first-child { text-align: left; }
+.points td { font-variant-numeric: tabular-nums; }
+.points table.thresholds { table-layout: fixed; }
+.points table.thresholds th:first-child { width: 9em; }
+.points table.thresholds td { font-size: 1.1em; }
+.points td.game, .points table.offsets td.zero { font-weight: bold; background: var(--mark); }
+.points td.none { color: var(--faint); }
+.points table.offsets th, .points table.offsets td { padding: 0.2em; }
+.points table.offsets thead th { color: var(--text); font-weight: bold; white-space: nowrap; }
+.points .counting { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2em; }
+.points .counting ul { margin: 0.2em 0 0.6em; padding-left: 1.2em; }
+.points .example { background: var(--shade); padding: 0.5em 0.8em; margin: 0.8em 0; }
+.points .hand { white-space: nowrap; font-weight: bold; }
+.points .table-scroll { overflow-x: auto; }
+.points table.offsets { font-size: 0.9em; }
+@media (max-width: 40em) { .points .counting { grid-template-columns: 1fr; } }
 dl.words dd { margin: 0; }
 @media print { nav { display: none; } body { display: block; } }
 </style>
@@ -57,7 +76,8 @@ dl.words dd { margin: 0; }
 [% for part in self.parts.iter() { %]<a href="#[% part.id %]">[% part.title %]</a>
 [% for page in part.pages.iter() { if part.pages.len() > 1 { %]<a class="page" href="#[% page.id %]">[% page.title %]</a>
 [% } } } %]<a href="#natural">Bids that no page describes</a>
-</nav>
+[% if self.points.is_some() { %]<a href="#points">Points for a contract</a>
+[% } %]</nav>
 <main>
 <h1 id="top">[% self.system.name() %]: the bidding system</h1>
 <p>What each call means in every auction the system has an agreement about, starting from the
@@ -146,6 +166,8 @@ they are left to the rules.[% } %]</p>
 <tr><th>[% for (i, bid) in n.bids.iter().enumerate() { if i > 0 { %], [% } bid } %]</th><td class="meaning">[% n.name %]</td><td>[% n.needs %]</td></tr>[% } %]
 </tbody>
 </table>
-</main>
+[% if let Some(sheet) = &self.points { %]<h2 id="points">Points for a contract</h2>
+<div class="points">[% SheetBody::new(sheet, 3) %]</div>
+[% } %]</main>
 </body>
 </html>

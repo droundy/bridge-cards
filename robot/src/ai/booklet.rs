@@ -12,6 +12,7 @@
 //! one, as in "1X – 1Y – 2Y".
 
 use super::advice::{describe, Feature};
+use super::points_formula::{Sheet, SheetBody};
 use super::{BiddingSystem, Convention, Explanation, Forcing};
 use crate::Bid;
 use bridge_deck::HandValuation;
@@ -51,6 +52,9 @@ pub struct Booklet {
     /// What the table says about how it bids.
     explanations: Vec<Explanation>,
     natural: Vec<Natural>,
+    /// The points sheet, for a system whose robots weigh contested calls by
+    /// it ([`Convention::Judged`]).
+    points: Option<Sheet>,
 }
 
 #[with_template("[%" "%]" "booklet.html")]
@@ -91,6 +95,7 @@ impl Booklet {
             invitations: meanings.invites,
             explanations: table.explanations().to_vec(),
             natural: naturals(&table),
+            points: table.entries().iter().any(|e| matches!(e, Convention::Judged { .. })).then(Sheet::new),
         }
     }
 }

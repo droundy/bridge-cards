@@ -47,6 +47,24 @@ pub struct Sheet {
 #[with_template("[%" "%]" "sheet.html")]
 impl DisplayAs<HTML> for Sheet {}
 
+/// The sheet's content, for its own page or within another such as the
+/// bidding booklet, with its sections' headings at `level` (2 for `h2`) and
+/// their parts' one below.
+pub struct SheetBody<'a> {
+    sheet: &'a Sheet,
+    level: u8,
+}
+
+impl<'a> SheetBody<'a> {
+    /// The content of `sheet`, with its sections' headings at `level`.
+    pub fn new(sheet: &'a Sheet, level: u8) -> Self {
+        SheetBody { sheet, level }
+    }
+}
+
+#[with_template("[%" "%]" "sheet_body.html")]
+impl DisplayAs<HTML> for SheetBody<'_> {}
+
 impl Sheet {
     /// The sheet, from the tables the bidder weighs.
     pub fn new() -> Self {
