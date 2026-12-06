@@ -1041,10 +1041,17 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &HandValuation, 
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
     let deciding = situation.deciding(hand, call);
-    let mut instead: Vec<Bid> = deciding.iter().map(|&(_, b)| b).collect();
-    instead.dedup();
+    let mut instead: Vec<Bid> = Vec::new();
+    for &(_, otherwise) in &deciding {
+        if !instead.contains(&otherwise) {
+            instead.push(otherwise);
+        }
+    }
+    let their_strain = super::rules::trump(pass.contract);
     for otherwise in instead {
-        let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| part_text(part, situation.part(hand, part, Some(suit), true)));
+        let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
+            part_text(part, situation.part(hand, part, Some(suit), true), situation.part(hand, part, their_strain, false))
+        });
         let call = if otherwise == Bid::Pass { Text::from("pass") } else { Text::from("bid") + otherwise };
         text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
     }
@@ -1056,9 +1063,15 @@ fn half_points(count: f64) -> String {
     super::points_formula::in_eighths((count * 2.0).round() / 2.0)
 }
 
-/// A part of the count, with what it adds.
-fn part_text(part: compete::Part, adds: f64) -> Text {
-    let amount = if adds >= 0.0 { format!("+{}", super::points_formula::in_eighths(adds)) } else { format!("−{}", super::points_formula::in_eighths(-adds)) };
+/// A part of the count, with what it adds to ours, `ours`, and to the
+/// opponents' count of their contract, `theirs`, where it adds anything.
+fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
+    let signed = |x: f64| if x >= 0.0 { format!("+{}", super::points_formula::in_eighths(x)) } else { format!("−{}", super::points_formula::in_eighths(-x)) };
+    let amount = match (ours != 0.0, theirs != 0.0) {
+        (true, true) => format!("{}, their count {}", signed(ours), signed(theirs)),
+        (false, true) => format!("their count {}", signed(theirs)),
+        _ => signed(ours),
+    };
     let what = match part {
         compete::Part::Short => "your short suits",
         compete::Part::PartnerTrumps => "partner's trumps beyond three",
@@ -1477,4 +1490,27 @@ fn hands_lie_within_the_bounds_of_their_calls() {
         // natural bounds); no other pass or call does.
         assert!(kind == "pass, simple or rule" || outside == 0, "{kind}");
     }
+}
+
+#[test]
+fn advice_on_a_part_that_counts_for_them_too() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    // The singleton jack of diamonds is unprotected: it counts half a point
+    // less for our hearts and half a point more for their spades.
+    check(
+        &[Suit(1, Hearts), Suit(1, Spades)],
+        "S T63 H J985 D J C KJ872",
+        expect![[r#"
+            Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
+            Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
+            Your hand: 6 HCP, 7 LHCP and 7 SHCP, with 3♠ 4♥ 1♦ 5♣.
+            Together you have 19–27 high card points and 9+ hearts.
+            You should bid: if you passed, their 1♠ would make about 99%.
+            Suggested: 2♥ Competitive judgement. Partner probably holds about 15 high card points. With your hand that counts 25 for 2♥, whose threshold is 19: it makes about 98%, about 7 IMPs better than passing, where their 1♠ would make about 99%. Without your unprotected honours (−½, their count +½) you would bid 4♥ instead.
+            ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
+            ♥ 3♥ Competitive judgement: makes about 85%, about 6 IMPs better than passing.
+            ♥ 4♥ Competitive judgement: makes about 48%, about 6 IMPs better than passing.
+            NT 3NT game: needs 26+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21)."#]],
+    );
 }

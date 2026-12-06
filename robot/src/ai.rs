@@ -2132,7 +2132,6 @@ impl Convention {
         }
     }
 
-    /// Natural fallbacks for competitive and slam auctions.
     /// After the opponents have bid, passing and natural bids in a suit up
     /// to game, weighed by the competitive judgement (see `compete`), ahead
     /// of the natural bids, which they are to replace.
@@ -2172,6 +2171,7 @@ impl Convention {
         });
     }
 
+    /// Natural fallbacks for competitive and slam auctions.
     fn add_natural_bids(&mut self) {
         let sheets = self;
         sheets.explain(Explanation::new(
