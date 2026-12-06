@@ -16,7 +16,9 @@
 //! doubles are left out, as are notrump and slams.
 
 use super::ensemble::{closest, Replay, OVERSAMPLE};
-use super::points_formula::{chance_at, chance_of_making, game_tricks, normal, stack, trump_points, unprotected_points, whole_count, whole_short_points, Counting, Play};
+pub(crate) use super::points_formula::Part;
+use super::points_formula::{chance_at, chance_of_making, game_tricks, normal, whole_parts, Counting, Play};
+use super::rules::trump;
 use super::tricks::{imps, score, Declarer, Knowledge};
 use super::{legal_bids, Convention};
 use crate::{Bid, Seat};
@@ -28,14 +30,13 @@ use std::hash::{Hash, Hasher};
 /// How many of partner's hands the judgement weighs.
 const DEALT: usize = 200;
 
-/// A call weighed: the call, the contract it leaves (and whether it is
-/// ours), the chance that the contract makes, and our side's expected score.
+/// A call weighed: the call, the contract it leaves (ours unless the call
+/// is a pass), the chance that the contract makes, and our side's expected
+/// score.
 #[derive(Clone, Debug)]
 pub(crate) struct Weighed {
     pub(crate) call: Bid,
     pub(crate) contract: Bid,
-    #[cfg_attr(not(test), expect(dead_code, reason = "kept to explain the judgement, which only the tests read so far"))]
-    pub(crate) ours: bool,
     pub(crate) chance: f64,
     pub(crate) score: f64,
     /// The declaring side's count for the contract.
@@ -63,10 +64,7 @@ impl Convention {
             return None;
         }
         let theirs = history[last];
-        let strain = |bid: Bid| match bid {
-            Bid::Suit(_, suit) => Some(suit),
-            _ => None,
-        };
+        let strain = trump;
         if theirs.level()? + 6 > game_tricks(strain(theirs)) {
             return None;
         }
@@ -99,7 +97,7 @@ impl Convention {
             (made, made * at(need) + (short - made) * at(need - 1) + (1.0 - short) * at(need - 2))
         };
         let (chance_theirs, score_theirs) = expected(theirs, Declarer::Left);
-        let mut weighed = vec![Weighed { call: Bid::Pass, contract: theirs, ours: false, chance: chance_theirs, score: -score_theirs, count: 0.0 }];
+        let mut weighed = vec![Weighed { call: Bid::Pass, contract: theirs, chance: chance_theirs, score: -score_theirs, count: 0.0 }];
         for bid in legal_bids(history) {
             let Bid::Suit(level, suit) = bid else { continue };
             let mine = hand.in_suit(suit).len();
@@ -107,10 +105,9 @@ impl Convention {
                 continue;
             }
             let (chance, score) = expected(bid, Declarer::Me);
-            weighed.push(Weighed { call: bid, contract: bid, ours: true, chance, score, count: 0.0 });
+            weighed.push(Weighed { call: bid, contract: bid, chance, score, count: 0.0 });
         }
-        let best = weighed.iter().max_by(|a, b| a.score.total_cmp(&b.score))?;
-        Some(Judgement { choice: best.call, weighed })
+        Some(Judgement { choice: best_of(&weighed), weighed })
     }
 }
 
@@ -143,36 +140,13 @@ pub(crate) fn judges(history: &[Bid]) -> bool {
     }
     let Some(last) = history.iter().rposition(|b| b.is_contract()) else { return false };
     let level = history[last].level().unwrap();
-    let strain = match history[last] {
-        Bid::Suit(_, suit) => Some(suit),
-        _ => None,
-    };
+    let strain = trump(history[last]);
     !(history.len() - last).is_multiple_of(2) && history[last + 1..].iter().all(|&b| b == Bid::Pass) && level + 6 <= game_tricks(strain)
 }
 
 /// The call of the most expected IMPs of those `weighed`.
 fn best_of(weighed: &[Weighed]) -> Bid {
     weighed.iter().max_by(|a, b| a.score.total_cmp(&b.score)).map_or(Bid::Pass, |w| w.call)
-}
-
-/// A part of the count beyond the two hands' high-card points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Part {
-    /// The seat's short suits, as its trumps can ruff in them.
-    Short,
-    /// Partner's trumps beyond three.
-    PartnerTrumps,
-    /// The seat's high cards that are not protected.
-    Unprotected,
-    /// A stack of our trumps in the opponents' suit.
-    Stack,
-    /// The seat's high cards in trumps, ours or theirs.
-    TrumpHonours,
-}
-
-impl Part {
-    /// Every part.
-    pub(crate) const ALL: [Part; 5] = [Part::Short, Part::PartnerTrumps, Part::Unprotected, Part::Stack, Part::TrumpHonours];
 }
 
 /// Whether a pass after `history` would end the auction.  The judgement
@@ -238,87 +212,75 @@ impl Situation {
         usize::from(self.partner_lengths.length[suit])
     }
 
-    /// The declaring side's count of a contract in `strain`, ours if
-    /// `ours`, for a hand with the values `mine` and partner as likely.
-    pub(crate) fn count(&self, mine: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
-        let partner = self.partner_hcp(mine.hcp);
-        whole_count(mine, &self.partner_lengths, strain, ours) + if ours { partner } else { -partner }
-    }
-
     /// What `part` adds to the declaring side's count of a contract in
     /// `strain`, ours if `ours`, for a hand with the values `mine`.
     pub(crate) fn part(&self, mine: &HandValuation, part: Part, strain: Option<Suit>, ours: bool) -> f64 {
-        let unprotected = unprotected_points(mine) / 2.0;
-        match (part, strain) {
-            (Part::Unprotected, Some(trumps)) if ours => f64::from(mine.unprotected_in_suit[trumps]) / 2.0 - unprotected,
-            (Part::Unprotected, _) => if ours { -unprotected } else { unprotected },
-            (Part::TrumpHonours, Some(trumps)) => if ours { trump_points(mine, trumps) } else { -trump_points(mine, trumps) },
-            (Part::Short, Some(trumps)) if ours => {
-                let mine_trumps = usize::from(mine.length[trumps]);
-                Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine_trumps, usize::from(mine.length[s])) as f64).sum()
-            }
-            (Part::PartnerTrumps, Some(trumps)) if ours => f64::from(self.partner_lengths.length[trumps].saturating_sub(3)),
-            (Part::Stack, Some(trumps)) if !ours => -stack(usize::from(mine.length[trumps]), usize::from(self.partner_lengths.length[trumps])),
-            _ => 0.0,
-        }
+        whole_parts(mine, &self.partner_lengths, strain, ours).1[part as usize]
     }
 
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
     /// whether it made the choice.
     pub(crate) fn weigh_without(&self, mine: &HandValuation, without: Option<Part>) -> Vec<Weighed> {
         let lengths = &self.partner_lengths;
-        let count = |ours: bool, strain: Option<Suit>| self.count(mine, strain, ours) - without.map_or(0.0, |part| self.part(mine, part, strain, ours));
-        // The chance that the declaring side takes `tricks` in a suit or
-        // notrump: 1 below the one level, where the formula does not go.
-        let chance = |ours: bool, strain: Option<Suit>, tricks: usize| {
-            if tricks < 7 {
-                return 1.0;
-            }
-            let count = count(ours, strain);
+        let partner = self.partner_hcp(mine.hcp);
+        // The declaring side's count of a contract in `strain`.
+        let count = |ours: bool, strain: Option<Suit>| {
+            let (points, parts) = whole_parts(mine, lengths, strain, ours);
+            let left_out = without.map_or(0.0, |part| parts[part as usize]);
+            points + parts.iter().sum::<f64>() - left_out + if ours { partner } else { -partner }
+        };
+        // The chances that the declaring side takes at least 6 to the most
+        // tricks and one more, for a count: 1 below the one level, where the
+        // formula does not go, and 0 above the most.
+        let at_least = |ours: bool, strain: Option<Suit>, count: f64| -> Vec<f64> {
             let fit = strain.map(|suit| {
                 let our = usize::from(mine.length[suit]) + usize::from(lengths.length[suit]);
                 if ours { our } else { 13usize.saturating_sub(our) }
             });
-            chance_at(Counting::Whole, Play::Real, ours, fit, tricks, count).unwrap_or(0.0)
-        };
-        // Our side's scores of a contract, with their chances.
-        let outcomes = |contract: Bid, ours: bool| -> Vec<(f64, i32)> {
-            let level = contract.level().unwrap();
-            let strain = match contract {
-                Bid::Suit(_, suit) => Some(suit),
-                _ => None,
-            };
             let most = if strain.is_some() { 11 } else { 9 };
-            (6..=most)
-                .map(|tricks| {
-                    let above = if tricks == most { 0.0 } else { chance(ours, strain, tricks + 1) };
-                    let points = score(level, strain, false, tricks);
-                    (chance(ours, strain, tricks) - above, if ours { points } else { -points })
+            (6..=most + 1)
+                .map(|tricks| match tricks {
+                    t if t < 7 => 1.0,
+                    t if t > most => 0.0,
+                    t => chance_at(Counting::Whole, Play::Real, ours, fit, t, count).unwrap_or(0.0),
                 })
                 .collect()
         };
-        let pass = outcomes(self.theirs, false);
+        // Our side's scores of a contract, with their chances, from those
+        // of taking at least each number of tricks.
+        let outcomes = |contract: Bid, ours: bool, at_least: &[f64]| -> Vec<(f64, i32)> {
+            let (level, strain) = (contract.level().unwrap(), trump(contract));
+            (0..at_least.len() - 1)
+                .map(|i| {
+                    let points = score(level, strain, false, i + 6);
+                    (at_least[i] - at_least[i + 1], if ours { points } else { -points })
+                })
+                .collect()
+        };
         let made = |outcomes: &[(f64, i32)], contract: Bid| {
             let need = contract.level().unwrap() + 6;
-            outcomes.iter().enumerate().filter(|&(i, _)| i + 6 >= need).map(|(_, (p, _))| p).sum::<f64>()
+            outcomes[need - 6..].iter().map(|(p, _)| p).sum::<f64>()
         };
+        let theirs = self.theirs;
+        let their_count = count(false, trump(theirs));
+        let pass = outcomes(theirs, false, &at_least(false, trump(theirs), their_count));
         let gain = |outcomes: &[(f64, i32)]| -> f64 {
             outcomes.iter().flat_map(|&(p, ours)| pass.iter().map(move |&(q, theirs)| p * q * f64::from(imps(ours - theirs)))).sum()
         };
-        let strain = |contract: Bid| match contract {
-            Bid::Suit(_, suit) => Some(suit),
-            _ => None,
-        };
-        let theirs = self.theirs;
-        let mut weighed = vec![Weighed { call: Bid::Pass, contract: theirs, ours: false, chance: made(&pass, theirs), score: 0.0, count: count(false, strain(theirs)) }];
+        let mut weighed = vec![Weighed { call: Bid::Pass, contract: theirs, chance: made(&pass, theirs), score: 0.0, count: their_count }];
+        // Each suit's count and chances, once for all its levels.
+        let mut by_suit: [Option<(f64, Vec<f64>)>; 4] = Default::default();
         for &call in &self.calls {
             let Bid::Suit(_, suit) = call else { continue };
-            let mine_length = mine.length[suit];
-            if mine_length < 6 && mine_length + lengths.length[suit] < 8 {
+            if mine.length[suit] < self.shortest(suit) {
                 continue;
             }
-            let ours = outcomes(call, true);
-            weighed.push(Weighed { call, contract: call, ours: true, chance: made(&ours, call), score: gain(&ours), count: count(true, strain(call)) });
+            let (count, chances) = by_suit[suit as usize].get_or_insert_with(|| {
+                let count = count(true, Some(suit));
+                (count, at_least(true, Some(suit), count))
+            });
+            let ours = outcomes(call, true, chances);
+            weighed.push(Weighed { call, contract: call, chance: made(&ours, call), score: gain(&ours), count: *count });
         }
         weighed
     }
@@ -328,11 +290,10 @@ impl Situation {
         best_of(&self.weigh(mine))
     }
 
-    /// The parts of the count that made the judgement's choice with the
-    /// values `mine`: those without which it would make another call, with
-    /// that call.
-    pub(crate) fn deciding(&self, mine: &HandValuation) -> Vec<(Part, Bid)> {
-        let chosen = self.best(mine);
+    /// The parts of the count that made the judgement's `chosen` call with
+    /// the values `mine`: those without which it would make another call,
+    /// with that call.
+    pub(crate) fn deciding(&self, mine: &HandValuation, chosen: Bid) -> Vec<(Part, Bid)> {
         Part::ALL
             .into_iter()
             .filter_map(|part| {
@@ -342,12 +303,18 @@ impl Situation {
             .collect()
     }
 
+    /// The fewest cards with which the judgement bids `suit`: six, or enough
+    /// for eight with partner's fewest.
+    fn shortest(&self, suit: Suit) -> u8 {
+        6u8.min(8u8.saturating_sub(self.partner_lengths.length[suit]))
+    }
+
     /// What a bid of `call` shows, as bounds: in a suit, six cards or enough
     /// for eight with partner's fewest.
     pub(crate) fn bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
         let mut min = HandValuation::MIN;
         if let Bid::Suit(_, suit) = call {
-            min.length[suit] = 6u8.min(8u8.saturating_sub(self.partner_lengths.length[suit]));
+            min.length[suit] = self.shortest(suit);
         }
         (min, HandValuation::MAX)
     }

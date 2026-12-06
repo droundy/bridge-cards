@@ -26,8 +26,8 @@
 //! made half the time in the double-dummy data (the training deals, seed 2
 //! to 4 mod 5), but with the tricks of the better declarer of the two hands.
 
-use super::{chance_at, game_tricks, normal, trump_points, unprotected_points, whole_short_points, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
-use bridge_deck::{Cards, Suit};
+use super::{chance_at, game_tricks, normal, whole_count, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
+use bridge_deck::{Cards, HandValuation, Suit};
 
 /// A hand's own part of our side's whole count in `strain` (`None` for
 /// notrump): at a suit, its high-card points, and its short suits outside
@@ -37,25 +37,14 @@ use bridge_deck::{Cards, Suit};
 /// for each of its high-card points in trumps; at notrump, its high-card
 /// points less ½ for each that is not protected.
 pub fn own_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    let values = hand.values();
-    let hcp = f64::from(values.hcp);
-    let unprotected = unprotected_points(&values) / 2.0;
-    let Some(trumps) = strain else {
-        return hcp - unprotected;
-    };
-    let mine = hand.in_suit(trumps).len();
-    let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine, hand.in_suit(s).len())).sum();
-    let unprotected = unprotected - f64::from(values.unprotected_in_suit[trumps]) / 2.0;
-    hcp + short as f64 - unprotected + trump_points(&values, trumps)
+    whole_count(&hand.values(), &HandValuation::MIN, strain, true)
 }
 
 /// A hand's part of its partner's whole count in `strain` (`None` for
 /// notrump): its high-card points, and at a suit 1 for each of its trumps
 /// beyond three, which stand for its short suits that partner cannot see.
 pub fn partner_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    let hcp = f64::from(hand.values().hcp);
-    let beyond = strain.map_or(0, |trumps| hand.in_suit(trumps).len().saturating_sub(3));
-    hcp + beyond as f64
+    whole_count(&HandValuation::MIN, &hand.values(), strain, true)
 }
 
 /// The pair lines (7 to 11 tricks) and the width at a suit, by our side's

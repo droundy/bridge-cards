@@ -101,15 +101,14 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
     let ours = declarer.ours();
     let our_points = f64::from(values.hcp) + f64::from(partner.hcp);
     let points = if ours { our_points } else { 40.0 - our_points };
-    if counting == Counting::Hcp {
-        return points;
+    match counting {
+        Counting::Hcp => return points,
+        Counting::Whole => return whole_count(&values, partner, strain, ours),
+        Counting::Decimal => {}
     }
     let length = |suit: Suit| hand.in_suit(suit).len();
     let all_short: usize = Suit::ALL.into_iter().map(|s| 3usize.saturating_sub(length(s))).sum();
     let unprotected = unprotected_points(&values);
-    if counting == Counting::Whole {
-        return whole_count(&values, partner, strain, ours);
-    }
     let Some(trumps) = strain else {
         return if ours { points - 0.35 * unprotected } else { points + 0.45 * unprotected - 0.24 * all_short as f64 };
     };
@@ -129,21 +128,56 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
 /// and of partner's, `partner` (of which only the high-card points and the
 /// length in trumps are read), for `strain` declared by our side if `ours`.
 pub fn whole_count(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
+    let (points, parts) = whole_parts(mine, partner, strain, ours);
+    points + parts.iter().sum::<f64>()
+}
+
+/// A part of the whole count beyond the two hands' high-card points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The seat's short suits, as its trumps can ruff in them.
+    Short,
+    /// Partner's trumps beyond three.
+    PartnerTrumps,
+    /// The seat's high cards that are not protected.
+    Unprotected,
+    /// A stack of our trumps in the opponents' suit.
+    Stack,
+    /// The seat's high cards in trumps, ours or theirs.
+    TrumpHonours,
+}
+
+impl Part {
+    /// Every part, in the order of [`whole_parts`].
+    pub(crate) const ALL: [Part; 5] = [Part::Short, Part::PartnerTrumps, Part::Unprotected, Part::Stack, Part::TrumpHonours];
+}
+
+/// [`whole_count`] in its parts: the declaring side's high-card points, and
+/// what each [`Part`] adds, in the order of [`Part::ALL`].
+pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; 5]) {
     let our_points = f64::from(mine.hcp) + f64::from(partner.hcp);
     let points = if ours { our_points } else { 40.0 - our_points };
     let unprotected = unprotected_points(mine) / 2.0;
-    let Some(trumps) = strain else {
-        return if ours { points - unprotected } else { points + unprotected };
-    };
-    let (trumps_mine, his) = (usize::from(mine.length[trumps]), usize::from(partner.length[trumps]));
-    if ours {
-        let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(trumps_mine, usize::from(mine.length[s]))).sum();
-        // Honours in trumps are never wasted, whatever their length.
-        let unprotected = unprotected - f64::from(mine.unprotected_in_suit[trumps]) / 2.0;
-        points + his.saturating_sub(3) as f64 + short as f64 - unprotected + trump_points(mine, trumps)
-    } else {
-        points + unprotected - stack(trumps_mine, his) - trump_points(mine, trumps)
+    let mut parts = [0.0; 5];
+    let mut set = |part: Part, value: f64| parts[part as usize] = value;
+    match strain {
+        None => set(Part::Unprotected, if ours { -unprotected } else { unprotected }),
+        Some(trumps) if ours => {
+            let mine_trumps = usize::from(mine.length[trumps]);
+            let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine_trumps, usize::from(mine.length[s]))).sum();
+            set(Part::Short, short as f64);
+            set(Part::PartnerTrumps, partner.length[trumps].saturating_sub(3) as f64);
+            // Honours in trumps are never wasted, whatever their length.
+            set(Part::Unprotected, f64::from(mine.unprotected_in_suit[trumps]) / 2.0 - unprotected);
+            set(Part::TrumpHonours, trump_points(mine, trumps));
+        }
+        Some(trumps) => {
+            set(Part::Unprotected, unprotected);
+            set(Part::Stack, -stack(usize::from(mine.length[trumps]), usize::from(partner.length[trumps])));
+            set(Part::TrumpHonours, -trump_points(mine, trumps));
+        }
     }
+    (points, parts)
 }
 
 /// What the high-card points of a hand with `values` in `trumps` add to the
@@ -166,8 +200,7 @@ pub fn in_eighths(x: f64) -> String {
 /// The high-card points of a hand with `values` that are not protected, as
 /// `shcp` leaves them out.
 pub(crate) fn unprotected_points(values: &HandValuation) -> f64 {
-    let short: u8 = Suit::ALL.into_iter().map(|s| 3u8.saturating_sub(values.length[s])).sum();
-    f64::from(values.hcp) - (f64::from(values.shcp) - f64::from(short))
+    Suit::ALL.into_iter().map(|s| f64::from(values.unprotected_in_suit[s])).sum()
 }
 
 /// The trumps of a stack, against the opponents' suit: how many more than

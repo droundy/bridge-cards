@@ -215,12 +215,10 @@ impl Convention {
                 "Partner's bid is game forcing, so keep bidding until you reach game.",
             )),
             (Forcing::Forcing, _) => Some(Text::from("Partner's bid is forcing, so you must bid.")),
-            (_, Some(pass)) if !pass.fits() && pass.judged.is_some() => Some(
-                Text::from("You should bid: if you passed,") + pass.judged.clone().unwrap_or_default() + ".",
-            ),
-            (_, Some(pass)) if !pass.fits() => Some(
-                Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
-            ),
+            (_, Some(pass)) if !pass.fits() => Some(match &pass.judged {
+                Some(judged) => Text::from("You should bid: if you passed,") + judged.clone() + ".",
+                None => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
+            }),
             _ => None,
         });
 
@@ -585,13 +583,13 @@ impl Candidate {
     /// How this bid compares with the one the robot would make.
     fn comparison(&self, chosen: Option<&Candidate>) -> Line {
         let title = self.title();
-        let text = match (chosen, &self.needs, &self.verdict) {
+        let text = match (chosen, &self.needs, &self.verdict, &self.judged) {
             (Some(chosen), ..) if self.fits() => {
                 title + ": also fits, but the system prefers" + chosen.bid + "."
             }
             (None, ..) if self.fits() => title + ": fits.",
-            _ if self.judged.is_some() => title + ":" + self.judged.clone().unwrap_or_default() + ".",
-            (_, Some(needs), Some(verdict)) => {
+            (.., Some(judged)) => title + ":" + judged.clone() + ".",
+            (_, Some(needs), Some(verdict), _) => {
                 title + ":" + needs.clone() + ";" + verdict.clone() + "."
             }
             _ => title + ": needs" + self.misses.clone() + ".",
@@ -1042,7 +1040,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &HandValuation, 
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
-    let deciding = situation.deciding(hand);
+    let deciding = situation.deciding(hand, call);
     let mut instead: Vec<Bid> = deciding.iter().map(|&(_, b)| b).collect();
     instead.dedup();
     for otherwise in instead {

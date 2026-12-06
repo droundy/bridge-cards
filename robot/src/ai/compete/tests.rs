@@ -17,7 +17,7 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     // four hearts.
     let hand: Cards = "S 82 H KJ94 D A8432 C Q7".parse().unwrap();
     let judgement = table.judge(&calls("1H 2S"), hand).unwrap();
-    assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Spades), false), (judgement.weighed[0].call, judgement.weighed[0].contract, judgement.weighed[0].ours));
+    assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Spades)), (judgement.weighed[0].call, judgement.weighed[0].contract));
     for w in &judgement.weighed[1..] {
         assert!(matches!(w.call, Bid::Suit(3 | 4, Suit::Hearts)), "{w:?}");
     }

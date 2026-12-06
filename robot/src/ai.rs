@@ -923,6 +923,9 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
 /// auction it has seen.
 pub struct Meanings {
     found: std::sync::Mutex<std::collections::HashMap<String, Option<Convention>>>,
+    /// The situations that the competitive judgement weighs, by the auction
+    /// before the call, as `bids_string` writes it.
+    situations: std::sync::Mutex<std::collections::HashMap<String, Option<Arc<compete::Situation>>>>,
     /// Which table's meanings these are, and since when: it changes whenever
     /// the meanings are forgotten, so that a thread's [`ShownMemo`] never
     /// outlives what it was worked out from.
@@ -933,6 +936,7 @@ impl Default for Meanings {
     fn default() -> Self {
         Meanings {
             found: Default::default(),
+            situations: Default::default(),
             id: std::sync::atomic::AtomicU64::new(Meanings::fresh_id()),
         }
     }
@@ -954,11 +958,6 @@ struct ShownMemo {
 thread_local! {
     static SHOWN_MEMO: std::cell::RefCell<ShownMemo> = const {
         std::cell::RefCell::new(ShownMemo { table: 0, bids: Vec::new(), bounds: [None; 4] })
-    };
-    /// The last situation of the competitive judgement found on this
-    /// thread: the table's id, the auction, and the situation.
-    static SITUATION_MEMO: std::cell::RefCell<(u64, Vec<Bid>, Option<Arc<compete::Situation>>)> = const {
-        std::cell::RefCell::new((0, Vec::new(), None))
     };
 }
 
@@ -1020,8 +1019,24 @@ impl Meanings {
         remembered.insert(key, meaning.clone());
         meaning
     }
+    /// The situation after `history`, from `find` the first time.
+    fn situation(&self, history: &[Bid], find: impl FnOnce() -> Option<Arc<compete::Situation>>) -> Option<Arc<compete::Situation>> {
+        let key = bids_string(history);
+        if let Some(situation) = self.situations.lock().unwrap().get(&key) {
+            return situation.clone();
+        }
+        // Not holding the lock, since finding a situation asks about meanings.
+        let situation = find();
+        let mut remembered = self.situations.lock().unwrap();
+        if remembered.len() >= Self::MOST {
+            remembered.clear();
+        }
+        remembered.insert(key, situation.clone());
+        situation
+    }
     fn clear(&mut self) {
         self.found.get_mut().unwrap().clear();
+        self.situations.get_mut().unwrap().clear();
         *self.id.get_mut() = Meanings::fresh_id();
     }
     /// How many auctions are remembered.
@@ -1033,6 +1048,7 @@ impl Meanings {
     #[cfg(feature = "benchmarks")]
     fn forget(&self) {
         self.found.lock().unwrap().clear();
+        self.situations.lock().unwrap().clear();
         self.id
             .store(Meanings::fresh_id(), std::sync::atomic::Ordering::Relaxed);
     }
@@ -1224,22 +1240,12 @@ impl Convention {
         default
     }
     /// The situation that the competitive judgement weighs after `history`,
-    /// if it weighs it; remembered for the last auction asked about on this
-    /// thread.  It weighs every legal call it knows, so that when its best is
-    /// one that another entry describes, no `Judged` entry fits.
+    /// if it weighs it, remembered with the table's meanings.  It weighs
+    /// every legal call it knows, so that when its best is one that another
+    /// entry describes, no `Judged` entry fits.
     fn situation(&self, history: &[Bid]) -> Option<Arc<compete::Situation>> {
         let Convention::Ordered { meanings, .. } = self else { return None };
-        let id = meanings.id.load(std::sync::atomic::Ordering::Relaxed);
-        let remembered = SITUATION_MEMO.with(|memo| {
-            let memo = memo.borrow();
-            (memo.0 == id && memo.1 == history).then(|| memo.2.clone())
-        });
-        if let Some(situation) = remembered {
-            return situation;
-        }
-        let situation = compete::Situation::new(self, history, legal_bids(history)).map(Arc::new);
-        SITUATION_MEMO.with(|memo| *memo.borrow_mut() = (id, history.to_vec(), situation.clone()));
-        situation
+        meanings.situation(history, || compete::Situation::new(self, history, legal_bids(history)).map(Arc::new))
     }
     /// What the entry at `index` of this table says about the last of
     /// `bids`, whose `bids_string` is `auction`, if it describes it.
