@@ -132,14 +132,14 @@ const MODELS: usize = 3;
 /// notrump (1 to 3).
 const GROUPS: usize = 4 + 5 + 3;
 
-/// Scores the points formula, by each counting and by the sheet's
-/// thresholds and row of chances (double dummy), on the test deals (seed 0 mod 5) of the data (`datagen::records`):
-/// every seat with partner's points and trumps known exactly, every
-/// declarer and strain, and every contract from the one level to game, by
-/// the log loss and the squared error of the chance of making it, double
-/// dummy as the data are; and, for each level, where a model's chance was
-/// above 10% and below 90%, how often its call (to make when above 50%) was
-/// right.
+/// Scores the points formula, by each counting and by the sheet's thresholds
+/// and row of chances (double dummy), on the test deals (seed 0 mod 5) of the
+/// data (`datagen::records`): every seat with partner's points and trumps
+/// known exactly, every declarer and strain, and every contract from the one
+/// level to game, by the log loss and the squared error of the chance of
+/// making it, double dummy as the data are; and, for each level, where a
+/// model's chance was above 10% and below 90%, how often its call (to make
+/// when above 50%) was right.
 #[test]
 #[ignore = "reads the data for a minute"]
 fn score_points_formula() {
@@ -271,11 +271,11 @@ impl Loss {
 
 /// Scores the second stage, the whole count averaged over partner's hands
 /// dealt to fit the auction, on a moment of the auction of each test deal
-/// (seed 0 mod 5) of the data (`datagen::records`): for every declarer and strain, the
-/// chance of making each contract from the one level to game, by its log
-/// loss and squared error, by whose side declares and notrump or a suit.
-/// Partner's hands are dealt `TRICKS_DEALT` (200) times and replayed by the
-/// robot's system on the first `TRICKS_REPLAYED` (10,000) moments, double
+/// (seed 0 mod 5) of the data (`datagen::records`): for every declarer and
+/// strain, the chance of making each contract from the one level to game, by
+/// its log loss and squared error, by whose side declares and notrump or a
+/// suit. Partner's hands are dealt `TRICKS_DEALT` (200) times and replayed by
+/// the robot's system on the first `TRICKS_REPLAYED` (10,000) moments, double
 /// dummy as the data are; beside them, high-card points alone averaged the
 /// same way, and the whole count told partner's real hand, the best that a
 /// second stage could do.  On `PLAY_THREADS` (6) threads.

@@ -73,13 +73,13 @@ fn without_judgement(table: &Convention) -> Convention {
     old
 }
 
-/// Scores the `Judged` entries on the test deals (seed 0 mod 5) of
-/// the data (`datagen::records`), at most `COMPETE_DEALS` of them: each deal is bid by its
-/// system's table, with one side's seats using the table as it is and the
+/// Scores the `Judged` entries on the test deals (seed 0 mod 5) of the data
+/// (`datagen::records`), at most `COMPETE_DEALS` of them: each deal is bid by
+/// its system's table, with one side's seats using the table as it is and the
 /// other's the table without its `Judged` entries, and the other way round,
 /// against all four without them; the final contracts are scored in double
-/// dummy as the data give them.  Sheets has no `Judged` entries, so its
-/// deals are left out.
+/// dummy as the data give them.  Sheets has no `Judged` entries, so its deals
+/// are left out.
 #[test]
 #[ignore = "bids thousands of deals for minutes"]
 fn score_judged_entries() {

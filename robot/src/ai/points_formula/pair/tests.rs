@@ -200,15 +200,15 @@ fn invitations(deal: &Record, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitati
 }
 
 /// Scores partner's decision after the bidder's invitation by the points
-/// formula, on the test deals (seed 0 mod 5) of the data (`datagen::records`), double dummy
-/// with the tricks of the better declarer of the two: invitations at the two
-/// and three levels of a suit with 7, 8 or 9 trumps and at 2NT, made when the
-/// bidder's count (with partner's part known exactly) is in the band that the
-/// bid shows ([`shown_band`]).  For each of [`RULES`], the IMPs per
-/// invitation against always passing, and how often its call was right, not
-/// vulnerable (bidding a game at 45%) and vulnerable (at 37%), and a
-/// part-score at 50%.  The naive rule's average part of the bidder's is
-/// taken from the training deals (seed 2 to 4 mod 5).
+/// formula, on the test deals (seed 0 mod 5) of the data
+/// (`datagen::records`), double dummy with the tricks of the better declarer
+/// of the two: invitations at the two and three levels of a suit with 7, 8 or
+/// 9 trumps and at 2NT, made when the bidder's count (with partner's part
+/// known exactly) is in the band that the bid shows ([`shown_band`]).  For
+/// each of [`RULES`], the IMPs per invitation against always passing, and how
+/// often its call was right, not vulnerable (bidding a game at 45%) and
+/// vulnerable (at 37%), and a part-score at 50%.  The naive rule's average
+/// part of the bidder's is taken from the training deals (seed 2 to 4 mod 5).
 #[test]
 #[ignore = "reads the data for a minute"]
 fn score_second_natural_bid() {

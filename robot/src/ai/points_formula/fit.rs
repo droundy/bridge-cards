@@ -356,11 +356,15 @@ fn sides(both: bool) -> impl Iterator<Item = (bool, Option<usize>)> {
 /// The most that a line and a width of `fitted`, our side's or both, differ
 /// from those of `table`.
 fn most_different(fitted: &Fitted, table: &Table, both_sides: bool) -> (f64, f64) {
-    sides(both_sides).fold((0.0, 0.0), |most, (ours, fit)| {
-        let ((lines, width), (now, now_width)) = (fitted.table.column(ours, fit), table.column(ours, fit));
-        let line = lines.iter().zip(now).map(|(a, b)| (a - b).abs()).fold(most.0, f64::max);
-        (line, most.1.max((width - now_width).abs()))
-    })
+    let (mut line, mut width) = (0.0f64, 0.0f64);
+    for (ours, fit) in sides(both_sides) {
+        let ((lines, fitted_width), (now, now_width)) = (fitted.table.column(ours, fit), table.column(ours, fit));
+        for (a, b) in lines.iter().zip(now) {
+            line = line.max((a - b).abs());
+        }
+        width = width.max((fitted_width - now_width).abs());
+    }
+    (line, width)
 }
 
 /// Prints the lines and widths of `fitted`, our side's or both, as Rust,
@@ -442,7 +446,7 @@ fn real_play_shift(fitted: &Fitted, groups: &[Group], notrump: bool, loss: f64) 
 /// each part is worth, the log loss lost by leaving it out; the points that
 /// real play costs; and the pair count's lines, beside [`PAIR`].
 #[test]
-#[ignore = "prints the fit, which takes seconds"]
+#[ignore = "prints the fit"]
 fn fit_points_formula() {
     let started = std::time::Instant::now();
     let records = records();
