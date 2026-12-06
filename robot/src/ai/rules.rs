@@ -667,9 +667,9 @@ pub(crate) fn explored_fits(
     min: &HandValuation,
     max: &HandValuation,
     exploration: &Exploration,
-    hand: &HandValuation,
+    hand: &super::Hand,
 ) -> bool {
-    if hand.exceeds(*max) || min.exceeds(*hand) {
+    if hand.exceeds(*max) || min.exceeds(**hand) {
         return false;
     }
     let slam = |points: Points| points.of(hand) >= exploration.slam;

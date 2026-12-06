@@ -128,7 +128,7 @@ impl Unseen {
     /// How many of the calls of the three hands the robot would not have
     /// made with the hands of `deal`, bidding by `convention`.
     fn calls_missed(&self, deal: &[Cards; 3], convention: &Convention) -> usize {
-        let hands = deal.map(|hand| hand.values());
+        let hands = deal.map(super::Hand::replayed);
         calls_missed(convention, &self.bids, &self.calls, &hands)
     }
 

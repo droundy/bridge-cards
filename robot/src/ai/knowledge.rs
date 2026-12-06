@@ -36,17 +36,6 @@ impl Knowledge {
         Knowledge { hand, partner: shown(seat + 2), left: shown(seat + 1), right: shown(seat + 3) }
     }
 
-    /// The least and the most points that `shown` bounds a hand to, whichever
-    /// count the bounds are in: a table bounds an opening by `lhcp`, a raise
-    /// by `shcp` and most else by `hcp`, and a player counts them all as
-    /// points.  The least is the largest of the three least, and the most the
-    /// smallest of the three most, but not below the least.
-    pub fn points(shown: &(HandValuation, HandValuation)) -> (u8, u8) {
-        let (least, most) = shown;
-        let least = least.hcp.max(least.lhcp).max(least.shcp);
-        (least, most.hcp.min(most.lhcp).min(most.shcp).max(least))
-    }
-
     /// The seat's `hand`, and partner's hand counted exactly (`partner`'s
     /// values as both bounds), as the points formula is fitted and its sheet
     /// printed; nothing of the opponents.

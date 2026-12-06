@@ -37,16 +37,17 @@ fn knowledge_comes_from_the_calls_before() {
 }
 
 #[test]
-fn points_are_shown_in_any_count() {
+fn points_are_shown_in_their_own_count() {
     // SAYC shows an opening of one of a suit in points with long cards, and
-    // a raise in points with short cards, but they are all points.
+    // a raise in points with short cards; each bound stays in its own count,
+    // so that hands dealt to fit them are counted as the calls showed.
     let north = knowledge("S KQ852 H 93 D K74 C 852", "1H P", Seat::North);
     assert_eq!((0, 37), (north.partner.0.hcp, north.partner.1.hcp));
-    assert_eq!((13, 21), Knowledge::points(&north.partner));
+    assert_eq!(13, north.partner.0.lhcp);
     let south = knowledge("S A852 H AKJ93 D K4 C 85", "1H P 2H P", Seat::South);
-    assert_eq!((6, 9), Knowledge::points(&south.partner));
+    assert_eq!((6, 9), (south.partner.0.shcp, south.partner.1.shcp));
     let east = knowledge("S A852 H AKJ93 D K4 C 85", "1N", Seat::East);
-    assert_eq!((15, 17), Knowledge::points(&east.left));
+    assert_eq!((15, 17), (east.left.0.hcp, east.left.1.hcp));
 }
 
 #[test]

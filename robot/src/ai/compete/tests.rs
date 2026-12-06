@@ -2,6 +2,7 @@ use super::*;
 use crate::ai::datagen::{parse_call, records, Record};
 use crate::ai::knowledge::imps;
 use crate::BiddingSystem;
+use crate::ai::Hand;
 use crate::Seat;
 use bridge_deck::Cards;
 use rayon::prelude::*;
@@ -15,14 +16,16 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     let table = BiddingSystem::Sayc.convention();
     // Partner opened 1H and the opponent on the right overcalled 2S; we hold
     // four hearts.
-    let hand: Cards = "S 82 H KJ94 D A8432 C Q7".parse().unwrap();
+    let hand = Hand::from("S 82 H KJ94 D A8432 C Q7".parse::<Cards>().unwrap());
     let situation = table.situation(&calls("1H 2S")).unwrap();
-    let weighed = situation.weigh(&hand.values());
+    let weighed = situation.weigh(&hand);
     assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Spades)), (weighed[0].call, weighed[0].contract));
     for w in &weighed[1..] {
         assert!(matches!(w.call, Bid::Suit(3 | 4, Suit::Hearts)), "{w:?}");
     }
-    let choice = situation.best(&hand.values());
+    let choice = situation.best(&hand);
+    // The same hand after the same calls is dealt the same partners.
+    assert_eq!(weighed[1].score, table.situation(&calls("1H 2S")).unwrap().weigh(&hand)[1].score);
     let best = weighed.iter().map(|w| w.score).fold(f64::MIN, f64::max);
     assert_eq!(best, weighed.iter().find(|w| w.call == choice).unwrap().score);
     assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
@@ -30,6 +33,35 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     assert!(table.situation(&calls("1H 2S 3H P")).is_none());
     assert!(table.situation(&calls("1S")).is_some());
     assert!(table.situation(&calls("1S X")).is_none());
+}
+
+/// When the judgement weighs an auction, the robot makes the call that it
+/// judges best of those that it may make, or the call of an entry that comes
+/// before it in the table and fits: it never passes for want of a call that
+/// fits.
+#[test]
+fn the_robot_makes_the_judgements_call_unless_an_entry_comes_first() {
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+        let table = system.convention();
+        let mut judged = 0;
+        for (seed, hands, bids) in crate::ai::seeded_deals(table.clone(), 100) {
+            for n in 0..bids.len() {
+                let history = &bids[..n];
+                let Some(situation) = table.situation(history) else { continue };
+                let hand = Hand::from(hands[n % 4]);
+                let best = situation.best(&hand);
+                match table.choose(history, &hand) {
+                    Some((bid, Convention::Judging { .. })) => {
+                        assert_eq!(best, bid, "seed {seed} after {history:?}");
+                        judged += 1;
+                    }
+                    Some(_) => {}
+                    None => assert_eq!(Bid::Pass, best, "seed {seed} after {history:?}: the judgement's call does not fit"),
+                }
+            }
+        }
+        assert!(judged > 10, "{system:?}: only {judged} judged calls");
+    }
 }
 
 /// The final contract of `bids` from `dealer`, its declarer, and whether it
@@ -104,7 +136,7 @@ fn score_judged_entries() {
                 while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
                     let seat = dealer + bids.len();
                     let by: &Convention = if judging[seat as usize] { table } else { old };
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].values()) });
+                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
                 }
                 bids
             };

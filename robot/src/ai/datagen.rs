@@ -277,7 +277,7 @@ pub fn deal(seed: u64) -> (Seated<Cards>, Seat) {
 pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> Vec<Bid> {
     let mut bids: Vec<Bid> = Vec::new();
     while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-        let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hands[dealer + bids.len()].values()) };
+        let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hands[dealer + bids.len()].into()) };
         bids.push(bid);
     }
     bids

@@ -158,7 +158,7 @@ const OTHERS: usize = 5;
 impl Convention {
     /// Advice for the player holding `hand` on the next bid after `history`.
     pub(crate) fn advice(&self, history: &[Bid], hand: Cards) -> Advice {
-        let hand = hand.values();
+        let hand = super::Hand::from(hand);
         let n = history.len();
         let players = [
             ("Partner", 2),
@@ -481,7 +481,7 @@ impl Candidate {
         bid: Bid,
         meaning: Convention,
         entry: Option<&Convention>,
-        hand: &HandValuation,
+        hand: &super::Hand,
         partner: &Shown,
         rank: Option<usize>,
     ) -> Self {
@@ -554,7 +554,7 @@ impl Candidate {
     }
 
     /// Why the robot makes this bid, which fits the hand.
-    fn reason(&self, hand: &HandValuation) -> Text {
+    fn reason(&self, hand: &super::Hand) -> Text {
         if let Some(judged) = &self.judged {
             return judged.clone() + ".";
         }
@@ -1012,7 +1012,7 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// comes from, the opponents' contract, and the parts of the count without
 /// which the hand would call otherwise.  For a pass, how often the
 /// opponents' contract makes.
-fn judged_text(call: Bid, situation: &compete::Situation, hand: &HandValuation, full: bool) -> Option<Text> {
+fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
     use super::points_formula::{threshold, Play};
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
@@ -1033,7 +1033,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &HandValuation, 
     let Bid::Suit(level, suit) = call else { return None };
     let fit = usize::from(hand.length[suit]) + situation.fewest(suit);
     let line = threshold(Play::Real, true, Some(fit), level + 6)?;
-    let mut text = Text::from(format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand.hcp)))
+    let mut text = Text::from(format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand)))
         + format!("With your hand that counts {} for", half_points(w.count))
         + call
         + format!(", whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
@@ -1083,7 +1083,7 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
 }
 
 /// The shape rules of the way that `hand` fits `meaning`.
-fn fitting_rules(meaning: &Convention, hand: &HandValuation) -> Vec<ShapeRule> {
+fn fitting_rules(meaning: &Convention, hand: &super::Hand) -> Vec<ShapeRule> {
     match meaning {
         Convention::Rule { fits, .. } => fits
             .iter()
@@ -1101,7 +1101,7 @@ fn fitting_rules(meaning: &Convention, hand: &HandValuation) -> Vec<ShapeRule> {
 
 /// The features for the shape rules of the way that `hand` fits `meaning`,
 /// other than a balanced hand when `describe` says so already.
-fn fitting_shape(meaning: &Convention, hand: &HandValuation) -> Vec<Feature> {
+fn fitting_shape(meaning: &Convention, hand: &super::Hand) -> Vec<Feature> {
     let (min, max) = meaning.bounds();
     let balanced = is_balanced(&min, &max);
     fitting_rules(meaning, hand)
@@ -1359,8 +1359,9 @@ fn advice_on_a_rebid_after_one_notrump() {
 fn advice_in_competition() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
-    // With nine trumps and partner opening, the competitive judgement bids
-    // game over their overcall, as three would leave it only a part-score.
+    // With nine trumps and partner opening, the competitive judgement
+    // competes over their overcall; dealing partner's hands, two, three and
+    // four hearts are within an IMP of each other, and two gains the most.
     check(
         &[Suit(1, Hearts), Suit(1, Spades)],
         "S 32 H K432 D A432 C 432",
@@ -1369,11 +1370,11 @@ fn advice_in_competition() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
-            You should bid: if you passed, their 1♠ would make about 99%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 15 high card points. With your hand that counts 25½ for 4♥, whose threshold is 25: it makes about 57%, about 7 IMPs better than passing, where their 1♠ would make about 99%. Without your short suits (+1), partner's trumps beyond three (+2) or your high cards in trumps (+⅜) you would bid 2♥ instead.
+            You should bid: if you passed, their 1♠ would make about 87%.
+            Suggested: 2♥ Competitive judgement. Partner probably holds about 14 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 6 IMPs better than passing, where their 1♠ would make about 87%.
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
-            ♥ 2♥ Competitive judgement: makes about 99%, about 7 IMPs better than passing.
-            ♥ 3♥ Competitive judgement: makes about 89%, about 6 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 77%, about 5 IMPs better than passing.
+            ♥ 4♥ Competitive judgement: makes about 44%, about 5 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21)."#]],
     );
 }
@@ -1493,24 +1494,13 @@ fn hands_lie_within_the_bounds_of_their_calls() {
 }
 
 #[test]
-fn advice_on_a_part_that_counts_for_them_too() {
-    use crate::Bid::*;
-    use bridge_deck::Suit::*;
-    // The singleton jack of diamonds is unprotected: it counts half a point
-    // less for our hearts and half a point more for their spades.
-    check(
-        &[Suit(1, Hearts), Suit(1, Spades)],
-        "S T63 H J985 D J C KJ872",
-        expect![[r#"
-            Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
-            Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
-            Your hand: 6 HCP, 7 LHCP and 7 SHCP, with 3♠ 4♥ 1♦ 5♣.
-            Together you have 19–27 high card points and 9+ hearts.
-            You should bid: if you passed, their 1♠ would make about 99%.
-            Suggested: 2♥ Competitive judgement. Partner probably holds about 15 high card points. With your hand that counts 25 for 2♥, whose threshold is 19: it makes about 98%, about 7 IMPs better than passing, where their 1♠ would make about 99%. Without your unprotected honours (−½, their count +½) you would bid 4♥ instead.
-            ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
-            ♥ 3♥ Competitive judgement: makes about 85%, about 6 IMPs better than passing.
-            ♥ 4♥ Competitive judgement: makes about 48%, about 6 IMPs better than passing.
-            NT 3NT game: needs 26+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21)."#]],
-    );
+fn a_part_says_what_it_does_to_their_count() {
+    // A part that counts against the opponents' contract says so, beside
+    // what it adds to ours.
+    let text = |part, ours, theirs| format_as!(UTF8, part_text(part, ours, theirs)).into_string();
+    assert_eq!("your short suits (+2)", text(compete::Part::Short, 2.0, 0.0));
+    assert_eq!("your side's stack of their trumps (their count −1)", text(compete::Part::Stack, 0.0, -1.0));
+    assert_eq!("your unprotected honours (−½, their count +½)", text(compete::Part::Unprotected, -0.5, 0.5));
+    assert_eq!("your high cards in trumps (+⅛, their count −⅜)", text(compete::Part::TrumpHonours, 0.125, -0.375));
 }
+

@@ -28,7 +28,7 @@
 #[cfg(test)]
 use super::fitted_play::{play_likelihood_above, Model};
 use super::opening_lead::{lead_facts, likely_opening_leads, Auction, LeadShows, Unseen};
-use super::{CallMatcher, Convention, PlayAI, RandomPlay};
+use super::{CallMatcher, Convention, Hand, PlayAI, RandomPlay};
 use crate::{Bid, BiddingSystem, GameState, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 #[cfg(test)]
@@ -143,7 +143,7 @@ impl Hidden {
     /// and this is what it is tested against.
     #[cfg(test)]
     pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
-        let hands = [0, 1].map(|i| (deal[i] + self.played[i]).values());
+        let hands = [0, 1].map(|i| Hand::replayed(deal[i] + self.played[i]));
         calls_missed(convention, &self.bids, &self.calls, &hands)
     }
 
@@ -556,15 +556,15 @@ impl Hidden {
 
     /// Whether `hands` are hands that the auction could have been made with.
     fn fit_the_bidding(&self, hands: &[Cards; 2]) -> bool {
-        self.fit_the_bounds(&[0, 1].map(|i| (hands[i] + self.played[i]).values()))
+        self.fit_the_bounds(&[0, 1].map(|i| Hand::from(hands[i] + self.played[i])))
     }
 
     /// Whether `bid`, the values of the hands that bid, are within the
     /// bounds that their calls showed.
-    fn fit_the_bounds(&self, bid: &[HandValuation; 2]) -> bool {
+    fn fit_the_bounds(&self, bid: &[Hand; 2]) -> bool {
         (0..2).all(|i| {
             let (min, max) = self.bounds[i];
-            !min.exceeds(bid[i]) && !bid[i].exceeds(max)
+            !min.exceeds(*bid[i]) && !bid[i].exceeds(max)
         })
     }
 
@@ -669,7 +669,10 @@ impl<const N: usize> Replay<N> {
     /// each hand which of the bids it made, and `played` is the cards that
     /// each has played since, which with the cards of a deal make the hand
     /// that it bid with.  This takes about a millisecond, which a deal of the
-    /// hands then does not.
+    /// hands then does not.  A call of the competitive judgement is left
+    /// out: it is checked only by what it shows, which the bounds of the
+    /// hands are, since replaying it would deal partner's hands for every
+    /// deal tried.
     pub(crate) fn new(
         convention: &Convention,
         bids: &[Bid],
@@ -680,6 +683,7 @@ impl<const N: usize> Replay<N> {
             calls: std::array::from_fn(|i| {
                 calls[i]
                     .iter()
+                    .filter(|&&call| !convention.judged(&bids[..=call]))
                     .map(|&call| (convention.matcher(&bids[..call]), bids[call]))
                     .collect()
             }),
@@ -701,17 +705,17 @@ impl<const N: usize> Replay<N> {
 
     /// The hands that the hands of `deal` were when they bid, which are
     /// what the calls are tried against.
-    pub(crate) fn hands(&self, deal: &[Cards; N]) -> [HandValuation; N] {
-        std::array::from_fn(|i| (deal[i] + self.played[i]).values())
+    pub(crate) fn hands(&self, deal: &[Cards; N]) -> [Hand; N] {
+        std::array::from_fn(|i| Hand::replayed(deal[i] + self.played[i]))
     }
 
     /// As [`Replay::calls_missed_within`], for the values of the hands that
     /// bid, from [`Replay::hands`].
-    pub(crate) fn calls_missed_by(&self, hands: &[HandValuation; N], most: usize) -> Option<usize> {
+    pub(crate) fn calls_missed_by(&self, hands: &[Hand; N], most: usize) -> Option<usize> {
         let mut missed = 0;
         for (hand, calls) in hands.iter().zip(&self.calls) {
             for (matcher, call) in calls {
-                if matcher.bid_for(hand) != *call {
+                if !matcher.makes(hand, *call) {
                     missed += 1;
                     if missed > most {
                         return None;
@@ -1069,7 +1073,7 @@ pub(crate) fn calls_missed(
     convention: &Convention,
     bids: &[Bid],
     calls: &[Vec<usize>],
-    hands: &[HandValuation],
+    hands: &[Hand],
 ) -> usize {
     calls
         .iter()
@@ -1077,7 +1081,7 @@ pub(crate) fn calls_missed(
         .map(|(calls, hand)| {
             calls
                 .iter()
-                .filter(|&&call| convention.bid_for(&bids[..call], hand) != bids[call])
+                .filter(|&&call| !convention.judged(&bids[..=call]) && convention.bid_for(&bids[..call], hand) != bids[call])
                 .count()
         })
         .sum()
@@ -1563,11 +1567,11 @@ mod tests {
     }
 
     /// Hands at random, and the hands of `game`, to try a matcher on.
-    fn random_hands(rng: &mut StdRng, count: usize) -> Vec<HandValuation> {
+    fn random_hands(rng: &mut StdRng, count: usize) -> Vec<Hand> {
         (0..count)
             .map(|_| {
                 let mut deck = Cards::ALL;
-                deck.pick_rng(rng, 13).unwrap().values()
+                Hand::from(deck.pick_rng(rng, 13).unwrap())
             })
             .collect()
     }
@@ -1579,17 +1583,13 @@ mod tests {
         for game in games(12, 24) {
             let convention = game.system.convention();
             let mut hands = random_hands(&mut rng, 40);
-            hands.extend(game.original_hands.iter().map(|hand| hand.values()));
+            hands.extend(game.original_hands.iter().map(|&hand| Hand::from(hand)));
             for call in 0..game.bids.len() {
                 let matcher = convention.matcher(&game.bids[..call]);
                 for hand in &hands {
-                    assert_eq!(
-                        convention.bid_for(&game.bids[..call], hand),
-                        matcher.bid_for(hand),
-                        "{:?} after {:?}",
-                        hand,
-                        &game.bids[..call]
-                    );
+                    let bid = convention.bid_for(&game.bids[..call], hand);
+                    assert_eq!(bid, matcher.bid_for(hand), "{:?} after {:?}", hand, &game.bids[..call]);
+                    assert_eq!(bid == game.bids[call], matcher.makes(hand, game.bids[call]), "{:?} after {:?}", hand, &game.bids[..call]);
                     tried += 1;
                 }
             }
