@@ -400,15 +400,91 @@ impl Record {
     }
 }
 
-/// Every deal of the files that `TRICKS_DATA` names, separated by commas, in
-/// order.
+/// Every deal of the files that `TRICKS_DATA` names, separated by commas,
+/// in order (a file whose name ends in `.gz` is gzipped), or when it is not
+/// set, of the published data ([`published_records`]).
 #[cfg(test)]
 pub(crate) fn records() -> Vec<Record> {
+    let Ok(paths) = std::env::var("TRICKS_DATA") else {
+        return published_records();
+    };
+    let texts: Vec<String> = paths
+        .split(',')
+        .map(|path| {
+            let bytes = std::fs::read(path.trim()).unwrap_or_else(|e| panic!("{path}: {e}"));
+            if path.trim().ends_with(".gz") { gunzip(&bytes) } else { String::from_utf8(bytes).unwrap() }
+        })
+        .collect();
+    records_of(&texts.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// The deals of `texts`, each a deal's JSON on a line, in order.
+#[cfg(test)]
+fn records_of(texts: &[&str]) -> Vec<Record> {
     use rayon::prelude::*;
-    let paths = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
-    let texts: Vec<String> = paths.split(',').map(|path| std::fs::read_to_string(path.trim()).unwrap()).collect();
     let lines: Vec<&str> = texts.iter().flat_map(|text| text.lines()).collect();
     lines.par_iter().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+/// The text of the gzipped `bytes`.
+#[cfg(test)]
+fn gunzip(bytes: &[u8]) -> String {
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(bytes).read_to_string(&mut text).unwrap();
+    text
+}
+
+/// Where the published data is: 100,000 deals (seeds 0 to 99,999) bid by
+/// their systems' tables, with the tricks of every contract double dummy
+/// after the robot's opening lead, as `bid-data --double-dummy` writes them.
+#[cfg(test)]
+const PUBLISHED: &str = "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-lead-100k.jsonl.gz";
+
+/// The SHA-256 of the file at [`PUBLISHED`].
+#[cfg(test)]
+const PUBLISHED_SHA256: &str = "f9e6f25a24e8a70ea0304184cd757f91876c306dfb94893644d3865670f4c0ab";
+
+/// The deals of the published data ([`PUBLISHED`]), downloaded the first
+/// time into `target/tricks-data` and read from there after, checked by
+/// their SHA-256 either way.
+#[cfg(test)]
+pub(crate) fn published_records() -> Vec<Record> {
+    use sha2::{Digest, Sha256};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/tricks-data");
+    let path = dir.join(PUBLISHED.rsplit('/').next().unwrap());
+    let checked = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == PUBLISHED_SHA256;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) if checked(&bytes) => bytes,
+        _ => {
+            let bytes = download(PUBLISHED);
+            assert!(checked(&bytes), "{PUBLISHED} is not the data that was published");
+            // Written whole under another name first, as tests run at once.
+            std::fs::create_dir_all(&dir).unwrap();
+            let partial = path.with_extension(format!("{}.partial", std::process::id()));
+            std::fs::write(&partial, &bytes).unwrap();
+            std::fs::rename(&partial, &path).unwrap();
+            bytes
+        }
+    };
+    records_of(&[&gunzip(&bytes)])
+}
+
+/// The bytes at `url`, over HTTPS with the `ring` provider.
+#[cfg(test)]
+#[expect(
+    deprecated,
+    reason = "ring has no post-quantum key exchange, which a public download does not need; aws-lc, which has, needs cmake and a C compiler"
+)]
+fn download(url: &str) -> Vec<u8> {
+    use ureq::tls::{TlsConfig, TlsProvider};
+    let tls = TlsConfig::builder()
+        .provider(TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    let agent = ureq::Agent::config_builder().tls_config(tls).build().new_agent();
+    let mut response = agent.get(url).call().unwrap_or_else(|e| panic!("downloading {url}: {e}"));
+    response.body_mut().with_config().limit(1 << 30).read_to_vec().unwrap_or_else(|e| panic!("downloading {url}: {e}"))
 }
 
 /// How a [`Record`]'s fields are read from the text that the data writes.

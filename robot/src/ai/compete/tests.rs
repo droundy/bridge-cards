@@ -74,7 +74,7 @@ fn without_judgement(table: &Convention) -> Convention {
 }
 
 /// Scores the `Judged` entries on the test deals (seed 0 mod 5) of
-/// `TRICKS_DATA`, at most `COMPETE_DEALS` of them: each deal is bid by its
+/// the data (`datagen::records`), at most `COMPETE_DEALS` of them: each deal is bid by its
 /// system's table, with one side's seats using the table as it is and the
 /// other's the table without its `Judged` entries, and the other way round,
 /// against all four without them; the final contracts are scored in double

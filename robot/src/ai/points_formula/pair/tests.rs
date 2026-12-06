@@ -200,7 +200,7 @@ fn invitations(deal: &Record, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitati
 }
 
 /// Scores partner's decision after the bidder's invitation by the points
-/// formula, on the test deals (seed 0 mod 5) of `TRICKS_DATA`, double dummy
+/// formula, on the test deals (seed 0 mod 5) of the data (`datagen::records`), double dummy
 /// with the tricks of the better declarer of the two: invitations at the two
 /// and three levels of a suit with 7, 8 or 9 trumps and at 2NT, made when the
 /// bidder's count (with partner's part known exactly) is in the band that the

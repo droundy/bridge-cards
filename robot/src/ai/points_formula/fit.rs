@@ -24,7 +24,7 @@
 
 use super::pair::{own_points, PAIR};
 use super::*;
-use crate::ai::datagen::{records, Record, SEATS, STRAINS};
+use crate::ai::datagen::{published_records, records, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -348,14 +348,27 @@ fn pair_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
     }
 }
 
+/// The columns of our side, or of both.
+fn sides(both: bool) -> impl Iterator<Item = (bool, Option<usize>)> {
+    COLUMNS.into_iter().filter(move |&(ours, _)| ours || both)
+}
+
+/// The most that a line and a width of `fitted`, our side's or both, differ
+/// from those of `table`.
+fn most_different(fitted: &Fitted, table: &Table, both_sides: bool) -> (f64, f64) {
+    sides(both_sides).fold((0.0, 0.0), |most, (ours, fit)| {
+        let ((lines, width), (now, now_width)) = (fitted.table.column(ours, fit), table.column(ours, fit));
+        let line = lines.iter().zip(now).map(|(a, b)| (a - b).abs()).fold(most.0, f64::max);
+        (line, most.1.max((width - now_width).abs()))
+    })
+}
+
 /// Prints the lines and widths of `fitted`, our side's or both, as Rust,
 /// with the largest difference from those of `table`.
 fn print_lines(name: &str, fitted: &Fitted, table: &Table, both_sides: bool) {
     println!("{name}: log loss {:.5} a question, over {} questions", fitted.loss(), fitted.questions);
-    let mut most: (f64, f64) = (0.0, 0.0);
-    for &(ours, fit) in COLUMNS.iter().filter(|&&(ours, _)| ours || both_sides) {
+    for (ours, fit) in sides(both_sides) {
         let (lines, width) = fitted.table.column(ours, fit);
-        let (now, now_width) = table.column(ours, fit);
         let side = if ours { "we declare" } else { "they declare" };
         match fit {
             Some(6) => println!("    {side} a suit, by trumps 6 or fewer to 10 or more: (lines 7 to 11 tricks, width)"),
@@ -364,9 +377,8 @@ fn print_lines(name: &str, fitted: &Fitted, table: &Table, both_sides: bool) {
         }
         let written: Vec<String> = lines.iter().map(|l| format!("{l:.1}")).collect();
         println!("        ([{}], {width:.2}),", written.join(", "));
-        most.0 = lines.iter().zip(now).map(|(a, b)| (a - b).abs()).fold(most.0, f64::max);
-        most.1 = most.1.max((width - now_width).abs());
     }
+    let most = most_different(fitted, table, both_sides);
     println!("    most a line differs from the formula's: {:.2} points; a width: {:.3}", most.0, most.1);
 }
 
@@ -423,14 +435,14 @@ fn real_play_shift(fitted: &Fitted, groups: &[Group], notrump: bool, loss: f64) 
     golden_max(likelihood, 0.0, 3.0)
 }
 
-/// Fits the points formula to the training deals (seed 2 to 4 mod 5) of
-/// `TRICKS_DATA`, as `bid-data` writes them, and prints: high-card points
-/// alone; the lines and widths of the whole count with the [`WEIGHTS`] it
-/// uses, beside [`WHOLE`]; the weights left free, and what each part is
-/// worth, the log loss lost by leaving it out; the points that real play
-/// costs; and the pair count's lines, beside [`PAIR`].
+/// Fits the points formula to the training deals (seed 2 to 4 mod 5) of the
+/// data ([`records`]: `TRICKS_DATA`, or the published data), and prints:
+/// high-card points alone; the lines and widths of the whole count with the
+/// [`WEIGHTS`] it uses, beside [`WHOLE`]; the weights left free, and what
+/// each part is worth, the log loss lost by leaving it out; the points that
+/// real play costs; and the pair count's lines, beside [`PAIR`].
 #[test]
-#[ignore = "reads the data and fits for a minute or two"]
+#[ignore = "prints the fit, which takes seconds"]
 fn fit_points_formula() {
     let started = std::time::Instant::now();
     let records = records();
@@ -473,4 +485,22 @@ fn fit_points_formula() {
     let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&PAIR, WEIGHTS), none);
     print_lines("the pair count", &pair, &PAIR, false);
     println!("in {:.0} s", started.elapsed().as_secs_f64());
+}
+
+/// The lines and widths of the whole count ([`WHOLE`]) and of the pair
+/// count ([`PAIR`]) are those fitted to the training deals of the published
+/// data ([`published_records`], downloaded the first time), to the tenth of
+/// a point and the hundredth that they are written in.  So a change to the
+/// formula's count fails here until its tables are fitted again, by
+/// [`fit_points_formula`].
+#[test]
+fn the_formula_is_the_fit_of_the_published_data() {
+    let records = published_records();
+    let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
+    let none = [[false; 5]; 4];
+    let whole = fit(&grouped(&training, &whole_questions), Fitted::new(&WHOLE, WEIGHTS), none);
+    let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&PAIR, WEIGHTS), none);
+    for (name, (line, width)) in [("whole", most_different(&whole, &WHOLE, true)), ("pair", most_different(&pair, &PAIR, false))] {
+        assert!(line <= 0.05 && width <= 0.005, "the {name} count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");
+    }
 }

@@ -133,7 +133,7 @@ const MODELS: usize = 3;
 const GROUPS: usize = 4 + 5 + 3;
 
 /// Scores the points formula, by each counting and by the sheet's
-/// thresholds and row of chances (double dummy), on the test deals (seed 0 mod 5) of `TRICKS_DATA`:
+/// thresholds and row of chances (double dummy), on the test deals (seed 0 mod 5) of the data (`datagen::records`):
 /// every seat with partner's points and trumps known exactly, every
 /// declarer and strain, and every contract from the one level to game, by
 /// the log loss and the squared error of the chance of making it, double
@@ -271,7 +271,7 @@ impl Loss {
 
 /// Scores the second stage, the whole count averaged over partner's hands
 /// dealt to fit the auction, on a moment of the auction of each test deal
-/// (seed 0 mod 5) of `TRICKS_DATA`: for every declarer and strain, the
+/// (seed 0 mod 5) of the data (`datagen::records`): for every declarer and strain, the
 /// chance of making each contract from the one level to game, by its log
 /// loss and squared error, by whose side declares and notrump or a suit.
 /// Partner's hands are dealt `TRICKS_DEALT` (200) times and replayed by the
