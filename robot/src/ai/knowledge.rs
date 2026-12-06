@@ -23,13 +23,6 @@ pub struct Knowledge {
     pub partner: (HandValuation, HandValuation),
     pub left: (HandValuation, HandValuation),
     pub right: (HandValuation, HandValuation),
-    /// Who opened: 0 the seat, 1 its partner, 2 an opponent, 3 nobody yet.
-    pub opener: u8,
-    /// How many seats after the dealer the seat sits.
-    pub position: u8,
-    /// How many calls other than passes the seat and its partner have made,
-    /// at most 3 each.
-    pub calls: (u8, u8),
 }
 
 impl Knowledge {
@@ -40,24 +33,7 @@ impl Knowledge {
             let first = (who as usize + 4 - dealer as usize) % 4;
             table.shown_bounds(history, (history.len() + 4 - first) % 4)
         };
-        let calls_by = |who: Seat| {
-            history.iter().enumerate().filter(|&(i, &b)| dealer + i == who && b != Bid::Pass).count().min(3) as u8
-        };
-        let opener = match history.iter().position(|&b| b != Bid::Pass) {
-            None => 3,
-            Some(i) if dealer + i == seat => 0,
-            Some(i) if dealer + i == seat + 2 => 1,
-            Some(_) => 2,
-        };
-        Knowledge {
-            hand,
-            partner: shown(seat + 2),
-            left: shown(seat + 1),
-            right: shown(seat + 3),
-            opener,
-            position: ((seat as usize + 4 - dealer as usize) % 4) as u8,
-            calls: (calls_by(seat), calls_by(seat + 2)),
-        }
+        Knowledge { hand, partner: shown(seat + 2), left: shown(seat + 1), right: shown(seat + 3) }
     }
 
     /// The least and the most points that `shown` bounds a hand to, whichever
@@ -71,20 +47,22 @@ impl Knowledge {
         (least, most.hcp.min(most.lhcp).min(most.shcp).max(least))
     }
 
-    /// What [`Shape::Exact`] is told: the seat's `hand`, and partner's hand
-    /// counted exactly (`partner`'s values as both bounds), of which it reads
-    /// only the points and the length in trumps; nothing of the opponents.
+    /// The seat's `hand`, and partner's hand counted exactly (`partner`'s
+    /// values as both bounds), as the points formula is fitted and its sheet
+    /// printed; nothing of the opponents.
     pub fn exact(hand: Cards, partner: Cards) -> Knowledge {
         let partner = partner.values();
-        Knowledge {
-            hand,
-            partner: (partner, partner),
-            left: (HandValuation::MIN, HandValuation::MAX),
-            right: (HandValuation::MIN, HandValuation::MAX),
-            opener: 3,
-            position: 0,
-            calls: (0, 0),
-        }
+        Knowledge { hand, partner: (partner, partner), left: (HandValuation::MIN, HandValuation::MAX), right: (HandValuation::MIN, HandValuation::MAX) }
+    }
+
+    /// The declaring side's trumps in `strain` (`None` at notrump) when
+    /// `declarer` declares: the seat's and the fewest that partner has shown,
+    /// or the rest of the thirteen when the opponents declare.
+    pub fn trumps(&self, strain: Option<Suit>, declarer: Declarer) -> Option<usize> {
+        strain.map(|trumps| {
+            let ours = self.hand.in_suit(trumps).len() + usize::from(self.partner.0.length[trumps]);
+            if declarer.ours() { ours } else { 13usize.saturating_sub(ours) }
+        })
     }
 
     /// `count` deals of the three hands that the seat cannot see, at random,
@@ -94,15 +72,6 @@ impl Knowledge {
     /// does not is taken, as for the opening lead.
     pub fn deals(&self, rng: &mut impl Rng, count: usize) -> Vec<[Cards; 4]> {
         Unseen::within(self.hand, [self.left, self.partner, self.right]).ensemble(rng, self.hand, count, None)
-    }
-
-    /// Whether the three hands of `deal` that the seat cannot see, as
-    /// [`Knowledge::deals`] gives them, fit what the calls have shown.
-    pub fn fits(&self, deal: &[Cards; 4]) -> bool {
-        [self.left, self.partner, self.right].iter().zip(&deal[1..]).all(|((min, max), hand)| {
-            let values = hand.values();
-            !min.exceeds(values) && !values.exceeds(*max)
-        })
     }
 }
 

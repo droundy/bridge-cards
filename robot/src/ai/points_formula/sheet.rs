@@ -4,7 +4,7 @@
 //! bidder weighs, so it can never say other than what the bidder does.
 
 use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
-use crate::ai::tricks::{Declarer, Knowledge};
+use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
 

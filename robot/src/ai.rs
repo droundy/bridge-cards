@@ -535,7 +535,7 @@ pub use playout::PlayoutPlay;
 mod daily_columns;
 pub mod datagen;
 pub(crate) mod rules;
-pub mod tricks;
+pub mod knowledge;
 pub mod points_formula;
 mod sayc;
 use auction::{Auctions, Pattern};

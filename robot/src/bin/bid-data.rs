@@ -1,5 +1,5 @@
 //! Deals hands, bids each by its system's table and plays every contract
-//! out, for a model of the tricks that any contract takes.
+//! out, the data that the points formula is fitted to and scored on.
 //!
 //! ```text
 //! bid-data --out FILE --model FILE [--deals 1000] [--first 0]

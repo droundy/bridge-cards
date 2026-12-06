@@ -1,8 +1,8 @@
 use super::*;
-use crate::ai::datagen::{parse_call, parse_seat, parse_system};
-use crate::ai::tricks::imps;
+use crate::ai::datagen::{parse_call, records, Record};
+use crate::ai::knowledge::imps;
 use crate::BiddingSystem;
-use crate::{Seat, Seated};
+use crate::Seat;
 use bridge_deck::Cards;
 use rayon::prelude::*;
 
@@ -50,14 +50,14 @@ fn final_contract(bids: &[Bid], dealer: Seat) -> Option<(Bid, Seat, bool)> {
 
 /// Our side's score in double dummy (as the data give it) of the auction
 /// `bids` from `dealer`, for the side of `ours`.
-fn our_score(record: &serde_json::Value, bids: &[Bid], dealer: Seat, ours: Seat) -> i32 {
+fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat) -> i32 {
     let Some((contract, declarer, doubled)) = final_contract(bids, dealer) else { return 0 };
     let strain = match contract {
         Bid::Suit(_, suit) => Some(suit),
         _ => None,
     };
     let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
-    let tricks = record["tricks"][declarer.name()][s].as_u64().unwrap() as usize;
+    let tricks = usize::from(record.tricks[declarer][s]);
     let points = score(contract.level().unwrap(), strain, doubled, tricks);
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
@@ -84,13 +84,7 @@ fn without_judgement(table: &Convention) -> Convention {
 #[ignore = "bids thousands of deals for minutes"]
 fn score_judged_entries() {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
-    let lines: Vec<String> = std::env::var("TRICKS_DATA")
-        .expect("TRICKS_DATA")
-        .split(',')
-        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
-        .filter(|line| !line.contains(r#""system":"sheets""#) && serde_json::from_str::<serde_json::Value>(line).unwrap()["seed"].as_u64().unwrap().is_multiple_of(5))
-        .take(deals)
-        .collect();
+    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
     let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne]
         .into_iter()
         .map(|system| {
@@ -100,15 +94,11 @@ fn score_judged_entries() {
         })
         .collect();
     let started = std::time::Instant::now();
-    let gains: Vec<[Option<i32>; 2]> = lines
+    let gains: Vec<[Option<i32>; 2]> = records
         .par_iter()
-        .map(|line| {
-            let record: serde_json::Value = serde_json::from_str(line).unwrap();
-            let system = parse_system(record["system"].as_str().unwrap()).unwrap();
-            let dealer = parse_seat(record["dealer"].as_str().unwrap()).unwrap();
-            let hand = |seat: Seat| record["hands"][seat.name()].as_str().unwrap().parse::<Cards>().unwrap();
-            let hands = Seated::new([Seat::South, Seat::West, Seat::North, Seat::East].map(hand));
-            let (_, table, old) = tables.iter().find(|(s, _, _)| *s == system).unwrap();
+        .map(|record| {
+            let (dealer, hands) = (record.dealer, &record.hands);
+            let (_, table, old) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
             let bid = |judging: [bool; 4]| {
                 let mut bids: Vec<Bid> = Vec::new();
                 while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
@@ -121,7 +111,7 @@ fn score_judged_entries() {
             let plain = bid([false; 4]);
             [Seat::South, Seat::West].map(|side| {
                 let judged = bid(std::array::from_fn(|i| i == side as usize || i == (side + 2) as usize));
-                (judged != plain).then(|| imps(our_score(&record, &judged, dealer, side) - our_score(&record, &plain, dealer, side)))
+                (judged != plain).then(|| imps(our_score(record, &judged, dealer, side) - our_score(record, &plain, dealer, side)))
             })
         })
         .collect();

@@ -12,52 +12,78 @@
 //! P(make) = Φ((count − line_k) / width),   count = points + Σ weight × amount,
 //! ```
 //!
-//! with a line for each level and a width for each column (whose side
-//! declares, and its trumps or notrump), and the weights of [`WEIGHTS`] by
-//! the kind of question.  The high-card points are the unit, so they have no
-//! weight of their own.  The log-likelihood is fitted by Fisher scoring: a
-//! Newton step with the expected curvature, which for a probit is positive,
-//! and a step halved until the likelihood rises.  With the weights fixed the
-//! fit is a probit regression in each column, whose log-likelihood is
-//! concave in the lines and the inverse width, so it has one best answer.
+//! with a line for each level and a width for each column of a [`Table`]
+//! (whose side declares, and its trumps or notrump), and the weights of
+//! [`WEIGHTS`] by the kind of question.  The high-card points are the unit,
+//! so they have no weight of their own.  The log-likelihood is fitted by
+//! Fisher scoring: a Newton step with the expected curvature, which for a
+//! probit is positive, and a step halved until the likelihood rises.  With
+//! the weights fixed the fit is a probit regression in each column, whose
+//! log-likelihood is concave in the lines and the inverse width, so it has
+//! one best answer.
 
-use super::pair::{own_points, PAIR_NOTRUMP, PAIR_SUIT};
+use super::pair::{own_points, PAIR};
 use super::*;
-use crate::ai::datagen::STRAINS;
-use crate::Seat;
-use bridge_deck::Cards;
+use crate::ai::datagen::{records, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
-/// The columns of a fit: our side's suits by its trumps (6 or fewer to 10
-/// or more), theirs by theirs, then notrump for ours and for theirs.
-const COLUMNS: usize = 12;
+/// The columns of a [`Table`], in the order of [`Table::columns_mut`]: our
+/// side's suits by its trumps (6 or fewer to 10 or more), theirs by theirs,
+/// then notrump for ours and for theirs.  Each is whether our side declares,
+/// and the trumps.
+const COLUMNS: [(bool, Option<usize>); 12] = [
+    (true, Some(6)),
+    (true, Some(7)),
+    (true, Some(8)),
+    (true, Some(9)),
+    (true, Some(10)),
+    (false, Some(6)),
+    (false, Some(7)),
+    (false, Some(8)),
+    (false, Some(9)),
+    (false, Some(10)),
+    (true, None),
+    (false, None),
+];
 
-/// The column of a question: `fit` trumps for the declaring side (`None` at
-/// notrump), declared by our side if `ours`.
-fn column(fit: Option<usize>, ours: bool) -> usize {
-    let side = usize::from(!ours);
-    match fit {
-        Some(fit) => 5 * side + fit.clamp(6, 10) - 6,
-        None => 10 + side,
+/// The column of [`COLUMNS`] for `fit` trumps (`None` at notrump), our side
+/// declaring if `ours`.
+fn column(ours: bool, fit: Option<usize>) -> usize {
+    let fit = fit.map(|fit| fit.clamp(6, 10));
+    COLUMNS.iter().position(|&c| c == (ours, fit)).unwrap()
+}
+
+impl Table {
+    /// The lines and the width of each column, in the order of [`COLUMNS`].
+    fn columns_mut(&mut self) -> impl Iterator<Item = (&mut [f64], &mut f64)> {
+        let suits = self.suit.iter_mut().flatten().map(|(lines, width)| (&mut lines[..], width));
+        suits.chain(self.notrump.iter_mut().map(|(lines, width)| (&mut lines[..], width)))
     }
 }
 
-/// The levels of a column: 7 to 11 tricks at a suit, 7 to 9 at notrump.
-fn levels(column: usize) -> usize {
-    if column >= 10 { 3 } else { 5 }
-}
-
-/// Questions that are alike to a fit: the column, the level (tricks less
-/// 7), the kind ([`kind`]), the count of what is not weighed (in eighths of
-/// a point) and the amounts of the parts that are.
+/// Questions that are alike to a fit: the column of [`COLUMNS`], the level
+/// (tricks less 7), the count of what is not weighed (in eighths of a point)
+/// and the amounts of the parts that are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     column: u8,
     level: u8,
-    kind: u8,
     base: i16,
     amounts: [u8; 5],
+}
+
+impl Key {
+    /// Whether our side declares, and its trumps (`None` at notrump).
+    fn column(&self) -> (bool, Option<usize>) {
+        COLUMNS[usize::from(self.column)]
+    }
+
+    /// The kind of question ([`kind`]).
+    fn kind(&self) -> usize {
+        let (ours, fit) = self.column();
+        kind(fit.is_none(), ours)
+    }
 }
 
 /// Questions alike, and how many of them made.
@@ -68,38 +94,46 @@ struct Group {
     count: f64,
 }
 
-/// Adds `count` questions of `key`, `made` of which made, to `groups`.
-fn add(groups: &mut HashMap<Key, (f64, f64)>, key: Key, made: bool) {
-    let entry = groups.entry(key).or_default();
-    entry.0 += f64::from(u8::from(made));
-    entry.1 += 1.0;
+/// What gives the questions of a deal: it calls its second argument with
+/// each question's key and whether it made.
+type Questions = dyn Fn(&Record, &mut dyn FnMut(Key, bool)) + Sync;
+
+/// The groups of the questions of every deal of `records`, as `questions`
+/// gives them.
+fn grouped(records: &[&Record], questions: &Questions) -> Vec<Group> {
+    let add = |sums: &mut HashMap<Key, (f64, f64)>, key: Key, made: f64, count: f64| {
+        let sum = sums.entry(key).or_default();
+        *sum = (sum.0 + made, sum.1 + count);
+    };
+    let sums = records
+        .par_iter()
+        .fold(HashMap::new, |mut sums, record| {
+            questions(record, &mut |key, made| add(&mut sums, key, f64::from(u8::from(made)), 1.0));
+            sums
+        })
+        .reduce(HashMap::new, |mut a, b| {
+            for (key, (made, count)) in b {
+                add(&mut a, key, made, count);
+            }
+            a
+        });
+    sums.into_iter().map(|(key, (made, count))| Group { key, made, count }).collect()
 }
 
 /// The lines and widths of a fit, and its weights.
 #[derive(Clone, Debug)]
 struct Fitted {
     weights: [[f64; 5]; 4],
-    lines: [[f64; 5]; COLUMNS],
-    widths: [f64; COLUMNS],
+    table: Table,
     /// The log-likelihood, and the number of questions.
     log_likelihood: f64,
     questions: f64,
 }
 
 impl Fitted {
-    /// A start from the lines and widths of `table`, and `weights`.
-    fn from_table(table: &Table, weights: [[f64; 5]; 4]) -> Fitted {
-        let mut lines = [[0.0; 5]; COLUMNS];
-        let mut widths = [0.0; COLUMNS];
-        for side in 0..2 {
-            for f in 0..5 {
-                (lines[5 * side + f], widths[5 * side + f]) = table.suit[side][f];
-            }
-            let (notrump, width) = table.notrump[side];
-            lines[10 + side][..3].copy_from_slice(&notrump);
-            widths[10 + side] = width;
-        }
-        Fitted { weights, lines, widths, log_likelihood: f64::NAN, questions: 0.0 }
+    /// A start from `table` and `weights`.
+    fn new(table: &Table, weights: [[f64; 5]; 4]) -> Fitted {
+        Fitted { weights, table: table.clone(), log_likelihood: f64::NAN, questions: 0.0 }
     }
 
     /// The log loss a question.
@@ -107,12 +141,13 @@ impl Fitted {
         -self.log_likelihood / self.questions
     }
 
-    /// The fit's z of a group, and its count.
-    fn z(&self, key: &Key) -> (f64, f64) {
-        let weights = &self.weights[usize::from(key.kind)];
+    /// The count of a group, its line and its width.
+    fn count(&self, key: &Key) -> (f64, f64, f64) {
+        let weights = &self.weights[key.kind()];
         let count = f64::from(key.base) / 8.0 + key.amounts.iter().zip(weights).map(|(&a, w)| f64::from(a) * w).sum::<f64>();
-        let c = usize::from(key.column);
-        ((count - self.lines[c][usize::from(key.level)]) / self.widths[c], count)
+        let (ours, fit) = key.column();
+        let (lines, width) = self.table.column(ours, fit);
+        (count, lines[usize::from(key.level)], width)
     }
 
     /// The log-likelihood of `groups`.
@@ -120,57 +155,45 @@ impl Fitted {
         groups
             .par_iter()
             .map(|g| {
-                let (z, _) = self.z(&g.key);
-                g.made * log_normal(z) + (g.count - g.made) * log_normal(-z)
+                let (count, line, width) = self.count(&g.key);
+                let (p, q) = tails((count - line) / width);
+                g.made * p.ln() + (g.count - g.made) * q.ln()
             })
             .sum()
     }
+
+    /// The parameters that a fit with the weights `free` moves: those
+    /// weights, then each column's lines and width.
+    fn parameters(&mut self, free: &[[bool; 5]; 4]) -> Vec<&mut f64> {
+        let weights = self.weights.iter_mut().zip(free).flat_map(|(weights, free)| weights.iter_mut().zip(free).filter(|(_, &free)| free).map(|(w, _)| w));
+        let columns = self.table.columns_mut().flat_map(|(lines, width)| lines.iter_mut().chain([width]));
+        weights.chain(columns).collect()
+    }
 }
 
-/// The log of [`normal`], for any `x` that a fit meets.
-fn log_normal(x: f64) -> f64 {
-    normal(x.clamp(-35.0, 35.0)).max(1e-300).ln()
-}
-
-/// The standard normal density.
-fn density(x: f64) -> f64 {
-    (-x * x / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt()
+/// The two tails of the normal curve at `z`, each computed from its own
+/// side (1 − Φ(z) rounds to 0 far out) and kept above 0.
+fn tails(z: f64) -> (f64, f64) {
+    let z = z.clamp(-35.0, 35.0);
+    (normal(z).max(1e-300), normal(-z).max(1e-300))
 }
 
 /// Fits the lines and widths of `start`, and the weights where `free`, to
 /// `groups` by maximum likelihood.
 fn fit(groups: &[Group], start: Fitted, free: [[bool; 5]; 4]) -> Fitted {
-    // The parameters: the free weights, then the lines, then the widths.
-    let weights: Vec<(usize, usize)> = (0..4).flat_map(|k| (0..5).map(move |p| (k, p))).filter(|&(k, p)| free[k][p]).collect();
-    let n_weights = weights.len();
-    let line = |c: usize, level: usize| n_weights + 5 * c + level;
-    let width = |c: usize| n_weights + 5 * COLUMNS + c;
-    let size = n_weights + 6 * COLUMNS;
-    let weight_index = |k: usize, p: usize| weights.iter().position(|&w| w == (k, p));
-    let get = |fitted: &Fitted| {
-        let mut theta = vec![0.0; size];
-        for (i, &(k, p)) in weights.iter().enumerate() {
-            theta[i] = fitted.weights[k][p];
-        }
-        for c in 0..COLUMNS {
-            for level in 0..5 {
-                theta[line(c, level)] = fitted.lines[c][level];
-            }
-            theta[width(c)] = fitted.widths[c];
-        }
-        theta
-    };
-    let set = |fitted: &mut Fitted, theta: &[f64]| {
-        for (i, &(k, p)) in weights.iter().enumerate() {
-            fitted.weights[k][p] = theta[i];
-        }
-        for c in 0..COLUMNS {
-            for level in 0..5 {
-                fitted.lines[c][level] = theta[line(c, level)];
-            }
-            fitted.widths[c] = theta[width(c)];
-        }
-    };
+    // Where each parameter is in the order of `Fitted::parameters`.
+    let mut weight_index = [[None; 5]; 4];
+    let mut next = 0;
+    for (k, p) in (0..4).flat_map(|k| (0..5).map(move |p| (k, p))).filter(|&(k, p)| free[k][p]) {
+        weight_index[k][p] = Some(next);
+        next += 1;
+    }
+    let mut first_line = [0; COLUMNS.len()];
+    for (c, &(ours, fit)) in COLUMNS.iter().enumerate() {
+        first_line[c] = next;
+        next += start.table.column(ours, fit).0.len() + 1;
+    }
+    let size = next;
     let mut fitted = start;
     fitted.questions = groups.iter().map(|g| g.count).sum();
     fitted.log_likelihood = fitted.log_likelihood(groups);
@@ -182,26 +205,30 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; 5]; 4]) -> Fitted {
                 || (vec![0.0; size], vec![0.0; size * size]),
                 |(mut gradient, mut fisher), g| {
                     let key = &g.key;
-                    let (z, count) = fitted.z(key);
-                    let c = usize::from(key.column);
-                    let w = fitted.widths[c];
-                    let z = z.clamp(-35.0, 35.0);
-                    // Each tail from its own side, as 1 − Φ(z) rounds to 0 far out.
-                    let (p, q, d) = (normal(z).max(1e-300), normal(-z).max(1e-300), density(z));
+                    let (count, line, w) = fitted.count(key);
+                    let z = (count - line) / w;
+                    let (p, q) = tails(z);
+                    let d = density(z.clamp(-35.0, 35.0));
                     let dz = g.made * d / p - (g.count - g.made) * d / q;
                     let information = g.count * d * d / (p * q);
-                    // The slopes of z by the parameters it has.
-                    let mut slopes: Vec<(usize, f64)> = Vec::with_capacity(7);
-                    for (p, &a) in key.amounts.iter().enumerate() {
-                        if let Some(i) = weight_index(usize::from(key.kind), p).filter(|_| a > 0) {
-                            slopes.push((i, f64::from(a) / w));
+                    // The slopes of z by the parameters it has: the weights
+                    // of the parts it counts, its line and its width.
+                    let mut slopes = [(0, 0.0); 7];
+                    let mut n = 0;
+                    for (index, &a) in weight_index[key.kind()].iter().zip(&key.amounts) {
+                        if let Some(i) = index.filter(|_| a > 0) {
+                            slopes[n] = (i, f64::from(a) / w);
+                            n += 1;
                         }
                     }
-                    slopes.push((line(c, usize::from(key.level)), -1.0 / w));
-                    slopes.push((width(c), -(count - fitted.lines[c][usize::from(key.level)]) / (w * w)));
-                    for &(i, si) in &slopes {
+                    let first = first_line[usize::from(key.column)];
+                    let (ours, fit) = key.column();
+                    slopes[n] = (first + usize::from(key.level), -1.0 / w);
+                    slopes[n + 1] = (first + fitted.table.column(ours, fit).0.len(), -z / w);
+                    let slopes = &slopes[..n + 2];
+                    for &(i, si) in slopes {
                         gradient[i] += dz * si;
-                        for &(j, sj) in &slopes {
+                        for &(j, sj) in slopes {
                             fisher[i * size + j] += information * si * sj;
                         }
                     }
@@ -217,12 +244,14 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; 5]; 4]) -> Fitted {
                 },
             );
         let step = solve(fisher, gradient, size);
-        let theta = get(&fitted);
+        let theta: Vec<f64> = fitted.clone().parameters(&free).into_iter().map(|p| *p).collect();
         let mut scale = 1.0;
         let improved = loop {
             let mut next = fitted.clone();
-            set(&mut next, &theta.iter().zip(&step).map(|(t, s)| t + scale * s).collect::<Vec<_>>());
-            if next.widths.iter().all(|&w| w > 0.0) {
+            for ((p, t), s) in next.parameters(&free).into_iter().zip(&theta).zip(&step) {
+                *p = t + scale * s;
+            }
+            if next.table.columns_mut().all(|(_, width)| *width > 0.0) {
                 next.log_likelihood = next.log_likelihood(groups);
                 if next.log_likelihood >= fitted.log_likelihood {
                     break Some(next);
@@ -243,15 +272,16 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; 5]; 4]) -> Fitted {
     fitted
 }
 
-/// The solution `x` of `a x = b` for the `n` by `n` symmetric `a`, which is
-/// positive but for parameters that no question has, whose steps are 0.
+/// The solution `x` of `a x = b` for the `n` by `n` symmetric `a`, by
+/// Gaussian elimination with partial pivoting.  `a` is positive but for the
+/// parameters that no question has (the pair count's for their side), whose
+/// rows are 0 and whose steps are 0.
 fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
     for i in 0..n {
-        if a[i * n + i] <= 0.0 {
+        if a[i * n + i] == 0.0 {
             a[i * n + i] = 1.0;
         }
     }
-    // Gaussian elimination with partial pivoting.
     for col in 0..n {
         let pivot = (col..n).max_by(|&x, &y| a[x * n + col].abs().total_cmp(&a[y * n + col].abs())).unwrap();
         if pivot != col {
@@ -279,152 +309,118 @@ fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
     x
 }
 
-/// The training deals (seed 2 to 4 mod 5) of `TRICKS_DATA`, each as its
-/// four hands (by [`Seat`] number) and the tricks of each declarer by
-/// [`STRAINS`].
-fn training_deals() -> Vec<([Cards; 4], [[u8; 5]; 4])> {
-    let lines: Vec<String> = std::env::var("TRICKS_DATA")
-        .expect("TRICKS_DATA")
-        .split(',')
-        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
-        .collect();
-    lines
-        .par_iter()
-        .filter_map(|line| {
-            let record: serde_json::Value = serde_json::from_str(line).unwrap();
-            if record["seed"].as_u64().unwrap() % 5 < 2 {
-                return None;
-            }
-            let seats = [Seat::South, Seat::West, Seat::North, Seat::East];
-            let hands = seats.map(|seat| record["hands"][seat.name()].as_str().unwrap().parse::<Cards>().unwrap());
-            let tricks = seats.map(|seat| std::array::from_fn(|s| record["tricks"][seat.name()][s].as_u64().unwrap() as u8));
-            Some((hands, tricks))
-        })
-        .collect()
-}
-
-/// The questions of the whole count: from each seat, partner's hand known
-/// exactly, our side declaring each strain from the seat's hand and theirs
-/// from the hand on its left, at each level of its column.
-fn whole_groups(deals: &[([Cards; 4], [[u8; 5]; 4])]) -> Vec<Group> {
-    let groups = deals
-        .par_iter()
-        .fold(HashMap::new, |mut groups, (hands, tricks)| {
-            for me in 0..4 {
-                let (mine, partner) = (hands[me].values(), hands[(me + 2) % 4].values());
-                for (ours, declarer) in [(true, me), (false, (me + 1) % 4)] {
-                    for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let fit = strain.map(|trumps| {
-                            let fit = usize::from(mine.length[trumps] + partner.length[trumps]);
-                            if ours { fit } else { 13 - fit }
-                        });
-                        let (points, _) = whole_parts(&mine, &partner, strain, ours);
-                        let c = column(fit, ours);
-                        for level in 0..levels(c) {
-                            let key = Key { column: c as u8, level: level as u8, kind: kind(strain, ours) as u8, base: (8.0 * points) as i16, amounts: amounts(&mine, &partner, strain, ours) };
-                            add(&mut groups, key, usize::from(tricks[declarer][s]) >= level + 7);
-                        }
-                    }
+/// The questions of the whole count of `record`: from each seat, partner's
+/// hand known exactly, our side declaring each strain from the seat's hand
+/// and theirs from the hand on its left, at each level of its column.
+fn whole_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
+    for me in SEATS {
+        let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
+        let (mine, partner) = (knowledge.hand.values(), knowledge.partner.0);
+        for (ours, declarer) in [(true, Declarer::Me), (false, Declarer::Left)] {
+            let base = (8.0 * points(&mine, &partner, ours)) as i16;
+            for (s, strain) in STRAINS.into_iter().enumerate() {
+                let fit = knowledge.trumps(strain, declarer);
+                let amounts = amounts(&mine, &partner, strain, ours);
+                let taken = usize::from(record.tricks[declarer.seat(me)][s]);
+                for level in 0..WHOLE.column(ours, fit).0.len() {
+                    question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + 7);
                 }
             }
-            groups
-        })
-        .reduce(HashMap::new, merge);
-    groups.into_iter().map(|(key, (made, count))| Group { key, made, count }).collect()
-}
-
-/// The questions of the pair count: each side's two hands' own parts
-/// ([`own_points`]) together, declaring each strain from the hand of the two
-/// that takes more tricks.
-fn pair_groups(deals: &[([Cards; 4], [[u8; 5]; 4])]) -> Vec<Group> {
-    let groups = deals
-        .par_iter()
-        .fold(HashMap::new, |mut groups, (hands, tricks)| {
-            for (a, b) in [(0, 2), (1, 3)] {
-                for (s, strain) in STRAINS.into_iter().enumerate() {
-                    let fit = strain.map(|trumps| hands[a].in_suit(trumps).len() + hands[b].in_suit(trumps).len());
-                    let pair = own_points(hands[a], strain) + own_points(hands[b], strain);
-                    let taken = usize::from(tricks[a][s].max(tricks[b][s]));
-                    let c = column(fit, true);
-                    for level in 0..levels(c) {
-                        let key = Key { column: c as u8, level: level as u8, kind: kind(strain, true) as u8, base: (8.0 * pair).round() as i16, amounts: [0; 5] };
-                        add(&mut groups, key, taken >= level + 7);
-                    }
-                }
-            }
-            groups
-        })
-        .reduce(HashMap::new, merge);
-    groups.into_iter().map(|(key, (made, count))| Group { key, made, count }).collect()
-}
-
-/// The groups of `a` and `b` together.
-fn merge(mut a: HashMap<Key, (f64, f64)>, b: HashMap<Key, (f64, f64)>) -> HashMap<Key, (f64, f64)> {
-    for (key, (made, count)) in b {
-        let entry = a.entry(key).or_default();
-        entry.0 += made;
-        entry.1 += count;
+        }
     }
-    a
 }
 
-/// Prints the lines and widths of the `sides` of `fitted` as Rust, with the
-/// largest difference from those of `table`.
-fn print_lines(name: &str, fitted: &Fitted, table: &Table, sides: usize) {
-    let now = Fitted::from_table(table, WEIGHTS);
-    let mut most: (f64, f64) = (0.0, 0.0);
+/// The questions of the pair count of `record`: each side's two hands' own
+/// parts ([`own_points`]) together, declaring each strain from the hand of
+/// the two that takes more tricks.
+fn pair_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
+    let hands = &record.hands;
+    for a in [SEATS[0], SEATS[1]] {
+        let b = a + 2;
+        for (s, strain) in STRAINS.into_iter().enumerate() {
+            let fit = strain.map(|trumps| hands[a].in_suit(trumps).len() + hands[b].in_suit(trumps).len());
+            let base = (8.0 * (own_points(hands[a], strain) + own_points(hands[b], strain))).round() as i16;
+            let taken = usize::from(record.tricks[a][s].max(record.tricks[b][s]));
+            for level in 0..PAIR.column(true, fit).0.len() {
+                question(Key { column: column(true, fit) as u8, level: level as u8, base, amounts: [0; 5] }, taken >= level + 7);
+            }
+        }
+    }
+}
+
+/// Prints the lines and widths of `fitted`, our side's or both, as Rust,
+/// with the largest difference from those of `table`.
+fn print_lines(name: &str, fitted: &Fitted, table: &Table, both_sides: bool) {
     println!("{name}: log loss {:.5} a question, over {} questions", fitted.loss(), fitted.questions);
-    for side in 0..sides {
-        println!("    {} a suit, by trumps 6 or fewer to 10 or more: (lines 7 to 11 tricks, width)", if side == 0 { "we declare" } else { "they declare" });
-        for c in 5 * side..5 * side + 5 {
-            let lines: Vec<String> = fitted.lines[c].iter().map(|l| format!("{l:.1}")).collect();
-            println!("        ([{}], {:.2}),", lines.join(", "), fitted.widths[c]);
+    let mut most: (f64, f64) = (0.0, 0.0);
+    for &(ours, fit) in COLUMNS.iter().filter(|&&(ours, _)| ours || both_sides) {
+        let (lines, width) = fitted.table.column(ours, fit);
+        let (now, now_width) = table.column(ours, fit);
+        let side = if ours { "we declare" } else { "they declare" };
+        match fit {
+            Some(6) => println!("    {side} a suit, by trumps 6 or fewer to 10 or more: (lines 7 to 11 tricks, width)"),
+            None => println!("    {side} notrump: (lines 7 to 9 tricks, width)"),
+            _ => {}
         }
-        let c = 10 + side;
-        let lines: Vec<String> = fitted.lines[c][..3].iter().map(|l| format!("{l:.1}")).collect();
-        println!("    notrump: ([{}], {:.2})", lines.join(", "), fitted.widths[c]);
-    }
-    for c in (0..sides).flat_map(|side| (5 * side..5 * side + 5).chain([10 + side])) {
-        for level in 0..levels(c) {
-            most.0 = most.0.max((fitted.lines[c][level] - now.lines[c][level]).abs());
-        }
-        most.1 = most.1.max((fitted.widths[c] - now.widths[c]).abs());
+        let written: Vec<String> = lines.iter().map(|l| format!("{l:.1}")).collect();
+        println!("        ([{}], {width:.2}),", written.join(", "));
+        most.0 = lines.iter().zip(now).map(|(a, b)| (a - b).abs()).fold(most.0, f64::max);
+        most.1 = most.1.max((width - now_width).abs());
     }
     println!("    most a line differs from the formula's: {:.2} points; a width: {:.3}", most.0, most.1);
 }
 
-/// The points by which real play moves the lines of `fitted`: for each
-/// question of `groups` in a column of `columns`, the chance of making when
-/// the declarer loses a trick with the chance `loss` is that of the level
-/// one up with that chance and its own otherwise, and the shift fitted to
-/// those chances by maximum likelihood.  The top level of each column has
-/// no level above it and is left out.
-fn real_play_shift(fitted: &Fitted, groups: &[Group], columns: std::ops::Range<usize>, loss: f64) -> f64 {
-    let likelihood = |shift: f64| -> f64 {
-        groups
-            .par_iter()
-            .filter(|g| columns.contains(&usize::from(g.key.column)) && usize::from(g.key.level) + 1 < levels(usize::from(g.key.column)))
-            .map(|g| {
-                let (z, count) = fitted.z(&g.key);
-                let c = usize::from(g.key.column);
-                let w = fitted.widths[c];
-                let above = (count - fitted.lines[c][usize::from(g.key.level) + 1]) / w;
-                let real = (1.0 - loss) * normal(z) + loss * normal(above);
-                let z = z - shift / w;
-                g.count * (real * log_normal(z) + (1.0 - real) * log_normal(-z))
-            })
-            .sum()
-    };
-    let (mut lo, mut hi) = (0.0, 3.0);
-    for _ in 0..60 {
-        let (a, b) = (lo + 0.382 * (hi - lo), lo + 0.618 * (hi - lo));
-        if likelihood(a) < likelihood(b) {
-            lo = a;
+/// Where `f`, with one peak between `lo` and `hi`, is greatest, to within a
+/// thousandth, by golden-section search.
+fn golden_max(f: impl Fn(f64) -> f64, mut lo: f64, mut hi: f64) -> f64 {
+    let r = (5f64.sqrt() - 1.0) / 2.0;
+    let (mut a, mut b) = (hi - r * (hi - lo), lo + r * (hi - lo));
+    let (mut fa, mut fb) = (f(a), f(b));
+    while hi - lo > 1e-3 {
+        if fa < fb {
+            (lo, a, fa) = (a, b, fb);
+            b = lo + r * (hi - lo);
+            fb = f(b);
         } else {
-            hi = b;
+            (hi, b, fb) = (b, a, fa);
+            a = hi - r * (hi - lo);
+            fa = f(a);
         }
     }
     (lo + hi) / 2.0
+}
+
+/// The points by which real play moves the lines of `fitted` at notrump or
+/// at a suit: for each question of `groups` there, the chance of making when
+/// the declarer loses a trick with the chance `loss` is that of the level
+/// one up with that chance and its own otherwise, and the shift is fitted to
+/// those chances by maximum likelihood.  The top level of each column has
+/// no level above it and is left out.
+fn real_play_shift(fitted: &Fitted, groups: &[Group], notrump: bool, loss: f64) -> f64 {
+    // Each group's questions, its chance of making in real play, its count
+    // above the line and its width.
+    let questions: Vec<(f64, f64, f64, f64)> = groups
+        .iter()
+        .filter(|g| g.key.column().1.is_none() == notrump)
+        .filter_map(|g| {
+            let (ours, fit) = g.key.column();
+            let (lines, _) = fitted.table.column(ours, fit);
+            let above = *lines.get(usize::from(g.key.level) + 1)?;
+            let (count, line, width) = fitted.count(&g.key);
+            let real = (1.0 - loss) * normal((count - line) / width) + loss * normal((count - above) / width);
+            Some((g.count, real, count - line, width))
+        })
+        .collect();
+    let likelihood = |shift: f64| -> f64 {
+        questions
+            .par_iter()
+            .map(|&(n, real, above, width)| {
+                let (p, q) = tails((above - shift) / width);
+                n * (real * p.ln() + (1.0 - real) * q.ln())
+            })
+            .sum()
+    };
+    golden_max(likelihood, 0.0, 3.0)
 }
 
 /// Fits the points formula to the training deals (seed 2 to 4 mod 5) of
@@ -432,20 +428,20 @@ fn real_play_shift(fitted: &Fitted, groups: &[Group], columns: std::ops::Range<u
 /// alone; the lines and widths of the whole count with the [`WEIGHTS`] it
 /// uses, beside [`WHOLE`]; the weights left free, and what each part is
 /// worth, the log loss lost by leaving it out; the points that real play
-/// costs; and the pair count's lines, beside [`PAIR_SUIT`] and
-/// [`PAIR_NOTRUMP`].
+/// costs; and the pair count's lines, beside [`PAIR`].
 #[test]
 #[ignore = "reads the data and fits for a minute or two"]
 fn fit_points_formula() {
     let started = std::time::Instant::now();
-    let deals = training_deals();
-    let groups = whole_groups(&deals);
-    println!("{} training deals, {} groups of questions, in {:.0} s", deals.len(), groups.len(), started.elapsed().as_secs_f64());
+    let records = records();
+    let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
+    let groups = grouped(&training, &whole_questions);
+    println!("{} training deals, {} groups of questions, in {:.0} s", training.len(), groups.len(), started.elapsed().as_secs_f64());
     let none = [[false; 5]; 4];
-    let hcp = fit(&groups, Fitted::from_table(&HCP, [[0.0; 5]; 4]), none);
+    let hcp = fit(&groups, Fitted::new(&HCP, [[0.0; 5]; 4]), none);
     println!("high-card points alone: log loss {:.5} a question", hcp.loss());
-    let whole = fit(&groups, Fitted::from_table(&WHOLE, WEIGHTS), none);
-    print_lines("the whole count, by the formula's weights", &whole, &WHOLE, 2);
+    let whole = fit(&groups, Fitted::new(&WHOLE, WEIGHTS), none);
+    print_lines("the whole count, by the formula's weights", &whole, &WHOLE, true);
     let free = WEIGHTS.map(|kind| kind.map(|w| w != 0.0));
     let freed = fit(&groups, whole.clone(), free);
     println!("the weights left free: log loss {:.5} a question ({:+.5} against the formula's weights)", freed.loss(), freed.loss() - whole.loss());
@@ -471,12 +467,10 @@ fn fit_points_formula() {
             println!("{name:>22} {:>14}: {:+.5}", format!("{p:?}"), without.loss() - freed.loss());
         }
     }
-    let suit = real_play_shift(&whole, &groups, 0..10, SUIT_EXPERT_LOSS);
-    let notrump = real_play_shift(&whole, &groups, 10..12, NOTRUMP_EXPERT_LOSS);
+    let suit = real_play_shift(&whole, &groups, false, SUIT_EXPERT_LOSS);
+    let notrump = real_play_shift(&whole, &groups, true, NOTRUMP_EXPERT_LOSS);
     println!("real play costs {suit:.2} points at a suit (REAL_PLAY_SUIT is {REAL_PLAY_SUIT}) and {notrump:.2} at notrump (REAL_PLAY_NOTRUMP is {REAL_PLAY_NOTRUMP})");
-    let pair = pair_groups(&deals);
-    let table = Table { suit: [PAIR_SUIT, PAIR_SUIT], notrump: [PAIR_NOTRUMP, PAIR_NOTRUMP] };
-    let pair = fit(&pair, Fitted::from_table(&table, WEIGHTS), none);
-    print_lines("the pair count", &pair, &table, 1);
+    let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&PAIR, WEIGHTS), none);
+    print_lines("the pair count", &pair, &PAIR, false);
     println!("in {:.0} s", started.elapsed().as_secs_f64());
 }

@@ -1,8 +1,7 @@
 use super::*;
 use bridge_deck::Cards;
 use display_as::{format_as, HTML};
-use crate::ai::datagen::STRAINS;
-use crate::Seat;
+use crate::ai::datagen::{records, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 
 #[test]
@@ -144,29 +143,20 @@ const GROUPS: usize = 4 + 5 + 3;
 #[test]
 #[ignore = "reads the data for a minute"]
 fn score_points_formula() {
-    let lines: Vec<String> = std::env::var("TRICKS_DATA")
-        .expect("TRICKS_DATA")
-        .split(',')
-        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
-        .collect();
-    // Groups: our suit, our notrump, their suit, their notrump.
-    let sums = lines
+    // Groups: the kinds of question, then the levels.
+    let sums = records()
         .par_iter()
-        .map(|line| {
+        .filter(|record| record.is_test())
+        .map(|record| {
             let mut sums = [Sums::default(); GROUPS];
-            let record: serde_json::Value = serde_json::from_str(line).unwrap();
-            if !record["seed"].as_u64().unwrap().is_multiple_of(5) {
-                return sums;
-            }
-            let hand = |seat: Seat| record["hands"][seat.name()].as_str().unwrap().parse::<Cards>().unwrap();
-            for me in [Seat::South, Seat::West, Seat::North, Seat::East] {
-                let knowledge = Knowledge::exact(hand(me), hand(me + 2));
+            for me in SEATS {
+                let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let taken = record["tricks"][declarer.seat(me).name()][s].as_u64().unwrap() as usize;
+                        let taken = usize::from(record.tricks[declarer.seat(me)][s]);
                         for tricks in 7..=game_tricks(strain) {
                             let level = if strain.is_none() { 9 } else { 4 } + tricks - 7;
-                            let groups = [2 * usize::from(!declarer.ours()) + usize::from(strain.is_none()), level];
+                            let groups = [kind(strain.is_none(), declarer.ours()), level];
                             let made = taken >= tricks;
                             let hcp = chance_of_making(Counting::Hcp, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap();
                             let common = hcp > 0.1 && hcp < 0.9;
@@ -190,11 +180,7 @@ fn score_points_formula() {
                             };
                             add(0, hcp);
                             let whole = count(Counting::Whole, &knowledge, strain, declarer);
-                            let fit = strain.map(|trumps| {
-                                let ours = knowledge.hand.in_suit(trumps).len() + usize::from(knowledge.partner.0.length[trumps]);
-                                if declarer.ours() { ours } else { 13 - ours }
-                            });
-                            add(1, curve(Counting::Whole, Play::DoubleDummy, declarer.ours(), fit, tricks, whole).unwrap());
+                            add(1, curve(&WHOLE, Play::DoubleDummy, declarer.ours(), knowledge.trumps(strain, declarer), tricks, whole).unwrap());
                             add(2, chance_of_making(Counting::Whole, Play::DoubleDummy, &knowledge, strain, declarer, tricks).unwrap());
                             for g in groups {
                                 sums[g].count += 1.0;
@@ -218,7 +204,7 @@ fn score_points_formula() {
     let mut all = Sums::default();
     println!("log loss (and squared error) of the chance of making each contract from the one level to game, a chance:");
     println!("{:>14} {:>17} {:>17} {:>17}", "", "hcp only", "whole", "sheet");
-    for (name, sums) in ["we declare a suit", "we declare NT", "they declare a suit", "they declare NT"].iter().zip(&sums[..4]) {
+    for (name, sums) in KINDS.iter().zip(&sums[..4]) {
         all.add(sums);
         let cells: Vec<String> = (0..MODELS).map(|m| format!("{:.4} ({:.4})", sums.loss[m] / sums.count, sums.squared[m] / sums.count)).collect();
         println!("{name:>20} {}   [{} chances]", cells.join(" "), sums.count);
@@ -240,35 +226,47 @@ fn score_points_formula() {
 }
 
 /// A moment of the auction of a test deal, for [`score_two_stage_formula`]:
-/// what the seat knows then, partner's real hand, the auction so far and
-/// the double-dummy tricks of each declarer by [`STRAINS`].
+/// the seat about to call, how many calls were made before it, and what
+/// the seat knows then.
 struct Moment {
-    seed: u64,
+    seat: crate::Seat,
+    calls: usize,
     knowledge: Knowledge,
-    partner: Cards,
-    seat: Seat,
-    dealer: Seat,
-    history: Vec<crate::Bid>,
-    system: crate::BiddingSystem,
-    tricks: [[u8; 5]; 4],
 }
 
-/// One moment of the auction of the deal of `line` (a call but the last
-/// three passes, chosen by the deal's seed).
-fn moment(line: &str) -> Moment {
-    use crate::ai::datagen::{parse_call, parse_seat, parse_system};
-    use rand::{Rng, SeedableRng};
-    let record: serde_json::Value = serde_json::from_str(line).unwrap();
-    let seed = record["seed"].as_u64().unwrap();
-    let system = parse_system(record["system"].as_str().unwrap()).unwrap();
-    let dealer = parse_seat(record["dealer"].as_str().unwrap()).unwrap();
-    let bids: Vec<crate::Bid> = record["auction"].as_str().unwrap().split(' ').map(|c| parse_call(c).unwrap()).collect();
-    let hand = |seat: Seat| record["hands"][seat.name()].as_str().unwrap().parse::<Cards>().unwrap();
-    let i = rand::rngs::StdRng::seed_from_u64(seed ^ 0x7ac1).gen_range(0..bids.len() - 3);
-    let seat = dealer + i;
-    let knowledge = Knowledge::new(&system.convention(), dealer, &bids[..i], seat, hand(seat));
-    let tricks = Declarer::ALL.map(|d| std::array::from_fn(|s| record["tricks"][d.seat(seat).name()][s].as_u64().unwrap() as u8));
-    Moment { seed, knowledge, partner: hand(seat + 2), seat, dealer, history: bids[..i].to_vec(), system, tricks }
+impl Moment {
+    /// One moment of the auction of `record`: a call but the last three
+    /// passes, chosen by the deal's seed.
+    fn of(record: &Record) -> Moment {
+        use rand::{Rng, SeedableRng};
+        let calls = rand::rngs::StdRng::seed_from_u64(record.seed ^ 0x7ac1).gen_range(0..record.auction.len() - 3);
+        let seat = record.dealer + calls;
+        let knowledge = Knowledge::new(&record.system.convention(), record.dealer, &record.auction[..calls], seat, record.hands[seat]);
+        Moment { seat, calls, knowledge }
+    }
+}
+
+/// The log loss, the squared error and the number of a model's chances.
+#[derive(Clone, Copy, Default)]
+struct Loss {
+    loss: f64,
+    squared: f64,
+    count: f64,
+}
+
+impl Loss {
+    /// Adds the chance `p` of what `made` or not.
+    fn chance(&mut self, p: f64, made: bool) {
+        let (p, y) = (p.clamp(1e-6, 1.0 - 1e-6), f64::from(u8::from(made)));
+        self.loss -= y * p.ln() + (1.0 - y) * (1.0 - p).ln();
+        self.squared += (p - y).powi(2);
+        self.count += 1.0;
+    }
+
+    /// The two together.
+    fn add(self, other: Loss) -> Loss {
+        Loss { loss: self.loss + other.loss, squared: self.squared + other.squared, count: self.count + other.count }
+    }
 }
 
 /// Scores the second stage, the whole count averaged over partner's hands
@@ -292,72 +290,49 @@ fn score_two_stage_formula() {
     let threads: usize = var("PLAY_THREADS", "6").parse().unwrap();
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     let started = std::time::Instant::now();
-    let lines: Vec<String> = std::env::var("TRICKS_DATA")
-        .expect("TRICKS_DATA")
-        .split(',')
-        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
-        .filter(|line| serde_json::from_str::<serde_json::Value>(line).unwrap()["seed"].as_u64().unwrap().is_multiple_of(5))
-        .take(replayed)
-        .collect();
-    let moments: Vec<Moment> = pool.install(|| lines.par_iter().map(|line| moment(line)).collect());
+    let records: Vec<Record> = records().into_iter().filter(Record::is_test).take(replayed).collect();
     const NAMES: [&str; 3] = ["hcp", "whole", "whole, real hand"];
-    // Sums of the log loss, the squared error and the count, by model and
-    // kind of question.
-    let sums: Vec<[[f64; 3]; 4]> = pool.install(|| {
-        moments
+    // The losses by model and kind of question.
+    let sums: Vec<[Loss; 4]> = pool.install(|| {
+        records
             .par_iter()
-            .map(|moment| {
-                let mut sums = [[[0.0; 3]; 4]; NAMES.len()];
+            .map(|record| {
+                let moment = Moment::of(record);
+                let mut sums = [[Loss::default(); 4]; NAMES.len()];
                 let knowledge = &moment.knowledge;
-                let mut rng = rand::rngs::StdRng::seed_from_u64(moment.seed ^ 0x2_57a9e);
-                let calls = [1, 2, 3].map(|k| (0..moment.history.len()).filter(|&i| moment.dealer + i == moment.seat + k).collect::<Vec<_>>());
-                let replay = Replay::new(moment.system.table(), &moment.history, &calls, [Cards::EMPTY; 3]);
+                let history = &record.auction[..moment.calls];
+                let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed ^ 0x2_57a9e);
+                let calls = [1, 2, 3].map(|k| (0..history.len()).filter(|&i| record.dealer + i == moment.seat + k).collect::<Vec<_>>());
+                let replay = Replay::new(record.system.table(), history, &calls, [Cards::EMPTY; 3]);
                 let deals = closest(knowledge.deals(&mut rng, dealt * OVERSAMPLE), dealt, |d| replay.calls_missed(&[d[1], d[2], d[3]]));
                 let partners: Vec<Knowledge> = deals.iter().map(|d| Knowledge::exact(knowledge.hand, d[2])).collect();
-                let real = Knowledge::exact(knowledge.hand, moment.partner);
+                let real = Knowledge::exact(knowledge.hand, record.hands[moment.seat + 2]);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let taken = moment.tricks[declarer as usize][s] as usize;
+                        let taken = usize::from(record.tricks[declarer.seat(moment.seat)][s]);
                         for tricks in 7..=game_tricks(strain) {
                             let formula = |counting, partner: &Knowledge| chance_of_making(counting, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap();
                             let mean = |counting| partners.iter().map(|p| formula(counting, p)).sum::<f64>() / partners.len() as f64;
                             let chances = [mean(Counting::Hcp), mean(Counting::Whole), formula(Counting::Whole, &real)];
-                            let made = f64::from(u8::from(taken >= tricks));
-                            for (m, &p) in chances.iter().enumerate() {
-                                let p: f64 = p.clamp(1e-6, 1.0 - 1e-6);
-                                let sum = &mut sums[m][kind(strain, declarer.ours())];
-                                sum[0] -= made * p.ln() + (1.0 - made) * (1.0 - p).ln();
-                                sum[1] += (p - made).powi(2);
-                                sum[2] += 1.0;
+                            for (by_kind, p) in sums.iter_mut().zip(chances) {
+                                by_kind[kind(strain.is_none(), declarer.ours())].chance(p, taken >= tricks);
                             }
                         }
                     }
                 }
                 sums.to_vec()
             })
-            .reduce(
-                || vec![[[0.0; 3]; 4]; NAMES.len()],
-                |mut a, b| {
-                    for (a, b) in a.iter_mut().zip(&b) {
-                        for (a, b) in a.iter_mut().zip(b) {
-                            for (a, b) in a.iter_mut().zip(b) {
-                                *a += b;
-                            }
-                        }
-                    }
-                    a
-                },
-            )
+            .reduce(|| vec![[Loss::default(); 4]; NAMES.len()], |a, b| a.iter().zip(&b).map(|(a, b)| std::array::from_fn(|k| a[k].add(b[k]))).collect())
     });
-    println!("{} test moments, partner's hands dealt {dealt} times and replayed, in {:.0} s", moments.len(), started.elapsed().as_secs_f64());
+    println!("{} test moments, partner's hands dealt {dealt} times and replayed, in {:.0} s", records.len(), started.elapsed().as_secs_f64());
     println!("log loss (squared error) of the chance of making each contract from the one level to game, double dummy, a chance:");
     println!("{:>20} {}", "", NAMES.map(|n| format!("{n:>17}")).join(""));
     for (k, name) in KINDS.iter().chain(&["all"]).enumerate() {
         let cells: Vec<String> = sums
             .iter()
             .map(|by_kind| {
-                let s = if k == 4 { by_kind.iter().fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]) } else { by_kind[k] };
-                format!("{:>8.4} ({:.4})", s[0] / s[2], s[1] / s[2])
+                let s = if k == 4 { by_kind.iter().fold(Loss::default(), |a, &b| a.add(b)) } else { by_kind[k] };
+                format!("{:>8.4} ({:.4})", s.loss / s.count, s.squared / s.count)
             })
             .collect();
         println!("{name:>20} {}", cells.join(" "));

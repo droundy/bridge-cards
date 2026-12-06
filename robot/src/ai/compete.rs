@@ -13,9 +13,9 @@
 //! out, as are notrump and slams.
 
 pub(crate) use super::points_formula::Part;
-use super::points_formula::{chance_at, game_tricks, normal, whole_parts, Counting, Play};
+use super::points_formula::{chance_at, density, game_tricks, normal, whole_parts, Counting, Play};
 use super::rules::trump;
-use super::tricks::{imps, score, Knowledge};
+use super::knowledge::{imps, score, Knowledge};
 use super::Convention;
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -110,7 +110,6 @@ impl Situation {
         let mean = 13.0 * per_card;
         let (lo, hi) = (f64::from(self.partner_points.0) - 0.5, f64::from(self.partner_points.1) + 0.5);
         let (a, b) = ((lo - mean) / spread, (hi - mean) / spread);
-        let density = |z: f64| (-z * z / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt();
         let mass = normal(b) - normal(a);
         if mass < 1e-9 {
             return mean.clamp(lo + 0.5, hi - 0.5);

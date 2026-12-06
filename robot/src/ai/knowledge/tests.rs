@@ -30,12 +30,10 @@ fn knowledge(hand: &str, history: &str, seat: Seat) -> Knowledge {
 fn knowledge_comes_from_the_calls_before() {
     // North hears South open 1N and East pass.
     let north = knowledge("S KQ852 H 93 D K74 C 852", "1N P", Seat::North);
-    assert_eq!((1, 0, 0), (north.opener, north.calls.0, north.calls.1 - 1));
     assert!(north.partner.0.hcp >= 15 && north.partner.1.hcp <= 17, "{:?}", north.partner);
     // Nothing is known before any call.
     let first = knowledge("S KQ852 H 93 D K74 C 852", "", Seat::South);
-    assert_eq!(3, first.opener);
-    assert_eq!(0, first.partner.0.hcp);
+    assert_eq!((0, 37), (first.partner.0.hcp, first.partner.1.hcp));
 }
 
 #[test]
@@ -61,7 +59,8 @@ fn dealt_hands_fit_the_calls_and_come_again_from_a_seed() {
         assert_eq!(north.hand, deal[0]);
         assert_eq!(Cards::ALL, deal.iter().fold(Cards::EMPTY, |all, &hand| all + hand));
         assert!(deal.iter().all(|hand| hand.len() == 13));
-        assert!(north.fits(deal));
+        let shown = [north.left, north.partner, north.right];
+        assert!(shown.iter().zip(&deal[1..]).all(|((least, most), hand)| !least.exceeds(hand.values()) && !hand.values().exceeds(*most)));
         assert!((15..=17).contains(&deal[2].values().hcp), "partner opened 1N: {}", deal[2]);
     }
     assert_eq!(deals, north.deals(&mut StdRng::seed_from_u64(3), 50));

@@ -29,7 +29,7 @@
 //! ([`chance_by_offset`]), the normal curve of one width for every contract.
 //! The bidder weighs exactly what the sheet prints.
 
-use super::tricks::{Declarer, Knowledge};
+use super::knowledge::{Declarer, Knowledge};
 use bridge_deck::{HandValuation, Suit};
 
 #[cfg(test)]
@@ -116,7 +116,7 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
     let values = knowledge.hand.values();
     let partner = &knowledge.partner.0;
     match counting {
-        Counting::Hcp => whole_parts(&values, partner, strain, declarer.ours()).0,
+        Counting::Hcp => points(&values, partner, declarer.ours()),
         Counting::Whole => whole_count(&values, partner, strain, declarer.ours()),
     }
 }
@@ -154,9 +154,10 @@ impl Part {
 #[cfg(test)]
 pub(crate) const KINDS: [&str; 4] = ["we declare a suit", "we declare notrump", "they declare a suit", "they declare notrump"];
 
-/// The kind of a question, an index into [`KINDS`].
-pub(crate) fn kind(strain: Option<Suit>, ours: bool) -> usize {
-    2 * usize::from(!ours) + usize::from(strain.is_none())
+/// The kind of a question at notrump or not, declared by our side if
+/// `ours`: an index into [`KINDS`].
+pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
+    2 * usize::from(!ours) + usize::from(notrump)
 }
 
 /// What each [`Part`] adds to the count for each unit of its [`amounts`], by
@@ -201,13 +202,19 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Opt
     amounts
 }
 
+/// The declaring side's high-card points, from the seat's hand `mine` and
+/// partner's: ours if `ours`, else 40 less ours.
+pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) -> f64 {
+    let our_points = f64::from(mine.hcp) + f64::from(partner.hcp);
+    if ours { our_points } else { 40.0 - our_points }
+}
+
 /// [`whole_count`] in its parts: the declaring side's high-card points, and
 /// what each [`Part`] adds, in the order of [`Part::ALL`].
 pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; 5]) {
-    let our_points = f64::from(mine.hcp) + f64::from(partner.hcp);
-    let points = if ours { our_points } else { 40.0 - our_points };
+    let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, strain, ours);
-    let weights = WEIGHTS[kind(strain, ours)];
+    let weights = WEIGHTS[kind(strain.is_none(), ours)];
     (points, std::array::from_fn(|p| weights[p] * f64::from(amounts[p])))
 }
 
@@ -236,10 +243,39 @@ pub(crate) fn whole_short_points(trumps: usize, length: usize) -> usize {
 
 /// The lines (7 to 11 tricks) and the width at a suit, by the declaring
 /// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (7 to 9
-/// tricks), for our side declaring and for theirs, of one counting.
+/// tricks), for our side declaring and for theirs, of one count.
+#[derive(Clone, Debug)]
 struct Table {
     suit: [[([f64; 5], f64); 5]; 2],
     notrump: [([f64; 3], f64); 2],
+}
+
+impl Table {
+    /// The lines and the width when the declaring side has `fit` trumps
+    /// (`None` at notrump) and is ours if `ours`.
+    fn column(&self, ours: bool, fit: Option<usize>) -> (&[f64], f64) {
+        let side = usize::from(!ours);
+        match fit {
+            Some(fit) => {
+                let (lines, width) = &self.suit[side][fit.clamp(6, 10) - 6];
+                (lines, *width)
+            }
+            None => {
+                let (lines, width) = &self.notrump[side];
+                (lines, *width)
+            }
+        }
+    }
+}
+
+impl Counting {
+    /// Its table of lines and widths.
+    fn table(self) -> &'static Table {
+        match self {
+            Counting::Hcp => &HCP,
+            Counting::Whole => &WHOLE,
+        }
+    }
 }
 
 /// [`Counting::Hcp`]'s table: the same for either side.
@@ -297,11 +333,7 @@ pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, s
     if tricks > game_tricks(strain) {
         return None;
     }
-    let fit = strain.map(|trumps| {
-        let ours = knowledge.hand.in_suit(trumps).len() + usize::from(knowledge.partner.0.length[trumps]);
-        if declarer.ours() { ours } else { 13usize.saturating_sub(ours) }
-    });
-    chance_at(counting, play, declarer.ours(), fit, tricks, count(counting, knowledge, strain, declarer))
+    chance_at(counting, play, declarer.ours(), knowledge.trumps(strain, declarer), tricks, count(counting, knowledge, strain, declarer))
 }
 
 /// The chance that the declaring side, with `fit` trumps (`None` at
@@ -315,7 +347,7 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
         let threshold = threshold(play, ours, fit, tricks)?;
         return Some(chance_by_offset(points - f64::from(threshold)));
     }
-    curve(counting, play, ours, fit, tricks, points)
+    curve(counting.table(), play, ours, fit, tricks, points)
 }
 
 /// The width, in points, of the sheet's one row of chances: the width of
@@ -332,7 +364,7 @@ pub const SHEET_OFFSETS: i32 = 7;
 /// what real play costs for [`Play::Real`], to the nearest whole point.  The
 /// arguments are as for [`chance_at`].
 pub fn threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
-    let (line, _, real) = line(Counting::Whole, ours, fit, tricks)?;
+    let (line, _, real) = line(&WHOLE, ours, fit, tricks)?;
     let line = if play == Play::Real { line + real } else { line };
     Some(line.round() as i32)
 }
@@ -357,44 +389,30 @@ pub fn chance_by_offset(offset: f64) -> f64 {
 }
 
 /// The normal curve of the count less the contract's line, over its width.
-fn curve(counting: Counting, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
-    let (line, width, real) = line(counting, ours, fit, tricks)?;
+fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+    let (line, width, real) = line(table, ours, fit, tricks)?;
     let line = if play == Play::Real { line + real } else { line };
     Some(normal((points - line) / width))
 }
 
-/// The line and the width of a contract of `tricks` tricks with `fit`
-/// trumps (`None` at notrump), by `counting`, and the points that real play
-/// costs, or `None` for a contract below the one level or above the five
-/// (at notrump, above game).
-fn line(counting: Counting, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
-    let game = match fit {
-        None => 9,
-        Some(_) => 11,
-    };
-    if !(7..=game).contains(&tricks) {
-        return None;
-    }
-    let table = match counting {
-        Counting::Hcp => &HCP,
-        Counting::Whole => &WHOLE,
-    };
-    let side = usize::from(!ours);
-    Some(match fit {
-        None => {
-            let (lines, width) = table.notrump[side];
-            (lines[tricks - 7], width, REAL_PLAY_NOTRUMP)
-        }
-        Some(fit) => {
-            let (lines, width) = table.suit[side][fit.clamp(6, 10) - 6];
-            (lines[tricks - 7], width, REAL_PLAY_SUIT)
-        }
-    })
+/// The line and the width in `table` of a contract of `tricks` tricks with
+/// `fit` trumps (`None` at notrump), and the points that real play costs,
+/// or `None` for a contract below the one level or above the five (at
+/// notrump, above game).
+fn line(table: &Table, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
+    let (lines, width) = table.column(ours, fit);
+    let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
+    Some((*lines.get(tricks.checked_sub(7)?)?, width, real))
 }
 
 /// The standard normal distribution's chance of a value below `x`.
 pub(crate) fn normal(x: f64) -> f64 {
     0.5 * erfc(-x / std::f64::consts::SQRT_2)
+}
+
+/// The standard normal density.
+pub(crate) fn density(x: f64) -> f64 {
+    (-x * x / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt()
 }
 
 /// The complementary error function, to a relative error below 1.2e-7

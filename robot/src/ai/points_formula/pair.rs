@@ -26,7 +26,7 @@
 //! made half the time in the double-dummy data (the training deals, seed 2
 //! to 4 mod 5), but with the tricks of the better declarer of the two hands.
 
-use super::{chance_at, game_tricks, normal, whole_count, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
+use super::{chance_at, curve, game_tricks, whole_count, Counting, Play, Table};
 use bridge_deck::{Cards, HandValuation, Suit};
 
 /// A hand's own part of our side's whole count in `strain` (`None` for
@@ -63,6 +63,9 @@ pub(super) const PAIR_SUIT: [([f64; 5], f64); 5] = [
 /// The pair lines (7 to 9 tricks) and the width at notrump.
 pub(super) const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.1, 20.9, 22.6], 2.47);
 
+/// The pair lines as a table; only our side's half is read.
+pub(super) const PAIR: Table = Table { suit: [PAIR_SUIT; 2], notrump: [PAIR_NOTRUMP; 2] };
+
 /// The chance that our side, with `fit` trumps (`None` at notrump), takes at
 /// least `tricks` tricks when the pair count (both hands' [`own_points`]) is
 /// `pair_count`: the normal curve of the count less the pair line, over its
@@ -70,18 +73,7 @@ pub(super) const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.1, 20.9, 22.6], 2.47);
 /// `None` for a contract below the one level or above the five (at notrump,
 /// above game).
 pub fn pair_chance(play: Play, fit: Option<usize>, tricks: usize, pair_count: f64) -> Option<f64> {
-    let (line, width, real) = match fit {
-        None => {
-            let (lines, width) = PAIR_NOTRUMP;
-            (*lines.get(tricks.checked_sub(7)?)?, width, REAL_PLAY_NOTRUMP)
-        }
-        Some(fit) => {
-            let (lines, width) = PAIR_SUIT[fit.clamp(6, 10) - 6];
-            (*lines.get(tricks.checked_sub(7)?)?, width, REAL_PLAY_SUIT)
-        }
-    };
-    let line = if play == Play::Real { line + real } else { line };
-    Some(normal((pair_count - line) / width))
+    curve(&PAIR, play, true, fit, tricks, pair_count)
 }
 
 /// The bidder's whole counts that a natural bid at `level` in `strain`

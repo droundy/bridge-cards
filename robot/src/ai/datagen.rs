@@ -1,10 +1,11 @@
-//! Data for a model of the tricks that any contract takes: deals bid by a
-//! bidding table, with every contract they could be played in played out.
+//! Data for the points formula ([`super::points_formula`]) to be fitted to
+//! and scored on: deals bid by a bidding table, with every contract they
+//! could be played in played out.
 //!
 //! A deal is bid once, by the table of its system, as the robots bid it.
 //! Then each of the twenty contracts that it could end in, a strain and a
 //! declarer, is played out by a play model, every seat choosing from what
-//! it can see.  So a model can be shown what any seat knows at any point of
+//! it can see.  So a formula can be shown what any seat knows at any point of
 //! the auction (its own hand, and what the calls so far show of the others)
 //! and asked about any contract, whether anyone bid it or not.
 //!
@@ -38,7 +39,7 @@ pub const STRAINS: [Option<Suit>; 5] =
 pub const SEATS: [Seat; 4] = [Seat::South, Seat::West, Seat::North, Seat::East];
 
 /// The contract that a strain is played in: its game.
-pub fn game_in(strain: Option<Suit>) -> Bid {
+fn game_in(strain: Option<Suit>) -> Bid {
     match strain {
         None => Bid::NT(3),
         Some(suit @ (Suit::Hearts | Suit::Spades)) => Bid::Suit(4, suit),
@@ -363,6 +364,90 @@ pub(crate) fn parse_seat(text: &str) -> Option<Seat> {
 #[cfg(test)]
 pub(crate) fn parse_system(text: &str) -> Option<BiddingSystem> {
     [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne].into_iter().find(|s| s.slug() == text)
+}
+
+/// A deal of the data, as the tests read it: its seed, system and dealer,
+/// the auction its system's table bid, the four hands, and the tricks that
+/// each seat takes as declarer, by [`STRAINS`].
+#[cfg(test)]
+#[derive(serde::Deserialize)]
+pub(crate) struct Record {
+    pub seed: u64,
+    #[serde(deserialize_with = "read::system")]
+    pub system: BiddingSystem,
+    #[serde(deserialize_with = "read::seat")]
+    pub dealer: Seat,
+    #[serde(deserialize_with = "read::calls")]
+    pub auction: Vec<Bid>,
+    #[serde(deserialize_with = "read::hands")]
+    pub hands: Seated<Cards>,
+    #[serde(deserialize_with = "read::by_seat")]
+    pub tricks: Seated<[u8; 5]>,
+}
+
+#[cfg(test)]
+impl Record {
+    /// Whether the deal is one of the test deals, those that nothing is
+    /// fitted to: seed 0 mod 5.
+    pub fn is_test(&self) -> bool {
+        self.seed.is_multiple_of(5)
+    }
+
+    /// Whether the deal is one of the training deals, seed 2 to 4 mod 5;
+    /// 1 mod 5 is kept for validation.
+    pub fn is_training(&self) -> bool {
+        self.seed % 5 >= 2
+    }
+}
+
+/// Every deal of the files that `TRICKS_DATA` names, separated by commas, in
+/// order.
+#[cfg(test)]
+pub(crate) fn records() -> Vec<Record> {
+    use rayon::prelude::*;
+    let paths = std::env::var("TRICKS_DATA").expect("TRICKS_DATA");
+    let texts: Vec<String> = paths.split(',').map(|path| std::fs::read_to_string(path.trim()).unwrap()).collect();
+    let lines: Vec<&str> = texts.iter().flat_map(|text| text.lines()).collect();
+    lines.par_iter().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+/// How a [`Record`]'s fields are read from the text that the data writes.
+#[cfg(test)]
+mod read {
+    use super::*;
+    use serde::de::{Deserialize, Deserializer, Error};
+    use std::collections::HashMap;
+
+    /// A system by its slug.
+    pub fn system<'de, D: Deserializer<'de>>(d: D) -> Result<BiddingSystem, D::Error> {
+        let text = <&str>::deserialize(d)?;
+        parse_system(text).ok_or_else(|| D::Error::custom(format!("no system {text}")))
+    }
+
+    /// A seat by its letter.
+    pub fn seat<'de, D: Deserializer<'de>>(d: D) -> Result<Seat, D::Error> {
+        let text = <&str>::deserialize(d)?;
+        parse_seat(text).ok_or_else(|| D::Error::custom(format!("no seat {text}")))
+    }
+
+    /// Calls separated by spaces.
+    pub fn calls<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Bid>, D::Error> {
+        <&str>::deserialize(d)?.split(' ').map(|c| parse_call(c).ok_or_else(|| D::Error::custom(format!("no call {c}")))).collect()
+    }
+
+    /// Something for each seat, by the seats' letters.
+    pub fn by_seat<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Seated<T>, D::Error> {
+        let mut by_letter = HashMap::<&str, T>::deserialize(d)?;
+        let mut take = |seat: Seat| by_letter.remove(seat.name()).ok_or_else(|| D::Error::custom(format!("nothing for {}", seat.name())));
+        Ok(Seated::new([take(SEATS[0])?, take(SEATS[1])?, take(SEATS[2])?, take(SEATS[3])?]))
+    }
+
+    /// The four hands, each as cards are written.
+    pub fn hands<'de, D: Deserializer<'de>>(d: D) -> Result<Seated<Cards>, D::Error> {
+        let texts: Seated<&str> = by_seat(d)?;
+        let hand = |seat: Seat| texts[seat].parse::<Cards>().map_err(|_| D::Error::custom(format!("no hand {}", texts[seat])));
+        Ok(Seated::new([hand(SEATS[0])?, hand(SEATS[1])?, hand(SEATS[2])?, hand(SEATS[3])?]))
+    }
 }
 
 #[cfg(test)]

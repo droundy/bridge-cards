@@ -1,8 +1,8 @@
 use super::*;
-use crate::ai::datagen::STRAINS;
+use crate::ai::datagen::{records, Record, SEATS, STRAINS};
 use crate::ai::points_formula::count;
-use crate::ai::tricks::{Declarer, Knowledge};
-use crate::Seat;
+use crate::ai::knowledge::{Declarer, Knowledge};
+
 use rayon::prelude::*;
 
 #[test]
@@ -155,14 +155,6 @@ impl Sums {
     }
 }
 
-/// One deal of the data: its seed, the hands by seat, and the tricks each
-/// seat takes as declarer in each strain (in the order of [`STRAINS`]).
-struct Deal {
-    seed: u64,
-    hands: [Cards; 4],
-    tricks: [[usize; 5]; 4],
-}
-
 /// An invitation: its group (a case of [`CASES`] and a fit of [`FITS`]), its
 /// strain and level, the trumps, the bidder's and partner's hands, and the
 /// tricks of the better declarer of the two.
@@ -179,10 +171,10 @@ struct Invitation {
 /// The invitations of `deal`: each seat in turn bids by the formula, double
 /// dummy, knowing partner's part exactly, and invites when its count is in
 /// the band of one of [`CASES`].
-fn invitations(deal: &Deal, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitation> {
+fn invitations(deal: &Record, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitation> {
     let mut out = Vec::new();
-    for x in 0..4 {
-        let y = (x + 2) % 4;
+    for x in SEATS {
+        let y = x + 2;
         let (bidder, partner) = (deal.hands[x], deal.hands[y]);
         for (c, &(_, level, strains)) in CASES.iter().enumerate() {
             for &strain in strains {
@@ -199,7 +191,7 @@ fn invitations(deal: &Deal, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitation
                     continue;
                 }
                 let s = strain_index(strain);
-                let tricks = deal.tricks[x][s].max(deal.tricks[y][s]);
+                let tricks = usize::from(deal.tricks[x][s].max(deal.tricks[y][s]));
                 out.push(Invitation { group, strain, level, fit, bidder, partner, tricks });
             }
         }
@@ -220,21 +212,7 @@ fn invitations(deal: &Deal, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitation
 #[test]
 #[ignore = "reads the data for a minute"]
 fn score_second_natural_bid() {
-    let deals: Vec<Deal> = std::env::var("TRICKS_DATA")
-        .expect("TRICKS_DATA")
-        .split(',')
-        .flat_map(|path| std::fs::read_to_string(path.trim()).unwrap().lines().map(String::from).collect::<Vec<_>>())
-        .par_bridge()
-        .map(|line| {
-            let record: serde_json::Value = serde_json::from_str(&line).unwrap();
-            let seats = [Seat::South, Seat::West, Seat::North, Seat::East];
-            Deal {
-                seed: record["seed"].as_u64().unwrap(),
-                hands: seats.map(|seat| record["hands"][seat.name()].as_str().unwrap().parse().unwrap()),
-                tricks: seats.map(|seat| std::array::from_fn(|s| record["tricks"][seat.name()][s].as_u64().unwrap() as usize)),
-            }
-        })
-        .collect();
+    let deals = records();
     let groups = CASES.len() * FITS.len();
     // The bands, by group and strain (clubs to spades, then notrump).
     let bands: Vec<Vec<Option<(f64, f64)>>> = (0..groups)
@@ -247,7 +225,7 @@ fn score_second_natural_bid() {
     // The bidder's average part, as partner sees it, from the training deals.
     let parts = deals
         .par_iter()
-        .filter(|deal| deal.seed % 5 >= 2)
+        .filter(|deal| deal.is_training())
         .fold(
             || vec![(0.0, 0.0); groups],
             |mut parts, deal| {
@@ -263,7 +241,7 @@ fn score_second_natural_bid() {
     let average: Vec<f64> = parts.iter().map(|&(sum, n)| sum / n).collect();
     let sums = deals
         .par_iter()
-        .filter(|deal| deal.seed % 5 == 0)
+        .filter(|deal| deal.is_test())
         .fold(
             || vec![[Sums::default(); 2]; groups],
             |mut sums, deal| {
