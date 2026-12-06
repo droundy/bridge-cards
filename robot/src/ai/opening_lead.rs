@@ -1,8 +1,8 @@
 //! The opening lead, which is made before the dummy is seen.
 //!
 //! The opening leader sees only their own hand and the auction, so the three
-//! other hands are all hidden.  [`Unseen`] deals them again and again, as
-//! [`super::ensemble::Hidden`] does for the two hands that are hidden later
+//! other hands are all hidden.  `Unseen` deals them again and again, as
+//! `ensemble::Hidden` does for the two hands that are hidden later
 //! in the play, keeping the deals that fit what the auction showed and coming
 //! closest to being bid as the auction was.
 //!
@@ -19,17 +19,16 @@
 //! tables say that the calls showed (`Convention::shown_bounds`), which
 //! includes what a natural bid says of the bidder's suit.
 
-use super::ensemble::{calls_missed, closest, OVERSAMPLE};
+#[cfg(any(test, feature = "benchmarks"))]
+use super::ensemble::{closest, Replay, ATTEMPTS, OVERSAMPLE};
+#[cfg(any(test, feature = "benchmarks"))]
 use super::Convention;
 use crate::{Bid, GameState, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
-use rand::seq::SliceRandom;
+#[cfg(any(test, feature = "benchmarks"))]
 use rand::Rng;
 
-/// How many deals to try for one that fits the auction before taking one that
-/// does not.
-const ATTEMPTS: usize = 1000;
-
+#[cfg(any(test, feature = "benchmarks"))]
 /// The three hands that the opening leader cannot see.
 pub(crate) struct Unseen {
     /// The cards that the three hands hold between them.
@@ -42,6 +41,7 @@ pub(crate) struct Unseen {
     calls: [Vec<usize>; 3],
 }
 
+#[cfg(any(test, feature = "benchmarks"))]
 impl Unseen {
     /// What the opening leader knows of the other hands, or `None` when it is
     /// not the opening lead.
@@ -54,19 +54,16 @@ impl Unseen {
         let seats = [leader + 1, leader + 2, leader + 3];
         Some(Unseen {
             pool: Cards::ALL - game.hands[leader],
-            bounds: Unseen::shown(game, convention, leader),
+            bounds: seats.map(|seat| convention.shown_by(game, seat)),
             bids: game.bids.clone(),
-            calls: seats.map(|seat| {
-                (0..game.bids.len())
-                    .filter(|&i| game.dealer + i == seat)
-                    .collect()
-            }),
+            calls: seats.map(|seat| game.calls_of(seat)),
         })
     }
 
     /// The three hands that a seat holding `hand` cannot see, in the order of
     /// play from it, which the calls so far have shown to be within `bounds`,
     /// with no auction to replay.
+    #[cfg(test)]
     pub(crate) fn within(hand: Cards, bounds: [(HandValuation, HandValuation); 3]) -> Unseen {
         Unseen {
             pool: Cards::ALL - hand,
@@ -76,40 +73,19 @@ impl Unseen {
         }
     }
 
-    /// What the auction of `game` showed of the dummy, partner and the
-    /// declarer, in the order of play from `leader`, as a minimum and a
-    /// maximum, by the tables of `convention`.
-    pub(crate) fn shown<C>(
-        game: &GameState<C>,
-        convention: &Convention,
-        leader: Seat,
-    ) -> [(HandValuation, HandValuation); 3] {
-        let bid_offset = |seat: Seat| {
-            let first = (seat as usize + 4 - game.dealer as usize) % 4;
-            (game.bids.len() + 4 - first) % 4
-        };
-        [leader + 1, leader + 2, leader + 3]
-            .map(|seat| convention.shown_bounds(&game.bids, bid_offset(seat)))
-    }
-
     /// One deal of the three hands, at random.
     fn deal(&self, rng: &mut impl Rng) -> [Cards; 3] {
-        let mut cards: Vec<_> = self.pool.collect();
-        cards.shuffle(rng);
-        let hand = |i: usize| {
-            cards[13 * i..13 * (i + 1)]
-                .iter()
-                .fold(Cards::EMPTY, |hand, &card| hand.insert(card))
-        };
-        [hand(0), hand(1), hand(2)]
+        let mut rest = self.pool;
+        let first = rest.pick_rng(rng, 13).unwrap();
+        let second = rest.pick_rng(rng, 13).unwrap();
+        [first, second, rest]
     }
 
     /// Whether `deal` fits what the auction showed of each hand.
     fn fits(&self, deal: &[Cards; 3]) -> bool {
         (0..3).all(|i| {
-            let values = deal[i].values();
             let (min, max) = self.bounds[i];
-            !min.exceeds(values) && !values.exceeds(max)
+            deal[i].values().within(min, max)
         })
     }
 
@@ -123,13 +99,6 @@ impl Unseen {
             deal = self.deal(rng);
         }
         deal
-    }
-
-    /// How many of the calls of the three hands the robot would not have
-    /// made with the hands of `deal`, bidding by `convention`.
-    fn calls_missed(&self, deal: &[Cards; 3], convention: &Convention) -> usize {
-        let hands = deal.map(super::Hand::replayed);
-        calls_missed(convention, &self.bids, &self.calls, &hands)
     }
 
     /// An ensemble of `count` deals that fit the auction, each of them the
@@ -151,7 +120,9 @@ impl Unseen {
         };
         let mut deals: Vec<[Cards; 3]> = (0..sampled).map(|_| self.sample(rng)).collect();
         if let Some(convention) = replay {
-            deals = closest(deals, count, |deal| self.calls_missed(deal, convention));
+            // Nobody has played a card yet.
+            let replay = Replay::new(convention, &self.bids, &self.calls, [Cards::EMPTY; 3]);
+            deals = closest(deals, count, |deal| replay.calls_missed(deal));
         }
         deals
             .into_iter()
@@ -217,7 +188,7 @@ impl Auction {
     pub(crate) fn new<C>(game: &GameState<C>) -> Option<Auction> {
         let leader = game.turn()?;
         let convention = game.system.table();
-        let bounds = Unseen::shown(game, convention, leader);
+        let bounds = [leader + 1, leader + 2, leader + 3].map(|seat| convention.shown_by(game, seat));
         let (trump, level, doubled) = contract(&game.bids);
         Some(Auction {
             trump,
@@ -404,14 +375,20 @@ fn lead_score(auction: &Auction, hand: Cards, card: Card, weights: &[f64; FEATUR
         .sum()
 }
 
-/// The cards of `hand`, the leads that are likeliest best after `auction`
-/// first, as far as can be told from the hand and the auction alone.
-pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> {
-    let weights = if auction.trump.is_some() {
+/// The fitted weights for leads against the contract of `auction`.
+fn weights_for(auction: &Auction) -> &'static [f64; FEATURES.len()] {
+    if auction.trump.is_some() {
         &SUIT_WEIGHTS
     } else {
         &NOTRUMP_WEIGHTS
-    };
+    }
+}
+
+/// The cards of `hand`, the leads that are likeliest best after `auction`
+/// first, as far as can be told from the hand and the auction alone, of
+/// those that the lead conventions allow ([`lead_allowed`]).
+pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> {
+    let weights = weights_for(auction);
     let allowed: Cards = hand.filter(|&card| lead_allowed(auction, hand, card)).fold(Cards::EMPTY, Cards::insert);
     // Every hand has a suit of four or more, so some lead is always allowed;
     // the whole hand is only a guard.
@@ -486,7 +463,7 @@ pub(crate) fn lead_facts<C>(game: &GameState<C>) -> Option<LeadFact> {
         None if game.ns_tricks + game.ew_tricks == 0 => *game.played.first()?,
         None => return None,
     };
-    let bounds = Unseen::shown(game, game.system.table(), leader);
+    let bounds = [leader + 1, leader + 2, leader + 3].map(|seat| game.system.table().shown_by(game, seat));
     let (trump, _, _) = contract(&game.bids);
     let shows = if partners_suit(bounds[PARTNER].0.length[card.suit()]) {
         LeadShows::Highest
@@ -498,8 +475,8 @@ pub(crate) fn lead_facts<C>(game: &GameState<C>) -> Option<LeadFact> {
     Some(LeadFact { leader, card, shows })
 }
 
-/// Other ways of ordering the opening leads, beside [`likely_opening_leads`],
-/// for the fits in the tests and for the "opening lead" benchmarks to compare.
+/// Opening leads to try [`likely_opening_leads`] on, for the fits in the tests
+/// and for the "opening lead" benchmark.
 #[cfg(any(test, feature = "benchmarks"))]
 pub(crate) mod candidates {
     use super::*;
@@ -526,149 +503,6 @@ pub(crate) mod candidates {
         }
         games
     }
-
-    #[cfg(feature = "benchmarks")]
-    /// The lead from `hand` that `score` scores highest.
-    pub(crate) fn best_lead(hand: Cards, score: impl Fn(Card) -> f64) -> Card {
-        let mut best = (f64::MIN, None);
-        for card in hand {
-            let s = score(card);
-            if s > best.0 {
-                best = (s, Some(card));
-            }
-        }
-        best.1.unwrap()
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The first of [`likely_opening_leads`], without sorting the others.
-    pub(crate) fn linear_lead(auction: &Auction, hand: Cards) -> Card {
-        let weights = if auction.trump.is_some() {
-            &SUIT_WEIGHTS
-        } else {
-            &NOTRUMP_WEIGHTS
-        };
-        best_lead(hand, |card| lead_score(auction, hand, card, weights))
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The lead that an n-tuple network with `weights` scores highest.
-    pub(crate) fn tuple_lead(weights: &[f64], auction: &Auction, hand: Cards) -> Card {
-        best_lead(hand, |card| tuple_score(weights, &tuple_entries(auction, hand, card)))
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The lead that [`pruned_suit_score`] scores highest.
-    pub(crate) fn pruned_lead(auction: &Auction, hand: Cards) -> Card {
-        best_lead(hand, |card| pruned_suit_score(auction, hand, card))
-    }
-
-    /// The tables of an n-tuple network for the opening lead: their sizes,
-    /// and the plain facts about a lead that index each of them.
-    pub(crate) const TUPLES: [(usize, &str); 6] = [
-        (13 * 64, "the rank, and which of the three ranks above and below it are held"),
-        (32 * 7, "which of the ace to the ten of the suit are held, and its length"),
-        (13 * 7, "the rank and the length of the suit"),
-        (64, "who showed four cards in the suit, whether it is trumps, whether the contract is doubled"),
-        (8 * 7, "the level and the length of the suit"),
-        (7 * 7, "the length of the trumps and of the suit"),
-    ];
-
-    /// The entries of the tables of `TUPLES`, laid end to end, that leading
-    /// `card` from `hand` after `auction` looks up, one in each table.
-    pub(crate) fn tuple_entries(auction: &Auction, hand: Cards, card: Card) -> [usize; TUPLES.len()] {
-        let suit = card.suit();
-        let rank = card.rank() as u32;
-        let (above, below) = (hand.above(card, 3) as u32, hand.below(card, 3) as u32);
-        let length = hand.in_suit(suit).len().min(7) as u32 - 1;
-        // Who showed four cards in the suit: bit 0 is the leader, who shows nothing.
-        let bid = [DUMMY, PARTNER, DECLARER]
-            .iter()
-            .fold(0, |bits, &seat| bits | (auction.showed(seat, suit, 4) as u32) << (seat + 1));
-        let trump_length = auction.trump.map_or(0, |t| hand.in_suit(t).len().min(6)) as u32;
-        let indices = [
-            (rank - 2) * 64 + above * 8 + below,
-            hand.top_ranks(suit, 5) as u32 * 7 + length,
-            (rank - 2) * 7 + length,
-            bid | ((auction.trump == Some(suit)) as u32) << 4 | (auction.doubled as u32) << 5,
-            auction.level as u32 * 7 + length,
-            trump_length * 7 + length,
-        ];
-        let mut entries = [0; TUPLES.len()];
-        let mut offset = 0;
-        for (t, index) in indices.into_iter().enumerate() {
-            debug_assert!((index as usize) < TUPLES[t].0, "{}", TUPLES[t].1);
-            entries[t] = offset + index as usize;
-            offset += TUPLES[t].0;
-        }
-        entries
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// The score of a lead in an n-tuple network: the sum of its entries.
-    pub(crate) fn tuple_score(weights: &[f64], entries: &[usize]) -> f64 {
-        entries.iter().map(|&e| weights[e]).sum()
-    }
-
-    #[cfg(feature = "benchmarks")]
-    /// A pruned network for suit contracts, fitted to plain facts about the
-    /// lead (the length, rank and honours of its suit, who bid it and so on),
-    /// written out as its closed-form sum.
-    pub(crate) fn pruned_suit_score(auction: &Auction, hand: Cards, card: Card) -> f64 {
-        let suit = card.suit();
-        let holding = hand.in_suit(suit);
-        let has = |rank: u8| holding.contains(Card::new(suit, rank)) as u8 as f64;
-        // Who showed four cards in the suit, counting the leader as 0.
-        let bid = |seat: usize| {
-            (seat > 0 && auction.showed(seat - 1, suit, 4)) as u8 as f64
-        };
-        let rank = card.rank();
-        let length = holding.len() as f64 / 4.0;
-        let higher = (holding & Cards::higher_than(card)).len() as f64 / 4.0;
-        let (ace, king, queen, jack, ten) = (has(14), has(13), has(12), has(11), has(10));
-        let points = holding.high_card_points() as f64 / 4.0;
-        let touching_above = if rank < 14 { has(rank + 1) } else { 0.0 };
-        let touching_below = if rank > 2 { has(rank - 1) } else { 0.0 };
-        let trumps = (auction.trump == Some(suit)) as u8 as f64;
-        let level = auction.level as f64 / 7.0;
-        let doubled = auction.doubled as u8 as f64;
-        let dummy_bid_a_side_suit =
-            Suit::ALL.iter().any(|&s| s != suit && auction.showed(DUMMY, s, 4)) as u8 as f64;
-        let trump_length = auction.trump.map_or(0.0, |t| hand.in_suit(t).len() as f64 / 4.0);
-        let relu = |x: f64| x.max(0.0);
-        -0.15 * ace - 0.08 * bid(3) - 0.52 * relu(0.12 * ace) - 0.57 * relu(0.14 * ace)
-            + 4.59
-                * relu(
-                    2.69 - 1.74 * length + 0.76 * higher - 0.97 * king + 0.17 * queen - 0.31 * ten
-                        - 0.98 * points
-                        + 0.25 * touching_above
-                        - 0.72 * touching_below
-                        - 0.13 * bid(0)
-                        - 0.44 * bid(1)
-                        + 0.76 * bid(2)
-                        - 1.13 * bid(3)
-                        + 0.42 * level
-                        - 0.16 * dummy_bid_a_side_suit
-                        + 0.91 * trump_length,
-                )
-            + 4.78
-                * relu(
-                    -0.93 - 0.49 * length + 1.34 * (rank as f64 / 14.0) - 3.47 * higher
-                        + 0.06 * ace
-                        + 0.36 * king
-                        - 0.15 * queen
-                        + 0.04 * jack
-                        + 0.25 * ten
-                        + 0.76 * points
-                        + 1.76 * touching_below
-                        - 0.38 * trumps
-                        + 0.16 * bid(0)
-                        - 0.13 * bid(1)
-                        - 0.59 * bid(3)
-                        + 0.04 * level
-                        - 0.40 * doubled,
-                )
-    }
 }
 
 #[cfg(test)]
@@ -676,7 +510,6 @@ mod tests {
     use super::candidates::*;
     use super::*;
     use crate::ai::fitting;
-    use crate::ai::ensemble::trump_of;
     use bridge_deck::{Card, Suit};
     use bridge_solver::DoubleDummy;
     use rand::rngs::StdRng;
@@ -767,6 +600,32 @@ mod tests {
         assert!(placed > 0);
     }
 
+    /// The deals that fit an opening lead are put in order by the calls that
+    /// they miss, by a replay of the auction, and a replay misses the calls
+    /// that asking the convention about every call does.
+    #[test]
+    fn a_replay_of_the_auction_misses_the_calls_that_the_robot_would_not_make() {
+        let mut rng = StdRng::seed_from_u64(3);
+        for game in opening_leads(2, 6) {
+            let convention = game.system.convention();
+            let unseen = Unseen::new(&game, &convention).unwrap();
+            let replay = Replay::new(&convention, &unseen.bids, &unseen.calls, [Cards::EMPTY; 3]);
+            for _ in 0..10 {
+                let deal = unseen.sample(&mut rng);
+                let missed: usize = (0..3)
+                    .map(|i| {
+                        let hand = super::super::Hand::replayed(deal[i]);
+                        unseen.calls[i]
+                            .iter()
+                            .filter(|&&call| !convention.judged(&unseen.bids[..=call]) && convention.bid_for(&unseen.bids[..call], &hand) != unseen.bids[call])
+                            .count()
+                    })
+                    .sum();
+                assert_eq!(replay.calls_missed(&deal), missed);
+            }
+        }
+    }
+
     #[test]
     fn the_ensemble_leads_one_of_the_likeliest_leads() {
         use crate::ai::ensemble::EnsemblePlay;
@@ -835,7 +694,7 @@ mod tests {
             let unseen = Unseen::new(&game, &convention).unwrap();
             let hand = game.hands[game.turn().unwrap()];
             let likely = likely_opening_leads(&Auction::new(&game).unwrap(), hand);
-            let trump = trump_of(&game);
+            let trump = game.trump();
             let mut rng = StdRng::seed_from_u64(6);
             for deal in unseen.ensemble(&mut rng, hand, 2, Some(&convention)) {
                 let mut time = |i: usize, f: &mut dyn FnMut()| {
@@ -969,20 +828,17 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| {
-                    let mut conventions = std::collections::HashMap::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(game) = games.get(i) else {
                             break;
                         };
-                        let convention = conventions
-                            .entry(format!("{:?}", game.system))
-                            .or_insert_with(|| game.system.convention());
+                        let convention = game.system.table();
                         let unseen = Unseen::new(game, convention).unwrap();
                         let leader = game.turn().unwrap();
                         let hand = game.hands[leader];
                         let mut rng = StdRng::seed_from_u64(i as u64);
-                        let trump = trump_of(game);
+                        let trump = game.trump();
                         let values: Vec<Vec<(usize, u8, usize)>> = unseen
                             .ensemble(&mut rng, hand, deals, Some(convention))
                             .into_iter()
@@ -1003,7 +859,7 @@ mod tests {
                             .enumerate()
                             .map(|(j, &bid)| {
                                 let seat = game.dealer + j;
-                                ((seat as usize + 4 - leader as usize) % 4, bid_name(bid))
+                                (seat - leader, bid_name(bid))
                             })
                             .collect();
                         let line = serde_json::json!({
@@ -1147,18 +1003,11 @@ mod tests {
                     .iter()
                     .map(|f| f.iter().zip(&weights).map(|(f, w)| f * w).sum())
                     .collect();
-                let most = scores.iter().copied().fold(f64::MIN, f64::max);
-                let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
-                let sum: f64 = odds.iter().sum();
-                let mean: f64 = odds
-                    .iter()
-                    .zip(&lead.values)
-                    .map(|(p, v)| p * v.1)
-                    .sum::<f64>()
-                    / sum;
+                let odds = fitting::softmax(scores);
+                let mean: f64 = odds.iter().zip(&lead.values).map(|(p, v)| p * v.1).sum();
                 for ((p, (_, value)), f) in odds.iter().zip(&lead.values).zip(&features) {
                     for k in 0..FEATURES.len() {
-                        gradient[k] += p / sum * (value - mean) * f[k] / leads.len() as f64;
+                        gradient[k] += p * (value - mean) * f[k] / leads.len() as f64;
                     }
                 }
             }
@@ -1167,20 +1016,6 @@ mod tests {
             }
         }
         weights
-    }
-
-    /// The choices of `leads` for the fits of `fitting`: each lead's entries
-    /// of the tables of `TUPLES`, and its mean tricks.
-    fn tuple_choices(leads: &[&Lead]) -> fitting::Choices {
-        leads
-            .iter()
-            .map(|lead| {
-                lead.values
-                    .iter()
-                    .map(|&(card, value)| (tuple_entries(&lead.auction, lead.hand, card).to_vec(), value))
-                    .collect()
-            })
-            .collect()
     }
 
     fn by_contract(leads: &[Lead], notrump: bool) -> Vec<&Lead> {
@@ -1230,45 +1065,6 @@ mod tests {
             for (name, weight) in FEATURES.iter().zip(weights) {
                 println!("    {weight:.3}, // {name}");
             }
-        }
-    }
-
-    /// Fits an n-tuple network over the tables of `TUPLES` to the data in
-    /// `OPENING_LEAD_DATA` with `fitting`, picking the penalty by five-fold
-    /// cross-validation, and prints the tricks of its first lead, and those
-    /// of the linear `likely_opening_leads`, on all the deals of the data in
-    /// `OPENING_LEAD_TEST`.  `OPENING_LEAD_STEPS` (500) is the number of steps
-    /// of each fit.
-    #[test]
-    #[ignore]
-    fn fit_opening_lead_tuples() {
-        let leads = read_leads(&std::env::var("OPENING_LEAD_DATA").expect("OPENING_LEAD_DATA"));
-        let test = read_leads(&std::env::var("OPENING_LEAD_TEST").expect("OPENING_LEAD_TEST"));
-        let steps = std::env::var("OPENING_LEAD_STEPS")
-            .ok()
-            .and_then(|n| n.parse().ok())
-            .unwrap_or(500);
-        let size: usize = TUPLES.iter().map(|t| t.0).sum();
-        for notrump in [true, false] {
-            let leads = tuple_choices(&by_contract(&leads, notrump));
-            let test_leads = by_contract(&test, notrump);
-            println!(
-                "{} {} test leads, likely_opening_leads: {:.4} tricks",
-                test_leads.len(),
-                if notrump { "notrump" } else { "suit" },
-                mean_tricks(&test_leads, |lead| likely_opening_leads(&lead.auction, lead.hand)[0]),
-            );
-            let penalties = [0.0, 0.0001, 0.001, 0.01];
-            let (penalty, held_out) = fitting::cross_validate(&leads, &|| fitting::Network::new(size, &[], 0), &penalties, steps);
-            for (penalty, tricks) in held_out {
-                println!("  penalty {penalty}: {tricks:.4} tricks held out");
-            }
-            let weights = fitting::fit(&leads.iter().collect::<Vec<_>>(), fitting::Network::new(size, &[], 0), penalty, steps);
-            let test_choices = tuple_choices(&test_leads);
-            println!(
-                "  best penalty {penalty}: {:.4} tricks on the test leads",
-                weights.mean_value(&test_choices.iter().collect::<Vec<_>>()),
-            );
         }
     }
 

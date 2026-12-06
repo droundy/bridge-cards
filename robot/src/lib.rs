@@ -1,7 +1,6 @@
-pub use ai::{
-    choose_play, BiddingSystem, Booklet, BridgeAi, Convention, EnsemblePlay, PlayAI,
-    PlayoutPlay,
-};
+#[cfg(any(test, feature = "benchmarks"))]
+pub use ai::{EnsemblePlay, PlayAI, PlayoutPlay};
+pub use ai::{choose_play, BiddingSystem, Booklet, BridgeAi, Convention};
 use bridge_deck::{Card, Cards};
 use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
@@ -307,6 +306,50 @@ impl<C> GameState<C> {
         (0..4).map(Seat::from).find(|&seat| self.hand_called_by(seat) == caller).unwrap_or(caller)
     }
 
+    /// A copy of the game without its players or connections, for a robot
+    /// to try plays on.
+    pub fn without_connections(&self) -> GameState<()> {
+        GameState {
+            names: Default::default(),
+            connections: Default::default(),
+            ai: None,
+            hands: self.hands,
+            original_hands: self.original_hands,
+            count_for_me: Default::default(),
+            hand_done: self.hand_done,
+            dealer: self.dealer,
+            bids: self.bids.clone(),
+            lead: self.lead,
+            played: self.played.clone(),
+            ns_tricks: self.ns_tricks,
+            ew_tricks: self.ew_tricks,
+            shown_out: self.shown_out,
+            tricks: self.tricks.clone(),
+            last_action: None,
+            system: self.system,
+            hands_called_by: self.hands_called_by,
+            known_calls: self.known_calls,
+        }
+    }
+
+    /// The trump suit of the contract, if there is one.
+    pub fn trump(&self) -> Option<bridge_deck::Suit> {
+        match self.highest_contract_bid() {
+            Some(Bid::Suit(_, trump)) => Some(trump),
+            _ => None,
+        }
+    }
+
+    /// How many tricks are still to be finished.
+    pub fn tricks_left(&self) -> usize {
+        self.hands.iter().map(|hand| hand.len()).max().unwrap()
+    }
+
+    /// Which of the bids `seat` made, by their places in the auction.
+    pub fn calls_of(&self, seat: Seat) -> Vec<usize> {
+        (0..self.bids.len()).filter(|&i| self.dealer + i == seat).collect()
+    }
+
     /// Switch to another bidding system.  Players should do this only before
     /// the first bid.
     pub fn set_system(&mut self, system: BiddingSystem) {
@@ -333,7 +376,7 @@ impl<C> GameState<C> {
             + self.hands[Seat::West];
         let mut hands = [Cards::EMPTY, Cards::EMPTY, Cards::EMPTY, Cards::EMPTY];
         // The solver's hands start with the leader of the trick.
-        let place = |seat: Seat| (seat as usize + 4 - lead as usize) % 4;
+        let place = |seat: Seat| seat - lead;
         unknown -= self.hands[playing];
         hands[place(playing)] = self.hands[playing];
         if self.played.len() < 4 {
@@ -590,6 +633,16 @@ impl<C> GameState<C> {
         }
     }
 
+    /// The cards played to the trick that is not yet over, if any: none
+    /// once four have been played and the next card has yet to start another.
+    pub fn current_trick(&self) -> &[Card] {
+        if self.played.len() == 4 {
+            &[]
+        } else {
+            &self.played
+        }
+    }
+
     /// Play `card` from the hand whose turn it is.  The caller checks that
     /// the play is legal.
     pub fn play(&mut self, card: Card) {
@@ -616,24 +669,8 @@ impl<C> GameState<C> {
         if self.played.len() == 4 {
             let cards = [self.played[0], self.played[1], self.played[2], self.played[3]];
             self.tricks.push((self.lead.unwrap(), cards));
-            let led = self.played[0].suit();
-            let mut cards = Cards::EMPTY;
-            for c in self.played.iter().cloned() {
-                cards += Cards::singleton(c);
-            }
-            let mut winner = cards.in_suit(led).next_back().unwrap();
-            if let Some(Bid::Suit(_, trump)) = self.highest_contract_bid() {
-                if let Some(trump_winner) = cards.in_suit(trump).next_back() {
-                    winner = trump_winner;
-                }
-            }
-            let mut winning_seat = self.lead.unwrap();
-            for c in self.played.iter().cloned() {
-                if c == winner {
-                    break;
-                }
-                winning_seat = winning_seat.next();
-            }
+            let winning_seat =
+                self.lead.unwrap() + bridge_solver::winner_so_far(&self.played, self.trump());
             // Shift is how far the lead has shifted from last time.
             let shift = winning_seat as i32 - self.lead.unwrap() as i32;
             let shift = (shift + 4) % 4;
@@ -714,6 +751,15 @@ impl std::ops::Add<usize> for Seat {
 
     fn add(self, rhs: usize) -> Self::Output {
         (self as usize + rhs).into()
+    }
+}
+/// How many seats clockwise `rhs` is from `self`, so that
+/// `rhs + (self - rhs) == self`.
+impl std::ops::Sub for Seat {
+    type Output = usize;
+
+    fn sub(self, rhs: Seat) -> usize {
+        (self as usize + 4 - rhs as usize) % 4
     }
 }
 impl Seat {

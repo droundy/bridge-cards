@@ -42,10 +42,10 @@
 //! vary from run to run, and so does the loss, which is a mean over the
 //! situations of a stage.
 
-use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, trump_of, Hidden};
-use crate::ai::opening_lead::candidates::{
-    linear_lead, opening_leads, pruned_lead, tuple_lead, TUPLES,
+use crate::ai::ensemble::{
+    card_values, plays_for_the_leaders, starting_with, values_over, Hidden,
 };
+use crate::ai::opening_lead::candidates::opening_leads;
 use crate::ai::opening_lead::{likely_opening_leads, Auction};
 use crate::situations::Generator;
 use crate::{Action, EnsemblePlay, GameState, PlayAI};
@@ -106,21 +106,8 @@ fn choose_plays(situations: &Vec<String>) -> Vec<Option<String>> {
         .collect()
 }
 
-/// The robot with the cards played by the play model that self-play learned
-/// (`choose_play_by_model`), which chooses without searching.  Without the
-/// model's weights it plays as the robot does.
-#[scaling::bench(group = "play decision")]
-fn model_plays(situations: &Vec<String>) -> Vec<Option<String>> {
-    situations
-        .iter()
-        .map(|situation| crate::ai::choose_play_by_model(situation))
-        .collect()
-}
-
 /// The play of [`EnsemblePlay`], which chooses by a smaller ensemble, in the
-/// same way that the loss is measured.  It keeps what it has learnt from one
-/// situation to the next, and so does not read the bidding system again each
-/// time, as `choose_play` does.
+/// same way that the loss is measured.
 #[scaling::bench(group = "play decision")]
 fn ensemble_plays(situations: &Vec<String>) -> Vec<Option<String>> {
     let mut player = EnsemblePlay::new();
@@ -215,7 +202,7 @@ fn loss_by(
     values: fn(&str, &GameState<()>) -> Option<Values>,
 ) -> Option<f64> {
     let game: GameState<()> = serde_json::from_str(situation).ok()?;
-    let tricks_left = game.hands.iter().map(|hand| hand.len()).max()?;
+    let tricks_left = game.tricks_left();
     if tricks_left > DOUBLE_DUMMY_TRICKS {
         return None;
     }
@@ -268,7 +255,7 @@ fn real_values(situation: &str, game: &GameState<()>) -> Option<Values> {
         let (starting, in_trick) = starting_with(game, &hidden, real)?;
         Some(card_values(
             starting,
-            trump_of(game),
+            game.trump(),
             &in_trick,
             game.could_be_played(),
         ))
@@ -300,22 +287,14 @@ fn work_out_reference_values(situation: &str, game: &GameState<()>) -> Option<Va
     if deals.is_empty() {
         return None;
     }
-    let trump = trump_of(game);
-    let legal = game.could_be_played();
-    let mut totals: Vec<(Card, f64)> = legal.map(|card| (card, 0.0)).collect();
-    for &deal in &deals {
-        let (starting, in_trick) = starting_with(game, &hidden, deal)?;
-        for (total, (_, value)) in totals
-            .iter_mut()
-            .zip(card_values(starting, trump, &in_trick, legal))
-        {
-            total.1 += value;
-        }
-    }
+    let values = values_over(game, &hidden, &deals)?;
     Some(
-        totals
+        values
             .into_iter()
-            .map(|(card, total)| (card, total / deals.len() as f64))
+            .map(|(card, values)| {
+                let total = values.into_iter().fold(0.0, |total, value| total + value);
+                (card, total / deals.len() as f64)
+            })
             .collect(),
     )
 }
@@ -366,38 +345,9 @@ fn opening_lead_hands() -> Vec<(Auction, Cards)> {
         .collect()
 }
 
-/// The lead that the 39 fitted features score highest, which is the lead
-/// the robot's order of opening leads puts first.
-#[scaling::bench(group = "opening lead", baseline)]
-fn fitted_features(leads: &Vec<(Auction, Cards)>) -> Vec<Card> {
-    leads.iter().map(|(auction, hand)| linear_lead(auction, *hand)).collect()
-}
-
-/// The lead that an n-tuple network scores highest, with weights that are
-/// made up, since they do not change how long it takes.
-#[scaling::bench(group = "opening lead")]
-fn n_tuple_network(leads: &Vec<(Auction, Cards)>) -> Vec<Card> {
-    static WEIGHTS: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
-    let weights = WEIGHTS.get_or_init(|| {
-        let size: usize = TUPLES.iter().map(|t| t.0).sum();
-        (0..size).map(|i| (i * 2_654_435_761 % 1000) as f64 / 1000.0 - 0.5).collect()
-    });
-    leads
-        .iter()
-        .map(|(auction, hand)| tuple_lead(weights, auction, *hand))
-        .collect()
-}
-
-/// The lead that the pruned network for suit contracts scores highest,
-/// written out as its closed-form sum.
-#[scaling::bench(group = "opening lead")]
-fn pruned_network(leads: &Vec<(Auction, Cards)>) -> Vec<Card> {
-    leads.iter().map(|(auction, hand)| pruned_lead(auction, *hand)).collect()
-}
-
 /// The first of the leads that `likely_opening_leads` sorts, which is what
 /// the robot calls.
-#[scaling::bench(group = "opening lead")]
+#[scaling::bench(group = "opening lead", baseline)]
 fn sorted_fitted_features(leads: &Vec<(Auction, Cards)>) -> Vec<Card> {
     leads
         .iter()
@@ -424,10 +374,7 @@ mod tests {
             assert_eq!(situations, play_situations(tricks_left));
             for situation in &situations {
                 let game: GameState<()> = serde_json::from_str(situation).unwrap();
-                assert_eq!(
-                    tricks_left,
-                    game.hands.iter().map(|hand| hand.len()).max().unwrap()
-                );
+                assert_eq!(tricks_left, game.tricks_left());
                 assert!(game.turn().is_some());
                 assert!(game.could_be_played().len() > 1);
             }

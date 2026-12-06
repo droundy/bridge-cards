@@ -538,7 +538,7 @@ pub(crate) fn contracted_fits(
     // A game with no fit known, and none in this hand, is bid only when
     // nothing else fits, not instead of exploring.
     let explores_first = unsure_explores && last_resort(choice, hand);
-    if waits || short_of_aces || explores_first || hand.exceeds(*max) || min.exceeds(*hand) {
+    if waits || short_of_aces || explores_first || !hand.within(*min, *max) {
         return false;
     }
     let (lo, hi) = reason.promised;
@@ -669,7 +669,7 @@ pub(crate) fn explored_fits(
     exploration: &Exploration,
     hand: &super::Hand,
 ) -> bool {
-    if hand.exceeds(*max) || min.exceeds(**hand) {
+    if !hand.within(*min, *max) {
         return false;
     }
     let slam = |points: Points| points.of(hand) >= exploration.slam;

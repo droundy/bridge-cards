@@ -70,7 +70,7 @@ impl<'a> Position<'a> {
             all: hands[0] + hands[1] + hands[2] + hands[3],
         };
         let seat = trick.len();
-        let winner = (seat > 0).then(|| table.winner_so_far());
+        let winner = (seat > 0).then(|| crate::winner_so_far(trick, trump));
         Position {
             seat,
             relative: [0, 1, 2, 3].map(|i| hands[(seat + i) % 4]),
@@ -107,7 +107,7 @@ impl<'a> Position<'a> {
         };
         let beats = self
             .winning
-            .is_some_and(|winning| self.table.beats(card, winning));
+            .is_some_and(|winning| crate::beats(card, winning, trump));
         let holds = beats && self.table.holds(card);
         let mine = self.relative[0].in_suit(suit);
         let length = mine.len().min(4) - 1;

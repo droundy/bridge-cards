@@ -1121,7 +1121,7 @@ pub(crate) fn replayed<C>(
     (viewer as usize, game.dealer as usize, game.known_bids().len()).hash(&mut hasher);
     (std::ptr::from_ref(prior) as usize, std::ptr::from_ref(evidence) as usize).hash(&mut hasher);
     let key = hasher.finish();
-    let mut replay = super::playout::copy_of(game);
+    let mut replay = game.without_connections();
     replay.hands = game.original_hands;
     replay.tricks.clear();
     replay.played.clear();
@@ -1289,7 +1289,7 @@ impl Tracker {
         };
         let first = shown == self.first;
         let trick: &[Card] = if game.played.len() == 4 { &[] } else { &game.played };
-        let trump = super::ensemble::trump_of(game);
+        let trump = game.trump();
         let unplayed = game.hands.iter().fold(Cards::EMPTY, |all, &hand| all + hand);
         let suit = card.suit();
         let led = trick.first().map(|c| c.suit());
@@ -1361,7 +1361,7 @@ impl Tracker {
         // what the evidence would make of it.
         // (`PLAY_LOC_NO_LEAD_FACTS` leaves them out, to see what they are worth.)
         if game.tricks.is_empty() && game.played.is_empty() && seat != dummy && std::env::var_os("PLAY_LOC_NO_LEAD_FACTS").is_none() {
-            let mut led = super::playout::copy_of(game);
+            let mut led = game.without_connections();
             led.play(card);
             if let Some(fact) = super::opening_lead::lead_facts(&led) {
                 let held = match fact.shows {
@@ -1625,14 +1625,14 @@ mod tests {
         evidence.weights.iter_mut().for_each(|w| *w = rng.gen_range(-1.0..1.0));
         let (mut updates, mut from_the_dummy) = (0, 0);
         for game in crate::ai::opening_lead::candidates::opening_leads(29, 20) {
-            let mut game = crate::ai::playout::copy_of(&game);
+            let mut game = game.without_connections();
             let mut trackers = trackers(&game);
             while !game.hand_done {
                 let legal: Vec<Card> = game.could_be_played().collect();
                 let card = legal[rng.gen_range(0..legal.len())];
                 let before = trackers.clone();
                 let observed: Vec<Option<Update>> = trackers.iter_mut().map(|t| t.observe(&game, card, &evidence)).collect();
-                let at = crate::ai::playout::copy_of(&game);
+                let at = game.without_connections();
                 game.play(card);
                 for ((tracker, update), before) in trackers.iter().zip(&observed).zip(&before) {
                     let beliefs = &tracker.beliefs;
@@ -1717,14 +1717,14 @@ mod tests {
             let declarer = game.dummy().unwrap() + 2;
             // Several plays of the same deal, which share their starts.
             for _ in 0..4 {
-                let mut played = crate::ai::playout::copy_of(&game);
+                let mut played = game.without_connections();
                 let mut plays = Vec::new();
                 while !played.hand_done {
                     for viewer in [declarer, declarer + 1, declarer + 3] {
                         let kept = replayed(&game, &convention, viewer, plays.iter().copied(), &prior, &evidence).unwrap();
                         let mut afresh = Tracker::new(&game, viewer).unwrap();
                         afresh.start(&game, &convention, &prior);
-                        let mut replay = crate::ai::playout::copy_of(&game);
+                        let mut replay = game.without_connections();
                         for &card in &plays {
                             afresh.observe(&replay, card, &evidence);
                             replay.play(card);
@@ -1811,7 +1811,7 @@ mod tests {
         let (mut checked, mut fourth) = (0, 0);
         for game in crate::ai::opening_lead::candidates::opening_leads(17, 120) {
             let convention = game.system.convention();
-            let mut game = crate::ai::playout::copy_of(&game);
+            let mut game = game.without_connections();
             let leader = game.turn().unwrap();
             let lead = likely_opening_leads(&Auction::new(&game).unwrap(), game.hands[leader])[0];
             let mut trackers = trackers(&game);

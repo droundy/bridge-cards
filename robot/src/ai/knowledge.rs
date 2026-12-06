@@ -6,10 +6,12 @@
 //! tests fit and score it on the double-dummy data that `bid-data` writes
 //! ([`super::datagen`]).
 
+#[cfg(test)]
 use super::opening_lead::Unseen;
 use super::Convention;
 use crate::{Bid, Seat};
 use bridge_deck::{Cards, HandValuation, Suit};
+#[cfg(test)]
 use rand::Rng;
 
 /// What a seat knows when it is about to call: its hand, and what the calls
@@ -59,6 +61,7 @@ impl Knowledge {
     /// hands from the seat: its own, the one on its left, partner's and the
     /// one on its right.  When many tries give no deal that fits, one that
     /// does not is taken, as for the opening lead.
+    #[cfg(test)]
     pub fn deals(&self, rng: &mut impl Rng, count: usize) -> Vec<[Cards; 4]> {
         Unseen::within(self.hand, [self.left, self.partner, self.right]).ensemble(rng, self.hand, count, None)
     }

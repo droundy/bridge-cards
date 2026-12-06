@@ -543,6 +543,16 @@ impl Adam {
     }
 }
 
+/// The softmax of `scores`: each one's exponential, as a share of them all.
+#[cfg(test)]
+pub(crate) fn softmax(scores: impl IntoIterator<Item = f64>) -> Vec<f64> {
+    let scores: Vec<f64> = scores.into_iter().collect();
+    let most = scores.iter().copied().fold(f64::MIN, f64::max);
+    let odds: Vec<f64> = scores.iter().map(|s| (s - most).exp()).collect();
+    let sum: f64 = odds.iter().sum();
+    odds.into_iter().map(|o| o / sum).collect()
+}
+
 /// `network` fitted to `choices` by `steps` steps of Adam, with a step that
 /// shrinks to nothing, less `penalty` times the squares of the parameters.
 #[cfg(test)]
@@ -699,13 +709,8 @@ pub(crate) struct Converged {
     /// The objective (see [`objective`]) at the start and at the end.
     pub(crate) start: f64,
     pub(crate) end: f64,
-    /// The largest part of the gradient at the end.
-    pub(crate) gradient: f64,
-    /// The objective's change over the last step, relative to its size.
-    pub(crate) change: f64,
-    /// The steps taken, and the times that the objective was worked out.
+    /// The steps taken.
     pub(crate) steps: usize,
-    pub(crate) evaluations: usize,
 }
 
 /// `network` fitted to `choices` until the objective of [`objective`] stops
@@ -772,9 +777,8 @@ pub(crate) fn climb(
     let largest = |g: &[f64]| g.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     let (mut value, mut gradient) = objective(&network);
     let start = value;
-    let mut evaluations = 1;
     let mut memory: std::collections::VecDeque<(Vec<f64>, Vec<f64>, f64)> = std::collections::VecDeque::new();
-    let (mut change, mut quiet, mut steps) = (f64::INFINITY, 0, 0);
+    let (mut quiet, mut steps) = (0, 0);
     while steps < most && largest(&gradient) >= tolerance && quiet < 5 && until.is_none_or(|u| std::time::Instant::now() < u) {
         steps += 1;
         // The direction, by the two loops of L-BFGS on what is minimized,
@@ -814,7 +818,6 @@ pub(crate) fn climb(
             let mut trial = network.clone();
             trial.params.iter_mut().zip(&q).for_each(|(w, d)| *w += step * d);
             let (v, g) = objective(&trial);
-            evaluations += 1;
             if v >= value + 1e-4 * step * slope {
                 break Some((trial, v, g));
             }
@@ -842,12 +845,11 @@ pub(crate) fn climb(
                 memory.pop_front();
             }
         }
-        change = (v - value) / value.abs().max(1e-12);
+        let change = (v - value) / value.abs().max(1e-12);
         quiet = if change < tolerance { quiet + 1 } else { 0 };
         (network, value, gradient) = (trial, v, g);
     }
-    let gradient = largest(&gradient);
-    (network, Converged { start, end: value, gradient, change, steps, evaluations })
+    (network, Converged { start, end: value, steps })
 }
 
 /// The penalty of `penalties` whose fits of the network that `start` makes

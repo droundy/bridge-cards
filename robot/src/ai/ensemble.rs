@@ -25,21 +25,17 @@
 //! gives every deal that it keeps the same weight, as though each hand were as
 //! likely as any other that would have been bid the same way.
 
-#[cfg(test)]
-use super::fitted_play::{play_likelihood_above, Model};
 use super::opening_lead::{lead_facts, likely_opening_leads, Auction, LeadShows, Unseen};
 use super::{CallMatcher, Convention, Hand, PlayAI, RandomPlay};
-use crate::{Bid, BiddingSystem, GameState, Seat};
+use crate::{Bid, GameState, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
-#[cfg(test)]
-use bridge_solver::Naive;
 use bridge_solver::{DoubleDummy, Starting};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
 /// How many deals to try for one that fits the auction before taking one that
 /// does not.
-const ATTEMPTS: usize = 1000;
+pub(crate) const ATTEMPTS: usize = 1000;
 
 /// How many deals are sampled for each one wanted in an ensemble that is to be
 /// bid as the auction was, since many of them are not.
@@ -86,12 +82,6 @@ impl Hidden {
             .filter(|&seat| seat != viewer && seat != dummy)
             .collect();
         let seats = [seats[0], seats[1]];
-        // The bids of a seat are every fourth bid, and `shown` wants to know
-        // how many seats before the next bidder they were made.
-        let bid_offset = |seat: Seat| {
-            let first = (seat as usize + 4 - game.dealer as usize) % 4;
-            (game.bids.len() + 4 - first) % 4
-        };
         let hands = |seats: [Seat; 2]| seats.map(|seat| game.hands[seat]);
         let [first, second] = hands(seats);
         let lead = lead_facts(game).and_then(|fact| {
@@ -108,13 +98,9 @@ impl Hidden {
             pool: first + second,
             forbidden: seats.map(|seat| game.shown_out[seat]),
             played: seats.map(|seat| game.original_hands[seat] - game.hands[seat]),
-            bounds: seats.map(|seat| convention.shown_bounds(&game.bids, bid_offset(seat))),
+            bounds: seats.map(|seat| convention.shown_by(game, seat)),
             bids: game.bids.clone(),
-            calls: seats.map(|seat| {
-                (0..game.bids.len())
-                    .filter(|&i| game.dealer + i == seat)
-                    .collect()
-            }),
+            calls: seats.map(|seat| game.calls_of(seat)),
             lead,
         })
     }
@@ -134,17 +120,6 @@ impl Hidden {
     /// The seats of the two hands.
     pub(crate) fn seats(&self) -> [Seat; 2] {
         self.seats
-    }
-
-    /// How many of the calls that the two hands made the robot would not have
-    /// made with the hands of `deal`, bidding by `convention`, found by asking
-    /// the convention for the bid of every hand, which takes most of a
-    /// millisecond a deal.  [`Replay::calls_missed`] says the same much faster,
-    /// and this is what it is tested against.
-    #[cfg(test)]
-    pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
-        let hands = [0, 1].map(|i| Hand::replayed(deal[i] + self.played[i]));
-        calls_missed(convention, &self.bids, &self.calls, &hands)
     }
 
     /// The auction of the two hands compiled for `convention`, so that a deal
@@ -180,8 +155,11 @@ impl Hidden {
         } else {
             count
         };
+        let Some(proposer) = self.proposer() else {
+            return Vec::new();
+        };
         let mut deals: Vec<[Cards; 2]> = (0..sampled)
-            .map_while(|_| self.sample(rng).map(|(deal, _)| deal))
+            .map(|_| self.sample_from(&proposer, rng).0)
             .collect();
         if let Some(convention) = replay {
             deals = self.closest_to_the_auction(deals, convention, count);
@@ -274,286 +252,6 @@ impl Hidden {
         dealt
     }
 
-    #[cfg(test)]
-    /// `count` deals, or as many as the budget finds, each as likely as any
-    /// other of the deals within the bounds that the calls of each hand
-    /// showed ([`Hidden::fit_the_bidding`]), and no others.  Nothing is
-    /// assumed of the calls beyond what their bounds say, so a player who bid
-    /// as the robot would not is as likely to have the hand as one who bid as
-    /// the robot would, if the hand is within the bounds.
-    pub(crate) fn within_bounds(&self, rng: &mut impl Rng, count: usize) -> Dealt {
-        let mut dealt = Dealt::default();
-        let Some(proposer) = self.proposer() else {
-            return dealt;
-        };
-        while dealt.tried < BUDGET && dealt.deals.len() < count {
-            dealt.tried += 1;
-            let deal = proposer.deal(rng);
-            if self.fit_the_bidding(&deal) && (self.lead_missed(&deal) == 0 || rng.gen_bool(MISS)) {
-                dealt.deals.push(deal);
-            }
-        }
-        dealt
-    }
-
-    #[cfg(test)]
-    /// How likely the play so far of the hidden hands makes each of `deals`,
-    /// by the play model of `reading` (see [`play_likelihood`]): a failure to
-    /// ruff, a card led from the top of a sequence or a signal says something
-    /// of the hands that it was played from.
-    pub(crate) fn likelihoods<C>(
-        &self,
-        game: &GameState<C>,
-        convention: &Convention,
-        reading: &Reading,
-        deals: &[[Cards; 2]],
-    ) -> Vec<f64> {
-        // A deal whose likelihood falls below a negligible part of the best
-        // so far is given up on early, and has none.
-        let mut best = 0.0f64;
-        deals
-            .iter()
-            .map(|&deal| {
-                let likelihood = play_likelihood_above(
-                    game,
-                    convention,
-                    self.seats,
-                    deal,
-                    reading.model,
-                    reading.temperature,
-                    best * NEGLIGIBLE,
-                );
-                best = best.max(likelihood);
-                likelihood
-            })
-            .collect()
-    }
-
-    #[cfg(test)]
-    /// Each of `deals`, moved about by `steps` steps of a random walk that
-    /// has as many deals as there are within the bounds that the calls showed,
-    /// each as likely as the play so far makes it, for the stationary
-    /// distribution: a step swaps one or more cards (as many as the toss of a
-    /// coin keeps coming up heads, to at most four) between the hands, among
-    /// those that either may hold, and is made if the new deal is within the
-    /// bounds, and by a chance of the new likelihood over the old.  Starting
-    /// from deals already chosen by their likelihoods it does not have to
-    /// find its way to the likely deals: it makes the deals that were chosen
-    /// more than once different, and so many chains of a few steps are as
-    /// good as a few of many.  Where the likely deals are few, and few of the
-    /// proposals are among them, it can find more of them than proposals do.
-    #[expect(clippy::too_many_arguments, reason = "the arguments are all of what a walk is made from")]
-    pub(crate) fn walk<C>(
-        &self,
-        rng: &mut impl Rng,
-        game: &GameState<C>,
-        convention: &Convention,
-        reading: &Reading,
-        auction: Option<&Auction2>,
-        deals: &[[Cards; 2]],
-        steps: usize,
-    ) -> Walked {
-        let mut walked = Walked::default();
-        let Some(proposer) = self.proposer() else {
-            walked.deals = deals.to_vec();
-            return walked;
-        };
-        // How likely a deal is: the chance of its play, and of its auction,
-        // where each call that the robot would not have made has a chance of
-        // at least [`WALK_MISS`], so that a deal that misses more calls is
-        // still moved toward those that miss fewer.
-        let of_the_auction = |deal: &[Cards; 2]| match auction {
-            Some((replay, miss)) => {
-                let missed = replay.calls_missed_by(&replay.hands(deal), usize::MAX).unwrap_or(0) + self.lead_missed(deal);
-                miss.max(WALK_MISS).powi(missed as i32)
-            }
-            None => WALK_MISS.powi(self.lead_missed(deal) as i32),
-        };
-        // The chance of the play of a deal, or 0 once it is under `floor`.
-        let of_the_play = |deal: [Cards; 2], floor: f64| {
-            play_likelihood_above(game, convention, self.seats, deal, reading.model, reading.temperature, floor)
-        };
-        // A deal that was chosen several times comes in a row, and has one
-        // chance, worked out once.
-        let mut last_start: Option<([Cards; 2], f64)> = None;
-        walked.deals = deals
-            .iter()
-            .map(|&start| {
-                let mut deal = start;
-                let mut chance = match last_start {
-                    Some((same, chance)) if same == start => chance,
-                    _ => of_the_play(start, 0.0) * of_the_auction(&start),
-                };
-                last_start = Some((start, chance));
-                for _ in 0..steps {
-                    let mut most = 1;
-                    while most < 4 && rng.gen_bool(0.5) {
-                        most += 1;
-                    }
-                    let mut movable = [deal[0] & proposer.free, deal[1] & proposer.free];
-                    let most = most.min(movable[0].len()).min(movable[1].len());
-                    if most == 0 {
-                        break;
-                    }
-                    let out = movable[0].pick_rng(rng, most).unwrap();
-                    let back = movable[1].pick_rng(rng, most).unwrap();
-                    let moved = [deal[0] - out + back, deal[1] - back + out];
-                    walked.proposed[most - 1] += 1;
-                    if !self.fit_the_bidding(&moved) {
-                        continue;
-                    }
-                    // The step is made if `u` times the chance now is no more
-                    // than the new chance, and so the play of the new deal
-                    // need not be worked out past the point where its chance
-                    // is less than that.
-                    let u = rng.gen_range(0.0..1.0);
-                    let by_the_auction = of_the_auction(&moved);
-                    if by_the_auction <= 0.0 && chance > 0.0 {
-                        continue;
-                    }
-                    let floor = if chance > 0.0 { u * chance / by_the_auction } else { 0.0 };
-                    let by_the_play = of_the_play(moved, floor);
-                    if chance <= 0.0 || (by_the_play > 0.0 && u * chance <= by_the_play * by_the_auction) {
-                        walked.accepted[most - 1] += 1;
-                        deal = moved;
-                        chance = by_the_play * by_the_auction;
-                    }
-                }
-                deal
-            })
-            .collect();
-        walked
-    }
-
-    #[cfg(test)]
-    /// Deals within the bounds that the calls showed (see
-    /// [`Hidden::within_bounds`]), each with its likelihood (see
-    /// [`Hidden::likelihoods`]): `reading.proposals` at a time, until the
-    /// likelihoods are worth `reading.worth` deals of weight 1, or
-    /// `reading.at_most` have been proposed.  Where the play leaves few deals
-    /// likely, that takes many proposals, and where it does not, one batch.
-    pub(crate) fn weighed_proposals<C>(
-        &self,
-        rng: &mut impl Rng,
-        game: &GameState<C>,
-        convention: &Convention,
-        reading: &Reading,
-        replay: Option<&Auction2>,
-    ) -> (Vec<[Cards; 2]>, Vec<f64>) {
-        let (mut deals, mut likelihoods) = (Vec::new(), Vec::new());
-        while deals.len() < reading.at_most {
-            let batch = reading.proposals.min(reading.at_most - deals.len());
-            let mut stuck = false;
-            let more = match replay {
-                Some((replay, miss)) => {
-                    let dealt = self.draw(rng, batch, replay, *miss, batch * TRIES_PER_DEAL);
-                    // When none is drawn, the closest are all there is, and
-                    // asking again would only find them again.
-                    stuck = dealt.deals.is_empty();
-                    if stuck {
-                        self.posterior(rng, batch, replay, *miss).deals
-                    } else {
-                        dealt.deals
-                    }
-                }
-                None => self.within_bounds(rng, batch).deals,
-            };
-            if more.is_empty() {
-                break;
-            }
-            likelihoods.extend(self.likelihoods(game, convention, reading, &more));
-            deals.extend(more);
-            let weighed: Vec<Weighted> = deals.iter().copied().zip(likelihoods.iter().copied()).collect();
-            if stuck || effective_size(&weighed) >= reading.worth {
-                break;
-            }
-        }
-        (deals, likelihoods)
-    }
-
-    #[cfg(test)]
-    /// An ensemble of about `count` deals for a play model to be compared
-    /// on: deals within the bounds that the calls showed, proposed until the
-    /// play so far makes enough of them likely ([`Hidden::weighed_proposals`]),
-    /// chosen by how likely it makes each ([`resample`]) and then, if
-    /// `reading.steps` is not 0, moved about ([`Hidden::walk`]).
-    pub(crate) fn read_the_play<C>(
-        &self,
-        rng: &mut impl Rng,
-        game: &GameState<C>,
-        convention: &Convention,
-        reading: &Reading,
-        count: usize,
-    ) -> Vec<Weighted> {
-        let auction = reading.miss.map(|miss| (self.replay(convention), miss));
-        let (deals, likelihoods) = self.weighed_proposals(rng, game, convention, reading, auction.as_ref());
-        let weighed: Vec<Weighted> = deals.iter().copied().zip(likelihoods.iter().copied()).collect();
-        let chosen = resample(rng, &deals, &likelihoods, count);
-        // Where the proposals are not worth what was asked, the play and the
-        // auction leave few deals likely, and a walk from those that were
-        // found finds more.
-        let steps = match reading.steps {
-            0 if effective_size(&weighed) < reading.worth => FALLBACK_STEPS,
-            steps => steps,
-        };
-        if steps == 0 {
-            return chosen;
-        }
-        let each: Vec<[Cards; 2]> = chosen
-            .iter()
-            .flat_map(|&(deal, times)| std::iter::repeat_n(deal, times as usize))
-            .collect();
-        self.walk(rng, game, convention, reading, auction.as_ref(), &each, steps)
-            .deals
-            .into_iter()
-            .map(|deal| (deal, 1.0))
-            .collect()
-    }
-
-    #[cfg(test)]
-    /// As [`Hidden::posterior`], but only the deals that are drawn, as many
-    /// as `count`, or fewer when `budget` deals have been tried first, with no
-    /// deals made up from the closest.  Without keeping track of those, a deal
-    /// outside the bounds that the calls showed costs no more than finding
-    /// that it is, which most are.
-    pub(crate) fn draw(
-        &self,
-        rng: &mut impl Rng,
-        count: usize,
-        replay: &Replay<2>,
-        miss: f64,
-        budget: usize,
-    ) -> Dealt {
-        let mut dealt = Dealt::default();
-        let Some(proposer) = self.proposer() else {
-            return dealt;
-        };
-        let most = most_missed(miss);
-        while dealt.tried < budget && dealt.deals.len() < count {
-            dealt.tried += 1;
-            let deal = proposer.deal(rng);
-            let hands = replay.hands(&deal);
-            if !self.fit_the_bounds(&hands) {
-                continue;
-            }
-            let lead_missed = self.lead_missed(&deal);
-            if lead_missed > most {
-                continue;
-            }
-            let Some(missed) = replay.calls_missed_by(&hands, most - lead_missed) else {
-                continue;
-            };
-            let missed = missed + lead_missed;
-            if missed == 0 {
-                dealt.exact += 1;
-            }
-            if missed == 0 || rng.gen_bool(miss.powi(missed as i32)) {
-                dealt.deals.push(deal);
-            }
-        }
-        dealt
-    }
-
     /// Whether `hands` are hands that the auction could have been made with.
     fn fit_the_bidding(&self, hands: &[Cards; 2]) -> bool {
         self.fit_the_bounds(&[0, 1].map(|i| Hand::from(hands[i] + self.played[i])))
@@ -562,10 +260,7 @@ impl Hidden {
     /// Whether `bid`, the values of the hands that bid, are within the
     /// bounds that their calls showed.
     fn fit_the_bounds(&self, bid: &[Hand; 2]) -> bool {
-        (0..2).all(|i| {
-            let (min, max) = self.bounds[i];
-            !min.exceeds(*bid[i]) && !bid[i].exceeds(max)
-        })
+        (0..2).all(|i| bid[i].within(self.bounds[i].0, self.bounds[i].1))
     }
 
     /// How the cards that are not in sight can be dealt to the two hands, so
@@ -600,30 +295,21 @@ impl Hidden {
         })
     }
 
-    /// Deal the cards that are not in sight to the two hands, so that the hands
-    /// are as large as they are and none has a card of a suit that it has shown
-    /// out of.  `None` if there is no way to do it.
-    fn deal(&self, rng: &mut impl Rng) -> Option<[Cards; 2]> {
-        Some(self.proposer()?.deal(rng))
-    }
-
-    /// One deal of the hands, in the order of `seats`, and whether it fits the
-    /// auction.  When there is no deal that fits, or too few to be found, it
-    /// is one that has the right cards in each hand and nothing else.  `None`
-    /// only when the cards cannot be dealt at all, which says that what is
-    /// known does not agree with itself.
-    pub(crate) fn sample(&self, rng: &mut impl Rng) -> Option<([Cards; 2], bool)> {
+    /// One deal of the hands, in the order of `seats`, made by `proposer`, and
+    /// whether it fits the auction.  When no deal that fits is found it is one
+    /// that has the right cards in each hand and nothing else.
+    fn sample_from(&self, proposer: &Proposer, rng: &mut impl Rng) -> ([Cards; 2], bool) {
         let mut last = None;
         for _ in 0..ATTEMPTS {
-            let hands = self.deal(rng)?;
+            let hands = proposer.deal(rng);
             // A deal against the opening lead's conventions is taken only by
             // the chance of a miss.
             if self.fit_the_bidding(&hands) && (self.lead_missed(&hands) == 0 || rng.gen_bool(MISS)) {
-                return Some((hands, true));
+                return (hands, true);
             }
             last = Some(hands);
         }
-        last.map(|hands| (hands, false))
+        (last.expect("ATTEMPTS is not zero"), false)
     }
 }
 
@@ -755,11 +441,6 @@ fn most_missed(miss: f64) -> usize {
     }
 }
 
-#[cfg(test)]
-/// How many deals [`Hidden::draw`] tries for each that it is to draw, at the
-/// most, which is a great many for an auction that few deals make.
-const TRIES_PER_DEAL: usize = 200;
-
 /// How many deals are tried for an ensemble before it is made of what has
 /// been found, with the ensemble kept to the deals that fit the auction as
 /// well as can be.
@@ -780,104 +461,9 @@ pub(crate) struct Dealt {
     pub(crate) padded: usize,
 }
 
-#[cfg(test)]
-/// The auction of the hidden hands compiled for the bidding system, with the
-/// chance of a call that the robot would not have made.
-pub(crate) type Auction2 = (Replay<2>, f64);
-
-#[cfg(test)]
-/// The least chance of a miss that [`Hidden::walk`] gives a deal.
-const WALK_MISS: f64 = 0.05;
-
-#[cfg(test)]
-/// How many steps [`Hidden::read_the_play`] walks when the deals proposed are
-/// too few to be worth what was asked.
-const FALLBACK_STEPS: usize = 10;
-
 /// A deal of the hidden hands, and how many times as much as a deal of weight
 /// 1 it counts for.
 pub(crate) type Weighted = ([Cards; 2], f64);
-
-#[cfg(test)]
-/// How an ensemble is made to agree with the play so far: by the play model
-/// `model` at `temperature` (see [`Hidden::likelihoods`]), from deals
-/// proposed `proposals` at a time until their likelihoods are worth `worth`
-/// deals of weight 1 (see [`effective_size`]) or `at_most` have been
-/// proposed, and moved about for `steps` steps ([`Hidden::walk`]).  The
-/// deals are proposed as the auction makes them likely by the bidding system
-/// of the game, where each call that the robot would not have made has the
-/// chance `miss` ([`Hidden::posterior`]), or, if there is none, as likely as
-/// any other within the bounds that the calls showed
-/// ([`Hidden::within_bounds`]).
-#[derive(Clone, Copy)]
-pub(crate) struct Reading<'a> {
-    pub(crate) model: &'a Model,
-    pub(crate) temperature: f64,
-    pub(crate) miss: Option<f64>,
-    pub(crate) proposals: usize,
-    pub(crate) at_most: usize,
-    pub(crate) worth: f64,
-    pub(crate) steps: usize,
-}
-
-#[cfg(test)]
-/// What [`Hidden::walk`] did: the deals it ended on, and how many steps of
-/// each size, of one card to four, it tried and made.
-#[derive(Debug, Default)]
-pub(crate) struct Walked {
-    pub(crate) deals: Vec<[Cards; 2]>,
-    pub(crate) proposed: [usize; 4],
-    pub(crate) accepted: [usize; 4],
-}
-
-#[cfg(test)]
-/// `deals` chosen `count` times with the chances `likelihoods` (in
-/// proportion), by systematic resampling: the deals that were chosen, and
-/// how many times each was.  `count` weights in all, unless no deal has a
-/// likelihood, when it is the first `count` deals of weight 1.
-pub(crate) fn resample(
-    rng: &mut impl Rng,
-    deals: &[[Cards; 2]],
-    likelihoods: &[f64],
-    count: usize,
-) -> Vec<Weighted> {
-    let total: f64 = likelihoods.iter().sum();
-    if !(total > 0.0 && total.is_finite()) {
-        return deals.iter().take(count).map(|&deal| (deal, 1.0)).collect();
-    }
-    let step = total / count as f64;
-    let offset = rng.gen_range(0.0..step);
-    // The `k`th point is `offset + k * step`, and not a sum of steps, whose
-    // rounding could put the last past the total.
-    let (mut passed, mut k) = (0.0, 0);
-    let mut chosen = Vec::new();
-    for (&deal, &likelihood) in deals.iter().zip(likelihoods) {
-        passed += likelihood;
-        let mut times = 0;
-        while k < count && offset + k as f64 * step < passed {
-            times += 1;
-            k += 1;
-        }
-        if times > 0 {
-            chosen.push((deal, times as f64));
-        }
-    }
-    chosen
-}
-
-#[cfg(test)]
-/// How many deals of weight 1 the `deals` are worth, the effective sample
-/// size of their weights: the square of their sum over the sum of their
-/// squares.
-pub(crate) fn effective_size(deals: &[Weighted]) -> f64 {
-    let sum: f64 = deals.iter().map(|d| d.1).sum();
-    let squares: f64 = deals.iter().map(|d| d.1 * d.1).sum();
-    if squares > 0.0 {
-        sum * sum / squares
-    } else {
-        0.0
-    }
-}
 
 /// The deal as the solver has it, for a deal of the hands that cannot be seen:
 /// the hands in the order of the play, with each card already played to this
@@ -888,11 +474,7 @@ pub(crate) fn starting_with<C>(
     deal: [Cards; 2],
 ) -> Option<(Starting, Vec<Card>)> {
     let lead = game.lead?;
-    let in_trick: Vec<Card> = if game.played.len() == 4 {
-        Vec::new()
-    } else {
-        game.played.clone()
-    };
+    let in_trick = game.current_trick().to_vec();
     let mut hands = [Cards::EMPTY; 4];
     for seat in 0..4 {
         let seat = Seat::from(seat);
@@ -900,7 +482,7 @@ pub(crate) fn starting_with<C>(
             Some(i) => deal[i],
             None => game.hands[seat],
         };
-        hands[(seat as usize + 4 - lead as usize) % 4] = cards;
+        hands[seat - lead] = cards;
     }
     for (i, &card) in in_trick.iter().enumerate() {
         hands[i] += Cards::singleton(card);
@@ -914,18 +496,28 @@ pub(crate) fn starting_with<C>(
     ))
 }
 
-/// The trump suit of the contract, if there is one.
-pub(crate) fn trump_of<C>(game: &GameState<C>) -> Option<Suit> {
-    match game.highest_contract_bid() {
-        Some(crate::Bid::Suit(_, trump)) => Some(trump),
-        _ => None,
-    }
+/// Of the cards with the best of `values`, the one that is cheapest to play:
+/// the lowest, and a trump only when there is nothing else.  The best value is
+/// the greatest if `wants_most`, and otherwise the least.
+pub(crate) fn best_cheapest(
+    values: &[(Card, f64)],
+    wants_most: bool,
+    trump: Option<Suit>,
+) -> Option<Card> {
+    let sign = if wants_most { 1.0 } else { -1.0 };
+    let best = values.iter().map(|&(_, value)| sign * value).fold(f64::MIN, f64::max);
+    values
+        .iter()
+        .filter(|&&(_, value)| (sign * value - best).abs() < 1e-9)
+        .map(|&(card, _)| card)
+        .min_by_key(|card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 })
 }
 
 /// For each card in `legal`, the tricks that the side of whoever leads this
 /// trick wins by playing it, when `starting` has every hand, with best play
 /// after that, where `in_trick` have been played to the trick already.
 /// `legal` must be every card that can be played.
+#[cfg(any(test, feature = "benchmarks"))]
 pub(crate) fn card_values(
     starting: Starting,
     trump: Option<Suit>,
@@ -941,94 +533,38 @@ pub(crate) fn card_values(
     values
 }
 
-/// How many of the tricks left the side of whoever leads this trick wins,
-/// when everything is known, after `plays` have been made to the trick.
+/// Each card that the player to play in `game` could play, with its value
+/// ([`card_values`]) in each of `deals` of the hands of `hidden`, in the
+/// order of the deals.  `None` if there is no trick being played.
 ///
-/// This is a minimax search over the rest of the trick, with alpha-beta
-/// pruning: a branch is skipped once it cannot change the value, so the value
-/// is exactly what searching every branch would find.  `alpha` and `beta` are
-/// the best that the leader's side and the other side are already sure of.
-#[cfg(test)]
-fn naive_trick_value(
-    solver: &mut Naive,
-    starting: Starting,
-    trump: Option<Suit>,
-    plays: &mut Vec<Card>,
-    mut alpha: f64,
-    mut beta: f64,
-) -> f64 {
-    if plays.len() == 4 {
-        let trick = starting.after([plays[0], plays[1], plays[2], plays[3]], trump);
-        return (solver.score(trick.starting()) + trick).mean();
-    }
-    let seat = plays.len();
-    let legal = if seat == 0 {
-        starting.hands[0]
-    } else {
-        starting.hands[seat].following_suit(plays[0].suit())
-    };
-    // The leader and the partner of the leader want the most tricks.
-    let most = seat & 1 == 0;
-    let mut best: Option<f64> = None;
-    for card in legal {
-        plays.push(card);
-        let value = naive_trick_value(solver, starting, trump, plays, alpha, beta);
-        plays.pop();
-        let so_far = match best {
-            Some(best) if most => best.max(value),
-            Some(best) => best.min(value),
-            None => value,
-        };
-        best = Some(so_far);
-        if most {
-            alpha = alpha.max(so_far);
-        } else {
-            beta = beta.min(so_far);
-        }
-        if alpha >= beta {
-            break;
+/// One solver works out every deal.  What it knows of a position holds
+/// whatever deal the position came from, since a position is every hand,
+/// so the positions that the deals share are worked out once.
+pub(crate) fn values_over<C>(
+    game: &GameState<C>,
+    hidden: &Hidden,
+    deals: &[[Cards; 2]],
+) -> Option<Vec<(Card, Vec<f64>)>> {
+    let legal = game.could_be_played();
+    let mut values: Vec<(Card, Vec<f64>)> = legal
+        .map(|card| (card, Vec::with_capacity(deals.len())))
+        .collect();
+    let mut solver = DoubleDummy::new(game.trump());
+    for &deal in deals {
+        let (starting, in_trick) = starting_with(game, hidden, deal)?;
+        let tricks = solver.tricks_after_each(starting.hands, &in_trick);
+        debug_assert!(tricks.iter().map(|&(card, _)| card).eq(legal));
+        for ((_, all), (_, tricks)) in values.iter_mut().zip(tricks) {
+            all.push(tricks as f64);
         }
     }
-    best.expect("a hand has to have a card to play")
-}
-
-/// [`card_values`] worked out by trying every play to the trick and solving
-/// what follows each with [`Naive`], which the faster solver must agree with.
-#[cfg(test)]
-fn naive_card_values(
-    starting: Starting,
-    trump: Option<Suit>,
-    in_trick: &[Card],
-    legal: Cards,
-) -> Vec<(Card, f64)> {
-    let mut solver = Naive::new(trump);
-    let mut plays = in_trick.to_vec();
-    legal
-        .map(|card| {
-            plays.push(card);
-            let value = naive_trick_value(
-                &mut solver,
-                starting,
-                trump,
-                &mut plays,
-                f64::NEG_INFINITY,
-                f64::INFINITY,
-            );
-            plays.pop();
-            (card, value)
-        })
-        .collect()
+    Some(values)
 }
 
 /// Whether the player to play a card wants the most tricks for whoever led the
 /// trick, which they do when they are on the same side.
 pub(crate) fn plays_for_the_leaders<C>(game: &GameState<C>) -> bool {
-    let in_trick = if game.played.len() == 4 {
-        0
-    } else {
-        game.played.len()
-    };
-    in_trick & 1 == 0
+    game.current_trick().len() & 1 == 0
 }
 
 /// The most tricks left for which a card is chosen by the ensemble, unless
@@ -1066,27 +602,6 @@ pub struct EnsemblePlay {
     most_tricks: usize,
 }
 
-/// How many of the calls made with `hands` the robot would not have made with
-/// them, bidding by `convention`, where `calls[i]` are the places in `bids` of
-/// the calls made with `hands[i]`.
-pub(crate) fn calls_missed(
-    convention: &Convention,
-    bids: &[Bid],
-    calls: &[Vec<usize>],
-    hands: &[Hand],
-) -> usize {
-    calls
-        .iter()
-        .zip(hands)
-        .map(|(calls, hand)| {
-            calls
-                .iter()
-                .filter(|&&call| !convention.judged(&bids[..=call]) && convention.bid_for(&bids[..call], hand) != bids[call])
-                .count()
-        })
-        .sum()
-}
-
 /// The `count` of `deals` that miss fewest calls by `missed`: the deals that
 /// the robot would have bid the auction with, and then those that miss fewest
 /// of its calls.  People do not always bid as the robot does, so there may be
@@ -1096,11 +611,6 @@ pub(crate) fn closest<D>(mut deals: Vec<D>, count: usize, missed: impl Fn(&D) ->
     deals.sort_by_cached_key(|deal| missed(deal));
     deals.truncate(count);
     deals
-}
-
-/// The convention of `system`, shared (see [`BiddingSystem::table`]).
-fn convention_of(system: BiddingSystem) -> &'static Convention {
-    system.table()
 }
 
 impl EnsemblePlay {
@@ -1145,7 +655,7 @@ impl EnsemblePlay {
         game: &GameState<C>,
         count: usize,
     ) -> Option<(Hidden, Vec<[Cards; 2]>)> {
-        let convention = convention_of(game.system);
+        let convention = game.system.table();
         let hidden = Hidden::new(game, convention)?;
         let deals = if self.replay {
             let replay = hidden.replay(convention);
@@ -1164,7 +674,7 @@ impl EnsemblePlay {
     /// leader cannot see.  Solving a lead with every trick left takes most
     /// of a second a deal, so only a few leads are tried, on a few deals.
     fn opening_lead<C>(&mut self, game: &GameState<C>) -> Option<Card> {
-        let convention = convention_of(game.system);
+        let convention = game.system.table();
         let unseen = Unseen::new(game, convention)?;
         let hand = game.hands[game.turn()?];
         let leads = likely_opening_leads(&Auction::new(game)?, hand);
@@ -1175,7 +685,7 @@ impl EnsemblePlay {
             OPENING_LEAD_DEALS,
             self.replay.then_some(convention),
         );
-        let trump = trump_of(game);
+        let trump = game.trump();
         let mut totals = vec![0; leads.len()];
         for deal in deals {
             let mut solver = DoubleDummy::new(trump);
@@ -1207,7 +717,7 @@ impl Default for EnsemblePlay {
 impl PlayAI for EnsemblePlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         let legal = game.could_be_played();
-        let tricks_left = game.hands.iter().map(|hand| hand.len()).max().unwrap_or(0);
+        let tricks_left = game.tricks_left();
         if legal.len() == 1 {
             return legal.min().unwrap();
         }
@@ -1220,43 +730,17 @@ impl PlayAI for EnsemblePlay {
         let Some((hidden, deals)) = self.ensemble(game, deals_for(tricks_left)) else {
             return RandomPlay.play(game);
         };
-        let trump = trump_of(game);
-        let mut totals: Vec<(Card, f64)> = legal.map(|card| (card, 0.0)).collect();
-        let mut dealt = 0;
-        for deal in deals {
-            let Some((starting, in_trick)) = starting_with(game, &hidden, deal) else {
-                break;
-            };
-            for (total, (card, value)) in totals
-                .iter_mut()
-                .zip(card_values(starting, trump, &in_trick, legal))
-            {
-                debug_assert_eq!(total.0, card);
-                total.1 += value;
-            }
-            dealt += 1;
-        }
-        if dealt == 0 {
+        if deals.is_empty() {
             return RandomPlay.play(game);
         }
-        // The best card, and of cards as good, the cheapest.
-        let wants_most = plays_for_the_leaders(game);
-        let better = |a: f64, b: f64| if wants_most { a > b } else { a < b };
-        let best = totals
-            .iter()
-            .map(|&(_, total)| total)
-            .fold(None, |best: Option<f64>, total| match best {
-                Some(best) if !better(total, best) => Some(best),
-                _ => Some(total),
-            })
-            .unwrap();
-        let cost = |card: Card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 };
-        totals
-            .iter()
-            .filter(|&&(_, total)| (total - best).abs() < 1e-9)
-            .map(|&(card, _)| card)
-            .min_by_key(|&card| cost(card))
-            .unwrap()
+        let Some(values) = values_over(game, &hidden, &deals) else {
+            return RandomPlay.play(game);
+        };
+        let totals: Vec<(Card, f64)> = values
+            .into_iter()
+            .map(|(card, values)| (card, values.into_iter().sum()))
+            .collect();
+        best_cheapest(&totals, plays_for_the_leaders(game), game.trump()).unwrap()
     }
 }
 
@@ -1281,7 +765,7 @@ mod tests {
             if lead_facts(&game).is_none() {
                 continue;
             }
-            let convention = convention_of(game.system);
+            let convention = game.system.table();
             let hidden = Hidden::new(&game, convention).unwrap();
             let Some(k) = hidden.seats.iter().position(|&s| s == leader) else {
                 continue;
@@ -1316,8 +800,129 @@ mod tests {
         assert!((off as f64) < 0.2 * drawn as f64, "{off} of {drawn} deals break the lead");
     }
     use crate::situations::Generator;
-    use crate::{Bid, Seated};
+    use crate::{Bid, BiddingSystem, Seated};
     use std::str::FromStr;
+
+    use bridge_solver::Naive;
+
+    /// How many of the calls made with `hands` the robot would not have made with
+    /// them, bidding by `convention`, where `calls[i]` are the places in `bids` of
+    /// the calls made with `hands[i]`.
+    fn calls_missed(
+        convention: &Convention,
+        bids: &[Bid],
+        calls: &[Vec<usize>],
+        hands: &[Hand],
+    ) -> usize {
+        calls
+            .iter()
+            .zip(hands)
+            .map(|(calls, hand)| {
+                calls
+                    .iter()
+                    .filter(|&&call| !convention.judged(&bids[..=call]) && convention.bid_for(&bids[..call], hand) != bids[call])
+                    .count()
+            })
+            .sum()
+    }
+
+    impl Hidden {
+        /// How many of the calls that the two hands made the robot would not have
+        /// made with the hands of `deal`, bidding by `convention`, found by asking
+        /// the convention for the bid of every hand, which takes most of a
+        /// millisecond a deal.  [`Replay::calls_missed`] says the same much faster,
+        /// and this is what it is tested against.
+        pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
+            let hands = [0, 1].map(|i| Hand::replayed(deal[i] + self.played[i]));
+            calls_missed(convention, &self.bids, &self.calls, &hands)
+    }
+
+    /// One deal of the hands, in the order of `seats`, and whether it fits the
+    /// auction.  When there is no deal that fits, or too few to be found, it
+    /// is one that has the right cards in each hand and nothing else.  `None`
+    /// only when the cards cannot be dealt at all, which says that what is
+    /// known does not agree with itself.
+    pub(crate) fn sample(&self, rng: &mut impl Rng) -> Option<([Cards; 2], bool)> {
+        Some(self.sample_from(&self.proposer()?, rng))
+    }
+    }
+
+    /// How many of the tricks left the side of whoever leads this trick wins,
+    /// when everything is known, after `plays` have been made to the trick.
+    ///
+    /// This is a minimax search over the rest of the trick, with alpha-beta
+    /// pruning: a branch is skipped once it cannot change the value, so the value
+    /// is exactly what searching every branch would find.  `alpha` and `beta` are
+    /// the best that the leader's side and the other side are already sure of.
+    fn naive_trick_value(
+        solver: &mut Naive,
+        starting: Starting,
+        trump: Option<Suit>,
+        plays: &mut Vec<Card>,
+        mut alpha: f64,
+        mut beta: f64,
+    ) -> f64 {
+        if plays.len() == 4 {
+            let trick = starting.after([plays[0], plays[1], plays[2], plays[3]], trump);
+            return (solver.score(trick.starting()) + trick).mean();
+        }
+        let seat = plays.len();
+        let legal = if seat == 0 {
+            starting.hands[0]
+        } else {
+            starting.hands[seat].following_suit(plays[0].suit())
+        };
+        // The leader and the partner of the leader want the most tricks.
+        let most = seat & 1 == 0;
+        let mut best: Option<f64> = None;
+        for card in legal {
+            plays.push(card);
+            let value = naive_trick_value(solver, starting, trump, plays, alpha, beta);
+            plays.pop();
+            let so_far = match best {
+                Some(best) if most => best.max(value),
+                Some(best) => best.min(value),
+                None => value,
+            };
+            best = Some(so_far);
+            if most {
+                alpha = alpha.max(so_far);
+            } else {
+                beta = beta.min(so_far);
+            }
+            if alpha >= beta {
+                break;
+            }
+        }
+        best.expect("a hand has to have a card to play")
+    }
+
+    /// [`card_values`] worked out by trying every play to the trick and solving
+    /// what follows each with [`Naive`], which the faster solver must agree with.
+    fn naive_card_values(
+        starting: Starting,
+        trump: Option<Suit>,
+        in_trick: &[Card],
+        legal: Cards,
+    ) -> Vec<(Card, f64)> {
+        let mut solver = Naive::new(trump);
+        let mut plays = in_trick.to_vec();
+        legal
+            .map(|card| {
+                plays.push(card);
+                let value = naive_trick_value(
+                    &mut solver,
+                    starting,
+                    trump,
+                    &mut plays,
+                    f64::NEG_INFINITY,
+                    f64::INFINITY,
+                );
+                plays.pop();
+                (card, value)
+            })
+            .collect()
+    }
 
     /// Some situations with `tricks_left` tricks left.
     fn games(tricks_left: usize, count: usize) -> Vec<GameState<()>> {
@@ -1407,39 +1012,6 @@ mod tests {
         assert!(fitted > 10, "only {fitted} of 40 deals fit");
     }
 
-    /// How long it takes to value every legal card in one deal, which is what
-    /// a choice of `EnsemblePlay` costs for each deal of its ensemble, for the
-    /// stages in `ENSEMBLE_STAGES` (by default 8 to 11 tricks left).
-    #[test]
-    #[ignore]
-    fn report_the_time_to_value_the_cards_of_a_deal() {
-        let stages: Vec<usize> = std::env::var("ENSEMBLE_STAGES")
-            .ok()
-            .map(|s| s.split(',').filter_map(|n| n.parse().ok()).collect())
-            .unwrap_or(vec![8, 9, 10, 11]);
-        for tricks_left in stages {
-            let mut times = Vec::new();
-            for game in games(tricks_left, 8) {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(&game, &convention).unwrap();
-                let mut rng = StdRng::seed_from_u64(1);
-                let (deal, _) = hidden.sample(&mut rng).unwrap();
-                let (starting, in_trick) = starting_with(&game, &hidden, deal).unwrap();
-                let started = std::time::Instant::now();
-                card_values(starting, trump_of(&game), &in_trick, game.could_be_played());
-                times.push(started.elapsed().as_secs_f64());
-                eprintln!("{tricks_left} tricks left: {:.3} s", times.last().unwrap());
-            }
-            times.sort_by(f64::total_cmp);
-            println!(
-                "{tricks_left} tricks left: mean {:.3} s, median {:.3} s, most {:.3} s a deal",
-                times.iter().sum::<f64>() / times.len() as f64,
-                times[times.len() / 2],
-                times[times.len() - 1],
-            );
-        }
-    }
-
     /// West opens 1NT with 15 points in SAYC, and everyone else passes, with
     /// North on lead.  The hands that North cannot see are South's and West's.
     fn one_notrump_by_west() -> GameState<()> {
@@ -1525,45 +1097,6 @@ mod tests {
             .map(|deal| hidden.calls_missed(deal, &convention))
             .collect();
         assert_eq!(missed[..10], kept[..]);
-    }
-
-    /// How many sampled deals the robot would have bid the auction with, and
-    /// how long it takes to find out.
-    #[test]
-    #[ignore]
-    fn report_how_many_deals_make_the_auction() {
-        for tricks_left in [12, 7, 3] {
-            let games = games(tricks_left, 48);
-            let mut sampled = 0;
-            let mut fit = 0;
-            let mut missed = [0usize; 6];
-            let mut exact_per_game = Vec::new();
-            let mut time = std::time::Duration::ZERO;
-            for game in &games {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(game, &convention).unwrap();
-                let mut rng = StdRng::seed_from_u64(8);
-                let mut exact = 0;
-                for _ in 0..100 {
-                    let (deal, fits) = hidden.sample(&mut rng).unwrap();
-                    let started = std::time::Instant::now();
-                    let m = hidden.calls_missed(&deal, &convention);
-                    time += started.elapsed();
-                    sampled += 1;
-                    fit += fits as usize;
-                    missed[m.min(5)] += 1;
-                    exact += (m == 0) as usize;
-                }
-                exact_per_game.push(exact);
-            }
-            exact_per_game.sort();
-            println!(
-                "{tricks_left} tricks left: {fit} of {sampled} fit the bounds; calls missed {missed:?}; \
-                 deals of 100 that make the auction, by situation {exact_per_game:?}; \
-                 {:?} a replay",
-                time / sampled as u32
-            );
-        }
     }
 
     /// Hands at random, and the hands of `game`, to try a matcher on.
@@ -1906,161 +1439,13 @@ mod tests {
                 let (deal, _) = hidden.sample(&mut rng).unwrap();
                 let (starting, in_trick) = starting_with(&game, &hidden, deal).unwrap();
                 let legal = game.could_be_played();
-                let trump = trump_of(&game);
+                let trump = game.trump();
                 assert_eq!(
                     naive_card_values(starting, trump, &in_trick, legal),
                     card_values(starting, trump, &in_trick, legal),
                     "{:?}",
                     game.bids
                 );
-            }
-        }
-    }
-
-    #[test]
-    fn resampling_chooses_the_deals_by_their_likelihoods() {
-        let mut rng = StdRng::seed_from_u64(51);
-        let game = one_notrump_by_west();
-        let convention = BiddingSystem::Sayc.convention();
-        let hidden = Hidden::new(&game, &convention).unwrap();
-        let deals = hidden.within_bounds(&mut rng, 4).deals;
-        // The second deal has no chance, the third nine times the first.
-        let chosen = resample(&mut rng, &deals, &[1.0, 0.0, 9.0, 0.0], 100);
-        assert!(chosen.iter().all(|c| c.0 != deals[1] && c.0 != deals[3]));
-        let weight = |deal: [Cards; 2]| chosen.iter().find(|c| c.0 == deal).map_or(0.0, |c| c.1);
-        assert_eq!(100.0, chosen.iter().map(|c| c.1).sum::<f64>());
-        assert_eq!(10.0, weight(deals[0]));
-        assert_eq!(90.0, weight(deals[2]));
-        // With no chance for any, the first are each chosen once.
-        let none = resample(&mut rng, &deals, &[0.0; 4], 3);
-        assert_eq!(vec![(deals[0], 1.0), (deals[1], 1.0), (deals[2], 1.0)], none);
-    }
-
-    #[test]
-    fn the_effective_size_is_the_number_of_deals_of_equal_weight() {
-        let deal = [Cards::EMPTY; 2];
-        assert_eq!(4.0, effective_size(&[(deal, 3.0); 4]));
-        let lopsided = effective_size(&[(deal, 100.0), (deal, 1.0), (deal, 1.0)]);
-        assert!(lopsided > 1.0 && lopsided < 1.1, "{lopsided}");
-        assert_eq!(0.0, effective_size(&[]));
-    }
-
-    #[test]
-    fn reading_the_play_deals_what_is_known_of_the_hidden_hands() {
-        use crate::ai::fitted_play::random_model;
-        let model = random_model(6);
-        let mut rng = StdRng::seed_from_u64(52);
-        for tricks_left in [11, 7, 3] {
-            for game in games(tricks_left, 4) {
-                let convention = convention_of(game.system);
-                let hidden = Hidden::new(&game, convention).unwrap();
-                for (miss, steps) in [(None, 0), (Some(0.1), 0), (Some(0.1), 3), (None, 3)] {
-                    let reading = Reading {
-                        model: &model,
-                        temperature: 1.0,
-                        miss,
-                        proposals: 40,
-                        at_most: 120,
-                        worth: 30.0,
-                        steps,
-                    };
-                    let ensemble = hidden.read_the_play(&mut rng, &game, convention, &reading, 20);
-                    assert!(!ensemble.is_empty());
-                    for (deal, weight) in ensemble {
-                        assert!(weight >= 1.0);
-                        assert_eq!(hidden.pool, deal[0] + deal[1]);
-                        assert!((deal[0] & deal[1]).is_empty());
-                        for i in 0..2 {
-                            assert_eq!(hidden.sizes[i], deal[i].len());
-                            assert!((deal[i] & hidden.forbidden[i]).is_empty());
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn reading_the_play_walks_when_the_proposals_are_worth_too_little() {
-        use crate::ai::fitted_play::random_model;
-        let model = random_model(9);
-        let mut rng = StdRng::seed_from_u64(55);
-        let game = games(9, 1).remove(0);
-        let convention = convention_of(game.system);
-        let hidden = Hidden::new(&game, convention).unwrap();
-        let reading = |worth| Reading {
-            model: &model,
-            temperature: 1.0,
-            miss: Some(MISS),
-            proposals: 40,
-            at_most: 40,
-            worth,
-            steps: 0,
-        };
-        // Chosen from the proposals, a deal that is chosen twice counts twice.
-        let chosen = hidden.read_the_play(&mut rng, &game, convention, &reading(0.0), 30);
-        assert_eq!(30.0, chosen.iter().map(|c| c.1).sum::<f64>());
-        // When they are worth less than is asked, each deal is a step of the
-        // walk from one, and counts once.
-        let walked = hidden.read_the_play(&mut rng, &game, convention, &reading(1e9), 30);
-        assert_eq!(30, walked.len());
-        assert!(walked.iter().all(|c| c.1 == 1.0));
-    }
-
-    #[test]
-    fn a_walk_keeps_every_deal_within_the_bounds() {
-        use crate::ai::fitted_play::random_model;
-        let model = random_model(7);
-        let mut rng = StdRng::seed_from_u64(53);
-        for game in games(9, 6) {
-            let convention = convention_of(game.system);
-            let hidden = Hidden::new(&game, convention).unwrap();
-            let reading = Reading {
-                model: &model,
-                temperature: 1.0,
-                miss: Some(MISS),
-                proposals: 30,
-                at_most: 30,
-                worth: 0.0,
-                steps: 0,
-            };
-            let auction = (hidden.replay(convention), MISS);
-            let (deals, _) = hidden.weighed_proposals(&mut rng, &game, convention, &reading, Some(&auction));
-            let deals: Vec<[Cards; 2]> = deals.into_iter().take(10).collect();
-            let walked = hidden.walk(&mut rng, &game, convention, &reading, Some(&auction), &deals, 8);
-            assert_eq!(deals.len(), walked.deals.len());
-            for deal in walked.deals {
-                assert!(hidden.fit_the_bidding(&deal));
-                assert_eq!(hidden.pool, deal[0] + deal[1]);
-                for i in 0..2 {
-                    assert_eq!(hidden.sizes[i], deal[i].len());
-                    assert!((deal[i] & hidden.forbidden[i]).is_empty());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn weighted_values_are_the_means_over_the_deals_counted_by_their_weights() {
-        use crate::ai::fitted_play::random_model;
-        use crate::ai::playout::{card_values, weighted_card_values};
-        let model = random_model(8);
-        let mut rng = StdRng::seed_from_u64(54);
-        for game in games(4, 3) {
-            let convention = convention_of(game.system);
-            let hidden = Hidden::new(&game, convention).unwrap();
-            let deals = hidden.within_bounds(&mut rng, 3).deals;
-            if deals.len() < 3 {
-                continue;
-            }
-            let cards: Vec<Card> = game.could_be_played().collect();
-            // The first deal twice, and the second and the third once.
-            let each = [deals[0], deals[0], deals[1], deals[2]];
-            let weighted = [(deals[0], 2.0), (deals[1], 1.0), (deals[2], 1.0)];
-            let plain = card_values(&game, &cards, &each, [&model, &model], convention).unwrap();
-            let by_weight = weighted_card_values(&game, &cards, &weighted, [&model, &model], convention).unwrap();
-            for (a, b) in plain.iter().zip(&by_weight) {
-                assert!((a - b).abs() < 1e-9, "{a} {b}");
             }
         }
     }
@@ -2087,15 +1472,14 @@ mod tests {
         }
         let mut checksum = 0u64;
         let mut plays = 0;
-        let warm = std::time::Instant::now();
+        // Build the tables first, so that the timing leaves that out.
         for system in [
             BiddingSystem::Sheets,
             BiddingSystem::Sayc,
             BiddingSystem::TwoOverOne,
         ] {
-            convention_of(system);
+            system.table();
         }
-        eprintln!("WARMUP secs={:.3}", warm.elapsed().as_secs_f64());
         let started = std::time::Instant::now();
         for (tricks_left, games) in &all {
             let mut player = EnsemblePlay::seeded(*tricks_left as u64);

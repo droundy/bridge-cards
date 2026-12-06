@@ -11,7 +11,7 @@
 //! price is that the cards played after the first are the model's, not
 //! the best that anyone could find.
 
-use super::ensemble::{trump_of, Hidden, Weighted};
+use super::ensemble::{best_cheapest, Hidden, Weighted};
 use super::fitted_play::{model, Model, View};
 use super::{PlayAI, RandomPlay};
 use crate::{GameState, Seat};
@@ -93,26 +93,6 @@ impl Default for PlayoutPlay {
     }
 }
 
-/// A copy of `game` without its connections.
-pub(crate) fn copy_of<C>(game: &GameState<C>) -> GameState<()> {
-    let mut copy = GameState::new();
-    copy.hands = game.hands;
-    copy.original_hands = game.original_hands;
-    copy.hand_done = game.hand_done;
-    copy.dealer = game.dealer;
-    copy.bids = game.bids.clone();
-    copy.lead = game.lead;
-    copy.played = game.played.clone();
-    copy.ns_tricks = game.ns_tricks;
-    copy.ew_tricks = game.ew_tricks;
-    copy.shown_out = game.shown_out;
-    copy.tricks = game.tricks.clone();
-    copy.system = game.system;
-    copy.hands_called_by = game.hands_called_by;
-    copy.known_calls = game.known_calls;
-    copy
-}
-
 impl PlayAI for PlayoutPlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         let legal = game.could_be_played();
@@ -136,19 +116,11 @@ impl PlayAI for PlayoutPlay {
         }
         let candidates: Vec<Card> = one_of_each_run(game).collect();
         let deals = hidden.ensemble(&mut self.rng, self.deals, self.replay.then_some(convention));
-        let Some(totals) = card_values(game, &candidates, &deals, [model, model], convention) else {
+        let Some(totals) = playout_values(game, &candidates, &deals, [model, model], convention) else {
             return RandomPlay.play(game);
         };
-        let trump = trump_of(game);
-        let cost = |card: Card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 };
-        let best = totals.iter().copied().fold(f64::MIN, f64::max);
-        candidates
-            .into_iter()
-            .zip(totals)
-            .filter(|&(_, total)| total == best)
-            .map(|(card, _)| card)
-            .min_by_key(|&card| cost(card))
-            .unwrap()
+        let totals: Vec<(Card, f64)> = candidates.into_iter().zip(totals).collect();
+        best_cheapest(&totals, true, game.trump()).unwrap()
     }
 }
 
@@ -157,8 +129,10 @@ impl PlayAI for PlayoutPlay {
 /// those of the trick: those win and lose the same tricks, so one stands
 /// for all.
 pub(crate) fn one_of_each_run<C>(game: &GameState<C>) -> Cards {
-    let all = (0..4)
-        .map(|s| game.hands[Seat::from(s)])
+    let all = game
+        .hands
+        .iter()
+        .copied()
         .chain(game.played.iter().map(|&card| Cards::singleton(card)))
         .fold(Cards::EMPTY, |all, cards| all + cards);
     game.could_be_played().lowest_of_sequences(all)
@@ -181,7 +155,7 @@ pub(crate) fn run_of(runs: &[Card], card: Card) -> usize {
 /// card from what its player can see.  Each deal is played out after each
 /// card, so that the cards are compared on the same deals.  `None` if
 /// there are no deals, or no one is to play.
-pub(crate) fn card_values<C>(
+pub(crate) fn playout_values<C>(
     game: &GameState<C>,
     cards: &[Card],
     deals: &[[Cards; 2]],
@@ -189,12 +163,12 @@ pub(crate) fn card_values<C>(
     convention: &super::Convention,
 ) -> Option<Vec<f64>> {
     let weighted: Vec<Weighted> = deals.iter().map(|&deal| (deal, 1.0)).collect();
-    weighted_card_values(game, cards, &weighted, models, convention)
+    weighted_playout_values(game, cards, &weighted, models, convention)
 }
 
-/// As [`card_values`], with the mean weighted by how much each of `deals`
+/// As [`playout_values`], with the mean weighted by how much each of `deals`
 /// counts for, so that a deal that counts for many is played out once.
-pub(crate) fn weighted_card_values<C>(
+pub(crate) fn weighted_playout_values<C>(
     game: &GameState<C>,
     cards: &[Card],
     deals: &[Weighted],
@@ -211,7 +185,7 @@ pub(crate) fn weighted_card_values<C>(
     for &(deal, weight) in deals {
         let base = dealt_as(game, seats, &deal);
         for (total, &card) in totals.iter_mut().zip(cards) {
-            let mut playout = copy_of(&base);
+            let mut playout = base.without_connections();
             playout.play(card);
             finish(&mut playout, models, convention);
             *total += weight
@@ -228,7 +202,7 @@ pub(crate) fn weighted_card_values<C>(
 /// `game` with the hands of `seats` those of `deal`, as though they had been
 /// dealt those cards and the cards that they have played.
 pub(crate) fn dealt_as<C>(game: &GameState<C>, seats: [Seat; 2], deal: &[Cards; 2]) -> GameState<()> {
-    let mut base = copy_of(game);
+    let mut base = game.without_connections();
     for (seat, cards) in seats.into_iter().zip(*deal) {
         // What the seat has played is the same in every deal.
         let played = game.original_hands[seat] - game.hands[seat];

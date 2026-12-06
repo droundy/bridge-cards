@@ -120,7 +120,11 @@ fn single_dummy_oneround(n: usize) -> Position {
 }
 
 #[scaling::input(
-    group("single dummy, high-low", "single dummy, statistical"),
+    group(
+        "single dummy, high-low",
+        "single dummy, statistical",
+        "robot decision"
+    ),
     name = "cards",
     sizes(1, 2, 3, 4, 5, 6),
     reusable
@@ -141,14 +145,8 @@ fn single_dummy_no_trump(n: usize) -> Position {
 
 /// All four players hold `n` cards, and nothing is unknown.
 fn full_deal(n: usize) -> Starting {
-    let mut rng = SmallRng::seed_from_u64(3);
-    let mut cards = Cards::ALL;
-    let mut hands = [Cards::EMPTY; 4];
-    for hand in &mut hands {
-        *hand = cards.pick_rng(&mut rng, n).unwrap();
-    }
     Starting {
-        hands,
+        hands: crate::deal(&mut SmallRng::seed_from_u64(3), n),
         unknown: Cards::EMPTY,
     }
 }
@@ -233,16 +231,6 @@ fn robot_samples(tricks_left: usize) -> usize {
         6 => 2,
         _ => 1,
     }
-}
-
-#[scaling::input(
-    group = "robot decision",
-    name = "cards",
-    sizes(2, 3, 4, 5, 6),
-    reusable
-)]
-fn robot_decision_position(n: usize) -> Position {
-    position(single_dummy(n), Some(Suit::Hearts))
 }
 
 /// What the robot does to choose a card to lead: sample deals for the cards

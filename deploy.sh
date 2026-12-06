@@ -3,6 +3,8 @@
 set -ev
 
 ./fetch-play-model.sh --exact
+# The robots play the cards by the play model, so never ship without it.
+test -s robot/src/ai/play_model.bin || { echo "There is no play model to deploy." >&2; exit 1; }
 
 cd robot
 wasm-pack build --target web --no-typescript --release
