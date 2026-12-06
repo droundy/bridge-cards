@@ -1,24 +1,22 @@
-//! The fast-training contest: a [`Player`] that plays an entry's three play
-//! models, which `contest-player` serves over its standard input and output,
-//! and the referee's parts, which `contest-referee` uses to play every entry
-//! against every other and score them by matchpoints.
-//!
-//! An entry is a declarer's model, which plays both the declarer's and the
-//! dummy's cards, and two defenders' models, one for notrump contracts and
-//! one for suit contracts.  The referee deals and bids each deal once, by
-//! SAYC, and plays it at a table for every ordered pair of entries, one
-//! declaring and one defending, the same entry included.  Before it asks a
-//! player for a card, it deals the cards that player cannot see again at
-//! random between the hands that hold them (see [`scramble`]), so that a
-//! player can only use what it may see.
+//! An entry's three play models as one [`Player`], which `bid-data` plays
+//! its deals' opening leads (and, when it plays them out, every card) with,
+//! and the parts of the fast-training contest that the data and the tests
+//! still use: its deals ([`deals`]), and [`scramble`], which deals the cards
+//! that a player cannot see again at random between the hands that hold
+//! them, so that a player can only use what it may see.  The contest's
+//! binaries, which played every entry against every other, are gone.
 
 use super::{model_card, Model, SHAPES};
 use crate::ai::Convention;
-use crate::{Action, Bid, BiddingSystem, BridgeAi, GameState, Seat, Seated};
+use crate::{Bid, GameState, Seat};
+#[cfg(test)]
+use crate::{Action, BiddingSystem, BridgeAi, Seated};
 use bridge_deck::{Card, Cards};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
-use rand::{Rng, SeedableRng};
+use rand::Rng;
+#[cfg(test)]
+use rand::SeedableRng;
 
 /// An entry's three play models, which choose its cards.
 pub struct Player {
@@ -38,12 +36,8 @@ impl Player {
         }
     }
 
-    /// The card to play in `game`, a game being played with a choice to make.
-    pub fn card(&self, game: &GameState<()>) -> Card {
-        self.card_by(game, &game.system.convention())
-    }
-
-    /// [`Player::card`], with what the calls show read by `convention`.
+    /// The card to play in `game`, a game being played with a choice to
+    /// make, with what the calls show read by `convention`.
     pub(crate) fn card_by(&self, game: &GameState<()>, convention: &Convention) -> Card {
         let model = if game.turn() == game.find_declarer() {
             &self.declarer
@@ -70,6 +64,7 @@ pub(crate) fn read_model(path: &str) -> Model {
     Model::with_params(shape, params)
 }
 
+#[cfg(test)]
 /// The deals of the contest, from `seed`: the `count` first deals that are
 /// not passed out, each bid by the robot by SAYC, with the dealer going
 /// round as the board number does, ready for the opening lead.
@@ -172,178 +167,6 @@ pub fn declarer_tricks(game: &GameState<()>) -> usize {
     }
 }
 
-/// The contract of `game`, as in `4S` or `3NTX`, and its declarer.
-pub fn contract(game: &GameState<()>) -> String {
-    let Some(last) = game.highest_contract_bid() else {
-        return "passed".into();
-    };
-    let at = game.bids.iter().rposition(|&b| b == last).unwrap();
-    let doubled = match game.bids[at..].iter().filter(|&&b| matches!(b, Bid::Double | Bid::Redouble)).count() {
-        0 => "",
-        1 => "X",
-        _ => "XX",
-    };
-    let strain = match last {
-        Bid::NT(level) => format!("{level}NT"),
-        Bid::Suit(level, suit) => format!("{level}{}", ["C", "D", "H", "S"][suit as usize]),
-        _ => unreachable!(),
-    };
-    format!("{strain}{doubled} by {:?}", game.find_declarer().unwrap())
-}
-
-/// The matchpoints of each entry from `tricks[deal][declaring][defending]`,
-/// the declarer's tricks at each table that was played: for declarer play,
-/// holding the defence fixed, a table's result against each other
-/// declarer's on the same deal scores 1 if better, ½ if the same and 0 if
-/// worse, averaged over those comparisons; for defence, likewise holding the
-/// declarer fixed.  Gives, for each entry, its mean declarer's and
-/// defenders' matchpoints on each deal on which it had a comparison, so that
-/// their errors can be taken over the deals.
-pub fn matchpoints(tricks: &[Vec<Vec<Option<usize>>>]) -> Vec<(Vec<f64>, Vec<f64>)> {
-    let n = tricks.first().map_or(0, |t| t.len());
-    let beat = |a: usize, b: usize| match a.cmp(&b) {
-        std::cmp::Ordering::Greater => 1.0,
-        std::cmp::Ordering::Equal => 0.5,
-        std::cmp::Ordering::Less => 0.0,
-    };
-    (0..n)
-        .map(|e| {
-            let mut declaring = Vec::new();
-            let mut defending = Vec::new();
-            for t in tricks {
-                let (mut d, mut dn, mut f, mut fn_) = (0.0, 0, 0.0, 0);
-                for fixed in 0..n {
-                    for other in (0..n).filter(|&o| o != e) {
-                        if let (Some(mine), Some(theirs)) = (t[e][fixed], t[other][fixed]) {
-                            d += beat(mine, theirs);
-                            dn += 1;
-                        }
-                        // The defence does better when the declarer takes fewer.
-                        if let (Some(mine), Some(theirs)) = (t[fixed][e], t[fixed][other]) {
-                            f += beat(theirs, mine);
-                            fn_ += 1;
-                        }
-                    }
-                }
-                if dn > 0 {
-                    declaring.push(d / dn as f64);
-                }
-                if fn_ > 0 {
-                    defending.push(f / fn_ as f64);
-                }
-            }
-            (declaring, defending)
-        })
-        .collect()
-}
-
-/// A hand as text, by suits from spades down, as in `SAK3 H- DQJT92 C8765`.
-pub fn hand_text(cards: Cards) -> String {
-    [bridge_deck::Suit::Spades, bridge_deck::Suit::Hearts, bridge_deck::Suit::Diamonds, bridge_deck::Suit::Clubs]
-        .iter()
-        .map(|&suit| {
-            let ranks: String = cards.in_suit(suit).rev().map(|c| c.rankchar()).collect();
-            format!("{}{}", suit.latin(), if ranks.is_empty() { "-".to_string() } else { ranks })
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// A call as text: `P`, `X`, `XX`, `1C` to `7S`, or `1NT` to `7NT`.
-pub fn call_text(bid: Bid) -> String {
-    match bid {
-        Bid::Pass => "P".to_string(),
-        Bid::Double => "X".to_string(),
-        Bid::Redouble => "XX".to_string(),
-        Bid::NT(l) => format!("{l}NT"),
-        Bid::Suit(l, s) => format!("{l}{}", s.latin()),
-    }
-}
-
-/// A card as text, such as `SA` or `HT`.
-pub fn card_text(card: Card) -> String {
-    format!("{}{}", card.suit().latin(), card.rankchar())
-}
-
-/// A card read from text, with its suit first or last, as in `SA`, `as`,
-/// `♠A`, `10H` or `H10`; or `None`.
-pub fn parse_card(text: &str) -> Option<Card> {
-    let text: String = text.trim().to_uppercase().replace("10", "T").chars().filter(|c| !c.is_whitespace()).collect();
-    let suits = ['S', 'H', 'D', 'C', '♠', '♥', '♦', '♣'];
-    let ordered = match text.chars().next()? {
-        c if suits.contains(&c) => text.clone(),
-        _ => {
-            let last = text.chars().last()?;
-            format!("{last}{}", &text[..text.len() - last.len_utf8()])
-        }
-    };
-    let cards: Cards = ordered.parse().ok()?;
-    (cards.len() == 1).then(|| cards.clone().next()).flatten()
-}
-
-/// The seat that won a trick, from its leader and its cards in order.
-fn winner(leader: Seat, cards: &[Card; 4], trump: Option<bridge_deck::Suit>) -> Seat {
-    let mut best = 0;
-    for (k, card) in cards.iter().enumerate().skip(1) {
-        let b = cards[best];
-        let beats = if card.suit() == b.suit() { card.rank() > b.rank() } else { Some(card.suit()) == trump };
-        if beats {
-            best = k;
-        }
-    }
-    leader + best
-}
-
-/// The game as the player whose turn it is sees it, as text for a person
-/// (or a Claude) to play from: the auction, the contract, the hands in sight,
-/// the tricks so far and the trick being played.
-pub fn render(game: &GameState<()>) -> String {
-    use std::fmt::Write;
-    let mut out = String::new();
-    let viewer = game.turn().unwrap();
-    let declarer = game.find_declarer().unwrap();
-    let dummy = declarer + 2;
-    let playing = game.hand_playing().unwrap();
-    let led = !game.played.is_empty() || !game.tricks.is_empty();
-    let trump = match game.highest_contract_bid() {
-        Some(Bid::Suit(_, suit)) => Some(suit),
-        _ => None,
-    };
-    let name = |s: Seat| format!("{s:?}");
-    let hand = hand_text;
-    let role = if viewer == declarer {
-        "declarer".to_string()
-    } else if viewer == declarer + 1 {
-        "defender on declarer's left".to_string()
-    } else {
-        "defender on declarer's right".to_string()
-    };
-    writeln!(out, "You are {} ({role}). Contract: {}.", name(viewer), contract(game)).unwrap();
-    let calls: Vec<String> = game
-        .bids
-        .iter()
-        .enumerate()
-        .map(|(k, b)| {
-            format!("{}:{}", &name(game.dealer + k)[..1], call_text(*b))
-        })
-        .collect();
-    writeln!(out, "Auction (dealer {}): {}", name(game.dealer), calls.join(" ")).unwrap();
-    writeln!(out, "Tricks: declarer's side {}, defenders {}.", declarer_tricks(game), game.tricks.len() - declarer_tricks(game)).unwrap();
-    writeln!(out, "Your hand ({}): {}", name(viewer), hand(game.hands[viewer])).unwrap();
-    if viewer == declarer || (led && viewer != dummy) {
-        writeln!(out, "Dummy ({}): {}", name(dummy), hand(game.hands[dummy])).unwrap();
-    }
-    for (k, (leader, cards)) in game.tricks.iter().enumerate() {
-        let shown: Vec<String> = cards.iter().enumerate().map(|(i, &c)| format!("{}:{}", &name(*leader + i)[..1], card_text(c))).collect();
-        writeln!(out, "Trick {}: {} won by {}", k + 1, shown.join(" "), name(winner(*leader, cards, trump))).unwrap();
-    }
-    let current: Vec<String> = if game.played.len() == 4 { Vec::new() } else { game.played.iter().enumerate().map(|(i, &c)| format!("{}:{}", &name(game.lead.unwrap() + i)[..1], card_text(c))).collect() };
-    writeln!(out, "Trick {} so far: {}", game.tricks.len() + 1, if current.is_empty() { "(to lead)".to_string() } else { current.join(" ") }).unwrap();
-    let legal: Vec<String> = game.could_be_played().map(card_text).collect();
-    writeln!(out, "Play from {}{}. Legal: {}", name(playing), if playing == viewer { "" } else { " (dummy)" }, legal.join(" ")).unwrap();
-    out
-}
-
 impl GameState<()> {
     /// A copy of this game.  `GameState` is not `Clone`, since its
     /// connections are not.
@@ -409,17 +232,5 @@ mod tests {
             }
         }
         assert_eq!(differ, 0, "{differ} of {asked} choices differ");
-    }
-
-    #[test]
-    fn matchpoints_of_a_better_declarer() {
-        // Entry 0 takes one more trick as declarer than the others, against
-        // every defence, and defends as they do.
-        let t = vec![vec![vec![Some(10), Some(10)], vec![Some(9), Some(9)]]];
-        let scores = matchpoints(&t);
-        assert_eq!(scores[0].0, vec![1.0]);
-        assert_eq!(scores[1].0, vec![0.0]);
-        assert_eq!(scores[0].1, vec![0.5]);
-        assert_eq!(scores[1].1, vec![0.5]);
     }
 }
