@@ -10,16 +10,17 @@
 //! P(make) = Φ((points − line) / width)
 //! ```
 //!
-//! Each line is the count at which the contract made half the time in the
-//! double-dummy data, and each width the spread of counts between a quarter
-//! and three quarters, over 1.349; they are by the declaring side's trumps
-//! and whose side declares, since the count of the seat's own hand is not
-//! the same when it declares as when it defends.  Real play takes about a
-//! sixth of a trick fewer than double dummy after a robot's lead at a suit
-//! and a third at notrump ([`super::tricks::as_experts_play`]), which costs
-//! the points of [`REAL_PLAY_SUIT`] and [`REAL_PLAY_NOTRUMP`]; [`Play::Real`]
-//! adds them to the lines, and the tests leave them out, as the data are
-//! double dummy.  Slams are left to other means.
+//! The weights of the count's parts ([`WEIGHTS`]), its lines and its widths
+//! are fitted to the double-dummy data by maximum likelihood, by the ignored
+//! test `fit_points_formula` (in `fit.rs`), which also says what each weight
+//! is worth to the fit.  The lines and widths are by the declaring side's
+//! trumps and whose side declares, since the count of the seat's own hand is
+//! not the same when it declares as when it defends.  Real play takes about
+//! a sixth of a trick fewer than double dummy after a robot's lead at a suit
+//! and a third at notrump ([`SUIT_EXPERT_LOSS`] and [`NOTRUMP_EXPERT_LOSS`]),
+//! which costs the points of [`REAL_PLAY_SUIT`] and [`REAL_PLAY_NOTRUMP`];
+//! [`Play::Real`] adds them to the lines, and the tests leave them out, as
+//! the data are double dummy.  Slams are left to other means.
 //!
 //! A player counts in whole points ([`Counting::Whole`]) from a sheet
 //! ([`Sheet`]) of two small tables: each contract's threshold, the whole
@@ -29,8 +30,10 @@
 //! The bidder weighs exactly what the sheet prints.
 
 use super::tricks::{Declarer, Knowledge};
-use bridge_deck::{Card, HandValuation, Suit};
+use bridge_deck::{HandValuation, Suit};
 
+#[cfg(test)]
+mod fit;
 pub mod pair;
 mod sheet;
 
@@ -41,11 +44,8 @@ pub use sheet::{Sheet, SheetBody};
 pub enum Counting {
     /// The two hands' high-card points alone.
     Hcp,
-    /// High-card points, adjusted for the seat's hand by values fitted to
-    /// the data (see [`count`]).
-    Decimal,
-    /// The same adjustments in whole points (and halves, for the unprotected points), for a
-    /// player to count.
+    /// High-card points, adjusted for the seat's hand and partner's trumps
+    /// by the parts of [`WEIGHTS`], for a player to count.
     Whole,
 }
 
@@ -58,9 +58,31 @@ pub enum Play {
     Real,
 }
 
-/// The points that real play costs the declarer at a suit.
+/// The chance that experts' play costs the declarer a trick against double
+/// dummy after a robot's opening lead, at notrump.  Experts, in
+/// Pavlicek's count of tournament deals (<https://www.rpbridge.net/8j45.htm>),
+/// take 0.20 tricks fewer than double dummy after the opening lead, and
+/// their leads give the declarer 0.36 more than double dummy would; our
+/// robot's leads give 0.47, or 0.11 more than experts'.  So the declarer
+/// takes 0.31 fewer with experts than double dummy after our lead.  It is
+/// only a mean from published counts, the same for every deal, and for all
+/// contracts (games lose 0.21 after the lead, against 0.16 for all), so it
+/// is rough.
+pub const NOTRUMP_EXPERT_LOSS: f64 = 0.31;
+
+/// [`NOTRUMP_EXPERT_LOSS`] in a suit: experts take 0.15 tricks fewer than
+/// double dummy after the lead, and our leads give the declarer 0.01 more
+/// than theirs.
+pub const SUIT_EXPERT_LOSS: f64 = 0.16;
+
+/// The points that real play costs the declarer at a suit, when the
+/// declarer takes a trick fewer with the chance [`SUIT_EXPERT_LOSS`].  It
+/// came from the model of tricks that the formula grew out of; refitted on
+/// the formula's own lines (`fit_points_formula`), it is 0.37, and 0.55 at
+/// notrump.
 pub const REAL_PLAY_SUIT: f64 = 0.5;
-/// The points that real play costs the declarer at notrump.
+/// The points that real play costs the declarer at notrump, with the chance
+/// [`NOTRUMP_EXPERT_LOSS`].
 pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 
 /// The points that the declaring side counts, with the seat's hand and
@@ -77,50 +99,25 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// a stack of trumps (more than half of our trumps in their suit in one of
 /// our hands) costs them.
 ///
-/// | Adjustment | [`Counting::Decimal`] | [`Counting::Whole`] |
-/// |---|---|---|
-/// | partner's trumps beyond 3 | 1.04 each | 1 each |
-/// | a short suit, by the seat's trumps | 0.28 × (trumps − 1) a point | its short points, less 1 for each trump fewer than 4 |
-/// | not protected, at a suit | −0.59 a point | −½ a point, but none in trumps |
-/// | the seat's ace, king and queen of trumps | +0.25 each | ⅛ for each of its high-card points in trumps |
-/// | not protected, at notrump | −0.35 a point | −½ a point |
-/// | defending a suit, not protected | +0.42 a point | +½ a point |
-/// | defending a suit, top trumps | −0.31 each | −⅛ for each of the seat's high-card points in their trumps |
-/// | defending a suit, a stack | −1.16 a trump | −1 a trump |
-/// | defending notrump, not protected | +0.45 a point | +½ a point |
-/// | defending notrump, a short point | −0.24 | none |
+/// | Part | we declare a suit | we declare notrump | they declare a suit | they declare notrump |
+/// |---|---|---|---|---|
+/// | the seat's short points, less 1 for each trump fewer than 4 | 1 | | | |
+/// | partner's trumps beyond 3 | 1 | | | |
+/// | the seat's points not protected (outside trumps, at our suit) | −½ | −½ | +½ | +½ |
+/// | a stack, by its trumps | | | −1 | |
+/// | the seat's high-card points in trumps | +⅛ | | −⅛ | |
 ///
+/// These are the [`WEIGHTS`] of the parts.
 /// The points that are not protected are those that `shcp` leaves out: 2
 /// of a singleton king or queen, 1 of a singleton jack or of a doubleton
 /// king, queen or jack.  In whole points everything comes from the hands'
 /// values ([`whole_count`]), so that a table's entry can weigh it.
 pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> f64 {
-    let hand = knowledge.hand;
-    let values = hand.values();
+    let values = knowledge.hand.values();
     let partner = &knowledge.partner.0;
-    let ours = declarer.ours();
-    let our_points = f64::from(values.hcp) + f64::from(partner.hcp);
-    let points = if ours { our_points } else { 40.0 - our_points };
     match counting {
-        Counting::Hcp => return points,
-        Counting::Whole => return whole_count(&values, partner, strain, ours),
-        Counting::Decimal => {}
-    }
-    let length = |suit: Suit| hand.in_suit(suit).len();
-    let all_short: usize = Suit::ALL.into_iter().map(|s| 3usize.saturating_sub(length(s))).sum();
-    let unprotected = unprotected_points(&values);
-    let Some(trumps) = strain else {
-        return if ours { points - 0.35 * unprotected } else { points + 0.45 * unprotected - 0.24 * all_short as f64 };
-    };
-    let mine = length(trumps);
-    let his = usize::from(partner.length[trumps]);
-    let top = [14, 13, 12].iter().filter(|&&rank| hand.contains(Card::new(trumps, rank))).count() as f64;
-    if ours {
-        let beyond = his.saturating_sub(3) as f64;
-        let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| 3usize.saturating_sub(length(s))).sum();
-        points + 1.04 * beyond + 0.28 * (short * mine.saturating_sub(1)) as f64 - 0.59 * unprotected + 0.25 * top
-    } else {
-        points + 0.42 * unprotected - 0.31 * top - 1.16 * stack(mine, his)
+        Counting::Hcp => whole_parts(&values, partner, strain, declarer.ours()).0,
+        Counting::Whole => whole_count(&values, partner, strain, declarer.ours()),
     }
 }
 
@@ -152,39 +149,66 @@ impl Part {
     pub(crate) const ALL: [Part; 5] = [Part::Short, Part::PartnerTrumps, Part::Unprotected, Part::Stack, Part::TrumpHonours];
 }
 
+/// The kinds of question that the parts weigh differently: we declare a
+/// suit, we declare notrump, they declare a suit, they declare notrump.
+#[cfg(test)]
+pub(crate) const KINDS: [&str; 4] = ["we declare a suit", "we declare notrump", "they declare a suit", "they declare notrump"];
+
+/// The kind of a question, an index into [`KINDS`].
+pub(crate) fn kind(strain: Option<Suit>, ours: bool) -> usize {
+    2 * usize::from(!ours) + usize::from(strain.is_none())
+}
+
+/// What each [`Part`] adds to the count for each unit of its [`amounts`], by
+/// the [`kind`] of question.  Left free to fit the double-dummy data
+/// (`fit_points_formula`, on the training part of 100,000 deals), they are
+/// 1.33, 1.37, −0.51 and 0.13 at our suit, −0.35 at our notrump, 0.45,
+/// −1.27 and −0.18 at their suit, and 0.48 at their notrump, which lowers
+/// the log loss by 0.0007 a question, against 0.012 for all the parts
+/// together.  These are rounded for a player to count.
+pub(crate) const WEIGHTS: [[f64; 5]; 4] = [
+    [1.0, 1.0, -0.5, 0.0, 0.125],
+    [0.0, 0.0, -0.5, 0.0, 0.0],
+    [0.0, 0.0, 0.5, -1.0, -0.125],
+    [0.0, 0.0, 0.5, 0.0, 0.0],
+];
+
+/// The amounts of the [`Part`]s, in whole numbers, from the values of the
+/// seat's hand, `mine`, and of partner's, `partner` (of which only the
+/// length in trumps is read), for `strain` declared by our side if `ours`:
+/// the seat's short points in each side suit less 1 for each trump fewer
+/// than 4; partner's trumps beyond three; the seat's points that are not
+/// protected, outside trumps when our side declares a suit; the trumps of a
+/// stack; and the seat's high-card points in trumps.  An amount counts only
+/// where [`WEIGHTS`] weighs it for the kind of question.
+pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; 5] {
+    let mut amounts = [0; 5];
+    let unprotected: u8 = Suit::ALL.into_iter().map(|s| mine.unprotected_in_suit[s]).sum();
+    amounts[Part::Unprotected as usize] = unprotected;
+    if let Some(trumps) = strain {
+        let mine_trumps = usize::from(mine.length[trumps]);
+        amounts[Part::TrumpHonours as usize] = mine.hcp_in_suit[trumps];
+        if ours {
+            let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine_trumps, usize::from(mine.length[s]))).sum();
+            amounts[Part::Short as usize] = short as u8;
+            amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
+            // Honours in trumps are never wasted, whatever their length.
+            amounts[Part::Unprotected as usize] -= mine.unprotected_in_suit[trumps];
+        } else {
+            amounts[Part::Stack as usize] = stack(mine_trumps, usize::from(partner.length[trumps])) as u8;
+        }
+    }
+    amounts
+}
+
 /// [`whole_count`] in its parts: the declaring side's high-card points, and
 /// what each [`Part`] adds, in the order of [`Part::ALL`].
 pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; 5]) {
     let our_points = f64::from(mine.hcp) + f64::from(partner.hcp);
     let points = if ours { our_points } else { 40.0 - our_points };
-    let unprotected = unprotected_points(mine) / 2.0;
-    let mut parts = [0.0; 5];
-    let mut set = |part: Part, value: f64| parts[part as usize] = value;
-    match strain {
-        None => set(Part::Unprotected, if ours { -unprotected } else { unprotected }),
-        Some(trumps) if ours => {
-            let mine_trumps = usize::from(mine.length[trumps]);
-            let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine_trumps, usize::from(mine.length[s]))).sum();
-            set(Part::Short, short as f64);
-            set(Part::PartnerTrumps, partner.length[trumps].saturating_sub(3) as f64);
-            // Honours in trumps are never wasted, whatever their length.
-            set(Part::Unprotected, f64::from(mine.unprotected_in_suit[trumps]) / 2.0 - unprotected);
-            set(Part::TrumpHonours, trump_points(mine, trumps));
-        }
-        Some(trumps) => {
-            set(Part::Unprotected, unprotected);
-            set(Part::Stack, -stack(usize::from(mine.length[trumps]), usize::from(partner.length[trumps])));
-            set(Part::TrumpHonours, -trump_points(mine, trumps));
-        }
-    }
-    (points, parts)
-}
-
-/// What the high-card points of a hand with `values` in `trumps` add to the
-/// side that holds them, beyond their worth as high cards: an eighth of a
-/// point each.
-pub(crate) fn trump_points(values: &HandValuation, trumps: Suit) -> f64 {
-    f64::from(values.hcp_in_suit[trumps]) / 8.0
+    let amounts = amounts(mine, partner, strain, ours);
+    let weights = WEIGHTS[kind(strain, ours)];
+    (points, std::array::from_fn(|p| weights[p] * f64::from(amounts[p])))
 }
 
 /// `x` to the nearest eighth, written as a whole number and a fraction, as
@@ -195,12 +219,6 @@ pub fn in_eighths(x: f64) -> String {
     let (whole, part) = (eighths / 8, EIGHTHS[(eighths % 8) as usize]);
     let sign = if x < 0.0 && eighths > 0 { "−" } else { "" };
     if whole == 0 && !part.is_empty() { format!("{sign}{part}") } else { format!("{sign}{whole}{part}") }
-}
-
-/// The high-card points of a hand with `values` that are not protected, as
-/// `shcp` leaves them out.
-pub(crate) fn unprotected_points(values: &HandValuation) -> f64 {
-    Suit::ALL.into_iter().map(|s| f64::from(values.unprotected_in_suit[s])).sum()
 }
 
 /// The trumps of a stack, against the opponents' suit: how many more than
@@ -237,30 +255,9 @@ const HCP_SUIT: [([f64; 5], f64); 5] = [
     ([9.2, 12.5, 15.7, 19.2, 22.8], 3.88),
 ];
 
-/// [`Counting::Decimal`]'s table.
-const DECIMAL: Table = Table {
-    suit: [
-        [
-            ([24.1, 26.5, 29.0, 31.3, 33.7], 3.24),
-            ([19.9, 22.2, 24.6, 27.1, 29.7], 2.48),
-            ([17.6, 20.2, 22.7, 25.4, 28.1], 2.69),
-            ([15.7, 18.6, 21.4, 24.4, 27.3], 3.03),
-            ([14.3, 17.5, 20.6, 24.1, 27.5], 3.33),
-        ],
-        [
-            ([22.9, 25.3, 27.7, 30.2, 32.4], 3.59),
-            ([17.4, 19.7, 22.1, 24.5, 27.0], 2.36),
-            ([14.8, 17.4, 19.8, 22.5, 25.3], 2.76),
-            ([11.4, 14.4, 17.3, 20.3, 23.2], 3.23),
-            ([8.8, 12.4, 15.5, 19.1, 22.5], 3.86),
-        ],
-    ],
-    notrump: [([19.9, 21.7, 23.6], 2.50), ([20.0, 21.8, 23.6], 2.51)],
-};
-
 /// [`Counting::Whole`]'s table.  Its lines and widths are fitted by
 /// maximum likelihood, one width for the five levels of each fit and side,
-/// on the training part of 100,000 deals (the `rules/mle_lines.py` script).
+/// on the training part of 100,000 deals (`fit_points_formula`).
 const WHOLE: Table = Table {
     suit: [
         [
@@ -380,7 +377,6 @@ fn line(counting: Counting, ours: bool, fit: Option<usize>, tricks: usize) -> Op
     }
     let table = match counting {
         Counting::Hcp => &HCP,
-        Counting::Decimal => &DECIMAL,
         Counting::Whole => &WHOLE,
     };
     let side = usize::from(!ours);

@@ -52,7 +52,7 @@ pub fn partner_points(hand: Cards, strain: Option<Suit>) -> f64 {
 /// contract made half the time, double dummy, by the better of our two
 /// declarers, fitted by maximum likelihood with one width for the five
 /// levels, on the training part of 100,000 deals.
-const PAIR_SUIT: [([f64; 5], f64); 5] = [
+pub(super) const PAIR_SUIT: [([f64; 5], f64); 5] = [
     ([24.6, 27.0, 29.4, 31.7, 34.0], 2.99),
     ([20.0, 22.4, 24.8, 27.2, 29.6], 2.36),
     ([17.7, 20.2, 22.7, 25.3, 28.0], 2.48),
@@ -61,7 +61,7 @@ const PAIR_SUIT: [([f64; 5], f64); 5] = [
 ];
 
 /// The pair lines (7 to 9 tricks) and the width at notrump.
-const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.1, 20.9, 22.6], 2.47);
+pub(super) const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.1, 20.9, 22.6], 2.47);
 
 /// The chance that our side, with `fit` trumps (`None` at notrump), takes at
 /// least `tricks` tricks when the pair count (both hands' [`own_points`]) is
