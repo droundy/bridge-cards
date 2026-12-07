@@ -35,6 +35,22 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     assert!(table.situation(&calls("1S X")).is_none());
 }
 
+#[test]
+fn it_weighs_notrump_only_with_their_suits_stopped() {
+    let table = BiddingSystem::Sayc.convention();
+    // Partner opened 1H and the opponent on the right overcalled 2S, which
+    // shows six spades.
+    let situation = table.situation(&calls("1H 2S")).unwrap();
+    let notrump = |hand: &str| -> Vec<Bid> {
+        let hand = Hand::from(hand.parse::<Cards>().unwrap());
+        situation.weigh(&hand).iter().map(|w| w.call).filter(|c| matches!(c, Bid::NT(_))).collect()
+    };
+    assert_eq!(vec![Bid::NT(2), Bid::NT(3)], notrump("S AQ3 H 2 D KJ84 C Q9853"));
+    assert_eq!(vec![Bid::NT(2), Bid::NT(3)], notrump("S KJ3 H 2 D KJ84 C Q9853"));
+    assert!(notrump("S K H 832 D KJ84 C Q9853").is_empty(), "a bare king does not stop spades");
+    assert!(notrump("S 82 H KJ94 D A8432 C Q7").is_empty());
+}
+
 /// When the judgement weighs an auction, the robot makes the call that it
 /// judges best of those that it may make, or the call of an entry that comes
 /// before it in the table and fits: it never passes for want of a call that
@@ -163,3 +179,4 @@ fn score_judged_entries() {
         changed.iter().sum::<f64>() / n
     );
 }
+

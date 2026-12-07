@@ -299,7 +299,8 @@ impl Convention {
             | Convention::Natural { .. }
             | Convention::Forced { .. }
             | Convention::Contracted { .. }
-            | Convention::Explored { .. } => Some(self.bounds()),
+            | Convention::Explored { .. }
+            | Convention::Judging { .. } => Some(self.bounds()),
             Convention::Either(options) if options.iter().all(|c| c.stated().is_some()) => {
                 Some(self.bounds())
             }
@@ -1032,21 +1033,28 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(theirs);
     }
     let w = weighed.iter().find(|w| w.call == call)?;
-    let gain = if w.score >= 0.0 {
-        format!("about {:.0} IMPs better than passing", w.score)
-    } else {
-        format!("about {:.0} IMPs worse than passing", -w.score)
-    };
+    let imps = w.score.abs().round();
+    let gain = format!(
+        "about {imps:.0} IMP{} {} than passing",
+        if imps == 1.0 { "" } else { "s" },
+        if w.score >= 0.0 { "better" } else { "worse" }
+    );
     if !full {
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
     }
-    let Bid::Suit(level, suit) = call else { return None };
-    let fit = usize::from(hand.length[suit]) + situation.fewest(suit);
-    let line = threshold(Play::Real, true, Some(fit), level + 6)?;
+    let (level, strain) = match call {
+        Bid::Suit(level, suit) => (level, Some(suit)),
+        Bid::NT(level) => (level, None),
+        _ => return None,
+    };
+    let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
+    let line = threshold(Play::Real, true, fit, level + 6)?;
+    // Notrump is weighed only with their suits stopped.
+    let stopped = if strain.is_none() { " with their suits stopped" } else { "" };
     let mut text = Text::from(format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand)))
         + format!("With your hand that counts {} for", half_points(w.count))
         + call
-        + format!(", whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
+        + format!("{stopped}, whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
@@ -1060,7 +1068,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let their_strain = super::rules::trump(pass.contract);
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
-            part_text(part, situation.part(hand, part, Some(suit), true), situation.part(hand, part, their_strain, false))
+            part_text(part, situation.part(hand, part, strain, true), situation.part(hand, part, their_strain, false))
         });
         let call = if otherwise == Bid::Pass { Text::from("pass") } else { Text::from("bid") + otherwise };
         text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
@@ -1514,3 +1522,26 @@ fn a_part_says_what_it_does_to_their_count() {
     assert_eq!("your high cards in trumps (+⅛, their count −⅜)", text(compete::Part::TrumpHonours, 0.125, -0.375));
 }
 
+
+#[test]
+fn advice_on_a_judged_notrump() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    // With their suit stopped twice over and no fit, the judgement bids game
+    // in notrump over the overcall.
+    check(
+        &[Suit(1, Diamonds), Suit(1, Spades)],
+        "S AK984 H J4 D 765 C KQ5",
+        expect![[r#"
+            Partner opened 1♦, showing at most 4 spades, at most 4 hearts, 3+ diamonds and 13–21 long high card points.
+            Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
+            Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
+            Together you have 26–34 high card points.
+            You should bid: if you passed, their 1♠ would make about 5%.
+            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT with their suits stopped, whose threshold is 24: it makes about 69%, about 5 IMPs better than passing, where their 1♠ would make about 5%.
+            ♠ 2♠ part-score: needs 8+ spades between you; that works if partner has 3+ spades (they have shown at most 4).
+            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
+            NT 1NT Competitive judgement: makes about 92%, about 2 IMPs better than passing.
+            NT 2NT Competitive judgement: makes about 86%, about 2 IMPs better than passing."#]],
+    );
+}
