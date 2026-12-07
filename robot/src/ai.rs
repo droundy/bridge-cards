@@ -2214,9 +2214,7 @@ impl Convention {
               matter of \
               judgement: of those calls, the hand makes the one that it expects to gain the \
               most IMPs over passing.  It bids a suit where it holds six cards, or eight with \
-              the fewest that partner has shown, and notrump up to game when it stops every \
-              suit that the opponents have shown four cards in (the ace, the king with one \
-              more, the queen with two or the jack with three).",
+              the fewest that partner has shown, and notrump up to game.",
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \

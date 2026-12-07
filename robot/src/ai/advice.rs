@@ -1049,12 +1049,10 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     };
     let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
     let line = threshold(Play::Real, true, fit, level + 6)?;
-    // Notrump is weighed only with their suits stopped.
-    let stopped = if strain.is_none() { " with their suits stopped" } else { "" };
     let mut text = Text::from(format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand)))
         + format!("With your hand that counts {} for", half_points(w.count))
         + call
-        + format!("{stopped}, whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
+        + format!(", whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
@@ -1393,7 +1391,10 @@ fn advice_in_competition() {
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
             ♥ 3♥ Competitive judgement: makes about 77%, about 5 IMPs better than passing.
             ♥ 4♥ Competitive judgement: makes about 44%, about 5 IMPs better than passing.
-            NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21)."#]],
+            NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21).
+            NT 1NT Competitive judgement: makes about 45%, about 4 IMPs better than passing.
+            NT 2NT Competitive judgement: makes about 34%, about 2 IMPs better than passing.
+            NT 3NT Competitive judgement: makes about 18%, about 2 IMPs better than passing."#]],
     );
 }
 
@@ -1527,8 +1528,7 @@ fn a_part_says_what_it_does_to_their_count() {
 fn advice_on_a_judged_notrump() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
-    // With their suit stopped twice over and no fit, the judgement bids game
-    // in notrump over the overcall.
+    // With no fit, the judgement bids game in notrump over the overcall.
     check(
         &[Suit(1, Diamonds), Suit(1, Spades)],
         "S AK984 H J4 D 765 C KQ5",
@@ -1538,7 +1538,7 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT with their suits stopped, whose threshold is 24: it makes about 69%, about 5 IMPs better than passing, where their 1♠ would make about 5%.
+            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT, whose threshold is 24: it makes about 69%, about 5 IMPs better than passing, where their 1♠ would make about 5%.
             ♠ 2♠ part-score: needs 8+ spades between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
             NT 1NT Competitive judgement: makes about 92%, about 2 IMPs better than passing.

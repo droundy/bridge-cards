@@ -208,8 +208,7 @@ impl Situation {
 
     /// Each call that the judgement weighs for `hand`, passing first: our
     /// bids are in suits where the hand has six cards, or where it and
-    /// partner's fewest shown make eight, and in notrump when the hand stops
-    /// the opponents' suits ([`Situation::stops_their_suits`]).  Its score is the IMPs it is
+    /// partner's fewest shown make eight, and in notrump.  Its score is the IMPs it is
     /// expected to gain over passing: for each of partner's hands, each
     /// contract's tricks are spread as the chances of the points sheet give
     /// them, from six or fewer to eleven or more (nine at notrump), ours and
@@ -245,7 +244,7 @@ impl Situation {
             .iter()
             .filter(|&&call| match call {
                 Bid::Suit(_, suit) => mine.length[suit] >= self.shortest(suit),
-                Bid::NT(_) => self.stops_their_suits(hand.cards),
+                Bid::NT(_) => true,
                 _ => false,
             })
             .map(|&call| Weighed { call, contract: call, chance: 0.0, score: 0.0, count: 0.0 })
@@ -315,19 +314,6 @@ impl Situation {
             .collect()
     }
 
-    /// Whether `held` stops every suit that the opponents have shown four
-    /// cards or more in, as the judgement asks of a hand before it weighs
-    /// notrump: the points formula counts notrump by points alone, and knows
-    /// nothing of the suit that the opponents can run.  (Double dummy, on
-    /// 10,000 test deals, the judgement gains 0.86 IMPs a deal with this and
-    /// 0.88 without; it is kept so that a judged notrump shows the stoppers.)  A suit is stopped by
-    /// the ace, the king with one more card, the queen with two or the jack
-    /// with three.
-    fn stops_their_suits(&self, held: Cards) -> bool {
-        let theirs = [self.shown[0].0, self.shown[2].0];
-        Suit::ALL.into_iter().filter(|&suit| theirs.iter().any(|shown| shown.length[suit] >= 4)).all(|suit| stops(held, suit))
-    }
-
     /// The fewest cards with which the judgement bids `suit`: six, or enough
     /// for eight with partner's fewest.
     fn shortest(&self, suit: Suit) -> u8 {
@@ -343,15 +329,6 @@ impl Situation {
         }
         (min, HandValuation::MAX)
     }
-}
-
-/// Whether `held` stops `suit`: the ace, the king with one more card, the
-/// queen with two or the jack with three.
-fn stops(held: Cards, suit: Suit) -> bool {
-    let cards = held.in_suit(suit);
-    let has = |rank: u8| cards.contains(Card::new(suit, rank));
-    let length = cards.len();
-    has(14) || (has(13) && length >= 2) || (has(12) && length >= 3) || (has(11) && length >= 4)
 }
 
 /// The 13 cards from `from` in `cards`, drawn at random from those at `from`
