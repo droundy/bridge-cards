@@ -126,6 +126,10 @@ pub(crate) struct Reading {
     pub(crate) band: Vec<(u8, f64, f64)>,
     /// The bidder's typical length in the bid's suit, or 0 at notrump.
     length: usize,
+    /// Whether the judgement makes the bid with any number of points in
+    /// the band; if not, the band is every number that the hands dealt
+    /// have, and shows nothing.
+    made: bool,
     /// What the bidder assumed of partner's part of the count in the bid's
     /// strain ([`pair::partner_points`](super::points_formula::pair::partner_points)):
     /// the mean over the public partner's hands.
@@ -532,14 +536,15 @@ impl Situation {
                 })
             })
             .collect();
-        if points.iter().any(|p| p.3) {
+        let made = points.iter().any(|p| p.3);
+        if made {
             points.retain(|p| p.3);
         }
         let total: f64 = points.iter().map(|p| p.2).sum();
         let band = points.into_iter().map(|(hcp, own, dealt, _)| (hcp, own, dealt / total)).collect();
         let assumed = public.iter().map(|p| whole_count(&HandValuation::MIN, p, strain, true)).sum::<f64>() / public.len() as f64;
         let length = strain.map_or(0, |suit| usize::from(typical.length[suit]));
-        let reading = Arc::new(Reading { band, length, assumed });
+        let reading = Arc::new(Reading { band, length, made, assumed });
         readings.lock().unwrap().push((call, reading.clone()));
         reading
     }
@@ -554,12 +559,32 @@ impl Situation {
     /// What the bidder's own calls have shown, with what `call` shows by its
     /// length.
     fn bidder_bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
-        (self.own.0.max(self.bounds(call).0), self.own.1)
+        (self.own.0.max(self.length_bounds(call).0), self.own.1)
+    }
+
+    /// The fewest and the most high-card points of the band that `call`, a
+    /// bid against the opponents, reads as, if it shows any.
+    fn band(&self, call: Bid) -> Option<(u8, u8)> {
+        if call == Bid::Pass || !matches!(self.kind, Kind::Compete { .. }) {
+            return None;
+        }
+        let reading = self.reading(call);
+        let (first, last) = (reading.band.first()?, reading.band.last()?);
+        reading.made.then_some((first.0, last.0))
+    }
+
+    /// The call of the most expected IMPs of those `weighed` for a hand of
+    /// `hcp` high-card points whose band holds them: a bid means its band,
+    /// so the judgement makes it only with a hand that the band describes.
+    fn choose(&self, weighed: &[Weighed], hcp: u8) -> Bid {
+        let mut weighed: Vec<&Weighed> = weighed.iter().collect();
+        weighed.sort_by(|a, b| b.score.total_cmp(&a.score));
+        weighed.into_iter().map(|w| w.call).find(|&call| self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hcp))).unwrap_or(Bid::Pass)
     }
 
     /// The call that the judgement makes with `hand`.
     pub(crate) fn best(&self, hand: &Hand) -> Bid {
-        *self.judged(hand).best.get_or_init(|| best_of(&self.weigh(hand)))
+        *self.judged(hand).best.get_or_init(|| self.choose(&self.weigh(hand), hand.hcp))
     }
 
     /// The parts of the count that made the judgement's `chosen` call with
@@ -572,7 +597,7 @@ impl Situation {
         Part::ALL
             .into_iter()
             .filter_map(|part| {
-                let instead = best_of(&self.weigh_without(hand, Some(part)));
+                let instead = self.choose(&self.weigh_without(hand, Some(part)), hand.hcp);
                 (instead != chosen).then_some((part, instead))
             })
             .collect()
@@ -604,13 +629,22 @@ impl Situation {
         6u8.min(8u8.saturating_sub(self.shown[1].0.length[suit]))
     }
 
-    /// What a call of `call` shows, as bounds: a bid against the
-    /// opponents in a suit shows six cards, or enough for eight with
-    /// partner's fewest; nothing else shows anything.  What partner makes of
-    /// a judged bid is a band of the bidder's strength
-    /// ([`Situation::reading`]), which is not bounds: it is read from a
-    /// typical hand, and leaves out some hands that make the bid.
+    /// What a call of `call` shows, as bounds: a bid against the opponents
+    /// shows its length ([`Situation::length_bounds`]) and the fewest to the
+    /// most high-card points of the band that it reads as
+    /// ([`Situation::reading`]), which the judgement keeps to
+    /// ([`Situation::choose`]); a pass and a response show nothing.
     pub(crate) fn bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
+        let (mut min, mut max) = self.length_bounds(call);
+        if let Some((least, most)) = self.band(call) {
+            (min.hcp, max.hcp) = (least, most);
+        }
+        (min, max)
+    }
+
+    /// What `call` shows by its length: a bid against the opponents in a
+    /// suit, six cards or enough for eight with partner's fewest.
+    fn length_bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
         let mut min = HandValuation::MIN;
         if let (Kind::Compete { .. }, Bid::Suit(_, suit)) = (&self.kind, call) {
             min.length[suit] = self.shortest(suit);
