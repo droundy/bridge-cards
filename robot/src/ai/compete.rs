@@ -15,10 +15,10 @@
 //! on, and the judgement weighs again when it is.  A game of ours that fails
 //! is scored doubled once the opponents have shown any strength, and
 //! nothing else is doubled.  On 10,000 test deals, double dummy, against
-//! the tables without the judgement, that gains 0.65 IMPs a deal scored
-//! undoubled, and nothing (−0.002) with every contract that goes two or
-//! more down doubled; counting their overtricks and doubling nothing, it
-//! gained 0.88 and lost 0.81.  Partner's further calls, the opponents' and
+//! the tables without the judgement, that gains 0.66 IMPs a deal scored
+//! undoubled, and loses 0.24 with every contract that goes two or more down
+//! doubled; counting their overtricks and doubling nothing, it gained 0.88
+//! and lost 0.81.  Partner's further calls, the opponents' and
 //! slams are left out.
 //!
 //! After our judged bid and a pass, partner weighs passing against raising
