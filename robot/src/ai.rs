@@ -782,10 +782,12 @@ pub enum Convention {
         the_name: &'static str,
         auctions: Auctions,
     },
-    /// A pass, or a natural bid in a suit or notrump up to game, when the opponents have
-    /// bid last, which means whatever the competitive judgement makes it
-    /// mean (see `compete`).  Like `Natural`, it is a default, and only where
-    /// the judgement weighs the calls ([`compete::judges`]).
+    /// A pass, or a natural bid in a suit or notrump up to game, when the
+    /// opponents have bid last, or a pass or raise of partner's judged bid
+    /// when the opponents have passed it, which means whatever the
+    /// competitive judgement makes it mean (see `compete`).  Like `Natural`,
+    /// it is a default, and only where the judgement weighs the calls
+    /// ([`compete::judges`], [`compete::responds`]).
     Judged {
         the_name: &'static str,
         auctions: Auctions,
@@ -1252,10 +1254,11 @@ impl Convention {
                     default = Some(i);
                 }
                 Convention::Judged { auctions, .. }
-                    if default.is_none()
-                        && auctions.matches(bids)
-                        && compete::judges(&bids[..bids.len() - 1])
-                        && !(bids.last() == Some(&Bid::Pass) && compete::passes_out(&bids[..bids.len() - 1])) =>
+                    if default.is_none() && auctions.matches(bids) && {
+                        let (history, call) = (&bids[..bids.len() - 1], bids[bids.len() - 1]);
+                        (compete::judges(history) && !(call == Bid::Pass && compete::passes_out(history)))
+                            || compete::responds(self, history, call)
+                    } =>
                 {
                     default = Some(i);
                 }
@@ -2232,6 +2235,9 @@ impl Convention {
               trumps.  Each count, set against the contract's threshold, gives the chances of \
               each number of tricks, and so the score of our contract and of letting theirs \
               be played.",
+                "When the opponents pass our judged bid, partner weighs passing against \
+              raising it up to game the same way, counting the two hands together, with \
+              the hands that would have made the bid.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
               auction, where a double may be better, and auctions in which our side has \
               redoubled.",

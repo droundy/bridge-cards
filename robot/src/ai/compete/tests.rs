@@ -29,8 +29,10 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     let best = weighed.iter().map(|w| w.score).fold(f64::MIN, f64::max);
     assert_eq!(best, weighed.iter().find(|w| w.call == choice).unwrap().score);
     assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
-    // No judgement when the last contract is ours, or has been doubled.
-    assert!(table.situation(&calls("1H 2S 3H P")).is_none());
+    // No judgement when the last contract is ours, unless it is a judged
+    // bid of partner's, or when it has been doubled.
+    assert!(table.situation(&calls("1H 2S X P")).is_none());
+    assert!(table.situation(&calls("1H P 2H P")).is_none());
     assert!(table.situation(&calls("1S")).is_some());
     assert!(table.situation(&calls("1S X")).is_none());
 }
@@ -49,6 +51,44 @@ fn it_weighs_notrump_only_with_their_suits_stopped() {
     assert_eq!(vec![Bid::NT(2), Bid::NT(3)], notrump("S KJ3 H 2 D KJ84 C Q9853"));
     assert!(notrump("S K H 832 D KJ84 C Q9853").is_empty(), "a bare king does not stop spades");
     assert!(notrump("S 82 H KJ94 D A8432 C Q7").is_empty());
+}
+
+#[test]
+fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
+    let table = BiddingSystem::Sayc.convention();
+    // Partner's 3H over the opening 1S was the judgement's, and the opener's
+    // partner has passed.
+    assert!(matches!(table.refine(&calls("1S 3H")), Some(Convention::Judging { .. })));
+    let situation = table.situation(&calls("1S 3H P")).unwrap();
+    assert_eq!(Some(Bid::Suit(3, Suit::Hearts)), situation.responding_to());
+    let hand = Hand::from("S KJ852 H A732 D JT7 C Q".parse::<Cards>().unwrap());
+    let weighed = situation.weigh(&hand);
+    assert_eq!(vec![Bid::Pass, Bid::Suit(4, Suit::Hearts)], weighed.iter().map(|w| w.call).collect::<Vec<_>>());
+    assert_eq!(Bid::Suit(3, Suit::Hearts), weighed[0].contract);
+    assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
+    assert!(weighed[1].chance < weighed[0].chance, "4H makes less often than 3H");
+    assert_eq!(Bid::Suit(4, Suit::Hearts), situation.best(&hand));
+    // Nothing to raise to below game after partner's judged game.
+    assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
+}
+
+/// Partner reads a judged bid by the hands with which the judgement makes
+/// it, as partner deals them.
+#[test]
+fn partner_reads_a_judged_bid_by_the_hands_that_make_it() {
+    let table = BiddingSystem::Sayc.convention();
+    let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
+    // The hand that made it is read as one that makes it.
+    let hand = "S 4 H KQJ854 D 93 C J932".parse::<Cards>().unwrap();
+    assert!(situation.makes(call, hand, &situation.reading(call)));
+    let partner = "S KJ852 H A732 D JT7 C Q".parse::<Cards>().unwrap();
+    let (bidders, made) = situation.bidders(call, partner, &mut situation.rng(call));
+    // Few hands hold six hearts and fit the opening on the left, and of
+    // those few make the bid, so fewer than `DEALT` are found.
+    assert!(made && bidders.len() >= 10, "{} hands", bidders.len());
+    for bidder in bidders {
+        assert!(bidder.in_suit(Suit::Hearts).len() >= 6 && (bidder & partner).is_empty());
+    }
 }
 
 /// When the judgement weighs an auction, the robot makes the call that it
@@ -178,5 +218,113 @@ fn score_judged_entries() {
         (variance / changed.len().max(1) as f64).sqrt(),
         changed.iter().sum::<f64>() / n
     );
+}
+
+
+/// How the judged bids of the test deals read, at most `COMPETE_DEALS` of
+/// them, bid by their systems' tables: how often the reading of each bid
+/// ([`Situation::bidders`]) takes the hand that made it for one that makes
+/// it, how long reading a bid and responding to it take, how often the
+/// response raises, and how many judged bids make less than half the time,
+/// by level, with what they would cost if doubled when down, double dummy.
+#[test]
+#[ignore = "bids thousands of deals"]
+fn read_judged_bids() {
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(2000, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne].into_iter().map(|s| (s, s.convention())).collect();
+    #[derive(Default)]
+    struct Count {
+        bids: usize,
+        read_as_made: usize,
+        reading: f64,
+        responses: usize,
+        raises: usize,
+        responding: f64,
+        doubtful: [usize; 6],
+        doubtful_down: [usize; 6],
+        doubled_cost: [i32; 6],
+    }
+    let counts: Vec<Count> = records
+        .par_iter()
+        .map(|record| {
+            let mut count = Count::default();
+            let (_, table) = tables.iter().find(|(s, _)| *s == record.system).unwrap();
+            let mut bids: Vec<Bid> = Vec::new();
+            while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                let seat = record.dealer + bids.len();
+                let hand = Hand::from(record.hands[seat]);
+                let started = std::time::Instant::now();
+                let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hand) };
+                let took = started.elapsed().as_secs_f64();
+                bids.push(bid);
+                let Some(Convention::Judging { situation, call, .. }) = table.refine(&bids) else { continue };
+                if situation.responding_to().is_some() {
+                    count.responses += 1;
+                    count.responding += took;
+                    count.raises += usize::from(call != Bid::Pass);
+                    continue;
+                }
+                if call == Bid::Pass {
+                    continue;
+                }
+                count.bids += 1;
+                let started = std::time::Instant::now();
+                let reading = situation.reading(call);
+                situation.bidders(call, record.hands[seat + 2], &mut situation.rng(call));
+                count.reading += started.elapsed().as_secs_f64();
+                count.read_as_made += usize::from(situation.makes(call, hand.cards, &reading));
+                let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
+                if w.chance < 0.5 {
+                    let level = call.level().unwrap() - 1;
+                    count.doubtful[level] += 1;
+                    let strain = trump(call);
+                    let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
+                    let tricks = usize::from(record.tricks[seat][s]);
+                    if tricks < call.level().unwrap() + 6 {
+                        count.doubtful_down[level] += 1;
+                        let (level, strain) = (call.level().unwrap(), trump(call));
+                        count.doubled_cost[call.level().unwrap() - 1] += imps(score(level, strain, false, tricks) - score(level, strain, true, tricks));
+                    }
+                }
+            }
+            count
+        })
+        .collect();
+    let total = counts.into_iter().fold(Count::default(), |mut t, c| {
+        t.bids += c.bids;
+        t.read_as_made += c.read_as_made;
+        t.reading += c.reading;
+        t.responses += c.responses;
+        t.raises += c.raises;
+        t.responding += c.responding;
+        for l in 0..6 {
+            t.doubtful[l] += c.doubtful[l];
+            t.doubtful_down[l] += c.doubtful_down[l];
+            t.doubled_cost[l] += c.doubled_cost[l];
+        }
+        t
+    });
+    println!(
+        "{} deals: {} judged bids, {:.1}% read as made by the hand that made them, {:.1} ms a reading; {} responses, {} raises, {:.1} ms a response",
+        records.len(),
+        total.bids,
+        100.0 * total.read_as_made as f64 / total.bids.max(1) as f64,
+        1000.0 * total.reading / total.bids.max(1) as f64,
+        total.responses,
+        total.raises,
+        1000.0 * total.responding / total.responses.max(1) as f64
+    );
+    for l in 0..6 {
+        if total.doubtful[l] > 0 {
+            println!(
+                "level {}: {} judged bids make less than half the time, {} go down double dummy, costing {} IMPs more if doubled",
+                l + 1,
+                total.doubtful[l],
+                total.doubtful_down[l],
+                total.doubled_cost[l]
+            );
+        }
+    }
 }
 
