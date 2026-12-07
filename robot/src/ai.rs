@@ -2234,7 +2234,9 @@ impl Convention {
               hand, and an eighth of a point less for each of your high card points in their \
               trumps.  Each count, set against the contract's threshold, gives the chances of \
               each number of tricks, and so the score of our contract and of letting theirs \
-              be played.",
+              be played.  Their contract counts without its overtricks, since they would \
+              show the strength that takes them by bidding on.  A game of ours that fails \
+              counts as doubled, once the opponents have shown any strength.",
                 "When the opponents pass our judged bid, partner weighs passing against \
               raising it up to game the same way, counting the two hands together, with \
               the hands that would have made the bid.",

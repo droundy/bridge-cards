@@ -133,8 +133,10 @@ fn final_contract(bids: &[Bid], dealer: Seat) -> Option<(Bid, Seat, bool)> {
 }
 
 /// Our side's score in double dummy (as the data give it) of the auction
-/// `bids` from `dealer`, for the side of `ours`.
-fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat) -> i32 {
+/// `bids` from `dealer`, for the side of `ours`; if `penalised`, a contract
+/// that goes two or more down is scored doubled, as opponents who saw
+/// every good penalty would make it.
+fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised: bool) -> i32 {
     let Some((contract, declarer, doubled)) = final_contract(bids, dealer) else { return 0 };
     let strain = match contract {
         Bid::Suit(_, suit) => Some(suit),
@@ -142,7 +144,8 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat) -> i32 {
     };
     let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
     let tricks = usize::from(record.tricks[declarer][s]);
-    let points = score(contract.level().unwrap(), strain, doubled, tricks);
+    let level = contract.level().unwrap();
+    let points = score(level, strain, doubled || (penalised && tricks + 2 <= level + 6), tricks);
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
@@ -178,7 +181,7 @@ fn score_judged_entries() {
         })
         .collect();
     let started = std::time::Instant::now();
-    let gains: Vec<[Option<i32>; 2]> = records
+    let gains: Vec<[Option<[i32; 2]>; 2]> = records
         .par_iter()
         .map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
@@ -195,25 +198,27 @@ fn score_judged_entries() {
             let plain = bid([false; 4]);
             [Seat::South, Seat::West].map(|side| {
                 let judged = bid(std::array::from_fn(|i| i == side as usize || i == (side + 2) as usize));
-                (judged != plain).then(|| imps(our_score(record, &judged, dealer, side) - our_score(record, &plain, dealer, side)))
+                (judged != plain).then(|| [false, true].map(|penalised| imps(our_score(record, &judged, dealer, side, penalised) - our_score(record, &plain, dealer, side, penalised))))
             })
         })
         .collect();
-    let changed: Vec<f64> = gains.iter().flatten().flatten().map(|&g| f64::from(g)).collect();
-    let n = (gains.len() * 2) as f64;
-    let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
-    let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
-    println!(
-        "{} deals, each side judging in turn, in {:.0} s: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
-        gains.len(),
-        started.elapsed().as_secs_f64(),
-        changed.len(),
-        n,
-        100.0 * changed.len() as f64 / n,
-        mean,
-        (variance / changed.len().max(1) as f64).sqrt(),
-        changed.iter().sum::<f64>() / n
-    );
+    for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
+        let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
+        let n = (gains.len() * 2) as f64;
+        let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
+        let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
+        println!(
+            "{} deals, each side judging in turn, in {:.0} s, scored {scoring}: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
+            gains.len(),
+            started.elapsed().as_secs_f64(),
+            changed.len(),
+            n,
+            100.0 * changed.len() as f64 / n,
+            mean,
+            (variance / changed.len().max(1) as f64).sqrt(),
+            changed.iter().sum::<f64>() / n
+        );
+    }
 }
 
 
@@ -309,6 +314,12 @@ fn read_judged_bids() {
         total.raises,
         1000.0 * total.responding / total.responses.max(1) as f64
     );
+    let sayc = BiddingSystem::Sayc.convention();
+    if let Some(Convention::Judging { situation, call, .. }) = sayc.refine(&calls("1S 3H")) {
+        println!("1S (3H) reads as {:?}", situation.reading(call).band.iter().map(|&(hcp, _, chance)| format!("{hcp}:{:.0}%", 100.0 * chance)).collect::<Vec<_>>());
+    } else {
+        println!("1S (3H) is not judged");
+    }
     for l in 0..6 {
         if total.doubtful[l] > 0 {
             println!(

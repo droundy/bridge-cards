@@ -1403,10 +1403,10 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 87%.
-            Suggested: 2♥ Competitive judgement. Partner probably holds about 14 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 6 IMPs better than passing, where their 1♠ would make about 87%.
+            Suggested: 2♥ Competitive judgement. Partner probably holds about 14 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, where their 1♠ would make about 87%.
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
-            ♥ 3♥ Competitive judgement: makes about 77%, about 5 IMPs better than passing.
-            ♥ 4♥ Competitive judgement: makes about 44%, about 5 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 77%, about 4 IMPs better than passing.
+            ♥ 4♥ Competitive judgement: makes about 44%, about 3 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21)."#]],
     );
 }
@@ -1551,8 +1551,8 @@ fn advice_on_a_judged_raise() {
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 14+ high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 85%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 7 high card points. Partner's bid took you for about 10 in points and trumps beyond three, and you have 15. Together your hands count about 24½ for 4♥: it makes about 59%, about 2 IMPs better than passing, where partner's 3♥ would make about 85%.
+            You should bid: if you passed, partner's 3♥ would make about 94%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Partner's bid took you for about 10 in points and trumps beyond three, and you have 15. Together your hands count about 26½ for 4♥: it makes about 76%, about 4 IMPs better than passing, where partner's 3♥ would make about 94%.
             ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 19+ high card points.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points."#]],
     );
@@ -1573,7 +1573,7 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT with their suits stopped, whose threshold is 24: it makes about 69%, about 5 IMPs better than passing, where their 1♠ would make about 5%.
+            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT with their suits stopped, whose threshold is 24: it makes about 69%, about 4 IMPs better than passing, where their 1♠ would make about 5%.
             ♠ 2♠ part-score: needs 8+ spades between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
             NT 1NT Competitive judgement: makes about 92%, about 2 IMPs better than passing.
