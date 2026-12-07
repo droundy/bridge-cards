@@ -312,8 +312,7 @@ impl Situation {
 
     /// Each call that the judgement weighs for `hand`, passing first: our
     /// bids are in suits where the hand has six cards, or where it and
-    /// partner's fewest shown make eight, and in notrump when the hand stops
-    /// the opponents' suits ([`Situation::stops_their_suits`]).  Its score is the IMPs it is
+    /// partner's fewest shown make eight, and in notrump.  Its score is the IMPs it is
     /// expected to gain over passing: for each of partner's hands, each
     /// contract's tricks are spread as the chances of the points sheet give
     /// them, from six or fewer to eleven or more (nine at notrump), ours and
@@ -340,15 +339,15 @@ impl Situation {
     pub(crate) fn weigh_without(&self, hand: &Hand, without: Option<Part>) -> Vec<Weighed> {
         let judged = self.judged(hand);
         match &self.kind {
-            Kind::Compete { .. } => self.weigh_over(hand, self.stops_their_suits(hand.cards), &judged.partners, without),
+            Kind::Compete { .. } => self.weigh_over(hand, &judged.partners, without),
             Kind::Respond { bidder } => self.weigh_raises(hand, &bidder.reading(self.theirs)),
         }
     }
 
     /// [`Situation::weigh_without`] against the opponents, for a hand of
-    /// values `mine` that stops their suits if `stops`, with `partners`: all
-    /// that the weighing needs of the hand.
-    fn weigh_over(&self, mine: &HandValuation, stops: bool, partners: &[HandValuation], without: Option<Part>) -> Vec<Weighed> {
+    /// values `mine`, with `partners`: all that the weighing needs of the
+    /// hand.
+    fn weigh_over(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>) -> Vec<Weighed> {
         let share = 1.0 / partners.len() as f64;
         let theirs = self.theirs;
         let doubling = self.opponents_have_shown_strength();
@@ -358,7 +357,7 @@ impl Situation {
             .iter()
             .filter(|&&call| match call {
                 Bid::Suit(_, suit) => mine.length[suit] >= self.shortest(suit),
-                Bid::NT(_) => stops,
+                Bid::NT(_) => true,
                 _ => false,
             })
             .map(|&call| Weighed { call, contract: call, chance: 0.0, score: 0.0, count: 0.0 })
@@ -531,7 +530,7 @@ impl Situation {
                 let dealt = bidders.iter().filter(|b| b.hcp == hcp).count();
                 (dealt > 0).then(|| {
                     let mine = HandValuation { hcp, ..typical };
-                    let makes = best_of(&self.weigh_over(&mine, strain.is_none(), public, None)) == call;
+                    let makes = best_of(&self.weigh_over(&mine, public, None)) == call;
                     (hcp, whole_count(&mine, &HandValuation::MIN, strain, true), dealt as f64, makes)
                 })
             })
@@ -603,19 +602,6 @@ impl Situation {
             .collect()
     }
 
-    /// Whether `held` stops every suit that the opponents have shown four
-    /// cards or more in, as the judgement asks of a hand before it weighs
-    /// notrump: the points formula counts notrump by points alone, and knows
-    /// nothing of the suit that the opponents can run.  (Double dummy, on
-    /// 10,000 test deals, the judgement gains 0.86 IMPs a deal with this and
-    /// 0.88 without; it is kept so that a judged notrump shows the stoppers.)  A suit is stopped by
-    /// the ace, the king with one more card, the queen with two or the jack
-    /// with three.
-    fn stops_their_suits(&self, held: Cards) -> bool {
-        let theirs = [self.shown[0].0, self.shown[2].0];
-        Suit::ALL.into_iter().filter(|&suit| theirs.iter().any(|shown| shown.length[suit] >= 4)).all(|suit| stops(held, suit))
-    }
-
     /// Whether either opponent's calls have shown any strength: a least
     /// number of points of any count.  Only then does the judgement expect
     /// them to double a game of ours that fails.
@@ -651,15 +637,6 @@ impl Situation {
         }
         (min, HandValuation::MAX)
     }
-}
-
-/// Whether `held` stops `suit`: the ace, the king with one more card, the
-/// queen with two or the jack with three.
-fn stops(held: Cards, suit: Suit) -> bool {
-    let cards = held.in_suit(suit);
-    let has = |rank: u8| cards.contains(Card::new(suit, rank));
-    let length = cards.len();
-    has(14) || (has(13) && length >= 2) || (has(12) && length >= 3) || (has(11) && length >= 4)
 }
 
 /// Whether `hand` fits `bounds`: its lengths, and its values unless the

@@ -21,7 +21,7 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     let weighed = situation.weigh(&hand);
     assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Spades)), (weighed[0].call, weighed[0].contract));
     for w in &weighed[1..] {
-        assert!(matches!(w.call, Bid::Suit(3 | 4, Suit::Hearts)), "{w:?}");
+        assert!(matches!(w.call, Bid::Suit(3 | 4, Suit::Hearts) | Bid::NT(2 | 3)), "{w:?}");
     }
     let choice = situation.best(&hand);
     // The same hand after the same calls is dealt the same partners.
@@ -37,20 +37,22 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     assert!(table.situation(&calls("1S X")).is_none());
 }
 
+/// A judged call shows what the judgement bids it with, so that later
+/// judgements, the advice and the dealt hands know it.
 #[test]
-fn it_weighs_notrump_only_with_their_suits_stopped() {
-    let table = BiddingSystem::Sayc.convention();
-    // Partner opened 1H and the opponent on the right overcalled 2S, which
-    // shows six spades.
-    let situation = table.situation(&calls("1H 2S")).unwrap();
-    let notrump = |hand: &str| -> Vec<Bid> {
-        let hand = Hand::from(hand.parse::<Cards>().unwrap());
-        situation.weigh(&hand).iter().map(|w| w.call).filter(|c| matches!(c, Bid::NT(_))).collect()
-    };
-    assert_eq!(vec![Bid::NT(2), Bid::NT(3)], notrump("S AQ3 H 2 D KJ84 C Q9853"));
-    assert_eq!(vec![Bid::NT(2), Bid::NT(3)], notrump("S KJ3 H 2 D KJ84 C Q9853"));
-    assert!(notrump("S K H 832 D KJ84 C Q9853").is_empty(), "a bare king does not stop spades");
-    assert!(notrump("S 82 H KJ94 D A8432 C Q7").is_empty());
+fn a_judged_call_shows_its_bounds() {
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+        let table = system.convention();
+        // The overcall of 3H over 1S is judged, and shows six hearts.
+        let bids = calls("1S 3H");
+        assert!(matches!(table.refine(&bids), Some(Convention::Judging { .. })), "{system:?}");
+        assert_eq!(6, table.shown_bounds(&bids, 1).0.length[Suit::Hearts], "{system:?}");
+        // So the overcaller's partner, judging after 1S 3H 4S, weighs a heart
+        // raise with as few as two.
+        let situation = table.situation(&calls("1S 3H 4S")).unwrap();
+        assert_eq!(6, situation.fewest(Suit::Hearts), "{system:?}");
+        assert_eq!(2, situation.shortest(Suit::Hearts), "{system:?}");
+    }
 }
 
 #[test]
