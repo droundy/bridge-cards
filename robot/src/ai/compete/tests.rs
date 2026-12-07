@@ -61,7 +61,7 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert!(matches!(table.refine(&calls("1S 3H")), Some(Convention::Judging { .. })));
     let situation = table.situation(&calls("1S 3H P")).unwrap();
     assert_eq!(Some(Bid::Suit(3, Suit::Hearts)), situation.responding_to());
-    let hand = Hand::from("S KJ852 H A732 D JT7 C Q".parse::<Cards>().unwrap());
+    let hand = Hand::from("S KJ852 H A732 D AT7 C Q".parse::<Cards>().unwrap());
     let weighed = situation.weigh(&hand);
     assert_eq!(vec![Bid::Pass, Bid::Suit(4, Suit::Hearts)], weighed.iter().map(|w| w.call).collect::<Vec<_>>());
     assert_eq!(Bid::Suit(3, Suit::Hearts), weighed[0].contract);
@@ -72,23 +72,19 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
 }
 
-/// Partner reads a judged bid by the hands with which the judgement makes
-/// it, as partner deals them.
+/// Partner reads a judged bid as a band of the bidder's strength.
 #[test]
-fn partner_reads_a_judged_bid_by_the_hands_that_make_it() {
+fn partner_reads_a_judged_bid_as_a_band_of_strength() {
     let table = BiddingSystem::Sayc.convention();
     let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
-    // The hand that made it is read as one that makes it.
+    let reading = situation.reading(call);
+    // The hand that made it, with 7 high-card points, is in the band.
     let hand = "S 4 H KQJ854 D 93 C J932".parse::<Cards>().unwrap();
-    assert!(situation.makes(call, hand, &situation.reading(call)));
-    let partner = "S KJ852 H A732 D JT7 C Q".parse::<Cards>().unwrap();
-    let (bidders, made) = situation.bidders(call, partner, &mut situation.rng(call));
-    // Few hands hold six hearts and fit the opening on the left, and of
-    // those few make the bid, so fewer than `DEALT` are found.
-    assert!(made && bidders.len() >= 10, "{} hands", bidders.len());
-    for bidder in bidders {
-        assert!(bidder.in_suit(Suit::Hearts).len() >= 6 && (bidder & partner).is_empty());
-    }
+    assert!(reading.band.iter().any(|&(hcp, _, _)| hcp == hand.values().hcp), "{reading:?}");
+    assert!((reading.band.iter().map(|b| b.2).sum::<f64>() - 1.0).abs() < 1e-9);
+    // Its own part grows with its points.
+    assert!(reading.band.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1), "{reading:?}");
+    assert!(reading.assumed > 5.0 && reading.assumed < 15.0, "{reading:?}");
 }
 
 /// When the judgement weighs an auction, the robot makes the call that it
@@ -222,9 +218,8 @@ fn score_judged_entries() {
 
 
 /// How the judged bids of the test deals read, at most `COMPETE_DEALS` of
-/// them, bid by their systems' tables: how often the reading of each bid
-/// ([`Situation::bidders`]) takes the hand that made it for one that makes
-/// it, how long reading a bid and responding to it take, how often the
+/// them, bid by their systems' tables: how often the band of each bid
+/// ([`Situation::reading`]) holds the points of the hand that made it, how long reading a bid and responding to it take, how often the
 /// response raises, and how many judged bids make less than half the time,
 /// by level, with what they would cost if doubled when down, double dummy.
 #[test]
@@ -271,9 +266,8 @@ fn read_judged_bids() {
                 count.bids += 1;
                 let started = std::time::Instant::now();
                 let reading = situation.reading(call);
-                situation.bidders(call, record.hands[seat + 2], &mut situation.rng(call));
                 count.reading += started.elapsed().as_secs_f64();
-                count.read_as_made += usize::from(situation.makes(call, hand.cards, &reading));
+                count.read_as_made += usize::from(reading.band.iter().any(|&(hcp, _, _)| hcp == hand.hcp));
                 let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
                 if w.chance < 0.5 {
                     let level = call.level().unwrap() - 1;
@@ -306,7 +300,7 @@ fn read_judged_bids() {
         t
     });
     println!(
-        "{} deals: {} judged bids, {:.1}% read as made by the hand that made them, {:.1} ms a reading; {} responses, {} raises, {:.1} ms a response",
+        "{} deals: {} judged bids, {:.1}% in a band that holds the points of the hand that made them, {:.1} ms a reading; {} responses, {} raises, {:.1} ms a response",
         records.len(),
         total.bids,
         100.0 * total.read_as_made as f64 / total.bids.max(1) as f64,
@@ -327,4 +321,5 @@ fn read_judged_bids() {
         }
     }
 }
+
 

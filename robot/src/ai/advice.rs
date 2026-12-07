@@ -1050,10 +1050,11 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         _ => return None,
     };
     let partner = format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand));
-    if response.is_some() {
+    if let Some((assumed, has)) = situation.assumed(hand) {
         // The pair count, of both hands' own parts, has lines of its own.
         return Some(
             Text::from(partner)
+                + format!("Partner's bid took you for about {} in points and trumps beyond three, and you have {}.", half_points(assumed), half_points(has))
                 + format!("Together your hands count about {} for", half_points(w.count))
                 + call
                 + format!(": it makes about {}, {gain}, where", percent(w.chance))
@@ -1541,19 +1542,19 @@ fn advice_on_a_judged_raise() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
     // Partner's 3♥ over the opening was the judgement's, and with four
-    // trumps and an ace the judgement raises it to game.
+    // trumps and two aces the judgement raises it to game.
     check(
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
-        "S KJ852 H A732 D JT7 C Q",
+        "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
             Partner bid 3♥, showing 6+ hearts.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 11 HCP, 12 LHCP and 11 SHCP, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 11+ high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 77%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 8 high card points. Together your hands count about 23½ for 4♥: it makes about 47%, about 1 IMP better than passing, where partner's 3♥ would make about 77%.
-            ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 22+ high card points.
-            NT 3NT game: needs 26+ high card points between you; that works if partner has 15+ high card points."#]],
+            Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
+            Together you have 14+ high card points and 10+ hearts.
+            You should bid: if you passed, partner's 3♥ would make about 85%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 7 high card points. Partner's bid took you for about 10 in points and trumps beyond three, and you have 15. Together your hands count about 24½ for 4♥: it makes about 59%, about 2 IMPs better than passing, where partner's 3♥ would make about 85%.
+            ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 19+ high card points.
+            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points."#]],
     );
 }
 
