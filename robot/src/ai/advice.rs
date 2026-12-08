@@ -1057,8 +1057,11 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let (counted, line) = match situation.assumed(hand) {
         Some((assumed, has)) => (
             format!(
-                "Partner's bid took you for about {} in points and trumps beyond three, and you have {}. Together your hands count about {} for",
+                // At notrump, a hand's part of partner's count is its high
+                // card points alone.
+                "Partner's bid took you for about {} in {}, and you have {}. Together your hands count about {} for",
                 half_points(assumed),
+                if strain.is_some() { "points and trumps beyond three" } else { "high card points" },
                 half_points(has),
                 half_points(w.count)
             ),

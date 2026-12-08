@@ -81,9 +81,11 @@ fn orders(alike: impl Fn(usize, usize) -> bool) -> Vec<[usize; 4]> {
 /// it could fit each seat in any order of its suits worked out once
 /// ([`fitting`]); the seats that fewest hands could fit are looked at first,
 /// so that a shuffle, or an order of its suits, that leaves the hardest seat
-/// with no hand is dropped at once.  `keep` is asked whether it wants more
-/// once all the orders of a deal have been tried.  Returns how many deals
-/// it tried, each order of each shuffle one, those dropped included.
+/// with no hand is dropped at once.  `keep` is handed every deal of a
+/// shuffle that fits, even after it has said that it wants no more, and the
+/// dealing stops after the shuffle in which it first said so; so it may be
+/// handed a few deals more than it wants.  Returns how many deals it tried,
+/// each order of each shuffle one, those dropped included.
 pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[HandValuation; 4]) -> bool) -> usize {
     debug_assert_eq!(cards.len(), 52);
     let suit_alike = |a: usize, b: usize| {

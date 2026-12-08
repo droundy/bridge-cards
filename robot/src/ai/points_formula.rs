@@ -336,9 +336,10 @@ pub fn game_tricks(strain: Option<Suit>) -> usize {
 }
 
 /// The chance that `declarer`'s side takes at least `tricks` tricks in
-/// `strain`, by the seat's `knowledge` counted by `counting`, for a contract
-/// from the one level (7 tricks) to game (in a major, the four level), or
-/// `None` for any other.  In whole points it is the chance that the
+/// `strain`, by the seat's `knowledge` counted by `counting`, for any number
+/// of tricks from one up to game (in a major, the four level), below the one
+/// level as the lines go on down ([`FEWEST_TRICKS`]), or `None` for no tricks
+/// or above game.  In whole points it is the chance that the
 /// [`Sheet`] prints, so that what the bidder weighs is what it can explain.
 pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, tricks: usize) -> Option<f64> {
     if tricks > game_tricks(strain) {
