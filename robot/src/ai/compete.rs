@@ -15,10 +15,10 @@
 //! on, and the judgement weighs again when it is.  A game of ours that fails
 //! is scored doubled once the opponents have shown any strength, and
 //! nothing else is doubled.  On 10,000 test deals, double dummy, against
-//! the tables without the judgement, that gains 0.66 IMPs a deal scored
-//! undoubled, and loses 0.24 with every contract that goes two or more down
-//! doubled; counting their overtricks and doubling nothing, it gained 0.88
-//! and lost 0.81.  Partner's further calls, the opponents' and
+//! the tables without the judgement, that gains 0.44 IMPs a deal scored
+//! undoubled, and 0.10 with every contract that goes two or more down
+//! doubled; counting their overtricks, doubling nothing and taking six
+//! tricks as certain, it gained 0.88 and lost 0.81.  Partner's further calls, the opponents' and
 //! slams are left out.
 //!
 //! After our judged bid and a pass, partner weighs passing against raising
@@ -39,7 +39,7 @@
 pub(crate) use super::points_formula::Part;
 use super::knowledge::{imps, score};
 use super::points_formula::pair::pair_chance;
-use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play, FEWEST_TRICKS};
+use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play};
 use super::rules::trump;
 use super::{Convention, Hand};
 use crate::Bid;
@@ -315,7 +315,7 @@ impl Situation {
     /// partner's fewest shown make eight, and in notrump.  Its score is the IMPs it is
     /// expected to gain over passing: for each of partner's hands, each
     /// contract's tricks are spread as the chances of the points sheet give
-    /// them, from three or fewer to eleven or more (nine at notrump), ours and
+    /// them, from none to eleven or more (nine at notrump), ours and
     /// theirs apart, and the chances, scores and counts are the means over
     /// partner's hands.
     pub(crate) fn weigh(&self, hand: &Hand) -> Vec<Weighed> {
@@ -369,9 +369,9 @@ impl Situation {
                 let left_out = without.map_or(0.0, |part| parts[part as usize]);
                 points + parts.iter().sum::<f64>() - left_out
             };
-            // The chances that the declaring side takes at least `LEAST` to
-            // the most tricks and one more, for a count: 1 for `LEAST`,
-            // where the formula does not go, and 0 above the most.
+            // The chances that the declaring side takes at least none to
+            // the most tricks and one more, for a count: 1 for none, and 0
+            // above the most.
             let at_least = |ours: bool, strain: Option<Suit>, count: f64| -> Vec<f64> {
                 let fit = strain.map(|suit| {
                     let our = usize::from(mine.length[suit]) + usize::from(partner.length[suit]);
@@ -380,7 +380,7 @@ impl Situation {
                 let most = if strain.is_some() { 11 } else { 9 };
                 (LEAST..=most + 1)
                     .map(|tricks| match tricks {
-                        t if t < FEWEST_TRICKS => 1.0,
+                        t if t == LEAST => 1.0,
                         t if t > most => 0.0,
                         t => chance_at(Counting::Whole, Play::Real, ours, fit, t, count).unwrap_or(0.0),
                     })
@@ -431,7 +431,7 @@ impl Situation {
             let count = own + theirs;
             let at_least: Vec<f64> = (LEAST..=most + 1)
                 .map(|tricks| match tricks {
-                    t if t < FEWEST_TRICKS => 1.0,
+                    t if t == LEAST => 1.0,
                     t if t > most => 0.0,
                     t => pair_chance(Play::Real, fit, t, count).unwrap_or(0.0),
                 })
@@ -681,9 +681,8 @@ fn draw(cards: &mut [Card], from: usize, rng: &mut impl Rng) -> Cards {
     })
 }
 
-/// The fewest tricks that the outcomes of a contract tell apart: one fewer
-/// than the points formula has a line for, standing for that many or fewer.
-const LEAST: usize = FEWEST_TRICKS - 1;
+/// The fewest tricks that the outcomes of a contract tell apart: none.
+const LEAST: usize = 0;
 
 /// Our side's scores of `contract`, declared by our side if `ours`, with
 /// their chances, from the chances of taking at least each number of tricks

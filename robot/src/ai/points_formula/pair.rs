@@ -70,9 +70,9 @@ pub(super) const PAIR: Table = Table { suit: [PAIR_SUIT; 2], notrump: [PAIR_NOTR
 /// least `tricks` tricks when the pair count (both hands' [`own_points`]) is
 /// `pair_count`: the normal curve of the count less the pair line, over its
 /// width, with what real play costs added to the line for [`Play::Real`].
-/// `None` for fewer than [`FEWEST_TRICKS`](super::FEWEST_TRICKS) tricks
-/// or a contract above the five (at notrump,
-/// above game).
+/// `None` for no tricks or a contract above the five (at notrump, above
+/// game); below [`FEWEST_TRICKS`](super::FEWEST_TRICKS) the lines go on by
+/// the spacing of the lowest two.
 pub fn pair_chance(play: Play, fit: Option<usize>, tricks: usize, pair_count: f64) -> Option<f64> {
     curve(&PAIR, play, true, fit, tricks, pair_count)
 }

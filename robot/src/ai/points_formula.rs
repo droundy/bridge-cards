@@ -241,10 +241,11 @@ pub(crate) fn whole_short_points(trumps: usize, length: usize) -> usize {
     3usize.saturating_sub(length).saturating_sub(4usize.saturating_sub(trumps))
 }
 
-/// The fewest tricks that a table has a line for, so that the chances of
-/// going down several tricks are fitted too.  Fewer have no line, since a
-/// side with nine trumps or more takes them nearly always, and the data do
-/// not place a line that is nearly never failed.
+/// The fewest tricks that a table has a fitted line for, so that the
+/// chances of going down several tricks are fitted too.  The lines for
+/// fewer, down to one trick, go on down by the spacing of the lowest two:
+/// a side with nine trumps or more takes them nearly always, and the data
+/// do not place a line that is nearly never failed.
 pub const FEWEST_TRICKS: usize = 4;
 
 /// The lines (4 to 11 tricks) and the width at a suit, by the declaring
@@ -407,12 +408,18 @@ fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usiz
 
 /// The line and the width in `table` of a contract of `tricks` tricks with
 /// `fit` trumps (`None` at notrump), and the points that real play costs,
-/// or `None` for fewer than [`FEWEST_TRICKS`] tricks or a contract above
-/// the five (at notrump, above game).
+/// or `None` for no tricks or a contract above the five (at notrump, above
+/// game).  Below [`FEWEST_TRICKS`] the lines go on by the spacing of the
+/// lowest two.
 fn line(table: &Table, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
     let (lines, width) = table.column(ours, fit);
     let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
-    Some((*lines.get(tricks.checked_sub(FEWEST_TRICKS)?)?, width, real))
+    let line = match tricks.checked_sub(FEWEST_TRICKS) {
+        Some(above) => *lines.get(above)?,
+        None if tricks > 0 => lines[0] - (FEWEST_TRICKS - tricks) as f64 * (lines[1] - lines[0]),
+        None => return None,
+    };
+    Some((line, width, real))
 }
 
 /// The standard normal distribution's chance of a value below `x`.

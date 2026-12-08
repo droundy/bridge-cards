@@ -46,7 +46,8 @@ fn pair_lines_rise_with_the_tricks() {
     assert!(pair_chance(Play::Real, Some(8), 10, 25.3).unwrap() < 0.5);
     assert_eq!(None, pair_chance(Play::DoubleDummy, None, 10, 24.0));
     assert!(pair_chance(Play::DoubleDummy, Some(8), 6, 24.0).unwrap() > 0.99);
-    assert_eq!(None, pair_chance(Play::DoubleDummy, Some(8), 3, 24.0));
+    assert!(pair_chance(Play::DoubleDummy, Some(8), 1, 24.0).unwrap() > 0.99);
+    assert_eq!(None, pair_chance(Play::DoubleDummy, Some(8), 0, 24.0));
 }
 
 #[test]
