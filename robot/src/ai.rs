@@ -3420,32 +3420,44 @@ fn test_sheets() {
 /// the seed, the hands (dealer first) and the auction.
 #[cfg(any(test, feature = "benchmarks"))]
 fn seeded_deals(convention: Arc<Convention>, deals: u64) -> Vec<(u64, Vec<Cards>, Vec<Bid>)> {
-    use rand::SeedableRng;
-    let bidder = ConventionalBid(convention);
-    let mut out = Vec::new();
-    for seed in 0..deals {
-        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-        let mut deck = Cards::ALL;
-        let mut hands = Vec::new();
-        for _ in 0..3 {
-            hands.push(deck.pick_rng(&mut rng, 13).unwrap());
-        }
-        hands.push(deck);
-        let mut bids = Vec::new();
-        while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-            let bid = bidder
-                .choose(&bids, hands[bids.len() % 4])
-                .map_or(Bid::Pass, |(bid, _)| bid);
-            bids.push(bid);
-            assert!(
-                bids.len() < 60,
-                "auction never ends: {}",
-                bids_string(&bids)
-            );
-        }
-        out.push((seed, hands, bids));
+    // The deals are bid in parallel in the tests, since the competitive
+    // judgement takes a while; each is the same however they are bid.
+    #[cfg(test)]
+    {
+        use rayon::prelude::*;
+        (0..deals).into_par_iter().map(|seed| seeded_deal(&convention, seed)).collect()
     }
-    out
+    #[cfg(not(test))]
+    {
+        (0..deals).map(|seed| seeded_deal(&convention, seed)).collect()
+    }
+}
+
+/// The deal of [`seeded_deals`] from `seed`.
+#[cfg(any(test, feature = "benchmarks"))]
+fn seeded_deal(convention: &Arc<Convention>, seed: u64) -> (u64, Vec<Cards>, Vec<Bid>) {
+    use rand::SeedableRng;
+    let bidder = ConventionalBid(convention.clone());
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let mut deck = Cards::ALL;
+    let mut hands = Vec::new();
+    for _ in 0..3 {
+        hands.push(deck.pick_rng(&mut rng, 13).unwrap());
+    }
+    hands.push(deck);
+    let mut bids = Vec::new();
+    while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+        let bid = bidder
+            .choose(&bids, hands[bids.len() % 4])
+            .map_or(Bid::Pass, |(bid, _)| bid);
+        bids.push(bid);
+        assert!(
+            bids.len() < 60,
+            "auction never ends: {}",
+            bids_string(&bids)
+        );
+    }
+    (seed, hands, bids)
 }
 
 /// One line per deal with the seed and the auction.
@@ -4360,8 +4372,9 @@ fn overlaps(convention: &Arc<Convention>, deals: u64) -> Vec<(usize, String)> {
 /// not cover the hand that made it, so that partner is told something false.
 #[cfg(test)]
 fn holes(convention: &Arc<Convention>, deals: u64) -> Vec<String> {
-    let mut holes = Vec::new();
-    for (seed, hands, bids) in seeded_deals(convention.clone(), deals) {
+    use rayon::prelude::*;
+    let holes_in = |(seed, hands, bids): (u64, Vec<Cards>, Vec<Bid>)| {
+        let mut holes = Vec::new();
         for n in 0..bids.len() {
             let hand = hands[n % 4];
             let values = Hand::from(hand);
@@ -4385,8 +4398,9 @@ fn holes(convention: &Arc<Convention>, deals: u64) -> Vec<String> {
                 }
             }
         }
-    }
-    holes
+        holes
+    };
+    seeded_deals(convention.clone(), deals).into_par_iter().flat_map_iter(holes_in).collect()
 }
 
 #[test]

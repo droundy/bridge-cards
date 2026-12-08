@@ -1338,9 +1338,10 @@ fn advice_after_one_notrump() {
 
 #[test]
 fn advice_follows_every_seeded_auction() {
+    use rayon::prelude::*;
     for system in super::BiddingSystem::ALL {
         let convention = system.convention();
-        for (_, hands, bids) in super::seeded_deals(system.convention(), 100) {
+        super::seeded_deals(system.convention(), 100).into_par_iter().for_each(|(_, hands, bids)| {
             for i in 0..bids.len() {
                 let text =
                     format_as!(HTML, convention.advice(&bids[..i], hands[i % 4])).into_string();
@@ -1356,7 +1357,7 @@ fn advice_follows_every_seeded_auction() {
                     text
                 );
             }
-        }
+        });
     }
 }
 
@@ -1489,33 +1490,43 @@ fn advice_names_four_of_a_major_as_the_game() {
 /// bounds of natural, forced and contract bids are what `shown_bounds` trusts.
 #[test]
 fn hands_lie_within_the_bounds_of_their_calls() {
+    use rayon::prelude::*;
     let mut counts = std::collections::BTreeMap::<String, (usize, usize)>::new();
-    for game in crate::ai::opening_lead::candidates::opening_leads(9, 600) {
-        let table = game.system.table();
-        for (i, &bid) in game.bids.iter().enumerate() {
-            let Some(meaning) = table.refine(&game.bids[..=i]) else {
-                continue;
-            };
-            let kind = match &meaning {
-                Convention::Simple { .. } | Convention::Rule { .. } => "simple or rule",
-                Convention::Either(_) => "either",
-                Convention::Natural { .. } => "natural",
-                Convention::Forced { .. } => "forced",
-                Convention::Contracted { .. } => "contracted",
-                Convention::Explored { .. } => "explored",
-                _ => "other",
-            };
-            let kind = if bid == Bid::Pass {
-                format!("pass, {kind}")
-            } else {
-                kind.to_string()
-            };
-            let (min, max) = meaning.bounds();
-            let values = game.hands[game.dealer + i].values();
-            let count = counts.entry(kind).or_default();
-            count.0 += 1;
-            count.1 += (min.exceeds(values) || values.exceeds(max)) as usize;
-        }
+    let games: Vec<(&std::sync::Arc<Convention>, Vec<Cards>, Vec<Bid>)> = super::BiddingSystem::ALL
+        .into_iter()
+        .flat_map(|system| super::seeded_deals(system.convention(), 200).into_iter().map(move |(_, hands, bids)| (system.table(), hands, bids)))
+        .collect();
+    // Each call's kind of meaning and whether its hand lies outside it,
+    // found in parallel, since the competitive judgement takes a while.
+    let calls: Vec<(String, bool)> = games
+        .par_iter()
+        .flat_map_iter(|(table, hands, bids)| {
+            bids.iter().enumerate().filter_map(move |(i, &bid)| {
+                let meaning = table.refine(&bids[..=i])?;
+                let kind = match &meaning {
+                    Convention::Simple { .. } | Convention::Rule { .. } => "simple or rule",
+                    Convention::Either(_) => "either",
+                    Convention::Natural { .. } => "natural",
+                    Convention::Forced { .. } => "forced",
+                    Convention::Contracted { .. } => "contracted",
+                    Convention::Explored { .. } => "explored",
+                    _ => "other",
+                };
+                let kind = if bid == Bid::Pass {
+                    format!("pass, {kind}")
+                } else {
+                    kind.to_string()
+                };
+                let (min, max) = meaning.bounds();
+                let values = hands[i % 4].values();
+                Some((kind, min.exceeds(values) || values.exceeds(max)))
+            })
+        })
+        .collect();
+    for (kind, outside) in calls {
+        let count = counts.entry(kind).or_default();
+        count.0 += 1;
+        count.1 += usize::from(outside);
     }
     for (kind, (calls, outside)) in counts {
         println!("{kind}: {outside} of {calls} calls were made with a hand outside the bounds");
