@@ -132,6 +132,31 @@ pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation)
     tried
 }
 
+/// Deals `cards`, the 39 that one seat does not hold, at random to the other
+/// three hands, up to `tries` times, and returns the values of the first
+/// hand in each deal in which every hand fits its `bounds`, at most `wanted`
+/// of them.  The first hand is drawn first and the second next, each only
+/// once the hands before it fit, and the third takes the rest, which keeps
+/// the same deals as dealing all three at once, but faster.
+pub(super) fn deal_three(cards: &mut [Card], bounds: [&(HandValuation, HandValuation); 3], wanted: usize, tries: usize, rng: &mut impl Rng) -> Vec<HandValuation> {
+    debug_assert_eq!(cards.len(), 39);
+    let fits = |hand: Cards, (min, max): &(HandValuation, HandValuation)| -> Option<HandValuation> {
+        let lengths = Suit::ALL.into_iter().all(|suit| (min.length[suit]..=max.length[suit]).contains(&(hand.in_suit(suit).len() as u8)));
+        lengths.then(|| hand.values()).filter(|values| values.within(*min, *max))
+    };
+    let mut firsts = Vec::with_capacity(wanted);
+    for _ in 0..tries {
+        let Some(first) = fits(draw(cards, 0, rng), bounds[0]) else { continue };
+        if fits(draw(cards, 13, rng), bounds[1]).is_some() && fits(cards[26..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card)), bounds[2]).is_some() {
+            firsts.push(first);
+            if firsts.len() == wanted {
+                break;
+            }
+        }
+    }
+    firsts
+}
+
 /// The 13 cards from `from` in `cards`, drawn at random from those at `from`
 /// and after by the steps of a Fisher-Yates shuffle, which draw at random
 /// whatever order the cards are in, so that `cards` need not be put back.

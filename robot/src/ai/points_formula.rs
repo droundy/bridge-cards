@@ -367,8 +367,10 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
 pub const SHEET_WIDTH: f64 = 2.8;
 
 /// How far from the threshold the sheet's row of chances goes either way:
-/// beyond it the chance stays at 1% or 99%.
-pub const SHEET_OFFSETS: i32 = 7;
+/// as far as the chance rounds to 0% and 100%, where it stays beyond.  A
+/// floor of 1% and a ceiling of 99% would leave every contract a chance of
+/// taking no tricks at all.
+pub const SHEET_OFFSETS: i32 = 8;
 
 /// The whole count at which a contract of `tricks` tricks makes half the
 /// time, as the [`Sheet`] prints it: the line of [`Counting::Whole`], with
@@ -382,12 +384,12 @@ pub fn threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> O
 
 /// The chance, in whole percent, of making a contract when the count is
 /// `offset` points above its threshold (below when negative): the normal
-/// curve of the offset over [`SHEET_WIDTH`], from 1% to 99%.
+/// curve of the offset over [`SHEET_WIDTH`], from 0% to 100%.
 pub fn percent_by_offset(offset: i32) -> u8 {
-    // Beyond [`SHEET_OFFSETS`] it stays at 1% or 99%, so the chances are
+    // Beyond [`SHEET_OFFSETS`] it stays at 0% or 100%, so the chances are
     // worked out once, for the offsets up to it either way.
     static PERCENTS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
-        (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round().clamp(1.0, 99.0) as u8).collect()
+        (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round() as u8).collect()
     });
     PERCENTS[(offset.clamp(-SHEET_OFFSETS, SHEET_OFFSETS) + SHEET_OFFSETS) as usize]
 }

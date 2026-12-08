@@ -2214,10 +2214,9 @@ impl Convention {
               matter of judgement: of those calls, the hand makes the one that it expects to \
               gain the most IMPs over passing.  It bids notrump with any hand, and a suit \
               where it holds six cards, or eight with the fewest that partner has shown.",
-                "It counts by the points sheet, for each of partner's hands in two hundred \
-              deals of the auction, which it deals once, knowing none of your cards, each \
-              fitting what every hand's calls have shown; the chances and the scores are the \
-              means over them.  \
+                "It counts by the points sheet, for each of two hundred hands that it deals \
+              partner from the cards you do not hold, each fitting what partner's calls and \
+              the opponents' have shown; the chances and the scores are the means over them.  \
               For a contract of ours: our two hands' high card points; one more for each of \
               partner's trumps beyond \
               three; your short suits, a doubleton 1, a singleton 2 and a void 3, each less \
@@ -2232,9 +2231,12 @@ impl Convention {
               be played.  Their contract counts without its overtricks, since they would \
               show the strength that takes them by bidding on.  A game of ours that fails \
               counts as doubled, once the opponents have shown any strength.",
-                "When the opponents pass our judged bid, partner weighs passing against \
-              raising it up to game the same way, counting the two hands together, with \
-              the hands that would have made the bid.",
+                "What a judged bid shows is read from a thousand deals of the auction, made \
+              knowing none of the bidder's cards: the hands in them with which the judgement \
+              would make it.  It shows their fewest to most high card points, and the \
+              judgement makes it only with a hand within them.  When the opponents pass our \
+              judged bid, partner weighs passing against raising it up to game the same way, \
+              counting the two hands together, with the hands that would have made the bid.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
               auction, where a double may be better, and auctions in which our side has \
               redoubled.",
