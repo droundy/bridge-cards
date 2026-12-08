@@ -2194,6 +2194,50 @@ impl Convention {
         }
     }
 
+    /// Splinters: a double jump in a new suit over a one-level opening,
+    /// which raises opener's suit to game and shows at most one card in the
+    /// suit bid, with no honour above the jack, and 10 to 12 high card
+    /// points outside it.  A splinter takes four trumps, or `club_trumps`
+    /// over 1C, and over a minor denies a four card major.  Over 1D, 4C is
+    /// not a splinter, since it goes past 3NT.  The entries say nothing
+    /// about opener's answer.
+    fn add_splinters(&mut self, club_trumps: u8) {
+        use bridge_deck::Suit::*;
+        for opening in Suit::ALL {
+            let trumps = if opening == Clubs { club_trumps } else { 4 };
+            let shorts = Suit::ALL
+                .into_iter()
+                .filter(|&short| short != opening && (opening, short) != (Diamonds, Clubs));
+            for short in shorts {
+                let mut min = HandValuation::MIN.with_hcp(10);
+                min.length[opening] = trumps;
+                min.hcp_outside_suit[short] = 10;
+                let mut max = HandValuation::MAX.with_hcp(12);
+                max.length[short] = 1;
+                max.hcp_in_suit[short] = 1;
+                if opening < Hearts {
+                    max.length[Hearts] = 3;
+                    max.length[Spades] = 3;
+                }
+                let level = if short > opening { 3 } else { 4 };
+                self.add(Convention::Simple {
+                    the_name: "Splinter",
+                    auctions: Auctions::new([&format!(
+                        "^(P )*1{opening:?} [PX] {level}{short:?}$"
+                    )])
+                    .unwrap(),
+                    the_description: format_as!(
+                        HTML,
+                        format!("{trumps}+ card support, a singleton or void")
+                    ),
+                    max,
+                    min,
+                    forcing: Forcing::GameForcing,
+                });
+            }
+        }
+    }
+
     /// After the opponents have bid, passing and natural bids in a suit up
     /// to game, weighed by the competitive judgement (see `compete`), ahead
     /// of the natural bids, which they are to replace.
@@ -3016,34 +3060,14 @@ impl Convention {
                 forcing: Forcing::Passable,
             });
         }
+        sheets.add_splinters(4);
         for opening in [Hearts, Spades].iter().cloned() {
-            let mut min_splinter = min;
-            min_splinter.length[opening] = 4;
             for response in [Clubs, Diamonds, Hearts, Spades]
                 .iter()
                 .cloned()
                 .filter(|s| *s != opening)
             {
-                let mut max_splinter = max.with_hcp(12);
-                max_splinter.length[response] = 1;
-                max_splinter.hcp_in_suit[response] = 1;
-                max_splinter.hcp_outside_suit[response] = 12;
-                // The points are counted outside the short suit alone.
-                let mut min_splinter = min_splinter;
-                min_splinter.hcp_outside_suit[response] = 10;
                 let splinterbid = if response > opening { 3 } else { 4 };
-                sheets.add(Convention::Simple {
-                    the_name: "Splinter",
-                    auctions: Auctions::new([&format!(
-                        "^(P )*1{:?} [PX] {}{:?}$",
-                        opening, splinterbid, response
-                    )])
-                    .unwrap(),
-                    the_description: format_as!(HTML, ""),
-                    max: max_splinter,
-                    min: min_splinter,
-                    forcing: Forcing::GameForcing,
-                });
                 // Partner has forced to game, so opener may not pass.  The
                 // natural game bids would ask opener for 26 points of their
                 // own, since they count only the high card points that a
@@ -3103,33 +3127,12 @@ impl Convention {
             });
         }
         for opening in [Clubs, Diamonds].iter().cloned() {
-            let mut min_splinter = min;
-            min_splinter.length[opening] = 4;
-            min_splinter.hcp_outside_suit[opening] = 10;
             for response in [Diamonds, Hearts, Spades]
                 .iter()
                 .cloned()
                 .filter(|s| *s != opening)
             {
-                let mut max_splinter = max.with_hcp(12);
-                max_splinter.length[Hearts] = 3;
-                max_splinter.length[Spades] = 3;
-                max_splinter.length[response] = 1;
-                max_splinter.hcp_in_suit[response] = 1;
-                max_splinter.hcp_outside_suit[response] = 12;
                 let splinterbid = if response > opening { 3 } else { 4 };
-                sheets.add(Convention::Simple {
-                    the_name: "Splinter",
-                    auctions: Auctions::new([&format!(
-                        "^(P )*1{:?} [PX] {}{:?}$",
-                        opening, splinterbid, response
-                    )])
-                    .unwrap(),
-                    max: max_splinter,
-                    min: min_splinter,
-                    the_description: format_as!(HTML, ""),
-                    forcing: Forcing::GameForcing,
-                });
                 // Opener answers the game force with 3NT when they stop the
                 // short suit, with the ace, Kx or Qxx, and five of the minor
                 // when they do not.
@@ -4822,7 +4825,8 @@ fn sheets_opener_bids_game_after_a_minor_splinter() {
     );
 
     // However it is held, the hand does not pass, and bids 3NT exactly when
-    // it stops the short suit.
+    // it stops the short suit, if it is short of a strong 2C opening, which
+    // opposite the splinter's 10 points might look for a slam.
     let mut bidder = ConventionalBid(BiddingSystem::Sheets.convention());
     let mut rng = rand::rngs::StdRng::seed_from_u64(0);
     for opening in [Clubs, Diamonds] {
@@ -4835,6 +4839,9 @@ fn sheets_opener_bids_game_after_a_minor_splinter() {
             for _ in 0..100 {
                 let mut deck = Cards::ALL;
                 let hand = deck.pick_rng(&mut rng, 13).unwrap();
+                if hand.values().lhcp >= 23 {
+                    continue;
+                }
                 let held = hand.in_suit(short);
                 let points = held.values().hcp_in_suit[short];
                 let stopped = points >= 4
@@ -4844,6 +4851,37 @@ fn sheets_opener_bids_game_after_a_minor_splinter() {
                 assert_eq!(expected, bidder.bid(&auction, hand), "{auction:?} {hand}");
             }
         }
+    }
+}
+
+/// Every system splinters, with the same hands, but SAYC and 2/1 take five
+/// trumps over 1C, as their raises do.
+#[test]
+fn every_system_splinters() {
+    use bridge_deck::Suit::*;
+    use Bid::*;
+
+    let one = |suit| [Suit(1, suit), Pass];
+    for system in BiddingSystem::ALL {
+        let bid = |auction: &[Bid], hand| system_bid(system, auction, hand);
+        let hand = "S 5 H KJ74 D AJ43 C Q852";
+        assert_eq!(Suit(3, Spades), bid(&one(Hearts), hand), "{system:?}");
+        let hand = "S AJ43 H 5 D Q852 C KJ74";
+        assert_eq!(Suit(4, Hearts), bid(&one(Spades), hand), "{system:?}");
+        // Too strong, with 13 points outside the singleton.
+        let hand = "S 5 H KJ74 D AQ43 C K852";
+        assert_ne!(Suit(3, Spades), bid(&one(Hearts), hand), "{system:?}");
+        // A singleton king is not a splinter.
+        let hand = "S K H KJ74 D A743 C Q852";
+        assert_ne!(Suit(3, Spades), bid(&one(Hearts), hand), "{system:?}");
+        let hand = "S 5 H 874 D AJ43 C KQ852";
+        assert_eq!(Suit(3, Spades), bid(&one(Clubs), hand), "{system:?}");
+        let hand = "S 5 H 874 D AJ432 C KQ85";
+        assert_eq!(
+            system == BiddingSystem::Sheets,
+            bid(&one(Clubs), hand) == Suit(3, Spades),
+            "{system:?}"
+        );
     }
 }
 
