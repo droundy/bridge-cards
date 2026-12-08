@@ -2209,7 +2209,7 @@ impl Convention {
         self.explain(Explanation::new(
             "Competitive judgement",
             [
-                "When the opponents have bid last, below game and not doubled, a pass or a \
+                "When the opponents have bid last, up to game and not doubled, a pass or a \
               natural bid in a suit or notrump up to game that nothing else describes is a \
               matter of judgement: of those calls, the hand makes the one that it expects to \
               gain the most IMPs over passing.  It bids notrump with any hand, and a suit \
@@ -2217,26 +2217,37 @@ impl Convention {
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \
-              For a contract of ours: our two hands' high card points; one more for each of \
-              partner's trumps beyond \
-              three; your short suits, a doubleton 1, a singleton 2 and a void 3, each less \
-              one for each trump you hold fewer than four; half a point less for each of your \
-              high card points outside trumps that is not protected; and an eighth of a point \
-              more for each of your high card points in trumps.  For theirs: 40 less our high \
-              card points, half a point more for each of yours that is not protected, one less \
-              for each trump of a stack, more than half of our trumps in their suit in one \
-              hand, and an eighth of a point less for each of your high card points in their \
-              trumps.  Each count, set against the contract's threshold, gives the chances of \
-              each number of tricks, and so the score of our contract and of letting theirs \
-              be played.  Their contract counts without its overtricks, since they would \
-              show the strength that takes them by bidding on.  A game of ours that fails \
-              counts as doubled, once the opponents have shown any strength.",
+              For a contract of ours in a suit: our two hands' high card points; one more for \
+              each of partner's trumps beyond three; your short suits, a doubleton 1, a \
+              singleton 2 and a void 3, each less one for each trump you hold fewer than four; \
+              half a point less for each of your high card points outside trumps that is not \
+              protected; and an eighth of a point more for each of your high card points in \
+              trumps.  At notrump: our two hands' high card points, and half a point less for \
+              each of yours that is not protected.  For theirs: 40 less our high card points, \
+              and half a point more for each of yours that is not protected; and in a suit, \
+              one less for each trump of a stack, more than half of our trumps in their suit \
+              in one hand, and an eighth of a point less for each of your high card points in \
+              their trumps.  Each count, set against the thresholds of each number of tricks, \
+              those of fewer than seven included, gives the chances of each number of tricks, \
+              and so the score of our contract and of letting theirs be played.  Their \
+              contract counts without its overtricks, since they would show the strength that \
+              takes them by bidding on.  A game of ours that fails counts as doubled, once the \
+              opponents have shown any strength.",
                 "What a judged bid shows is read from a thousand deals of the auction, made \
               knowing none of the bidder's cards: the hands in them with which the judgement \
               would make it.  It shows their fewest to most high card points, and the \
-              judgement makes it only with a hand within them.  When the opponents pass our \
-              judged bid, partner weighs passing against raising it up to game the same way, \
-              counting the two hands together, with the hands that would have made the bid.",
+              judgement makes it only with a hand within them; if no hand in the deals makes \
+              it, it shows only its length.",
+                "When partner's judged bid is below game and the next opponent passes, you weigh \
+              passing it against raising it in its strain up to game, by the IMPs that each \
+              raise is expected to gain, with a game that fails doubled as above, but counted \
+              another way: for each of the hands with which partner's bid is read, the two \
+              hands count together.  Each hand counts its own part: its high card points; in a \
+              suit, its short suits as above and an eighth of a point more for each of its \
+              high card points in trumps; and half a point less for each that is not \
+              protected, outside trumps in a suit.  The two hands' trumps are the fit.  That \
+              count has thresholds of its own, for the better declarer of the two hands, which \
+              the sheet does not print.  Your pass or raise shows nothing more.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
               auction, where a double may be better, and auctions in which our side has \
               redoubled.",

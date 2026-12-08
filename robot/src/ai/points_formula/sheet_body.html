@@ -1,7 +1,8 @@
 <p>The chance that a contract from the one level up to game makes, in real play, from the
-points that your side counts. Look up the contract's threshold, the count at which it makes
-half the time, then how far your count is above or below it. When the opponents have bid, the
-robots weigh their calls by exactly these numbers.</p>
+points that your side counts, and the chances of going down. Look up the contract's threshold,
+the count at which it makes half the time, then how far your count is above or below it. When
+the opponents have bid, the robots weigh their calls by exactly these numbers, except partner's
+answer to a judged bid, which counts the two hands together by thresholds of its own.</p>
 
 <section>
 <h[% self.level %]>How to count</h[% self.level %]>
@@ -63,7 +64,11 @@ costs 1 as well, for [% number(self.sheet.example.notrump) %] against 3NT's
 <tr><th></th><th colspan="5">[% if side.ours { %]Our[% } else { %]Their[% } %] trumps in the suit</th><th></th></tr>
 <tr><th>Level</th><th>6 or fewer</th><th>7</th><th>8</th><th>9</th><th>10 or more</th><th>Notrump</th></tr>
 </thead>
-<tbody>[% for (i, (suit, notrump)) in side.levels.iter().enumerate() { let level = i + 1; %]
+<tbody>[% for (tricks, suit, notrump) in side.fewer.iter() { %]
+<tr class="fewer"><th>[% *tricks %] tricks</th>
+[% for t in suit.iter() { %]<td>[% *t %]</td>[% } %]
+<td>[% *notrump %]</td></tr>[% } %]
+[% for (i, (suit, notrump)) in side.levels.iter().enumerate() { let level = i + 1; %]
 <tr><th>[% level %][%
   if level == 4 { %] <span class="note">game in <span class="hearts">♥</span> <span class="spades">♠</span></span>[% }
   if level == 5 { %] <span class="note">game in <span class="clubs">♣</span> <span class="diamonds">♦</span></span>[% } %]</th>
@@ -71,6 +76,10 @@ costs 1 as well, for [% number(self.sheet.example.notrump) %] against 3NT's
 [% if let Some(t) = notrump { %]<td[% if level == 3 { %] class="game"[% } %]>[% *t %] <span class="note">[% level %]NT</span></td>[% } else { %]<td class="none"></td>[% } %]</tr>[% } %]
 </tbody>
 </table>
+[% if side.ours { %]<p class="note">The rows of fewer tricks give the chances of going down
+several: a contract takes at least that many tricks as often as the count makes that row's
+threshold, so 1NT goes at most two down as often as the count makes 5 tricks at notrump. Below
+four tricks, each column goes on down by its step from four tricks to five.</p>[% } %]
 </section>
 [% } %]
 <section>
