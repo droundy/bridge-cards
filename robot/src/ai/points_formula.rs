@@ -302,8 +302,8 @@ const HCP_SUIT: [([f64; 8], f64); 5] = [
 
 /// [`Counting::Whole`]'s table.  Its lines and widths are fitted by
 /// maximum likelihood, one width for the eight numbers of tricks of each
-/// fit and side (six at notrump),
-/// on the training part of 100,000 deals (`fit_points_formula`).
+/// fit and side (six at notrump), on the training part of 100,000 deals
+/// (`fit_points_formula`).
 #[expect(clippy::approx_constant, reason = "a fitted width of 3.14 that is not π")]
 const WHOLE: Table = Table {
     suit: [

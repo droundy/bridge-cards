@@ -80,16 +80,18 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
 fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let table = BiddingSystem::Sayc.convention();
     let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
-    let reading = situation.reading(call);
-    assert!(!reading.samples.is_empty(), "{reading:?}");
-    assert!(reading.samples.iter().all(|s| s.length >= 6), "{reading:?}");
+    let samples = situation.samples(call);
+    assert!(!samples.is_empty(), "{samples:?}");
+    assert!(samples.iter().all(|s| s.length >= 6), "{samples:?}");
     // A hand that makes it is among their points, and the bid shows them.
     let hand = Hand::from("S 4 H KQJT854 D K93 C 93".parse::<Cards>().unwrap());
     assert_eq!(call, situation.best(&hand));
     let (min, max) = situation.bounds(call);
     assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));
-    assert!(reading.samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
-    assert!(reading.assumed > 5.0 && reading.assumed < 15.0, "{reading:?}");
+    assert!(samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
+    // Partner, responding, sees what the bidder took partner for.
+    let (assumed, _) = table.situation(&calls("1S 3H P")).unwrap().assumed(&hand).unwrap();
+    assert!(assumed > 5.0 && assumed < 15.0, "{assumed}");
 }
 
 /// When the judgement weighs an auction, the robot makes the call that it
@@ -228,15 +230,15 @@ fn score_judged_entries() {
 
 /// How the judged bids of the test deals read, at most `COMPETE_DEALS` of
 /// them, bid by their systems' tables: how often the band of each bid
-/// ([`Situation::reading`]) holds the points of the hand that made it, how long reading a bid and responding to it take, how often the
-/// response raises, and how many judged bids make less than half the time,
-/// by level, with what they would cost if doubled when down, double dummy.
+/// ([`Situation::samples`]) holds the points of the hand that made it, how
+/// long reading a bid and responding to it take, how often the response
+/// raises, and how many judged bids make less than half the time, by level,
+/// with what they would cost if doubled when down, double dummy.
 #[test]
 #[ignore = "bids thousands of deals"]
 fn read_judged_bids() {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(2000, |d| d.parse().unwrap());
     let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
-    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne].into_iter().map(|s| (s, s.convention())).collect();
     #[derive(Default)]
     struct Count {
         bids: usize,
@@ -254,7 +256,7 @@ fn read_judged_bids() {
         .par_iter()
         .map(|record| {
             let mut count = Count::default();
-            let (_, table) = tables.iter().find(|(s, _)| *s == record.system).unwrap();
+            let table = record.system.table();
             let mut bids: Vec<Bid> = Vec::new();
             while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
                 let seat = record.dealer + bids.len();
@@ -278,11 +280,10 @@ fn read_judged_bids() {
                 // worked out again and timed.
                 let fresh = Situation::new(table, &bids[..bids.len() - 1], situation.calls[1..].to_vec()).unwrap();
                 let started = std::time::Instant::now();
-                fresh.reading(call);
+                fresh.band(call);
                 count.reading += started.elapsed().as_secs_f64();
-                let reading = situation.reading(call);
                 let (least, most) = situation.bounds(call);
-                count.read_as_made += usize::from(reading.samples.iter().any(|s| s.hcp == hand.hcp));
+                count.read_as_made += usize::from(situation.samples(call).iter().any(|s| s.hcp == hand.hcp));
                 count.within += usize::from((least.hcp..=most.hcp).contains(&hand.hcp));
                 let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
                 if w.chance < 0.5 {
@@ -327,9 +328,7 @@ fn read_judged_bids() {
     );
     let sayc = BiddingSystem::Sayc.convention();
     if let Some(Convention::Judging { situation, call, .. }) = sayc.refine(&calls("1S 3H")) {
-        let samples = &situation.reading(call).samples;
-        let (least, most) = (samples.iter().map(|s| s.hcp).min(), samples.iter().map(|s| s.hcp).max());
-        println!("1S (3H) reads as {} hands of {least:?} to {most:?} high-card points", samples.len());
+        println!("1S (3H) reads as {} hands of {:?} high-card points", situation.samples(call).len(), situation.band(call));
     } else {
         println!("1S (3H) is not judged");
     }

@@ -1025,9 +1025,10 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// chance that its contract makes and the IMPs that it is expected to gain
 /// over passing; with `full`, for the bid that the hand makes, also partner's
 /// likely high-card points, the count and the threshold that the chance
-/// comes from, the opponents' contract, and the parts of the count without
-/// which the hand would call otherwise.  For a pass, how often the
-/// opponents' contract makes.
+/// comes from (in response to partner's judged bid, what partner took the
+/// hand for and the pair count), the contract that passing leaves, and the
+/// parts of the count without which the hand would call otherwise.  For a
+/// pass, how often the contract that passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
     use super::points_formula::{threshold, Play};
     use super::rules::trump;
@@ -1051,25 +1052,28 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     let strain = trump(call);
     let partner = format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp());
-    if let Some((assumed, has)) = situation.assumed(hand) {
-        // The pair count, of both hands' own parts, has lines of its own.
-        return Some(
-            Text::from(partner)
-                + format!("Partner's bid took you for about {} in points and trumps beyond three, and you have {}.", half_points(assumed), half_points(has))
-                + format!("Together your hands count about {} for", half_points(w.count))
-                + call
-                + format!(": it makes about {},", percent(w.chance))
-                + gain
-                + ", where"
-                + theirs,
-        );
-    }
-    let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
-    let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
+    // The pair count, of both hands' own parts, has lines of its own, which
+    // the sheet does not print.
+    let (counted, line) = match situation.assumed(hand) {
+        Some((assumed, has)) => (
+            format!(
+                "Partner's bid took you for about {} in points and trumps beyond three, and you have {}. Together your hands count about {} for",
+                half_points(assumed),
+                half_points(has),
+                half_points(w.count)
+            ),
+            String::new(),
+        ),
+        None => {
+            let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
+            let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
+            (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
+        }
+    };
     let mut text = Text::from(partner)
-        + format!("With your hand that counts {} for", half_points(w.count))
+        + counted
         + call
-        + format!(", whose threshold is {line}: it makes about {},", percent(w.chance))
+        + format!("{line}: it makes about {},", percent(w.chance))
         + gain
         + ", where"
         + theirs;
@@ -1524,7 +1528,7 @@ fn hands_lie_within_the_bounds_of_their_calls() {
                 };
                 let (min, max) = meaning.bounds();
                 let values = hands[i % 4].values();
-                Some((kind, min.exceeds(values) || values.exceeds(max)))
+                Some((kind, !values.within(min, max)))
             })
         })
         .collect();

@@ -37,14 +37,24 @@ use bridge_deck::{Cards, HandValuation, Suit};
 /// for each of its high-card points in trumps; at notrump, its high-card
 /// points less ½ for each that is not protected.
 pub fn own_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    whole_count(&hand.values(), &HandValuation::MIN, strain, true)
+    own_part(&hand.values(), strain)
+}
+
+/// [`own_points`] of a hand's values.
+pub(crate) fn own_part(hand: &HandValuation, strain: Option<Suit>) -> f64 {
+    whole_count(hand, &HandValuation::MIN, strain, true)
 }
 
 /// A hand's part of its partner's whole count in `strain` (`None` for
 /// notrump): its high-card points, and at a suit 1 for each of its trumps
 /// beyond three, which stand for its short suits that partner cannot see.
 pub fn partner_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    whole_count(&HandValuation::MIN, &hand.values(), strain, true)
+    partner_part(&hand.values(), strain)
+}
+
+/// [`partner_points`] of a hand's values.
+pub(crate) fn partner_part(hand: &HandValuation, strain: Option<Suit>) -> f64 {
+    whole_count(&HandValuation::MIN, hand, strain, true)
 }
 
 /// The pair lines (4 to 11 tricks) and the width at a suit, by our side's

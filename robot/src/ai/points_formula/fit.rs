@@ -63,8 +63,8 @@ impl Table {
 }
 
 /// Questions that are alike to a fit: the column of [`COLUMNS`], the level
-/// (tricks less [`FEWEST_TRICKS`]), the count of what is not weighed (in eighths of a point)
-/// and the amounts of the parts that are.
+/// (tricks less [`FEWEST_TRICKS`]), the count of what is not weighed (in
+/// eighths of a point) and the amounts of the parts that are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     column: u8,

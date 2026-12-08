@@ -2214,9 +2214,10 @@ impl Convention {
               matter of judgement: of those calls, the hand makes the one that it expects to \
               gain the most IMPs over passing.  It bids notrump with any hand, and a suit \
               where it holds six cards, or eight with the fewest that partner has shown.",
-                "It counts by the points sheet, for each of two hundred hands that it deals \
-              partner from the cards you do not hold, each fitting what partner's calls and \
-              the opponents' have shown; the chances and the scores are the means over them.  \
+                "It counts by the points sheet, for each of partner's hands in two hundred \
+              deals of the auction, which it deals once, knowing none of your cards, each \
+              fitting what every hand's calls have shown; the chances and the scores are the \
+              means over them.  \
               For a contract of ours: our two hands' high card points; one more for each of \
               partner's trumps beyond \
               three; your short suits, a doubleton 1, a singleton 2 and a void 3, each less \
