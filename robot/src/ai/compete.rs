@@ -5,12 +5,12 @@
 //! best ([`Situation`]).
 //!
 //! The judgement deals the auction once, as anybody can, knowing none of
-//! the seat's cards ([`Situation::public`]): [`DEALT`] deals of all four
+//! the seat's cards ([`Situation::public`]): [`SEATS`] deals of all four
 //! hands, each fitting what the calls have shown of each.  Each contract's
 //! tricks are spread as the chances of the points sheet give them for the
-//! seat's hand and each of partner's in those deals, and a call's score is
-//! the IMPs it is expected to gain over passing, averaged over partner's
-//! hands, each contract as if it were the last.  The opponents' contract
+//! seat's hand and each of partner's in the first [`DEALT`] of those deals,
+//! and a call's score is the IMPs it is expected to gain over passing,
+//! averaged over partner's hands, each contract as if it were the last.  The opponents' contract
 //! counts without its overtricks, since strength that takes them would be
 //! shown by bidding on, and the judgement weighs again when it is.  A game
 //! of ours that fails is scored doubled once the opponents have shown any
@@ -41,15 +41,20 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// How many of partner's hands the judgement deals.
+/// How many of partner's hands the judgement weighs against: those of the
+/// first deals of the auction.
 pub(crate) const DEALT: usize = 200;
 
-/// How many shuffles the judgement tries for each of partner's hands that
-/// it wants, at most, each in every order of its hands and suits that the
-/// calls tell apart ([`deal`]), of which the deals that fit what the calls
-/// have shown are kept: 20,000 shuffles in all, which finds a handful even
-/// when only one deal in a million fits.
-const ATTEMPTS: usize = 100;
+/// How many deals of the auction the judgement makes, each giving one of
+/// the seat's own hands, by which its bids are read: more than partner's
+/// hands, since a bid that only a few hands make is read from those few.
+const SEATS: usize = 1000;
+
+/// How many shuffles the judgement tries at most, each in every order of
+/// its hands and suits that the calls tell apart ([`deal`]), of which the
+/// deals that fit what the calls have shown are kept, which finds a handful
+/// even when only one deal in a million fits.
+const SHUFFLES: usize = 20_000;
 
 /// How many hands a situation remembers its call for before it forgets
 /// them all.
@@ -423,10 +428,11 @@ impl Situation {
     }
 
     /// The auction as anybody can deal it, knowing only what the calls have
-    /// shown, dealt once from a seed of the auction: [`DEALT`] deals of all
+    /// shown, dealt once from a seed of the auction: [`SEATS`] deals of all
     /// four hands or a few more, each fitting what its calls have shown
-    /// ([`deal`]), of which it keeps partner's hand and the seat's.  If none fits, partner's hands fit
-    /// partner's calls alone, or if that cannot be done, are random.
+    /// ([`deal`]), of which it keeps the seat's hand, and partner's in the
+    /// first [`DEALT`].  If none fits, the hands fit partner's calls alone,
+    /// or if that cannot be done, are random.
     fn public(&self) -> &Public {
         let Kind::Compete { public, .. } = &self.kind else { unreachable!("only a bid against the opponents deals the auction") };
         public.get_or_init(|| {
@@ -436,17 +442,19 @@ impl Situation {
             let mut hasher = std::hash::DefaultHasher::new();
             self.seed.hash(&mut hasher);
             let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
-            let (mut partners, mut seats, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(DEALT), 0);
+            let (mut partners, mut seats, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(SEATS), 0);
             for bounds in [[partner, right, left, &self.own], [partner, &any, &any, &any], [&any; 4]] {
                 if partners.is_empty() {
-                    tried = deal(&mut cards, &bounds, DEALT * ATTEMPTS, &mut rng, |hands| {
-                        partners.push(hands[0]);
+                    tried = deal(&mut cards, &bounds, SHUFFLES, &mut rng, |hands| {
+                        if partners.len() < DEALT {
+                            partners.push(hands[0]);
+                        }
                         seats.push(hands[3]);
-                        partners.len() < DEALT
+                        seats.len() < SEATS
                     });
                 }
             }
-            let fraction = partners.len() as f64 / tried as f64;
+            let fraction = seats.len() as f64 / tried as f64;
             Public { partners, seats, fraction }
         })
     }

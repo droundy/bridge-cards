@@ -1548,13 +1548,13 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
-            Partner bid 3♥, showing 6+ hearts and 8–12 high card points.
+            Partner bid 3♥, showing 6+ hearts and 4–14 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 22–26 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 100%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 11 high card points. Partner's bid took you for about 9½ in points and trumps beyond three, and you have 15. Together your hands count about 29 for 4♥: it makes about 94%, about 5 IMPs better than passing, where partner's 3♥ would make about 100%.
-            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 8–12)."#]],
+            Together you have 18–28 high card points and 10+ hearts.
+            You should bid: if you passed, partner's 3♥ would make about 96%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Partner's bid took you for about 9½ in points and trumps beyond three, and you have 15. Together your hands count about 27½ for 4♥: it makes about 82%, about 4 IMPs better than passing, where partner's 3♥ would make about 96%.
+            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 4–14)."#]],
     );
 }
 
@@ -1572,7 +1572,7 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 2%.
-            Suggested: 3NT Competitive judgement. Partner probably holds about 14 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, where their 1♠ would make about 2%.
+            Suggested: 3NT Competitive judgement. Partner probably holds about 14 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 78%, about 1 IMP better than passing, where their 1♠ would make about 2%.
             ♠ 2♠ part-score: needs 8+ spades between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
             NT 1NT Competitive judgement: makes about 95%, about 3 IMPs worse than passing.
