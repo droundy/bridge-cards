@@ -169,9 +169,12 @@ fn judges(history: &[Bid]) -> bool {
         return false;
     }
     let Some(last) = history.iter().rposition(|b| b.is_contract()) else { return false };
-    let level = history[last].level().unwrap();
-    let strain = trump(history[last]);
-    !(history.len() - last).is_multiple_of(2) && history[last + 1..].iter().all(|&b| b == Bid::Pass) && level + 6 <= game_tricks(strain)
+    !(history.len() - last).is_multiple_of(2) && history[last + 1..].iter().all(|&b| b == Bid::Pass) && up_to_game(history[last])
+}
+
+/// Whether `bid` is a bid in a suit or notrump up to game.
+fn up_to_game(bid: Bid) -> bool {
+    bid.level().is_some_and(|level| level + 6 <= game_tricks(trump(bid)))
 }
 
 /// The bid of partner's that the seat to call after `history` would respond
@@ -240,11 +243,7 @@ impl Situation {
         let shown = [3, 2, 1].map(|back| table.shown_bounds(history, back));
         let own = table.shown_bounds(history, 0);
         let calls = std::iter::once(Bid::Pass)
-            .chain(calls.into_iter().filter(|&b| match b {
-                Bid::Suit(level, suit) => level + 6 <= game_tricks(Some(suit)),
-                Bid::NT(level) => level + 6 <= game_tricks(None),
-                _ => false,
-            }))
+            .chain(calls.into_iter().filter(|&b| up_to_game(b)))
             .collect();
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
@@ -274,10 +273,11 @@ impl Situation {
     }
 
     /// Each call that the judgement weighs for `hand`, passing first: our
-    /// bids are in suits where the hand has six cards, or where it and
-    /// partner's fewest shown make eight, and in notrump.  Its score is the
-    /// IMPs it is expected to gain over passing: for each of partner's hands
-    /// in the auction's deals, each
+    /// bids are those it may make by their length
+    /// ([`Situation::length_bounds`]): in notrump, and in suits where the
+    /// hand has six cards, or where it and partner's fewest shown make
+    /// eight.  Its score is the IMPs it is expected to gain over passing: for
+    /// each of partner's hands in the auction's deals, each
     /// contract's tricks are spread as the chances of the points sheet give
     /// them, from none to eleven or more (nine at notrump), ours and
     /// theirs apart, and the chances, scores and counts are the means over
@@ -321,10 +321,9 @@ impl Situation {
         // knows it by.
         let mut bids: Vec<(u64, Weighed)> = (0..)
             .zip(&self.calls)
-            .filter(|&(_, &call)| match call {
-                Bid::Suit(_, suit) => mine.length[suit] >= self.shortest(suit),
-                Bid::NT(_) => true,
-                _ => false,
+            .filter(|&(_, &call)| call != Bid::Pass && {
+                let (min, max) = self.length_bounds(call);
+                mine.within(min, max)
             })
             .map(|(k, &call)| (k, Weighed::new(call, call)))
             .collect();
