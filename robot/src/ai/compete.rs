@@ -296,78 +296,77 @@ impl Situation {
     /// whether it made the choice.
     pub(crate) fn weigh_without(&self, hand: &Hand, without: Option<Part>) -> Vec<Weighed> {
         match &self.kind {
-            Kind::Compete { .. } => self.weigh_over(hand, self.partners(), without),
+            Kind::Compete { .. } => self.weigh_over(hand, self.partners(), without, &mut Worked::default()),
             Kind::Respond { bidder } => self.weigh_raises(hand, &bidder.reading(self.theirs)),
         }
     }
 
     /// [`Situation::weigh_without`] against the opponents, for a hand of
     /// values `mine`, with `partners`: all that the weighing needs of the
-    /// hand.
-    fn weigh_over(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>) -> Vec<Weighed> {
+    /// hand.  What a pair of hands gives depends only on the counts and fits
+    /// of their contract and ours, which come round again and again, so it
+    /// is worked out once for each and kept in `worked`.
+    fn weigh_over(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
         let share = 1.0 / partners.len() as f64;
         let theirs = self.theirs;
         let doubling = self.opponents_have_shown_strength();
         let mut pass = Weighed { call: Bid::Pass, contract: theirs, chance: 0.0, score: 0.0, count: 0.0 };
-        let mut bids: Vec<Weighed> = self
-            .calls
-            .iter()
-            .filter(|&&call| match call {
+        // Each bid weighed, with its place among the calls, which `worked`
+        // knows it by.
+        let mut bids: Vec<(u64, Weighed)> = (0..)
+            .zip(&self.calls)
+            .filter(|&(_, &call)| match call {
                 Bid::Suit(_, suit) => mine.length[suit] >= self.shortest(suit),
                 Bid::NT(_) => true,
                 _ => false,
             })
-            .map(|&call| Weighed { call, contract: call, chance: 0.0, score: 0.0, count: 0.0 })
+            .map(|(k, &call)| (k, Weighed { call, contract: call, chance: 0.0, score: 0.0, count: 0.0 }))
             .collect();
+        let Worked { passed: passed_worked, gains } = worked;
         for partner in partners.iter() {
-            // The declaring side's count of a contract in `strain`.
+            // The declaring side's count of a contract in `strain`, and its
+            // trumps.
             let count = |ours: bool, strain: Option<Suit>| {
                 let (points, parts) = whole_parts(mine, partner, strain, ours);
                 let left_out = without.map_or(0.0, |part| parts[part as usize]);
                 points + parts.iter().sum::<f64>() - left_out
             };
-            // The chances that the declaring side takes at least none to
-            // the most tricks and one more, for a count: 1 for none, and 0
-            // above the most.
-            let at_least = |ours: bool, strain: Option<Suit>, count: f64| -> Vec<f64> {
-                let fit = strain.map(|suit| {
+            let fit = |ours: bool, strain: Option<Suit>| {
+                strain.map(|suit| {
                     let our = usize::from(mine.length[suit]) + usize::from(partner.length[suit]);
                     if ours { our } else { 13usize.saturating_sub(our) }
-                });
-                let most = if strain.is_some() { 11 } else { 9 };
-                (LEAST..=most + 1)
-                    .map(|tricks| match tricks {
-                        t if t == LEAST => 1.0,
-                        t if t > most => 0.0,
-                        t => chance_at(Counting::Whole, Play::Real, ours, fit, t, count).unwrap_or(0.0),
-                    })
-                    .collect()
+                })
             };
             let their_count = count(false, trump(theirs));
-            let passed = passed_outcomes(theirs, &at_least(false, trump(theirs), their_count));
-            pass.chance += share * made(&passed, theirs);
-            // Most outcomes of a contract have no chance at all, as the
-            // sheet's chances stop at 1% and 99%, so only the others are
-            // scored against each other.
-            let passed: Vec<(f64, i32)> = passed.into_iter().filter(|&(q, _)| q > 0.0).collect();
+            let their_fit = fit(false, trump(theirs));
+            let their = key(their_fit, their_count);
+            let (their_made, passed) = passed_worked.entry(their).or_insert_with(|| {
+                let passed = passed_outcomes(theirs, &at_least(false, their_fit, their_count));
+                // Most outcomes of a contract have no chance at all, as the
+                // sheet's chances stop at 1% and 99%, so only the others are
+                // scored against each other.
+                (made(&passed, theirs), passed.into_iter().filter(|&(q, _)| q > 0.0).collect())
+            });
+            pass.chance += share * *their_made;
             pass.count += share * their_count;
-            // Each strain's count and chances, once for all its levels, the
-            // suits by their number and notrump after them.
-            let mut by_strain: [Option<(f64, Vec<f64>)>; 5] = Default::default();
-            for w in &mut bids {
+            // Each strain's count, once for all its levels, the suits by
+            // their number and notrump after them.
+            let mut by_strain: [Option<f64>; 5] = Default::default();
+            for (k, w) in &mut bids {
                 let strain = trump(w.call);
-                let (count, chances) = by_strain[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| {
-                    let count = count(true, strain);
-                    (count, at_least(true, strain, count))
+                let count = *by_strain[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| count(true, strain));
+                let our_fit = fit(true, strain);
+                let &mut (chance, gain) = gains.entry(*k << 32 | key(our_fit, count) << 16 | their).or_insert_with(|| {
+                    let ours = competing_outcomes(w.call, doubling, &at_least(true, our_fit, count));
+                    let gain = ours.iter().filter(|&&(p, _)| p > 0.0).flat_map(|&(p, ours)| passed.iter().map(move |&(q, theirs)| p * q * f64::from(imps(ours - theirs)))).sum();
+                    (made(&ours, w.call), gain)
                 });
-                let ours = competing_outcomes(w.call, doubling, chances);
-                let gain: f64 = ours.iter().filter(|&&(p, _)| p > 0.0).flat_map(|&(p, ours)| passed.iter().map(move |&(q, theirs)| p * q * f64::from(imps(ours - theirs)))).sum();
-                w.chance += share * made(&ours, w.call);
+                w.chance += share * chance;
                 w.score += share * gain;
-                w.count += share * *count;
+                w.count += share * count;
             }
         }
-        std::iter::once(pass).chain(bids).collect()
+        std::iter::once(pass).chain(bids.into_iter().map(|(_, w)| w)).collect()
     }
 
     /// [`Situation::weigh`] in response to partner's judged bid, the
@@ -473,7 +472,8 @@ impl Situation {
         let Kind::Compete { readings, .. } = &self.kind else { return None };
         let readings = readings.get_or_init(|| {
             let public = self.public();
-            let made: Vec<Bid> = public.seats.iter().map(|seat| best_of(&self.weigh_over(seat, &public.partners, None))).collect();
+            let mut worked = Worked::default();
+            let made: Vec<Bid> = public.seats.iter().map(|seat| best_of(&self.weigh_over(seat, &public.partners, None, &mut worked))).collect();
             self.calls
                 .iter()
                 .filter(|&&call| call != Bid::Pass)
@@ -721,6 +721,70 @@ fn draw(cards: &mut [Card], from: usize, rng: &mut impl Rng) -> Cards {
         cards.swap(k, rng.gen_range(k as u32..cards.len() as u32) as usize);
         hand.insert(cards[k])
     })
+}
+
+/// A contract's fit, none at notrump, and its count, which is in eighths of
+/// a point (by [`WEIGHTS`](super::points_formula::WEIGHTS)), as one number
+/// of 16 bits for [`Worked`].
+fn key(fit: Option<usize>, count: f64) -> u64 {
+    let eighths = 8.0 * count;
+    debug_assert_eq!(eighths, eighths.round(), "a count of {count} is not in eighths of a point");
+    let eighths = (eighths.round() as i64 + 1024) as u64;
+    debug_assert!(eighths < 1 << 12);
+    (fit.map_or(15, |fit| fit as u64) << 12) | eighths
+}
+
+/// What [`Situation::weigh_over`] has worked out from counts and fits, by
+/// their [`key`]s.
+#[derive(Default)]
+struct Worked {
+    /// The chance that their contract makes, and its outcomes that have a
+    /// chance, by its key.
+    passed: HashMap<u64, (f64, Outcomes), Mixed>,
+    /// The chance that each of our calls makes and the IMPs it is expected
+    /// to gain over passing, by the call's place among the calls, its key
+    /// and that of their contract.
+    gains: HashMap<u64, (f64, f64), Mixed>,
+}
+
+/// The outcomes of a contract, each with its chance: our side's score.
+type Outcomes = Vec<(f64, i32)>;
+
+/// Hashes a key of [`Worked`], a number, by mixing its bits with a
+/// multiplication or two, since the standard hash took most of the time.
+type Mixed = std::hash::BuildHasherDefault<Mixer>;
+
+/// The [`Hasher`] of [`Mixed`].
+#[derive(Default)]
+struct Mixer(u64);
+
+impl Hasher for Mixer {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only numbers are hashed")
+    }
+    fn write_u64(&mut self, n: u64) {
+        // The finisher of SplitMix64, which spreads every bit over all.
+        let n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let n = (n ^ (n >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        self.0 = n ^ (n >> 31);
+    }
+}
+
+/// The chances that the declaring side, ours if `ours`, with `fit` trumps
+/// (none at notrump), takes at least none to the most tricks and one more,
+/// for a count: 1 for none, and 0 above the most.
+fn at_least(ours: bool, fit: Option<usize>, count: f64) -> Vec<f64> {
+    let most = if fit.is_some() { 11 } else { 9 };
+    (LEAST..=most + 1)
+        .map(|tricks| match tricks {
+            t if t == LEAST => 1.0,
+            t if t > most => 0.0,
+            t => chance_at(Counting::Whole, Play::Real, ours, fit, t, count).unwrap_or(0.0),
+        })
+        .collect()
 }
 
 /// The fewest tricks that the outcomes of a contract tell apart: none.
