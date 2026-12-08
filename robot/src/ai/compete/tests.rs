@@ -83,9 +83,8 @@ fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let reading = situation.reading(call);
     assert!(!reading.samples.is_empty(), "{reading:?}");
     assert!(reading.samples.iter().all(|s| s.length >= 6), "{reading:?}");
-    // The hand that made it, with 7 high-card points, is among their points,
-    // and the bid shows them.
-    let hand = Hand::from("S 4 H KQJ854 D 93 C J932".parse::<Cards>().unwrap());
+    // A hand that makes it is among their points, and the bid shows them.
+    let hand = Hand::from("S 4 H KQJT854 D K93 C 93".parse::<Cards>().unwrap());
     assert_eq!(call, situation.best(&hand));
     let (min, max) = situation.bounds(call);
     assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));

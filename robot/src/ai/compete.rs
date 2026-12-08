@@ -111,6 +111,12 @@ enum Kind {
 struct Public {
     partners: Vec<HandValuation>,
     seats: Vec<HandValuation>,
+    /// The fraction of the deals tried that fit what the calls have shown:
+    /// how likely the auction's bounds are, of all deals.  Of the bounds
+    /// that the deals fit: when none fit them all, the looser ones that
+    /// were dealt instead.
+    #[expect(dead_code, reason = "nothing reads it yet")]
+    fraction: f64,
 }
 
 /// One of the seat's hands in the auction's deals, as partner reads it from
@@ -417,8 +423,8 @@ impl Situation {
 
     /// The auction as anybody can deal it, knowing only what the calls have
     /// shown, dealt once from a seed of the auction: [`DEALT`] deals of all
-    /// four hands, each fitting what its calls have shown, of which it keeps
-    /// partner's hand and the seat's.  If none fits, partner's hands fit
+    /// four hands or a few more, each fitting what its calls have shown
+    /// ([`deal`]), of which it keeps partner's hand and the seat's.  If none fits, partner's hands fit
     /// partner's calls alone, or if that cannot be done, are random.
     fn public(&self) -> &Public {
         let Kind::Compete { public, .. } = &self.kind else { unreachable!("only a bid against the opponents deals the auction") };
@@ -429,17 +435,18 @@ impl Situation {
             let mut hasher = std::hash::DefaultHasher::new();
             self.seed.hash(&mut hasher);
             let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
-            let (mut partners, mut seats) = (Vec::with_capacity(DEALT), Vec::with_capacity(DEALT));
+            let (mut partners, mut seats, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(DEALT), 0);
             for bounds in [[partner, right, left, &self.own], [partner, &any, &any, &any], [&any; 4]] {
                 if partners.is_empty() {
-                    deal(&mut cards, &bounds, DEALT * ATTEMPTS, &mut rng, |hands| {
-                        partners.push(hands[0].values());
-                        seats.push(hands[3].values());
+                    tried = deal(&mut cards, &bounds, DEALT * ATTEMPTS, &mut rng, |hands| {
+                        partners.push(hands[0]);
+                        seats.push(hands[3]);
                         partners.len() < DEALT
                     });
                 }
             }
-            Public { partners, seats }
+            let fraction = partners.len() as f64 / tried as f64;
+            Public { partners, seats, fraction }
         })
     }
 
@@ -569,36 +576,89 @@ impl Situation {
     }
 }
 
-/// Whether `hand` fits `bounds`: its lengths, and its values unless the
-/// bounds say nothing.
-fn fits(hand: Cards, (min, max): &(HandValuation, HandValuation)) -> bool {
-    let lengths = Suit::ALL.into_iter().all(|suit| (min.length[suit]..=max.length[suit]).contains(&(hand.in_suit(suit).len() as u8)));
-    lengths && ((*min, *max) == (HandValuation::MIN, HandValuation::MAX) || {
-        let values = hand.values();
-        !min.exceeds(values) && !values.exceeds(*max)
-    })
+/// Whether `values` fit `bounds`.
+fn fits(values: &HandValuation, (min, max): &(HandValuation, HandValuation)) -> bool {
+    !min.exceeds(*values) && !values.exceeds(*max)
 }
 
-/// Deals `cards` at random to as many hands of 13 as there are `bounds`, up
-/// to `tries` times, and hands each deal in which every hand fits its
-/// bounds to `keep`, which says whether it wants more.  Each hand is drawn
-/// only once those before it fit, and the last takes the cards left, which
-/// keeps the same deals as dealing all at once, but faster.
-fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation)], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[Cards]) -> bool) {
-    let last = bounds.len() - 1;
-    debug_assert_eq!(cards.len(), 13 * bounds.len());
-    let mut hands = vec![Cards::EMPTY; bounds.len()];
-    'deal: for _ in 0..tries {
-        for (k, bounds) in bounds.iter().enumerate() {
-            hands[k] = if k == last { cards[13 * k..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card)) } else { draw(cards, 13 * k, rng) };
-            if !fits(hands[k], bounds) {
-                continue 'deal;
-            }
+/// `values` with the cards of each suit moved to the suit that `to` gives
+/// it, by the suits' order.
+fn moved(values: &HandValuation, to: &[usize; 4]) -> HandValuation {
+    let mut moved = *values;
+    for (from, &to) in Suit::ALL.into_iter().zip(to) {
+        let to = Suit::ALL[to];
+        moved.length[to] = values.length[from];
+        moved.hcp_in_suit[to] = values.hcp_in_suit[from];
+        moved.hcp_outside_suit[to] = values.hcp_outside_suit[from];
+        moved.unprotected_in_suit[to] = values.unprotected_in_suit[from];
+    }
+    moved
+}
+
+/// The orders of four things, each giving where each thing goes, but only
+/// one of those that differ by swapping places that are `alike`: the one
+/// that keeps the things that go to them in order.
+fn orders(alike: impl Fn(usize, usize) -> bool) -> Vec<[usize; 4]> {
+    let mut orders = Vec::new();
+    for n in 0..24 {
+        let (mut left, mut order) = (vec![0, 1, 2, 3], [0; 4]);
+        let mut rest = n;
+        for (k, place) in order.iter_mut().enumerate() {
+            *place = left.remove(rest % (4 - k));
+            rest /= 4 - k;
         }
-        if !keep(&hands) {
-            return;
+        if (0..4).all(|i| (i + 1..4).all(|j| !alike(order[i], order[j]) || order[i] < order[j])) {
+            orders.push(order);
         }
     }
+    orders
+}
+
+/// Deals the pack at random, up to `tries` times, to four hands, and hands
+/// each deal in which every hand fits its `bounds` to `keep`, which says
+/// whether it wants more.  Each deal is tried in every order of its hands
+/// and of its suits, which are deals just as likely, so that one shuffle
+/// finds as many deals that fit as it can; but of the orders that differ
+/// only by swapping hands, or suits, whose bounds are alike, which cannot
+/// change whether a deal fits, only one.  `keep` is asked whether it wants
+/// more once all the orders of a deal have been tried.  Returns how many
+/// deals it tried, each order of each shuffle one.
+fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[HandValuation; 4]) -> bool) -> usize {
+    debug_assert_eq!(cards.len(), 52);
+    let suit_alike = |a: usize, b: usize| {
+        let (a, b) = (Suit::ALL[a], Suit::ALL[b]);
+        bounds.iter().all(|(min, max)| {
+            [min, max].iter().all(|v| {
+                (v.length[a], v.hcp_in_suit[a], v.hcp_outside_suit[a], v.unprotected_in_suit[a])
+                    == (v.length[b], v.hcp_in_suit[b], v.hcp_outside_suit[b], v.unprotected_in_suit[b])
+            })
+        })
+    };
+    let (suit_orders, hand_orders) = (orders(suit_alike), orders(|a, b| bounds[a] == bounds[b]));
+    let mut tried = 0;
+    for _ in 0..tries {
+        tried += suit_orders.len() * hand_orders.len();
+        let hands = [draw(cards, 0, rng), draw(cards, 13, rng), draw(cards, 26, rng), cards[39..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card))];
+        let values = hands.map(|hand| hand.values());
+        let mut wants = true;
+        for to in &suit_orders {
+            let values = values.map(|v| moved(&v, to));
+            let fit: [[bool; 4]; 4] = values.map(|v| bounds.map(|b| fits(&v, b)));
+            for seat_of in &hand_orders {
+                if (0..4).all(|hand| fit[hand][seat_of[hand]]) {
+                    let mut seated = [HandValuation::MIN; 4];
+                    for hand in 0..4 {
+                        seated[seat_of[hand]] = values[hand];
+                    }
+                    wants = keep(&seated) && wants;
+                }
+            }
+        }
+        if !wants {
+            break;
+        }
+    }
+    tried
 }
 
 /// The 13 cards from `from` in `cards`, drawn at random from those at `from`
