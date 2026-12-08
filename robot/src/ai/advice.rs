@@ -1406,9 +1406,9 @@ fn advice_in_competition() {
             ♥ 3♥ Competitive judgement: makes about 77%, about 4 IMPs better than passing.
             ♥ 4♥ Competitive judgement: makes about 44%, about 3 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21).
-            NT 1NT Competitive judgement: makes about 45%, about 3 IMPs better than passing.
-            NT 2NT Competitive judgement: makes about 34%, about 1 IMP better than passing.
-            NT 3NT Competitive judgement: makes about 18%, about 4 IMPs worse than passing."#]],
+            NT 1NT Competitive judgement: makes about 45%, about 2 IMPs better than passing.
+            NT 2NT Competitive judgement: makes about 34%, about 0 IMPs better than passing.
+            NT 3NT Competitive judgement: makes about 18%, about 6 IMPs worse than passing."#]],
     );
 }
 
@@ -1548,13 +1548,13 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
-            Partner bid 3♥, showing 6+ hearts and 5–14 high card points.
+            Partner bid 3♥, showing 6+ hearts and 6–14 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 19–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 94%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Partner's bid took you for about 10 in points and trumps beyond three, and you have 15. Together your hands count about 26½ for 4♥: it makes about 76%, about 4 IMPs better than passing, where partner's 3♥ would make about 94%.
-            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 5–14)."#]],
+            Together you have 20–28 high card points and 10+ hearts.
+            You should bid: if you passed, partner's 3♥ would make about 96%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Partner's bid took you for about 10 in points and trumps beyond three, and you have 15. Together your hands count about 27 for 4♥: it makes about 81%, about 4 IMPs better than passing, where partner's 3♥ would make about 96%.
+            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 6–14)."#]],
     );
 }
 
@@ -1572,10 +1572,10 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT, whose threshold is 24: it makes about 69%, about 4 IMPs better than passing, where their 1♠ would make about 5%.
+            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25½ for 3NT, whose threshold is 24: it makes about 69%, about 1 IMP better than passing, where their 1♠ would make about 5%.
             ♠ 2♠ part-score: needs 8+ spades between you; that works if partner has 3+ spades (they have shown at most 4).
-            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
-            NT 1NT Competitive judgement: makes about 92%, about 2 IMPs better than passing.
-            NT 2NT Competitive judgement: makes about 86%, about 2 IMPs better than passing."#]],
+            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
+            NT 1NT Competitive judgement: makes about 92%, about 1 IMP worse than passing.
+            NT 2NT Competitive judgement: makes about 86%, about 1 IMP worse than passing."#]],
     );
 }

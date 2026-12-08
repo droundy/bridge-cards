@@ -39,7 +39,7 @@
 pub(crate) use super::points_formula::Part;
 use super::knowledge::{imps, score};
 use super::points_formula::pair::pair_chance;
-use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play};
+use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play, FEWEST_TRICKS};
 use super::rules::trump;
 use super::{Convention, Hand};
 use crate::Bid;
@@ -315,7 +315,7 @@ impl Situation {
     /// partner's fewest shown make eight, and in notrump.  Its score is the IMPs it is
     /// expected to gain over passing: for each of partner's hands, each
     /// contract's tricks are spread as the chances of the points sheet give
-    /// them, from six or fewer to eleven or more (nine at notrump), ours and
+    /// them, from three or fewer to eleven or more (nine at notrump), ours and
     /// theirs apart, and the chances, scores and counts are the means over
     /// partner's hands.
     pub(crate) fn weigh(&self, hand: &Hand) -> Vec<Weighed> {
@@ -369,8 +369,8 @@ impl Situation {
                 let left_out = without.map_or(0.0, |part| parts[part as usize]);
                 points + parts.iter().sum::<f64>() - left_out
             };
-            // The chances that the declaring side takes at least 6 to the
-            // most tricks and one more, for a count: 1 below the one level,
+            // The chances that the declaring side takes at least `LEAST` to
+            // the most tricks and one more, for a count: 1 for `LEAST`,
             // where the formula does not go, and 0 above the most.
             let at_least = |ours: bool, strain: Option<Suit>, count: f64| -> Vec<f64> {
                 let fit = strain.map(|suit| {
@@ -378,9 +378,9 @@ impl Situation {
                     if ours { our } else { 13usize.saturating_sub(our) }
                 });
                 let most = if strain.is_some() { 11 } else { 9 };
-                (6..=most + 1)
+                (LEAST..=most + 1)
                     .map(|tricks| match tricks {
-                        t if t < 7 => 1.0,
+                        t if t < FEWEST_TRICKS => 1.0,
                         t if t > most => 0.0,
                         t => chance_at(Counting::Whole, Play::Real, ours, fit, t, count).unwrap_or(0.0),
                     })
@@ -429,9 +429,9 @@ impl Situation {
         let fit = strain.map(|suit| usize::from(mine.length[suit]) + reading.length);
         for &(_, theirs, share) in &reading.band {
             let count = own + theirs;
-            let at_least: Vec<f64> = (6..=most + 1)
+            let at_least: Vec<f64> = (LEAST..=most + 1)
                 .map(|tricks| match tricks {
-                    t if t < 7 => 1.0,
+                    t if t < FEWEST_TRICKS => 1.0,
                     t if t > most => 0.0,
                     t => pair_chance(Play::Real, fit, t, count).unwrap_or(0.0),
                 })
@@ -681,14 +681,18 @@ fn draw(cards: &mut [Card], from: usize, rng: &mut impl Rng) -> Cards {
     })
 }
 
+/// The fewest tricks that the outcomes of a contract tell apart: one fewer
+/// than the points formula has a line for, standing for that many or fewer.
+const LEAST: usize = FEWEST_TRICKS - 1;
+
 /// Our side's scores of `contract`, declared by our side if `ours`, with
 /// their chances, from the chances of taking at least each number of tricks
-/// from six.
+/// from [`LEAST`].
 fn outcomes(contract: Bid, ours: bool, at_least: &[f64]) -> Vec<(f64, i32)> {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
     (0..at_least.len() - 1)
         .map(|i| {
-            let points = score(level, strain, false, i + 6);
+            let points = score(level, strain, false, i + LEAST);
             (at_least[i] - at_least[i + 1], if ours { points } else { -points })
         })
         .collect()
@@ -696,29 +700,29 @@ fn outcomes(contract: Bid, ours: bool, at_least: &[f64]) -> Vec<(f64, i32)> {
 
 /// Our side's scores of the opponents' `contract`, which passing leaves,
 /// with their chances, from the chances that they take at least each number
-/// of tricks from six: its overtricks do not count, since the opponents
+/// of tricks from [`LEAST`]: its overtricks do not count, since the opponents
 /// would show the strength that takes them by bidding on, and the judgement
 /// weighs again when they do.
 fn passed_outcomes(contract: Bid, at_least: &[f64]) -> Vec<(f64, i32)> {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
-    (0..at_least.len() - 1).map(|i| (at_least[i] - at_least[i + 1], -score(level, strain, false, (i + 6).min(level + 6)))).collect()
+    (0..at_least.len() - 1).map(|i| (at_least[i] - at_least[i + 1], -score(level, strain, false, (i + LEAST).min(level + 6)))).collect()
 }
 
 /// Our side's scores of our `contract`, with their chances, from the
-/// chances that we take at least each number of tricks from six: doubled
+/// chances that we take at least each number of tricks from [`LEAST`]: doubled
 /// when it fails, if it is a game and `doubling`, since opponents who have
 /// shown strength double a game that they expect to beat, and a contract
 /// below game is doubled for takeout.
 fn competing_outcomes(contract: Bid, doubling: bool, at_least: &[f64]) -> Vec<(f64, i32)> {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
     let doubled = doubling && level + 6 >= game_tricks(strain);
-    (0..at_least.len() - 1).map(|i| (at_least[i] - at_least[i + 1], score(level, strain, doubled && i + 6 < level + 6, i + 6))).collect()
+    (0..at_least.len() - 1).map(|i| (at_least[i] - at_least[i + 1], score(level, strain, doubled && i + LEAST < level + 6, i + LEAST))).collect()
 }
 
 /// The chance that `contract` makes, of `outcomes`.
 fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
     let need = contract.level().unwrap() + 6;
-    outcomes[need - 6..].iter().map(|(p, _)| p).sum()
+    outcomes[need - LEAST..].iter().map(|(p, _)| p).sum()
 }
 
 #[cfg(test)]

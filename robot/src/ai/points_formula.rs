@@ -241,13 +241,19 @@ pub(crate) fn whole_short_points(trumps: usize, length: usize) -> usize {
     3usize.saturating_sub(length).saturating_sub(4usize.saturating_sub(trumps))
 }
 
-/// The lines (7 to 11 tricks) and the width at a suit, by the declaring
-/// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (7 to 9
+/// The fewest tricks that a table has a line for, so that the chances of
+/// going down several tricks are fitted too.  Fewer have no line, since a
+/// side with nine trumps or more takes them nearly always, and the data do
+/// not place a line that is nearly never failed.
+pub const FEWEST_TRICKS: usize = 4;
+
+/// The lines (4 to 11 tricks) and the width at a suit, by the declaring
+/// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (4 to 9
 /// tricks), for our side declaring and for theirs, of one count.
 #[derive(Clone, Debug)]
 struct Table {
-    suit: [[([f64; 5], f64); 5]; 2],
-    notrump: [([f64; 3], f64); 2],
+    suit: [[([f64; 8], f64); 5]; 2],
+    notrump: [([f64; 6], f64); 2],
 }
 
 impl Table {
@@ -278,40 +284,43 @@ impl Counting {
     }
 }
 
-/// [`Counting::Hcp`]'s table: the same for either side.
+/// [`Counting::Hcp`]'s table: the same for either side.  Its lines for 4
+/// to 6 tricks are from `fit_points_formula`, the others from an earlier
+/// fit.
 const HCP: Table = Table {
     suit: [HCP_SUIT, HCP_SUIT],
-    notrump: [([20.0, 21.8, 23.7], 2.51), ([20.0, 21.8, 23.7], 2.51)],
+    notrump: [([14.7, 16.5, 18.3, 20.0, 21.8, 23.7], 2.51), ([14.7, 16.5, 18.3, 20.0, 21.8, 23.7], 2.51)],
 };
-const HCP_SUIT: [([f64; 5], f64); 5] = [
-    ([23.6, 26.0, 28.6, 31.1, 33.6], 3.87),
-    ([18.2, 20.6, 22.9, 25.3, 27.9], 2.53),
-    ([15.2, 17.7, 20.1, 22.8, 25.6], 2.78),
-    ([12.0, 15.1, 18.0, 20.9, 23.9], 3.29),
-    ([9.2, 12.5, 15.7, 19.2, 22.8], 3.88),
+const HCP_SUIT: [([f64; 8], f64); 5] = [
+    ([16.4, 19.0, 21.4, 23.6, 26.0, 28.6, 31.1, 33.6], 3.87),
+    ([11.2, 13.5, 15.9, 18.2, 20.6, 22.9, 25.3, 27.9], 2.53),
+    ([7.2, 9.8, 12.4, 15.2, 17.7, 20.1, 22.8, 25.6], 2.78),
+    ([2.7, 5.8, 9.1, 12.0, 15.1, 18.0, 20.9, 23.9], 3.29),
+    ([-2.3, 1.5, 5.3, 9.2, 12.5, 15.7, 19.2, 22.8], 3.88),
 ];
 
 /// [`Counting::Whole`]'s table.  Its lines and widths are fitted by
-/// maximum likelihood, one width for the five levels of each fit and side,
+/// maximum likelihood, one width for the eight numbers of tricks of each
+/// fit and side (six at notrump),
 /// on the training part of 100,000 deals (`fit_points_formula`).
 const WHOLE: Table = Table {
     suit: [
         [
-            ([24.5, 26.9, 29.3, 31.6, 33.9], 3.01),
-            ([20.0, 22.3, 24.7, 27.1, 29.5], 2.47),
-            ([17.6, 20.1, 22.7, 25.3, 28.0], 2.68),
-            ([15.5, 18.4, 21.3, 24.1, 27.0], 3.01),
-            ([13.8, 17.0, 20.2, 23.5, 26.7], 3.40),
+            ([17.2, 19.8, 22.2, 24.6, 27.0, 29.4, 31.8, 34.1], 3.14),
+            ([12.9, 15.2, 17.6, 20.0, 22.3, 24.7, 27.1, 29.5], 2.45),
+            ([9.7, 12.3, 15.0, 17.6, 20.2, 22.7, 25.3, 28.0], 2.66),
+            ([6.2, 9.2, 12.5, 15.4, 18.4, 21.3, 24.1, 27.0], 3.01),
+            ([2.3, 6.2, 10.0, 13.8, 17.0, 20.2, 23.5, 26.7], 3.40),
         ],
         [
-            ([23.1, 25.5, 27.9, 30.2, 32.5], 3.19),
-            ([17.3, 19.7, 22.1, 24.4, 26.8], 2.42),
-            ([14.7, 17.3, 19.8, 22.4, 25.1], 2.76),
-            ([11.4, 14.4, 17.3, 20.2, 23.1], 3.21),
-            ([9.0, 12.4, 15.7, 19.0, 22.3], 3.78),
+            ([15.7, 18.2, 20.7, 23.1, 25.6, 28.0, 30.4, 32.8], 3.38),
+            ([10.3, 12.6, 15.0, 17.4, 19.7, 22.1, 24.4, 26.8], 2.41),
+            ([6.7, 9.4, 12.1, 14.7, 17.3, 19.8, 22.4, 25.1], 2.74),
+            ([1.9, 5.0, 8.4, 11.4, 14.4, 17.3, 20.2, 23.1], 3.21),
+            ([-2.7, 1.2, 5.1, 9.0, 12.4, 15.7, 19.0, 22.3], 3.77),
         ],
     ],
-    notrump: [([19.9, 21.7, 23.6], 2.59), ([20.4, 22.2, 24.1], 2.57)],
+    notrump: [([14.5, 16.3, 18.0, 19.9, 21.7, 23.5], 2.56), ([15.0, 16.8, 18.5, 20.4, 22.2, 24.1], 2.56)],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
@@ -397,12 +406,12 @@ fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usiz
 
 /// The line and the width in `table` of a contract of `tricks` tricks with
 /// `fit` trumps (`None` at notrump), and the points that real play costs,
-/// or `None` for a contract below the one level or above the five (at
-/// notrump, above game).
+/// or `None` for fewer than [`FEWEST_TRICKS`] tricks or a contract above
+/// the five (at notrump, above game).
 fn line(table: &Table, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
     let (lines, width) = table.column(ours, fit);
     let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
-    Some((*lines.get(tricks.checked_sub(7)?)?, width, real))
+    Some((*lines.get(tricks.checked_sub(FEWEST_TRICKS)?)?, width, real))
 }
 
 /// The standard normal distribution's chance of a value below `x`.

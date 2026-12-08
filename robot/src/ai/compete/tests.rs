@@ -334,5 +334,3 @@ fn read_judged_bids() {
         }
     }
 }
-
-

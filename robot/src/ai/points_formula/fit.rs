@@ -63,7 +63,7 @@ impl Table {
 }
 
 /// Questions that are alike to a fit: the column of [`COLUMNS`], the level
-/// (tricks less 7), the count of what is not weighed (in eighths of a point)
+/// (tricks less [`FEWEST_TRICKS`]), the count of what is not weighed (in eighths of a point)
 /// and the amounts of the parts that are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
@@ -323,7 +323,7 @@ fn whole_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
                 let amounts = amounts(&mine, &partner, strain, ours);
                 let taken = usize::from(record.tricks[declarer.seat(me)][s]);
                 for level in 0..WHOLE.column(ours, fit).0.len() {
-                    question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + 7);
+                    question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
                 }
             }
         }
@@ -342,7 +342,7 @@ fn pair_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
             let base = (8.0 * (own_points(hands[a], strain) + own_points(hands[b], strain))).round() as i16;
             let taken = usize::from(record.tricks[a][s].max(record.tricks[b][s]));
             for level in 0..PAIR.column(true, fit).0.len() {
-                question(Key { column: column(true, fit) as u8, level: level as u8, base, amounts: [0; 5] }, taken >= level + 7);
+                question(Key { column: column(true, fit) as u8, level: level as u8, base, amounts: [0; 5] }, taken >= level + FEWEST_TRICKS);
             }
         }
     }
@@ -375,8 +375,8 @@ fn print_lines(name: &str, fitted: &Fitted, table: &Table, both_sides: bool) {
         let (lines, width) = fitted.table.column(ours, fit);
         let side = if ours { "we declare" } else { "they declare" };
         match fit {
-            Some(6) => println!("    {side} a suit, by trumps 6 or fewer to 10 or more: (lines 7 to 11 tricks, width)"),
-            None => println!("    {side} notrump: (lines 7 to 9 tricks, width)"),
+            Some(6) => println!("    {side} a suit, by trumps 6 or fewer to 10 or more: (lines 4 to 11 tricks, width)"),
+            None => println!("    {side} notrump: (lines 4 to 9 tricks, width)"),
             _ => {}
         }
         let written: Vec<String> = lines.iter().map(|l| format!("{l:.1}")).collect();
@@ -455,7 +455,7 @@ fn fit_points_formula() {
     println!("{} training deals, {} groups of questions, in {:.0} s", training.len(), groups.len(), started.elapsed().as_secs_f64());
     let none = [[false; 5]; 4];
     let hcp = fit(&groups, Fitted::new(&HCP, [[0.0; 5]; 4]), none);
-    println!("high-card points alone: log loss {:.5} a question", hcp.loss());
+    print_lines("high-card points alone", &hcp, &HCP, true);
     let whole = fit(&groups, Fitted::new(&WHOLE, WEIGHTS), none);
     print_lines("the whole count, by the formula's weights", &whole, &WHOLE, true);
     let free = WEIGHTS.map(|kind| kind.map(|w| w != 0.0));
