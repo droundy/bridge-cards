@@ -278,7 +278,7 @@ pub(crate) fn contract_needs(bid: Bid) -> Option<HandValuation> {
 }
 
 /// The trump suit of a bid, which is `None` for notrump.
-fn trump(bid: Bid) -> Option<Suit> {
+pub(crate) fn trump(bid: Bid) -> Option<Suit> {
     match bid {
         Bid::Suit(_, suit) => Some(suit),
         _ => None,
@@ -667,7 +667,7 @@ pub(crate) fn explored_fits(
     min: &HandValuation,
     max: &HandValuation,
     exploration: &Exploration,
-    hand: &HandValuation,
+    hand: &super::Hand,
 ) -> bool {
     if !hand.within(*min, *max) {
         return false;

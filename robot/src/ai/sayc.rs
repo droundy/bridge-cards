@@ -241,7 +241,10 @@ fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
     s.0.explain(super::rules::explanation());
     let explore = std::mem::replace(&mut s.1, Convention::new(""));
     s.0.append(explore);
-    s.add_block(|t| t.add_natural_bids());
+    s.add_block(|t| {
+        t.add_judged_bids();
+        t.add_natural_bids();
+    });
     // These come after everything, even the natural bids, because they are
     // last resorts: the robot bids the first entry that fits, and these fit
     // every hand, so anywhere earlier in the table they would hide the bids

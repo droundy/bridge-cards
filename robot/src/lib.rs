@@ -6,6 +6,7 @@ use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
 
 mod ai;
+pub use ai::{datagen, knowledge, points_formula};
 #[cfg(feature = "benchmarks")]
 pub mod benches;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -294,6 +295,19 @@ pub struct GameState<C> {
     /// The bidding system the robots play and the bid descriptions explain.
     #[serde(default)]
     pub system: BiddingSystem,
+
+    /// For each seat, the seat whose calls describe the hand it holds, when
+    /// the hands have been moved since the auction, as training's mirrored
+    /// games move the defenders'; `None` when every seat holds the hand it
+    /// bid with.  Only the play model reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hands_called_by: Option<Seated<Seat>>,
+
+    /// How many of the calls at the start of `bids` show what they mean to
+    /// the play model, when the rest were made up only so that the auction
+    /// ends in a contract that nobody bid; `None` when they all do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_calls: Option<usize>,
 }
 
 /// No cards at any seat.
@@ -339,7 +353,25 @@ impl<C> GameState<C> {
             last_action: Some(std::time::Instant::now()),
             robot_asked: 0,
             system: BiddingSystem::default(),
+            hands_called_by: None,
+            known_calls: None,
         }
+    }
+
+    /// The calls whose meanings the play model may read (see
+    /// [`GameState::known_calls`]).
+    pub fn known_bids(&self) -> &[Bid] {
+        &self.bids[..self.known_calls.unwrap_or(self.bids.len()).min(self.bids.len())]
+    }
+
+    /// The seat whose calls describe the hand that `seat` holds.
+    pub fn hand_called_by(&self, seat: Seat) -> Seat {
+        self.hands_called_by.map_or(seat, |callers| callers[seat])
+    }
+
+    /// The seat that holds the hand that the calls of `caller` describe.
+    pub fn hand_of_caller(&self, caller: Seat) -> Seat {
+        (0..4).map(Seat::from).find(|&seat| self.hand_called_by(seat) == caller).unwrap_or(caller)
     }
 
     /// A copy of the game without its players or connections, for a robot
@@ -364,6 +396,8 @@ impl<C> GameState<C> {
             last_action: None,
             robot_asked: self.robot_asked,
             system: self.system,
+            hands_called_by: self.hands_called_by,
+            known_calls: self.known_calls,
         }
     }
 
@@ -434,6 +468,29 @@ impl<C> GameState<C> {
                 let rest = unknown & self.shown_out[void];
                 hands[place(other)] += rest;
                 unknown -= rest;
+            }
+            // What a robot's opening lead shows places the higher cards of
+            // its suit (see `lead_facts`); a person may not keep the
+            // conventions, so their lead places nothing.
+            let lead = crate::ai::opening_lead::lead_facts(self).filter(|lead| self.names[lead.leader].not_human());
+            if let Some(lead) = lead {
+                if let Some(i) = hidden.iter().position(|&seat| seat == lead.leader) {
+                    use crate::ai::opening_lead::LeadShows;
+                    let (leader, other) = (place(lead.leader), place(hidden[1 - i]));
+                    let above = unknown & Cards::higher_than(lead.card);
+                    let gone = self.original_hands[lead.leader] - self.hands[lead.leader];
+                    let need = match lead.shows {
+                        LeadShows::Highest => 0,
+                        LeadShows::FourthBest => 3usize.saturating_sub((gone & Cards::higher_than(lead.card)).len()),
+                    };
+                    if need == 0 {
+                        hands[other] += above;
+                        unknown -= above;
+                    } else if need >= above.len() {
+                        hands[leader] += above;
+                        unknown -= above;
+                    }
+                }
             }
             Some(bridge_solver::Starting { hands, unknown })
         } else {

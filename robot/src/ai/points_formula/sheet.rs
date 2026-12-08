@@ -1,0 +1,157 @@
+//! The points formula's sheet, a printable page: how to count, each
+//! contract's threshold in real play, and the row of chances by how far the
+//! count is from the threshold.  It is written from the same tables that the
+//! bidder weighs, so it can never say other than what the bidder does.
+
+use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use crate::ai::knowledge::{Declarer, Knowledge};
+use bridge_deck::{Cards, Suit};
+use display_as::{with_template, DisplayAs, HTML};
+
+/// The thresholds of the contracts that one side declares.
+struct Side {
+    /// Whether it is our side.
+    ours: bool,
+    /// For each level from 1 to 5: the thresholds at a suit by the declaring
+    /// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (up to
+    /// the three level).
+    levels: Vec<([i32; 5], Option<i32>)>,
+}
+
+/// A hand counted for an example: its count for four spades and for three
+/// notrump, and the chance of each.
+struct Example {
+    hand: Cards,
+    partner_hcp: u8,
+    spades: f64,
+    spades_threshold: i32,
+    spades_percent: f64,
+    notrump: f64,
+    notrump_threshold: i32,
+    notrump_percent: f64,
+}
+
+/// The sheet: a page for a player to count by and to look up the chance of
+/// making a contract, from the one level up to game, in real play.
+pub struct Sheet {
+    sides: [Side; 2],
+    /// The offsets from the threshold that the row prints, with the chance
+    /// of making at each, in whole percent.
+    offsets: Vec<(i32, u8)>,
+    /// The chance of making, in percent, when a count at notrump is half a
+    /// point below the threshold.
+    half_below: f64,
+    example: Example,
+}
+
+#[with_template("[%" "%]" "sheet.html")]
+impl DisplayAs<HTML> for Sheet {}
+
+/// The sheet's content, for its own page or within another such as the
+/// bidding booklet, with its sections' headings at `level` (2 for `h2`) and
+/// their parts' one below.
+pub struct SheetBody<'a> {
+    sheet: &'a Sheet,
+    level: u8,
+}
+
+impl<'a> SheetBody<'a> {
+    /// The content of `sheet`, with its sections' headings at `level`.
+    pub fn new(sheet: &'a Sheet, level: u8) -> Self {
+        SheetBody { sheet, level }
+    }
+}
+
+#[with_template("[%" "%]" "sheet_body.html")]
+impl DisplayAs<HTML> for SheetBody<'_> {}
+
+impl Sheet {
+    /// The sheet, from the tables the bidder weighs.
+    pub fn new() -> Self {
+        let side = |ours: bool| Side {
+            ours,
+            levels: (1..=5)
+                .map(|level| {
+                    let tricks = level + 6;
+                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
+                    (suit, threshold(Play::Real, ours, None, tricks))
+                })
+                .collect(),
+        };
+        Sheet {
+            sides: [side(true), side(false)],
+            offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
+            half_below: 100.0 * chance_by_offset(-0.5),
+            example: Example::new(),
+        }
+    }
+}
+
+impl Default for Sheet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Example {
+    fn new() -> Self {
+        let hand: Cards = "S AK52 H QJ93 D K C 8652".parse().unwrap();
+        let partner: Cards = "S QJ43 H K2 D A752 C J43".parse().unwrap();
+        let knowledge = Knowledge::exact(hand, partner);
+        let spades = count(Counting::Whole, &knowledge, Some(Suit::Spades), Declarer::Me);
+        let notrump = count(Counting::Whole, &knowledge, None, Declarer::Me);
+        let spades_threshold = threshold(Play::Real, true, Some(8), 10).unwrap();
+        let notrump_threshold = threshold(Play::Real, true, None, 9).unwrap();
+        let percent = |count: f64, threshold: i32| (100.0 * chance_by_offset(count - f64::from(threshold))).round();
+        Example {
+            hand,
+            partner_hcp: partner.values().hcp,
+            spades,
+            spades_threshold,
+            spades_percent: percent(spades, spades_threshold),
+            notrump,
+            notrump_threshold,
+            notrump_percent: percent(notrump, notrump_threshold),
+        }
+    }
+}
+
+/// A count or a chance as the sheet writes it: a whole number and any
+/// eighths of one, as 26⅞.
+fn number(x: f64) -> String {
+    super::in_eighths(x)
+}
+
+/// An offset from the threshold, with its sign.
+fn offset(offset: i32) -> String {
+    match offset {
+        _ if offset == -SHEET_OFFSETS => format!("≤ −{SHEET_OFFSETS}"),
+        _ if offset == SHEET_OFFSETS => format!("≥ +{SHEET_OFFSETS}"),
+        0 => "0".to_string(),
+        _ if offset < 0 => format!("−{}", -offset),
+        _ => format!("+{offset}"),
+    }
+}
+
+/// Real play's cost in points, as the sheet writes it.
+fn cost(points: f64) -> String {
+    format!("{points:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sheets_example_counts_as_it_says() {
+        let example = &Sheet::new().example;
+        // 13 and 11 high-card points, partner's fourth spade, the singleton
+        // diamond, less the singleton king.
+        assert_eq!((13, 11), (example.hand.values().hcp, example.partner_hcp));
+        assert_eq!(13.0 + 11.0 + 1.0 + 2.0 - 1.0 + 0.875, example.spades);
+        assert_eq!(13.0 + 11.0 - 1.0, example.notrump);
+        assert_eq!((26, 62.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((24, 36.0), (example.notrump_threshold, example.notrump_percent));
+        assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
+    }
+}

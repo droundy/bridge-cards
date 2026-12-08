@@ -14,7 +14,7 @@
 use super::ensemble::{best_cheapest, Hidden, Weighted};
 use super::fitted_play::{model, Model, View};
 use super::{PlayAI, RandomPlay};
-use crate::GameState;
+use crate::{GameState, Seat};
 use bridge_deck::{Card, Cards};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -183,13 +183,7 @@ pub(crate) fn weighted_playout_values<C>(
     }
     let mut totals = vec![0.0; cards.len()];
     for &(deal, weight) in deals {
-        let mut base = game.without_connections();
-        for (seat, cards) in seats.into_iter().zip(deal) {
-            // What the seat has played is the same in every deal.
-            let played = game.original_hands[seat] - game.hands[seat];
-            base.hands[seat] = cards;
-            base.original_hands[seat] = played + cards;
-        }
+        let base = dealt_as(game, seats, &deal);
         for (total, &card) in totals.iter_mut().zip(cards) {
             let mut playout = base.without_connections();
             playout.play(card);
@@ -203,6 +197,19 @@ pub(crate) fn weighted_playout_values<C>(
         }
     }
     Some(totals.into_iter().map(|t| t / weight).collect())
+}
+
+/// `game` with the hands of `seats` those of `deal`, as though they had been
+/// dealt those cards and the cards that they have played.
+pub(crate) fn dealt_as<C>(game: &GameState<C>, seats: [Seat; 2], deal: &[Cards; 2]) -> GameState<()> {
+    let mut base = game.without_connections();
+    for (seat, cards) in seats.into_iter().zip(*deal) {
+        // What the seat has played is the same in every deal.
+        let played = game.original_hands[seat] - game.hands[seat];
+        base.hands[seat] = cards;
+        base.original_hands[seat] = played + cards;
+    }
+    base
 }
 
 /// Plays `game` out to the end, north and south's cards by `models[0]` and

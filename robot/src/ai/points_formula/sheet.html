@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Points for a contract</title>
+<style>
+:root { --text: #222; --background: #fff; --faint: #777; --line: #ddd; --shade: #f4f3ef;
+        --mark: #fff3bf; --clubs: #181; --diamonds: #c60; --hearts: #c00; --spades: #222; }
+* { box-sizing: border-box; }
+body { font-family: sans-serif; line-height: 1.4; color: var(--text);
+       background: var(--background); margin: 0; }
+.clubs { color: var(--clubs); } .diamonds { color: var(--diamonds); }
+.hearts { color: var(--hearts); } .spades { color: var(--spades); }
+main { max-width: 46em; margin: 0 auto; padding: 0 1em 3em; }
+h1 { font-size: 1.6em; margin: 0.8em 0 0.2em; }
+h2 { font-size: 1.2em; margin: 1.6em 0 0.4em; padding-top: 0.3em; border-top: 2px solid var(--text); }
+h3 { font-size: 1em; margin: 0.8em 0 0.2em; }
+p { margin: 0.4em 0; }
+table { border-collapse: collapse; width: 100%; margin: 0.4em 0; }
+th, td { padding: 0.2em 0.5em; text-align: center; border-top: 1px solid var(--line); }
+thead th { font-size: 0.8em; color: var(--faint); font-weight: normal; border-top: none;
+           vertical-align: bottom; }
+tbody th { text-align: left; white-space: nowrap; font-weight: normal; }
+thead th:first-child { text-align: left; }
+td { font-variant-numeric: tabular-nums; }
+table.thresholds { table-layout: fixed; }
+table.thresholds th:first-child { width: 9em; }
+table.thresholds td { font-size: 1.1em; }
+td.game { font-weight: bold; background: var(--mark); }
+td.none { color: var(--faint); }
+.note { color: var(--faint); font-size: 0.9em; }
+.counting { display: grid; grid-template-columns: 1fr 1fr; gap: 0 2em; }
+.counting ul { margin: 0.2em 0 0.6em; padding-left: 1.2em; }
+.counting li { margin: 0.1em 0; }
+.example { background: var(--shade); padding: 0.5em 0.8em; margin: 0.8em 0; }
+.hand { white-space: nowrap; font-weight: bold; }
+table.offsets th, table.offsets td { padding: 0.2em 0.2em; }
+table.offsets thead th { color: var(--text); font-size: 0.9em; font-weight: bold; white-space: nowrap; }
+table.offsets tbody th { padding-right: 0.6em; }
+table.offsets td.zero { font-weight: bold; background: var(--mark); }
+section { break-inside: avoid; }
+@page { margin: 14mm; }
+@media print {
+  body { font-size: 10pt; }
+  main { max-width: none; padding: 0; }
+  h1 { margin-top: 0; }
+  section.lookup { break-before: page; }
+  section.lookup h2 { margin-top: 0; }
+  td.game, table.offsets td.zero, .example { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>Points for a contract</h1>
+[% SheetBody::new(self, 2) %]
+</main>
+</body>
+</html>

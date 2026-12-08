@@ -8,9 +8,11 @@
 //! good, only which facts each table sees; the opening lead has its own
 //! tables (`opening_lead`), since the dummy is not yet in sight then.
 
-use super::fitting::Network;
+use super::fitting::{Entries, Network};
+pub mod contest;
 #[cfg(test)]
 mod model_file;
+mod suit_play;
 use super::Convention;
 use crate::{Bid, GameState, Seat, Seated};
 use bridge_deck::{Card, Cards, Suit};
@@ -71,7 +73,121 @@ pub(crate) enum Table {
     /// the trick so far, and whether a hidden hand plays after the player
     /// and, if so, whether one that does is known to be void in the suit led.
     Later,
+    /// The role, the play, and, for the hidden hands that play after the
+    /// player, whether one of them could win the trick, as [`Table::Later`]
+    /// says of the other hand in sight, but only as far as the auction and
+    /// the play show: for the later hidden opponents together, and for the
+    /// later hidden partner (a defender's partner; the declarer's side has
+    /// none, since the other hand of its own is in sight).  Each is: does not
+    /// play after the player, plays after and cannot beat the card and the
+    /// trick so far, could beat it by following suit, or could beat it by
+    /// ruffing, which is when it can be void in the suit led and may hold a
+    /// trump that beats it.  Following wins over ruffing when both could do it.
+    Later2,
+    /// [`Table::Later2`] by the player's beliefs: the same entries, each with
+    /// its chance, where a hand's state is what it does hold, not what it
+    /// could: it cannot beat the card and the trick so far, it holds a card
+    /// of the suit led that beats them, or it holds none of the suit led and
+    /// a trump that beats them.  Those are exclusive, since a hand that holds
+    /// a card of the suit led must follow.
+    Later3,
+    /// [`Table::Later3`] with each state's chance p put on a scale that can
+    /// bend: an entry for each of [`KNOTS`], weighted by the hat function of
+    /// p that is 1 at that knot and falls to 0 at the knots beside it (at 0
+    /// below the first), the last rising to 1 at p = 1.  Their weights make a
+    /// function of p that is linear between the knots and 0 at p = 0, which
+    /// a state's p alone, entering the first layer, cannot be.
+    Later3Knots,
+    /// The role, the play, and how many tricks of its suit the card gives
+    /// away against the best card of the suit (0, 1, 2, or 3 or more), with
+    /// the suit played out alone with all four hands known, for each way that
+    /// the player's beliefs give the suit's hidden cards, with its chance;
+    /// or that the card does not follow the suit led, or that the suit has
+    /// too many cards whose place is not known to be worked out.
+    SuitTricks,
+    /// The role, the play, and what a small search of the card's suit says
+    /// of it (see [`suit_play`]): played out from now as though at notrump,
+    /// for each way that the hidden cards of the suit could be split between
+    /// the hidden hands, by what the auction and the play show, how many
+    /// fewer tricks the player's side takes in the suit after this card than
+    /// after the best card of the suit (0, 1, 2, or 3 or more), at the worst
+    /// split and at the best.  A lead is compared with the other leads of
+    /// its suit, a discard by what it costs its own suit against the
+    /// cheapest discard, and a ruff is always 0.
+    SuitPlay,
+    /// The role, the play, and the median number of tricks in a row that the
+    /// player's side takes, from this trick on, over the ways that the
+    /// hidden cards could lie by the player's beliefs (0 to 4 or more): each
+    /// way is a deal of the hidden cards, in which every play of the side's
+    /// two hands, and each play that the opponents can make to win a trick,
+    /// ruffs and overruffs included, is tried, and the run counts the tricks
+    /// that the side takes one after the other until the opponents win one,
+    /// the side leading each trick that it has won, whichever hand won it.
+    /// So a run can cross to the other hand to lead, or ruff in each hand in
+    /// turn.  Only for views that keep beliefs.
+    Run,
+    /// [`Table::Run`] worked out without dealing: the role, the play, and the
+    /// chance of each run, 0 to 4 or more tricks in a row from this trick on.
+    /// Each suit's ways of lying come with their exact chances from the
+    /// player's beliefs; in each, the side cashes the suit from the top
+    /// until an opponent's card beats its best or a void opponent with a trump
+    /// ruffs, the opponents playing low otherwise.  The trick in progress is
+    /// played out for each way that the suit led lies, and the suits are
+    /// added up as though they lay independently given which hidden hands
+    /// hold trumps (above the trick's top trump, for this trick), whose
+    /// chances come from the trump suit.  The hands are taken to reach each
+    /// other at will: there is no transport, and the side does not ruff.
+    RunOdds,
+    /// [`Table::RunOdds`] with transport and ruffs: the role, the play, and
+    /// the chance of each run, 0 to 4 or more.  After the trick in progress,
+    /// the side plays its suits one after another, choosing each next suit
+    /// by the mean run that it leads to, knowing what the state says (the run
+    /// so far, the hand on lead, the trumps) and not how the suits lie, and
+    /// carrying from suit to suit which of its hands is on lead and the
+    /// trumps that each hand and each opponent holds.  In a
+    /// suit it leads from the hand on lead, which needs a card of it (so a
+    /// suit can be blocked), cashes while its best card is safe and the lead
+    /// goes to the hand that wins, and when it cannot cash it ruffs in the
+    /// other hand if that hand has none of the suit and a trump, and no
+    /// opponent with none of the suit holds a trump.  The opponents' trumps
+    /// are drawn by the side's cashing of trumps.  Each suit's ways of lying
+    /// come with their chances from the beliefs, as for RunOdds.
+    RunPlan,
+    /// The run of [`Table::RunOdds`] that is sure: the fewest tricks in a
+    /// row over every way of lying that the player's beliefs allow at all,
+    /// which is every way that the cards seen and the suits shown out allow.
+    RunSure,
+    /// The role, the play, and the race to set up the card's suit: the
+    /// side's length in it (the player's and the other hand's in sight, or for
+    /// a defender the fewest that partner is shown to hold, 4 or fewer, 5, 6, 7
+    /// or more), how many of its cards are left above the side's best that
+    /// the player can see (none, one, two, or more: how often it must be
+    /// knocked out), how many other suits the side holds the best card left of
+    /// (none, one, or more: the entries), and whether the contract is in
+    /// notrump.  For setting up a long suit, as the defence at notrump does.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
+    Establish,
+    /// [`Table::Establish`] made coarse, for the defence's leads and discards
+    /// alone: the defender (left or right), lead or discard, the side's length
+    /// in the card's suit, how many of its cards are left above the side's
+    /// best, and whether the contract is in notrump.  It has no entry for any
+    /// other card, which it leaves as it would be without the table.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the screens name it so far"))]
+    EstablishDefence,
+    /// The place, and whether each of the three cards just above is the
+    /// player's, in the other hand in sight, in the first hidden hand after
+    /// the player, in the second, or not left at all: with the chance of
+    /// each way that the hidden ones could lie, by the player's beliefs
+    /// about where the cards are (see [`crate::ai::locations`]), each
+    /// entry looked up with its chance.
+    AboveSplit,
+    /// The same of the three cards just below.
+    BelowSplit,
 }
+
+/// The entry of a table that has none for a card, which the card then
+/// does without.
+const NO_ENTRY: usize = usize::MAX;
 
 /// How many plays there are: see [`Table`].
 const PLAYS: usize = 10;
@@ -109,6 +225,14 @@ impl Table {
             Table::History => 4 * PLAYS * 5 * 4,
             Table::Trumps => PLAYS * 4 * 4 * 4 * 2,
             Table::Later => 4 * PLAYS * 3 * 3,
+            Table::Later2 | Table::Later3 => 4 * PLAYS * 4 * 4,
+            Table::Later3Knots => 4 * PLAYS * 4 * 4 * KNOTS.len(),
+            Table::SuitTricks => 4 * PLAYS * 5,
+            Table::SuitPlay => 4 * PLAYS * 4 * 4,
+            Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => 4 * PLAYS * 5,
+            Table::Establish => 4 * PLAYS * 4 * 4 * 3 * 2,
+            Table::EstablishDefence => 2 * 2 * 4 * 4 * 2,
+            Table::AboveSplit | Table::BelowSplit => 4 * 125,
         }
     }
 
@@ -210,6 +334,44 @@ impl Table {
                 ["no", "cannot beat", "can beat"][index / 3 % 3],
                 ["no", "yes", "known void"][index % 3]
             ),
+            Table::SuitTricks => {
+                let what = ["gives away no trick", "gives away 1 trick", "gives away 2 tricks", "gives away 3 or more", "off the suit, or not worked out"];
+                format!("{}, in its suit {}", role_play(index / 5), what[index % 5])
+            }
+            Table::RunOdds => format!("{}, a run of {}{} tricks", role_play(index / 5), index % 5, if index % 5 == RUN_MOST { " or more" } else { "" }),
+            Table::RunPlan => format!("{}, a planned run of {}{} tricks", role_play(index / 5), index % 5, if index % 5 == RUN_MOST { " or more" } else { "" }),
+            Table::RunSure => format!("{}, a sure run of {}{} tricks", role_play(index / 5), index % 5, if index % 5 == RUN_MOST { " or more" } else { "" }),
+            Table::Run => format!("{}, the median run is {}{} tricks", role_play(index / 5), index % 5, if index % 5 == RUN_MOST { " or more" } else { "" }),
+            Table::Later3Knots => {
+                let (state, knot) = (index / KNOTS.len(), KNOTS[index % KNOTS.len()]);
+                format!("{}, at the chance {knot}", Table::Later3.describe(state))
+            }
+            Table::Later2 | Table::Later3 => {
+                const COULD: [&str; 4] = ["no", "cannot beat", "could beat following", "could beat ruffing"];
+                format!("{}, opponents after: {}, partner after: {}", role_play(index / 16), COULD[index / 4 % 4], COULD[index % 4])
+            }
+            Table::SuitPlay => {
+                format!("{}, tricks fewer at the worst split: {}, at the best: {}", role_play(index / 16), index / 4 % 4, index % 4)
+            }
+            Table::Establish => format!(
+                "{}, side's length {}, {} above its best, entries {}, {}",
+                role_play(index / 96),
+                ["4-", "5", "6", "7+"][index / 24 % 4],
+                three(index / 6 % 4),
+                ["0", "1", "2+"][index / 2 % 3],
+                if index & 1 == 1 { "notrump" } else { "suit" }
+            ),
+            Table::EstablishDefence => {
+                format!(
+                    "{} {}, side's length {}, {} above its best, {}",
+                    ["left defender", "right defender"][index / 64],
+                    ["leads", "discards"][index / 32 % 2],
+                    ["4-", "5", "6", "7+"][index / 8 % 4],
+                    three(index / 2 % 4),
+                    if index & 1 == 1 { "notrump" } else { "suit" }
+                )
+            }
+            table => format!("{table:?} entry {index}"),
         }
     }
 }
@@ -224,14 +386,56 @@ pub(crate) struct Shape {
     /// What a model file calls it.
     pub(crate) name: &'static str,
     pub(crate) tables: &'static [Table],
-    /// How many units the first hidden layer has: each table entry feeds
-    /// them as well as the score, so that the model can weigh combinations
-    /// of the facts of different tables.
-    pub(crate) hidden: usize,
-    /// How many units the second hidden layer has (0 for none): each takes
-    /// all the units of the first, so that the model can weigh combinations
-    /// of combinations.
-    pub(crate) second: usize,
+    /// How many units each hidden layer has, the first first: each table
+    /// entry feeds the first as well as the score, so that the model can
+    /// weigh combinations of the facts of different tables, and each later
+    /// layer takes all the units of the one before, so that it can weigh
+    /// combinations of those.
+    pub(crate) layers: &'static [usize],
+    /// Which head of the network scores the cards of a situation.
+    pub(crate) heads: Heads,
+}
+
+/// Which of the network's heads (see [`Network`]) scores the cards of a
+/// situation, by the role of the player: the heads share the tables' rows
+/// and the first layer, and each has its later layers of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Heads {
+    /// One head for every role.
+    One,
+    /// One for the declarer, playing either hand, and one for the defence.
+    Sides,
+    /// One for the declarer, one for the defender on the declarer's left,
+    /// and one for the defender on the right.
+    Defenders,
+    /// One for each role.
+    Roles,
+    /// One for the defence at notrump, and one for everything else.
+    DefenceAtNotrump,
+}
+
+impl Heads {
+    /// How many there are.
+    pub(crate) const fn count(self) -> usize {
+        match self {
+            Heads::One => 1,
+            Heads::Sides => 2,
+            Heads::Defenders => 3,
+            Heads::Roles => 4,
+            Heads::DefenceAtNotrump => 2,
+        }
+    }
+
+    /// The head for a player of `role` (see [`Table`]).
+    pub(crate) fn head(self, role: usize, notrump: bool) -> usize {
+        match self {
+            Heads::One => 0,
+            Heads::Sides => usize::from(role >= 2),
+            Heads::Defenders => role.saturating_sub(1),
+            Heads::Roles => role,
+            Heads::DefenceAtNotrump => usize::from(role >= 2 && notrump),
+        }
+    }
 }
 
 /// The shape of the first model, with the tables that every shape has: 2,900
@@ -251,17 +455,17 @@ pub(crate) const V2: Shape = Shape {
         Table::FirstPoints,
         Table::SecondPoints,
     ],
-    hidden: 16,
-    second: 8,
+    heads: Heads::One,
+    layers: &[16, 8],
 };
 
 /// [`V2`] with hidden layers twice as wide, to see whether its width is what
 /// limits it.
-pub(crate) const V2_WIDE: Shape = Shape { name: "v2-wide", tables: V2.tables, hidden: 32, second: 16 };
+pub(crate) const V2_WIDE: Shape = Shape { name: "v2-wide", tables: V2.tables, layers: &[32, 16], heads: Heads::One };
 
 /// [`V2`] and more tables, to see whether they pay.
 const fn v2_and(name: &'static str, tables: &'static [Table]) -> Shape {
-    Shape { name, tables, hidden: 16, second: 8 }
+    Shape { name, tables, layers: &[16, 8], heads: Heads::One }
 }
 
 /// The tables of [`V2`] and then `$table`s.
@@ -297,9 +501,357 @@ pub(crate) const V2_LATER_HISTORY: Shape =
 /// [`V2`] and both [`Table::Later`] and [`Table::Trumps`], the two that paid
 /// in the second screen.
 pub(crate) const V2_LATER_TRUMPS: Shape = v2_and("v2-later-trumps", v2_tables_and!(Table::Later, Table::Trumps));
+/// [`V2_TRUMPS`] with hidden layers twice as wide, to see whether its width
+/// is what stops training from going further.
+pub(crate) const V2_TRUMPS_WIDE: Shape = Shape { name: "v2-trumps-wide", tables: V2_TRUMPS.tables, layers: &[32, 16], heads: Heads::One };
+/// [`V2_TRUMPS`] and [`Table::History`].
+pub(crate) const V2_TRUMPS_HISTORY: Shape = v2_and("v2-trumps-history", v2_tables_and!(Table::Trumps, Table::History));
+/// [`V2_TRUMPS_HISTORY`] with hidden layers twice as wide.
+pub(crate) const V2_TRUMPS_HISTORY_WIDE: Shape =
+    Shape { name: "v2-trumps-history-wide", tables: V2_TRUMPS_HISTORY.tables, layers: &[32, 16], heads: Heads::One };
+/// [`V2_TRUMPS_HISTORY`] with a third hidden layer, to see whether depth
+/// pays where width did not.  A model of two layers grows into it with the
+/// third passing on the second, so that it starts by playing as it did.
+pub(crate) const V2_TRUMPS_HISTORY_DEEP: Shape =
+    Shape { name: "v2-trumps-history-deep", tables: V2_TRUMPS_HISTORY.tables, layers: &[16, 8, 8], heads: Heads::One };
+/// Every table that does not read the calls nor the beliefs, and layers
+/// that are wider and one deeper, to be trained for far longer than the
+/// screens: a model of two layers grows into it playing as it did (see
+/// [`Model::grown_to`]).
+pub(crate) const V2_BIG: Shape = Shape {
+    name: "v2-big",
+    heads: Heads::One,
+    tables: v2_tables_and!(Table::Later, Table::Trumps, Table::History, Table::Later2),
+    layers: &[64, 32, 16],
+};
+/// [`V2_BIG`] without [`Table::Contract`], which compares the tricks that the
+/// declarer still needs with those left: the play is learned by the tricks
+/// it takes, whatever the contract, and the level hardly changes it (a
+/// contract played at the lowest level that is legal took 0.005 tricks fewer
+/// than at game).  A model of [`V2_BIG`] becomes one of it with the table's
+/// weights for each role and play, averaged over how often each state of
+/// the contract comes, added to [`Table::Trick`]'s of the same role and play
+/// (see `fold_the_contract_into_the_trick`).
+pub(crate) const V2_BIG_NO_CONTRACT: Shape = Shape {
+    name: "v2-big-no-contract",
+    heads: Heads::One,
+    tables: &[
+        Table::Trick,
+        Table::Above,
+        Table::Below,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::FirstPoints,
+        Table::SecondPoints,
+        Table::Later,
+        Table::Trumps,
+        Table::History,
+        Table::Later2,
+    ],
+    layers: &[64, 32, 16],
+};
+/// [`V2_TRUMPS_HISTORY`] and [`Table::Later`].
+pub(crate) const V2_LATER_TRUMPS_HISTORY: Shape =
+    v2_and("v2-later-trumps-history", v2_tables_and!(Table::Later, Table::Trumps, Table::History));
+
+/// [`V2_TRUMPS_HISTORY`] and [`Table::Later2`], to see whether it pays to say
+/// whether a hidden hand that plays after the player could win the trick.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2: Shape =
+    v2_and("v2-trumps-history-later2", v2_tables_and!(Table::Trumps, Table::History, Table::Later2));
+/// [`V2_TRUMPS_HISTORY_LATER2`] with a head for the declarer and one for the
+/// defence (see [`Heads`]).
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_SIDES: Shape =
+    Shape { name: "v2-trumps-history-later2-sides", heads: Heads::Sides, ..V2_TRUMPS_HISTORY_LATER2 };
+/// [`V2_TRUMPS_HISTORY_LATER2`] with a head for the declarer and one for each
+/// defender.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_DEFENDERS: Shape =
+    Shape { name: "v2-trumps-history-later2-defenders", heads: Heads::Defenders, ..V2_TRUMPS_HISTORY_LATER2 };
+/// [`V2_TRUMPS_HISTORY_LATER2`] with a head for each role.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_ROLES: Shape =
+    Shape { name: "v2-trumps-history-later2-roles", heads: Heads::Roles, ..V2_TRUMPS_HISTORY_LATER2 };
+/// [`V2_TRUMPS_HISTORY_LATER2`] with a head of its own for the defence at
+/// notrump.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT: Shape =
+    Shape { name: "v2-trumps-history-later2-defence-nt", heads: Heads::DefenceAtNotrump, ..V2_TRUMPS_HISTORY_LATER2 };
+
+/// [`V2_TRUMPS`] reading the player's beliefs about where the hidden cards
+/// lie: [`Table::AboveSplit`] and [`Table::BelowSplit`] in place of
+/// [`Table::Above`] and [`Table::Below`], which a model of [`V2_TRUMPS`]
+/// grows into by giving both hidden hands the weights of "hidden", so that
+/// it scores every card as it did.
+pub(crate) const V2_TRUMPS_BELIEFS: Shape = v2_and(
+    "v2-trumps-beliefs",
+    &[
+        Table::Trick,
+        Table::AboveSplit,
+        Table::BelowSplit,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::Contract,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::FirstPoints,
+        Table::SecondPoints,
+        Table::Trumps,
+    ],
+);
+
+/// The most cards of a suit left in the hands that [`Table::SuitTricks`]
+/// works the suit out for: it solves the suit once for each way that those
+/// whose place is not known could lie, and a whole suit takes far too long.
+#[cfg(test)]
+const SUIT_TRICKS_MOST: usize = 8;
+
+/// Plays one suit out alone, with every hand's cards of it known, for the
+/// most tricks for the player's side (the hands 0 and 2, counting clockwise
+/// from the player): each trick is won by the highest card, a hand with no
+/// card of the suit plays none, and the side that wins a trick leads the
+/// next from either of its hands that has a card of the suit, or, if
+/// neither has, the other side does.  Ruffs and entries are left out.
+#[cfg(test)]
+#[derive(Default)]
+struct SuitSolver {
+    known: std::collections::HashMap<(u64, u64), u8>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Each thread's [`SuitSolver`], which keeps the positions it has solved
+    /// from view to view, its cards numbered by their order (see
+    /// `View::suit_losses`), up to a million of them.
+    static SUIT_SOLVER: std::cell::RefCell<SuitSolver> = Default::default();
+}
+
+#[cfg(test)]
+impl SuitSolver {
+    /// The tricks of the player's side from here, the trick in progress
+    /// with them: the `hands`' cards of the suit (as bits of their ranks),
+    /// the trick led by `leader`, of which `turns` hands have played, the
+    /// `ranks` they played (0 for none).
+    fn tricks(&mut self, hands: [u16; 4], leader: usize, turns: usize, ranks: [u8; 4]) -> u8 {
+        let key = (
+            hands.iter().fold(0u64, |key, &h| key << 16 | u64::from(h)),
+            ranks.iter().fold((leader * 8 + turns) as u64, |key, &r| key << 8 | u64::from(r)),
+        );
+        if let Some(&tricks) = self.known.get(&key) {
+            return tricks;
+        }
+        if self.known.len() > 1 << 20 {
+            self.known.clear();
+        }
+        let tricks = if turns == 4 {
+            let winner = (0..4).max_by_key(|&s| ranks[s]).unwrap();
+            let won = u8::from(winner.is_multiple_of(2));
+            let leaders = |side: usize| -> Vec<usize> { [side, side + 2].into_iter().filter(|&s| hands[s] != 0).collect() };
+            let mut next = leaders(winner % 2);
+            if next.is_empty() {
+                next = leaders(1 - winner % 2);
+            }
+            match next.first() {
+                None => won,
+                Some(&first) => {
+                    let values = next.iter().map(|&l| self.tricks(hands, l, 0, [0; 4]));
+                    won + if first.is_multiple_of(2) { values.max().unwrap() } else { values.min().unwrap() }
+                }
+            }
+        } else {
+            let seat = (leader + turns) % 4;
+            if hands[seat] == 0 {
+                self.tricks(hands, leader, turns + 1, ranks)
+            } else {
+                // Cards with no card of another hand, nor one played to this
+                // trick, between them are the same: play the highest of each run.
+                let others = (0..4).filter(|&s| s != seat).fold(0u16, |o, s| o | hands[s])
+                    | ranks.iter().filter(|&&r| r > 0).fold(0u16, |o, &r| o | 1 << r);
+                let mut values = Vec::new();
+                for rank in 1..=14u8 {
+                    if hands[seat] & 1 << rank == 0 {
+                        continue;
+                    }
+                    let higher = hands[seat] & !((2u16 << rank) - 1);
+                    if higher != 0 {
+                        let next = higher.trailing_zeros();
+                        let between = !((2u16 << rank) - 1) & ((1u16 << next) - 1);
+                        if others & between == 0 {
+                            continue;
+                        }
+                    }
+                    let mut after = hands;
+                    after[seat] &= !(1 << rank);
+                    let mut played = ranks;
+                    played[seat] = rank;
+                    values.push(self.tricks(after, leader, turns + 1, played));
+                }
+                if seat.is_multiple_of(2) {
+                    values.into_iter().max().unwrap()
+                } else {
+                    values.into_iter().min().unwrap()
+                }
+            }
+        };
+        self.known.insert(key, tricks);
+        tricks
+    }
+}
+
+/// The chances at which [`Table::Later3Knots`] has a knot, after 0: the
+/// scale may bend at ½, where the plan that plays best tends to change (a
+/// finesse or the drop, which way to guess), and the units can learn bends
+/// elsewhere.
+pub(crate) const KNOTS: [f64; 2] = [0.5, 1.0];
+
+/// The hat functions of the chance `p` at each of [`KNOTS`]: so that
+/// `Σ knot · hat = p`, and with weights `w` the sum `Σ w · hat` is the
+/// function of p that is linear between the knots, `w` at each and 0 at 0.
+#[cfg(test)]
+fn hats(p: f64) -> [f64; KNOTS.len()] {
+    let p = p.clamp(0.0, 1.0);
+    std::array::from_fn(|j| {
+        let (left, at) = (if j == 0 { 0.0 } else { KNOTS[j - 1] }, KNOTS[j]);
+        if p <= left {
+            0.0
+        } else if p <= at {
+            (p - left) / (at - left)
+        } else {
+            match KNOTS.get(j + 1) {
+                Some(&right) if p < right => (right - p) / (right - at),
+                _ => 0.0,
+            }
+        }
+    })
+}
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] with [`Table::Later3`] in place of
+/// [`Table::Later2`], to see what the chances add to what could be.
+pub(crate) const V2_TRUMPS_HISTORY_LATER3: Shape =
+    v2_and("v2-trumps-history-later3", v2_tables_and!(Table::Trumps, Table::History, Table::Later3));
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] with [`Table::Later3Knots`] in place of
+/// [`Table::Later2`], to see what a scale of the chances that can bend adds.
+pub(crate) const V2_TRUMPS_HISTORY_LATER3_KNOTS: Shape =
+    v2_and("v2-trumps-history-later3-knots", v2_tables_and!(Table::Trumps, Table::History, Table::Later3Knots));
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] and [`Table::RunOdds`].
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_RUN_ODDS: Shape =
+    v2_and("v2-trumps-history-later2-run-odds", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::RunOdds));
+
+/// A leaner [`V2_TRUMPS_HISTORY_LATER2`]: without [`Table::FirstPoints`],
+/// [`Table::SecondPoints`] and [`Table::Below`], whose 1536 entries (about a
+/// quarter of its weights) the corpus fits found worth no more than their
+/// noise when left out.
+pub(crate) const V2_LEAN: Shape = v2_and(
+    "v2-lean",
+    &[
+        Table::Trick,
+        Table::Above,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::Contract,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::Trumps,
+        Table::History,
+        Table::Later2,
+    ],
+);
+
+/// [`V2_LEAN`] and [`Table::RunPlan`].
+pub(crate) const V2_LEAN_RUN_PLAN: Shape = v2_and(
+    "v2-lean-run-plan",
+    &[
+        Table::Trick,
+        Table::Above,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::Contract,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::Trumps,
+        Table::History,
+        Table::Later2,
+        Table::RunPlan,
+    ],
+);
+
+/// [`V2_LEAN`] and [`Table::RunOdds`].
+pub(crate) const V2_LEAN_RUN_ODDS: Shape = v2_and(
+    "v2-lean-run-odds",
+    &[
+        Table::Trick,
+        Table::Above,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::Contract,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::Trumps,
+        Table::History,
+        Table::Later2,
+        Table::RunOdds,
+    ],
+);
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] and [`Table::RunPlan`].
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_RUN_PLAN: Shape =
+    v2_and("v2-trumps-history-later2-run-plan", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::RunPlan));
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] and [`Table::RunSure`].
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_RUN_SURE: Shape =
+    v2_and("v2-trumps-history-later2-run-sure", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::RunSure));
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] and [`Table::Run`].
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_RUN: Shape =
+    v2_and("v2-trumps-history-later2-run", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::Run));
+
+/// [`V2_TRUMPS_HISTORY_LATER2`] and [`Table::SuitTricks`].
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_SUIT_TRICKS: Shape =
+    v2_and("v2-trumps-history-later2-suit-tricks", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::SuitTricks));
+/// [`V2_TRUMPS_HISTORY_LATER2`] and [`Table::SuitPlay`], to see whether a
+/// small search of the card's suit pays.
+pub(crate) const V2_TRUMPS_HISTORY_LATER2_SUIT_PLAY: Shape =
+    v2_and("v2-trumps-history-later2-suit-play", v2_tables_and!(Table::Trumps, Table::History, Table::Later2, Table::SuitPlay));
 
 /// Every shape there is.
-pub(crate) const SHAPES: &[&Shape] = &[&V2, &V2_WIDE, &V2_HISTORY, &V2_TRUMPS, &V2_LATER, &V2_LATER_HISTORY, &V2_LATER_TRUMPS];
+pub(crate) const SHAPES: &[&Shape] = &[
+    &V2,
+    &V2_WIDE,
+    &V2_HISTORY,
+    &V2_TRUMPS,
+    &V2_LATER,
+    &V2_LATER_HISTORY,
+    &V2_LATER_TRUMPS,
+    &V2_TRUMPS_WIDE,
+    &V2_TRUMPS_HISTORY,
+    &V2_TRUMPS_HISTORY_WIDE,
+    &V2_LATER_TRUMPS_HISTORY,
+    &V2_TRUMPS_HISTORY_DEEP,
+    &V2_BIG,
+    &V2_BIG_NO_CONTRACT,
+    &V2_TRUMPS_HISTORY_LATER2,
+    &V2_TRUMPS_HISTORY_LATER2_SIDES,
+    &V2_TRUMPS_HISTORY_LATER2_DEFENDERS,
+    &V2_TRUMPS_HISTORY_LATER2_ROLES,
+    &V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT,
+    &V2_TRUMPS_BELIEFS,
+    &V2_TRUMPS_HISTORY_LATER3,
+    &V2_TRUMPS_HISTORY_LATER3_KNOTS,
+    &V2_TRUMPS_HISTORY_LATER2_SUIT_TRICKS,
+    &V2_TRUMPS_HISTORY_LATER2_SUIT_PLAY,
+    &V2_TRUMPS_HISTORY_LATER2_RUN,
+    &V2_TRUMPS_HISTORY_LATER2_RUN_ODDS,
+    &V2_TRUMPS_HISTORY_LATER2_RUN_SURE,
+    &V2_TRUMPS_HISTORY_LATER2_RUN_PLAN,
+    &V2_LEAN,
+    &V2_LEAN_RUN_PLAN,
+    &V2_LEAN_RUN_ODDS,
+];
 
 impl Shape {
     /// The shape called `name`, if there is one.
@@ -318,9 +870,16 @@ impl Shape {
         entries
     }
 
+    /// Whether it reads the players' beliefs about where the hidden cards
+    /// lie, which only self-play keeps.
+    #[cfg(test)]
+    pub(crate) fn reads_beliefs(&self) -> bool {
+        self.tables.iter().any(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan))
+    }
+
     /// How many weights a model of this shape has.
     pub(crate) fn size(&self) -> usize {
-        super::fitting::size(self.entries(), self.hidden, self.second)
+        Network::size(self.entries(), self.layers, self.heads.count())
     }
 }
 
@@ -334,7 +893,7 @@ pub(crate) struct Model {
 impl Model {
     /// The model of `shape` with `params`, such as one written out before.
     pub(crate) fn with_params(shape: &'static Shape, params: Vec<f64>) -> Model {
-        let network = Network::with_params(shape.entries(), shape.hidden, shape.second, params);
+        let network = Network::with_params(shape.entries(), shape.layers, shape.heads.count(), params);
         Model { shape, network }
     }
 
@@ -342,32 +901,58 @@ impl Model {
     /// [`Network::new`]).
     #[cfg(test)]
     pub(crate) fn new(shape: &'static Shape, seed: u64) -> Model {
-        let network = Network::new(shape.entries(), shape.hidden, shape.second, seed);
+        let network = Network::new(shape.entries(), shape.layers, seed).with_heads(shape.heads.count());
         Model { shape, network }
     }
 
-    /// The entries of its tables that playing `card` looks up in `view`.
+    /// Adds `shift` to the score of every card, exactly: each card looks up
+    /// one entry of each table, so the linear weights of all of the first
+    /// table's entries are moved by it.
     #[cfg(test)]
-    pub(crate) fn entries(&self, view: &View, card: Card) -> Vec<usize> {
+    pub(crate) fn shift_scores(&mut self, shift: f64) {
+        for p in &mut self.network.params[..self.shape.tables[0].size()] {
+            *p += shift;
+        }
+    }
+
+    /// The entries of its tables that playing `card` looks up in `view`.
+    pub(crate) fn entries(&self, view: &View, card: Card) -> Entries {
         view.entries(card, self.shape)
     }
 
     /// Its score for playing `card` in `view`.
     pub(crate) fn score(&self, view: &View, card: Card) -> f64 {
-        self.network.score(view.entries_in(card, self.shape, &mut [0; MOST_TABLES]))
+        self.network.score_of(&self.entries(view, card))
     }
 
     /// This model grown into one of `shape`, which scores every card as it
     /// did until it learns more (see [`Network::grown`]): each of its tables
     /// becomes the same table of `shape`, wherever that is, the tables that
     /// it lacks start adding nothing, and so do the units of layers that are
-    /// wider.   `None`
-    /// if `shape` lacks one of its tables, or has a narrower layer, or a
-    /// second layer where it has none or none where it has one.
+    /// wider or added after its last (see [`crate::ai::fitting::grows`]).  `None` if `shape`
+    /// lacks one of its tables, or its layers cannot grow into those of
+    /// `shape`.
     #[cfg(test)]
     pub(crate) fn grown_to(&self, shape: &'static Shape) -> Option<Model> {
-        let (hidden, second) = (self.shape.hidden, self.shape.second);
-        if shape.hidden < hidden || shape.second < second || (shape.second == 0) != (second == 0) {
+        if self.shape.heads != Heads::One {
+            // Only a model of one head grows; one of several stays as it is.
+            return (self.shape == shape).then(|| self.clone());
+        }
+        if !crate::ai::fitting::grows(self.shape.layers, shape.layers) {
+            return None;
+        }
+        let kept = |table: Table| {
+            let becomes = match table {
+                Table::Above => Some(Table::AboveSplit),
+                Table::Below => Some(Table::BelowSplit),
+                Table::Later2 => Some(Table::Later3),
+                _ => None,
+            };
+            shape.tables.contains(&table)
+                || becomes.is_some_and(|t| shape.tables.contains(&t))
+                || (table == Table::Later2 || table == Table::Later3) && shape.tables.contains(&Table::Later3Knots)
+        };
+        if self.shape.tables.iter().any(|&t| !kept(t)) {
             return None;
         }
         // Where each table starts among the entries of `shape`.
@@ -379,13 +964,117 @@ impl Model {
                 Some(*start - table.size())
             })
             .collect();
+        // A table of where the cards near the card lie may become the same
+        // with the hidden hands told apart: "hidden" becomes the first
+        // hidden hand, and then the second is given its weights too.
+        let split = |table: Table| match table {
+            Table::Above => Table::AboveSplit,
+            Table::Below => Table::BelowSplit,
+            Table::Later2 => Table::Later3,
+            table => table,
+        };
         let mut moved = Vec::with_capacity(self.shape.entries());
-        for table in self.shape.tables {
-            let at = shape.tables.iter().position(|t| t == table)?;
-            moved.extend((0..table.size()).map(|index| starts[at] + index));
+        let mut copies = Vec::new();
+        for &table in self.shape.tables {
+            if let Some(at) = shape.tables.iter().position(|&t| t == table) {
+                moved.extend((0..table.size()).map(|index| starts[at] + index));
+                continue;
+            }
+            if let Some(at) = shape.tables.iter().position(|&t| t == Table::Later3Knots).filter(|_| matches!(table, Table::Later2 | Table::Later3)) {
+                // Each state's weights go to its last knot, at p = 1, and
+                // the others get them times their knots, which scores the
+                // chances p as Later3 does (and as Later2 does p = 1).
+                let n = KNOTS.len();
+                moved.extend((0..table.size()).map(|index| starts[at] + index * n + n - 1));
+                for index in 0..table.size() {
+                    for (j, &knot) in KNOTS[..n - 1].iter().enumerate() {
+                        copies.push((starts[at] + index * n + n - 1, starts[at] + index * n + j, knot));
+                    }
+                }
+                continue;
+            }
+            let at = shape.tables.iter().position(|&t| t == split(table) && t != table)?;
+            if table == Table::Later2 {
+                // The same entries, now with their chances.
+                moved.extend((0..table.size()).map(|index| starts[at] + index));
+                continue;
+            }
+            moved.extend((0..table.size()).map(|index| {
+                let (place, h) = (index / 64, index % 64);
+                starts[at] + place * 125 + h % 4 + 5 * (h / 4 % 4) + 25 * (h / 16)
+            }));
+            for index in 0..shape.tables[at].size() {
+                let (place, mut digits) = (index / 125, [index % 5, index / 5 % 5, index / 25]);
+                if digits.contains(&4) {
+                    digits.iter_mut().filter(|d| **d == 4).for_each(|d| *d = 3);
+                    let from = place * 125 + digits[0] + 5 * digits[1] + 25 * digits[2];
+                    copies.push((starts[at] + from, starts[at] + index, 1.0));
+                }
+            }
         }
-        let network = self.network.grown(&moved, shape.entries(), shape.hidden, shape.second, 11);
+        let mut network = self.network.grown(&moved, shape.entries(), shape.layers, 11);
+        for (from, to, factor) in copies {
+            network.copy_entry(from, to, factor);
+        }
+        // Each head starts as a copy of the one it had.
+        let network = network.with_heads(shape.heads.count());
         Some(Model { shape, network })
+    }
+
+    /// This model grown into one of `shape` (see [`Model::grown_to`]), after
+    /// dropping the tables that `shape` has no place for, with their entries'
+    /// weights (see [`Model::without_tables`]), so that its cards' scores lose
+    /// what those tables added.
+    #[cfg(test)]
+    pub(crate) fn reshaped_to(&self, shape: &'static Shape) -> Option<Model> {
+        let model = self.clone();
+        let dropped: Vec<Table> = model
+            .shape
+            .tables
+            .iter()
+            .copied()
+            .filter(|&t| {
+                let becomes = match t {
+                    Table::Above => Some(Table::AboveSplit),
+                    Table::Below => Some(Table::BelowSplit),
+                    Table::Later2 => Some(Table::Later3),
+                    _ => None,
+                };
+                !shape.tables.contains(&t)
+                    && !becomes.is_some_and(|b| shape.tables.contains(&b))
+                    && !((t == Table::Later2 || t == Table::Later3) && shape.tables.contains(&Table::Later3Knots))
+            })
+            .collect();
+        if dropped.is_empty() { model.grown_to(shape) } else { model.without_tables(&dropped).grown_to(shape) }
+    }
+
+    /// This model without the tables `dropped`: a model of the shape of its
+    /// other tables and the same layers, whose cards' scores lose what those
+    /// tables added.  The shape is made for the purpose, and lives until the
+    /// program ends.
+    #[cfg(test)]
+    pub(crate) fn without_tables(&self, dropped: &[Table]) -> Model {
+        let tables: Vec<Table> = self.shape.tables.iter().copied().filter(|t| !dropped.contains(t)).collect();
+        let shape: &'static Shape = Box::leak(Box::new(Shape {
+            name: Box::leak(format!("{} without {dropped:?}", self.shape.name).into_boxed_str()),
+            tables: Box::leak(tables.into_boxed_slice()),
+            layers: self.shape.layers,
+            heads: self.shape.heads,
+        }));
+        let mut moved = Vec::with_capacity(self.shape.entries());
+        let mut next = 0;
+        for &table in self.shape.tables {
+            for _ in 0..table.size() {
+                if dropped.contains(&table) {
+                    moved.push(None);
+                } else {
+                    moved.push(Some(next));
+                    next += 1;
+                }
+            }
+        }
+        let params = self.network.with_entries_moved(&self.network.params, &moved, shape.entries());
+        Model { shape, network: Network::with_params(shape.entries(), shape.layers, shape.heads.count(), params) }
     }
 
 }
@@ -400,9 +1089,13 @@ struct Shown {
 }
 
 impl Shown {
-    /// What the auction of `game` (read by `convention`) and the play show of
+    /// What the auction of `game` (its known calls, read by `convention`) and the play show of
     /// the hand of `seat`, which has `played`, has shown out of the suits of
-    /// `shown_out`, and holds some of `hidden`.
+    /// `shown_out`, and holds some of `hidden`; and, if `seat` made it, what
+    /// the opening `lead` shows (see [`super::opening_lead::lead_facts`]): a
+    /// fourth-best lead raises the fewest cards that the hand was dealt of its
+    /// suit to four, and one more for each lower card of the suit that it has
+    /// played since, as the auction's bounds would.
     fn new<C>(
         game: &GameState<C>,
         convention: &Convention,
@@ -410,8 +1103,17 @@ impl Shown {
         played: Cards,
         shown_out: Cards,
         hidden: Cards,
+        lead: Option<super::opening_lead::LeadFact>,
     ) -> Shown {
-        let (min, max) = convention.shown_by(game, seat);
+        let first = (game.hand_called_by(seat) as usize + 4 - game.dealer as usize) % 4;
+        let bids = game.known_bids();
+        let offset = (bids.len() + 4 - first) % 4;
+        let (mut min, max) = convention.shown_bounds(bids, offset);
+        if let Some(lead) = lead.filter(|lead| lead.leader == seat && lead.shows == super::opening_lead::LeadShows::FourthBest) {
+            let suit = lead.card.suit();
+            let lower = played.in_suit(suit).filter(|c| c.rank() < lead.card.rank()).count();
+            min.length[suit] = min.length[suit].max(4 + lower as u8);
+        }
         let length = Suit::ALL.map(|suit| {
             if !shown_out.in_suit(suit).is_empty() {
                 return (0, 0);
@@ -458,10 +1160,6 @@ impl Shown {
     }
 }
 
-/// The most tables that a [`Shape`] has, so that the entries of a card fit in
-/// an array.
-pub(crate) const MOST_TABLES: usize = 16;
-
 /// What the player to choose a card can see, which every card they could
 /// play shares.
 pub(crate) struct View {
@@ -472,6 +1170,8 @@ pub(crate) struct View {
     mine: Cards,
     /// The other hand in sight: the dummy, or for the dummy the declarer's.
     other: Cards,
+    /// The cards of the two hands that cannot be seen.
+    hidden: Cards,
     /// Every card that has not been played.
     left: Cards,
     /// The cards of the player's hand, the other in sight and the hidden
@@ -505,6 +1205,485 @@ pub(crate) struct View {
     /// The suits that a hidden hand that plays to this trick after the
     /// player is known to be void in.
     hidden_later_void: Cards,
+    /// For each of the two hidden hands, the first after the player first (as
+    /// `shown` has them): whether it plays to this trick after the player,
+    /// and whether it is the player's partner.
+    hidden_after: [bool; 2],
+    hidden_partner: [bool; 2],
+    /// For each of the two hidden hands, the cards that the opening lead
+    /// shows it cannot hold (see [`super::opening_lead::lead_facts`]).
+    cannot_hold: [Cards; 2],
+    /// How many cards each hand holds, counting clockwise from the player,
+    /// and the cards played to this trick before the player, in order.
+    sizes: [usize; 4],
+    trick: [Option<Card>; 3],
+    /// What [`Table::SuitPlay`] says of each card, by its offset, worked out
+    /// the first time that it is asked for.
+    suit_play: std::cell::OnceCell<[u8; 64]>,
+    /// Which hand plays `n` places after the player, for each `n`: 0 the
+    /// player's, 1 the other in sight, 2 the first hidden hand, 3 the second.
+    #[cfg(test)]
+    order: [usize; 4],
+    /// What the player believes of where the hidden cards lie, when
+    /// [`LOCATIONS`] is set.
+    #[cfg(test)]
+    beliefs: Option<std::sync::Arc<Seen>>,
+}
+
+/// The most tricks in a row that [`Table::Run`] counts.
+#[cfg(test)]
+const RUN_MOST: usize = 4;
+
+/// One way that the cards of a suit could lie: the ranks (as bits) that each
+/// hand holds, the player's, the other in sight, the first hidden and the
+/// second, and its chance.
+#[cfg(test)]
+type SuitSplit = ([u16; 4], f64);
+
+/// The ways of lying of the trump suit that give the hidden hands the same
+/// trump states (see `View::run_odds`): the states, their chance, and the
+/// ways.
+#[cfg(test)]
+type TrumpGroup = ([u8; 2], f64, Vec<(usize, SuitSplit)>);
+
+/// The most cards of a suit whose place is not known whose ways of lying
+/// [`Table::RunOdds`] tells apart; the lower ones of a longer suit go to the
+/// hidden hands in turn.
+#[cfg(test)]
+const RUN_ODDS_MOST_FREE: usize = 8;
+
+/// The highest rank of `bits`, or 0.
+#[cfg(test)]
+fn top_rank(bits: u16) -> u8 {
+    if bits == 0 { 0 } else { 15 - bits.leading_zeros() as u8 }
+}
+
+/// `bits` without their lowest.
+#[cfg(test)]
+fn without_lowest(bits: u16) -> u16 {
+    bits & bits.wrapping_sub(1)
+}
+
+/// The tricks in a row, at most [`RUN_MOST`], that the side of the hands
+/// `ours` takes by cashing one suit, its hands holding `hands` of it: each
+/// round the side's highest card wins unless an opponent holds a higher
+/// one, or holds none of the suit and `ruffs`, the side's other hand and
+/// the opponents playing their lowest.
+#[cfg(test)]
+fn cash(mut hands: [u16; 4], ours: [usize; 2], opponents: [usize; 2], ruffs: [bool; 2]) -> usize {
+    let mut run = 0;
+    while run < RUN_MOST {
+        let mine = hands[ours[0]] | hands[ours[1]];
+        if mine == 0 {
+            break;
+        }
+        let top = top_rank(mine);
+        let stopped = (0..2).any(|k| {
+            let o = hands[opponents[k]];
+            if o == 0 { ruffs[k] } else { top_rank(o) > top }
+        });
+        if stopped {
+            break;
+        }
+        run += 1;
+        let (winner, other) = if hands[ours[0]] & 1 << top != 0 { (ours[0], ours[1]) } else { (ours[1], ours[0]) };
+        hands[winner] &= !(1 << top);
+        hands[other] = without_lowest(hands[other]);
+        for &o in &opponents {
+            hands[o] = without_lowest(hands[o]);
+        }
+    }
+    run
+}
+
+/// Where a run of [`Table::RunPlan`] stands between suits.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct RunState {
+    /// The tricks taken in a row so far, at most [`RUN_MOST`].
+    run: u8,
+    /// Which of the side's hands is on lead: 0 the player's, 1 partner's.
+    lead: u8,
+    /// The trumps that each of the side's hands holds, the player's first.
+    ours: [u8; 2],
+    /// The trumps that each of the side's hands has ruffed with, which its
+    /// cards of the trump suit no longer have.
+    ruffed: [u8; 2],
+    /// The trumps that each opponent holds.
+    theirs: [u8; 2],
+}
+
+/// [`RunState`] after the side plays one suit, whose cards the hands hold as
+/// `hands` (by the four hands, as rank bits): the side's two hands are
+/// `side`, the player's first, and the opponents `opponents`; the suit is
+/// trumps if `is_trump`, and there are trumps if `trumps`.
+#[cfg(test)]
+fn plan_step(mut hands: [u16; 4], mut state: RunState, side: [usize; 2], opponents: [usize; 2], is_trump: bool, trumps: bool) -> RunState {
+    if is_trump {
+        for (i, &h) in side.iter().enumerate() {
+            for _ in 0..state.ruffed[i] {
+                hands[h] = without_lowest(hands[h]);
+            }
+        }
+    }
+    while (state.run as usize) < RUN_MOST {
+        let lead = state.lead as usize;
+        let (x, y) = (side[lead], side[1 - lead]);
+        if hands[x] == 0 {
+            break;
+        }
+        let top = top_rank(hands[x] | hands[y]);
+        let beaten = opponents.iter().any(|&o| hands[o] != 0 && top_rank(hands[o]) > top);
+        let ruffer = !is_trump && trumps && (0..2).any(|k| hands[opponents[k]] == 0 && state.theirs[k] > 0);
+        if !beaten && !ruffer {
+            let winner = if hands[x] & 1 << top != 0 { lead } else { 1 - lead };
+            hands[side[winner]] &= !(1 << top);
+            hands[side[1 - winner]] = without_lowest(hands[side[1 - winner]]);
+            for &o in &opponents {
+                hands[o] = without_lowest(hands[o]);
+            }
+            state.lead = winner as u8;
+            state.run += 1;
+        } else if !is_trump && trumps && hands[y] == 0 && state.ours[1 - lead] > 0 && !ruffer {
+            hands[x] = without_lowest(hands[x]);
+            for &o in &opponents {
+                hands[o] = without_lowest(hands[o]);
+            }
+            state.ours[1 - lead] -= 1;
+            state.ruffed[1 - lead] += 1;
+            state.lead = (1 - lead) as u8;
+            state.run += 1;
+        } else {
+            break;
+        }
+    }
+    if is_trump {
+        state.ours = side.map(|h| hands[h].count_ones() as u8);
+        state.theirs = opponents.map(|h| hands[h].count_ones() as u8);
+        state.ruffed = [0; 2];
+    }
+    state
+}
+
+/// The top card of a trick, as (whether it is a trump, its rank, its hand).
+#[cfg(test)]
+type TrickTop = Option<(bool, u8, usize)>;
+
+/// Plays out the rest of a trick whose top card so far is `top`, by the
+/// hands `later`, which hold `hands` of the suit led (as rank bits, by the
+/// four hands); `side` is the player's side, `trump_led` says whether the
+/// suit led is trumps, and `ruffs` whether a hand with none of the suit led
+/// would ruff above any trump so far.  Each hand knows where the suit's cards
+/// lie: a hand whose side is not winning plays the cheapest card that beats
+/// the trick and every later opponent's best, or else the cheapest that
+/// beats the trick, or else its lowest; a hand whose side is winning keeps
+/// its lowest unless a later opponent can beat the trick, and then plays the
+/// cheapest card above them; a hand with none of the suit ruffs if it can
+/// and its side is not winning, or is winning with a card that a later
+/// opponent can beat.  Gives the top card at the end, the hands'
+/// cards of the suit led after the trick, and which hands ruffed.
+#[cfg(test)]
+fn play_out_trick(hands: [u16; 4], mut top: TrickTop, later: &[usize], side: [usize; 2], trump_led: bool, ruffs: impl Fn(usize) -> bool) -> (TrickTop, [u16; 4], [u8; 4]) {
+    let mut after = hands;
+    let mut ruffed = [0u8; 4];
+    // The cards above `rank` in `bits`, and the cheapest of them.
+    let cheapest_above = |bits: u16, rank: u8| {
+        let above = bits & !((2u16 << rank) - 1);
+        (above != 0).then(|| above.trailing_zeros() as u8)
+    };
+    for (i, &h) in later.iter().enumerate() {
+        let ours = side.contains(&h);
+        let winning = top.is_some_and(|(_, _, w)| side.contains(&w) == ours);
+        // A trump on a trick of another suit cannot be beaten by following.
+        let ruffed_trick = top.is_some_and(|(t, _, _)| t && !trump_led);
+        let threat = later[i + 1..].iter().filter(|&&o| side.contains(&o) != ours).map(|&o| top_rank(hands[o])).max().unwrap_or(0);
+        let holding = hands[h];
+        if holding == 0 {
+            let threatened = !ruffed_trick && threat > top.map_or(0, |t| t.1);
+            if (!winning || threatened) && !ruffed_trick && !trump_led && ruffs(h) {
+                top = Some((true, 15, h));
+                ruffed[h] = 1;
+            }
+            continue;
+        }
+        let top_rank_now = top.map_or(0, |t| t.1);
+        let card = if ruffed_trick {
+            None
+        } else if winning {
+            if top_rank_now > threat { None } else { cheapest_above(holding, threat) }
+        } else {
+            cheapest_above(holding, top_rank_now.max(threat)).or_else(|| cheapest_above(holding, top_rank_now))
+        };
+        match card {
+            Some(rank) => {
+                after[h] &= !(1 << rank);
+                top = Some((trump_led, rank, h));
+            }
+            None => after[h] = without_lowest(after[h]),
+        }
+    }
+    (top, after, ruffed)
+}
+
+/// The chances of each run from `state` on, with the suits of `remaining`
+/// (as bits by suit) still to play, each suit's ways of lying `ways`: the
+/// side plays next the suit that gives the most tricks in a row in the mean,
+/// which it chooses knowing all that the state says (the run so far, the
+/// hand on lead, the trumps) and nothing of how the suits lie.  `known`
+/// keeps what has been worked out.
+#[cfg(test)]
+fn best_rest(
+    state: RunState,
+    remaining: u8,
+    ways: &[Vec<SuitSplit>; 4],
+    side: [usize; 2],
+    opponents: [usize; 2],
+    trump: Option<Suit>,
+    known: &mut RunMemo,
+) -> [f64; RUN_MOST + 1] {
+    let mut runs = [0.0; RUN_MOST + 1];
+    if state.run as usize >= RUN_MOST || remaining == 0 {
+        runs[(state.run as usize).min(RUN_MOST)] = 1.0;
+        return runs;
+    }
+    if let Some((_, found)) = known.iter().find(|(k, _)| *k == (state, remaining)) {
+        return *found;
+    }
+    let mean = |runs: &[f64; RUN_MOST + 1]| runs.iter().enumerate().map(|(k, p)| k as f64 * p).sum::<f64>();
+    let mut best: Option<[f64; RUN_MOST + 1]> = None;
+    for suit in Suit::ALL {
+        if remaining & 1 << suit as usize == 0 {
+            continue;
+        }
+        let mut these = [0.0; RUN_MOST + 1];
+        for &(hands, q) in &ways[suit as usize] {
+            let next = plan_step(hands, state, side, opponents, Some(suit) == trump, trump.is_some());
+            // A suit that takes nothing is left, and the run goes on by the others.
+            let after = best_rest(next, remaining & !(1 << suit as usize), ways, side, opponents, trump, known);
+            for (t, a) in these.iter_mut().zip(after) {
+                *t += q * a;
+            }
+        }
+        if best.is_none_or(|b| mean(&these) > mean(&b)) {
+            best = Some(these);
+        }
+    }
+    let best = best.unwrap();
+    known.push(((state, remaining), best));
+    best
+}
+
+/// What [`best_rest`] has worked out, by the state and the suits left (a
+/// list, since it is short and a hash costs more than looking through it).
+#[cfg(test)]
+type RunMemo = Vec<((RunState, u8), [f64; RUN_MOST + 1])>;
+
+/// The [`RunMemo`]s of a view: one for each way of the trump states, suit
+/// led and card that leaves another suit, since those are what the rest of
+/// the plan after the trick depends on.
+#[cfg(test)]
+type RunMemos = std::sync::Mutex<Vec<(([(bool, u8); 4], Suit, Option<Card>, u8), RunMemo)>>;
+
+/// The chances of runs of 0 to [`RUN_MOST`] tricks of two independent
+/// parts added up, a run of the most or more counting as the most.
+#[cfg(test)]
+fn add_runs(a: &[f64; RUN_MOST + 1], b: &[f64; RUN_MOST + 1]) -> [f64; RUN_MOST + 1] {
+    let mut sum = [0.0; RUN_MOST + 1];
+    for (i, &p) in a.iter().enumerate() {
+        for (j, &q) in b.iter().enumerate() {
+            sum[(i + j).min(RUN_MOST)] += p * q;
+        }
+    }
+    sum
+}
+
+/// How many ways that the hidden cards could lie [`Table::Run`] tries.
+#[cfg(test)]
+const RUN_SAMPLES: usize = 24;
+
+/// The most plays that a search of [`Table::Run`] makes before it gives up,
+/// counting the opponents' as winning.
+#[cfg(test)]
+const RUN_NODES: usize = 50_000;
+
+/// The search that [`Table::Run`] makes in one deal of all four hands: how
+/// many tricks in a row, up to a most, the side of the seats 0 and 2 takes
+/// from a trick on, when it chooses every play of its two hands and the
+/// opponents choose theirs to stop it.
+#[cfg(test)]
+struct RunSearch {
+    trump: Option<Suit>,
+    nodes: usize,
+}
+
+#[cfg(test)]
+impl RunSearch {
+    /// The tricks in a row, at most `depth`, that seats 0 and 2 take from the
+    /// trick that `leader` led and `played` (the seat and card of each play so
+    /// far) are the plays of, with `hands` what the seats still hold.
+    fn trick(&mut self, hands: &mut [Cards; 4], leader: usize, played: &mut Vec<(usize, Card)>, depth: usize) -> usize {
+        if played.len() == 4 {
+            let mut top = played[0];
+            for &(seat, card) in &played[1..] {
+                if bridge_solver::beats(card, top.1, self.trump) {
+                    top = (seat, card);
+                }
+            }
+            if !top.0.is_multiple_of(2) {
+                return 0;
+            }
+            if depth <= 1 || hands.iter().all(|hand| hand.is_empty()) {
+                return 1;
+            }
+            let mut next = Vec::with_capacity(4);
+            return 1 + self.trick(hands, top.0, &mut next, depth - 1);
+        }
+        self.nodes += 1;
+        if self.nodes > RUN_NODES {
+            return 0;
+        }
+        let seat = (leader + played.len()) % 4;
+        let ours = seat.is_multiple_of(2);
+        let mut best = if ours { 0 } else { depth };
+        for card in self.candidates(hands, seat, played) {
+            hands[seat] -= Cards::singleton(card);
+            played.push((seat, card));
+            let value = self.trick(hands, leader, played, depth);
+            played.pop();
+            hands[seat] += Cards::singleton(card);
+            if ours {
+                best = best.max(value);
+                if best >= depth {
+                    break;
+                }
+            } else {
+                best = best.min(value);
+                if best == 0 {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    /// The cards that `seat` could play next that are worth trying: of
+    /// cards that touch among those left, the lowest; and for an opponent
+    /// only those that beat the trick so far (ruffs and overruffs among them),
+    /// the lowest card that follows, and when it cannot follow the lowest card
+    /// of each suit, since it plays to take the trick, or else to give
+    /// nothing up.
+    fn candidates(&self, hands: &[Cards; 4], seat: usize, played: &[(usize, Card)]) -> Vec<Card> {
+        let hand = hands[seat];
+        let led = played.first().map(|&(_, card)| card.suit());
+        let following = led.is_some_and(|led| !hand.in_suit(led).is_empty());
+        let legal = if following { hand.in_suit(led.unwrap()) } else { hand };
+        let left = hands.iter().fold(Cards::EMPTY, |cards, &hand| cards + hand)
+            + played.iter().fold(Cards::EMPTY, |cards, &(_, card)| cards + Cards::singleton(card));
+        let mut lowest: Vec<Card> = Vec::new();
+        for suit in Suit::ALL {
+            let mut previous: Option<Card> = None;
+            for card in legal.in_suit(suit) {
+                // Cards come lowest first.
+                let touches = previous.is_some_and(|before| {
+                    !left.in_suit(suit).into_iter().any(|other| other.rank() > before.rank() && other.rank() < card.rank())
+                });
+                if !touches {
+                    lowest.push(card);
+                }
+                previous = Some(card);
+            }
+        }
+        // The cards most likely to settle the search come first, so that it
+        // stops as soon as a line takes every trick it counts (or, for an
+        // opponent, wins one): the highest cards, with trumps ahead when the
+        // trick is not trumped yet.
+        let top = played.iter().map(|&(_, card)| card).reduce(|top, card| if bridge_solver::beats(card, top, self.trump) { card } else { top });
+        let strength = |card: &Card| {
+            let beating = top.is_some_and(|top| bridge_solver::beats(*card, top, self.trump));
+            (beating, Some(card.suit()) == self.trump, card.rank())
+        };
+        if seat.is_multiple_of(2) {
+            lowest.sort_by_key(|card| std::cmp::Reverse(strength(card)));
+            return lowest;
+        }
+        let mut chosen: Vec<Card> = lowest.iter().copied().filter(|&card| top.is_none_or(|top| bridge_solver::beats(card, top, self.trump))).collect();
+        if following {
+            chosen.extend(legal.min());
+        } else {
+            for suit in Suit::ALL {
+                chosen.extend(legal.in_suit(suit).min());
+            }
+        }
+        chosen.sort_by_key(|card| (card.suit() as usize, card.rank()));
+        chosen.dedup();
+        chosen.sort_by_key(|card| std::cmp::Reverse(strength(card)));
+        chosen
+    }
+}
+
+/// The prior and the evidence by which the views of self-play keep the
+/// players' beliefs about where the hidden cards lie, for the tables that
+/// read them ([`Table::AboveSplit`]), set once by self-play when its file
+/// is given.
+#[cfg(test)]
+pub(crate) static LOCATIONS: std::sync::OnceLock<(crate::ai::locations::Prior, crate::ai::locations::Evidence)> =
+    std::sync::OnceLock::new();
+
+/// How much the players' beliefs about where the hidden cards lie are the
+/// truth, λ from 0 to 1, as the bits of an `f64`: the chance of each way the
+/// cards a table reads could lie is λ for the way they do lie and 1 − λ times
+/// that of the beliefs.  At 1 the beliefs are the true deal, and no beliefs
+/// are kept.  Self-play sets it from `PLAY_SELF_ORACLE`.
+#[cfg(test)]
+pub(crate) static ORACLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// λ of [`ORACLE`].
+#[cfg(test)]
+fn oracle() -> f64 {
+    f64::from_bits(ORACLE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Sets λ of [`ORACLE`].
+#[cfg(test)]
+fn set_oracle(lambda: f64) {
+    ORACLE.store(lambda.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A player's beliefs about where the hidden cards lie, as a [`View`] reads
+/// them.
+#[cfg(test)]
+pub(crate) struct Seen {
+    /// The beliefs, unless they are the truth alone.
+    beliefs: Option<crate::ai::locations::Beliefs>,
+    /// Its joint chances, worked out when a table first reads them.
+    joint: std::sync::OnceLock<crate::ai::locations::Joint>,
+    /// The hidden cards whose place is not known.
+    free: Cards,
+    /// Those known to be in the player's first hidden hand.
+    first: Cards,
+    /// Whether the player's first hidden hand is the beliefs' second, as it
+    /// is for the declarer playing from the dummy.
+    swapped: bool,
+    /// The cards that the player's first hidden hand holds.
+    truth: Cards,
+    /// How much the beliefs are the truth (see [`ORACLE`]).
+    oracle: f64,
+    /// What works out the chances of how the hidden hands could beat the
+    /// trick, for [`Table::Later3`], once it first reads them; it keeps them,
+    /// since the cards of a view that do not beat the trick share them.
+    beating: std::sync::OnceLock<crate::ai::locations::Beater>,
+    /// The chances of how many tricks of its suit each card the player can
+    /// play gives away, for [`Table::SuitTricks`], once worked out.
+    suit_losses: std::sync::Mutex<Vec<(Card, [f64; 4])>>,
+    /// The ways that the player's first hidden hand could be dealt by the
+    /// beliefs, for [`Table::Run`], dealt once for all the cards of a view.
+    run_deals: std::sync::OnceLock<Vec<Cards>>,
+    /// Each suit's ways of lying among the four hands, for
+    /// [`Table::RunOdds`], worked out once for all the cards of a view.
+    run_splits: std::sync::OnceLock<[Vec<SuitSplit>; 4]>,
+    /// What [`Table::RunPlan`] has worked out of the plans after the trick,
+    /// shared by the cards of a view whose plans are the same.
+    run_memos: RunMemos,
 }
 
 impl View {
@@ -614,12 +1793,55 @@ impl View {
         };
         let hidden = left - mine - other;
         let in_sight = if seat == dummy { declarer } else { dummy };
+        #[cfg(test)]
+        let beliefs = (|| {
+            let player_first = (1..4).map(|n| seat + n).find(|&s| s != in_sight)?;
+            let (truth, oracle) = (hands[player_first], oracle());
+            if oracle >= 1.0 {
+                let joint = std::sync::OnceLock::new();
+                return Some(std::sync::Arc::new(Seen { beliefs: None, joint, free: Cards::EMPTY, first: truth, swapped: false, truth, oracle, beating: std::sync::OnceLock::new(), suit_losses: Default::default(), run_deals: Default::default(), run_splits: Default::default(), run_memos: Default::default() }));
+            }
+            let (prior, evidence) = LOCATIONS.get()?;
+            let viewer = if seat == dummy { declarer } else { seat };
+            let plays = game.tricks.get(..done)?.iter().flat_map(|(_, cards)| cards.iter().copied()).chain(trick.iter().copied());
+            let tracker = crate::ai::locations::replayed(game, convention, viewer, plays, prior, evidence)?;
+            let swapped = player_first != tracker.first;
+            let b = &tracker.beliefs;
+            let first = if swapped { b.in_second } else { b.in_first };
+            let free = b.unseen - b.in_first - b.in_second;
+            let joint = std::sync::OnceLock::new();
+            Some(std::sync::Arc::new(Seen { beliefs: Some(tracker.beliefs), joint, free, first, swapped, truth, oracle, beating: std::sync::OnceLock::new(), suit_losses: Default::default(), run_deals: Default::default(), run_splits: Default::default(), run_memos: Default::default() }))
+        })();
         let mut hidden_seats = (1..4).map(|n| seat + n).filter(|&s| s != in_sight);
-        let mut shown = || {
-            let hidden_seat = hidden_seats.next().unwrap();
-            Shown::new(game, convention, hidden_seat, played[hidden_seat], shown_out[hidden_seat], hidden)
-        };
-        let shown = [shown(), shown()];
+        let hidden_order = [hidden_seats.next().unwrap(), hidden_seats.next().unwrap()];
+        let lead = super::opening_lead::lead_facts(game);
+        let mut cannot_hold = [Cards::EMPTY; 2];
+        if let Some(lead) = lead {
+            use super::opening_lead::LeadShows;
+            let above = Cards::higher_than(lead.card) & hidden;
+            if let Some(k) = hidden_order.iter().position(|&s| s == lead.leader) {
+                match lead.shows {
+                    // The leader held no higher card of partner's suit.
+                    LeadShows::Highest => cannot_hold[k] += above,
+                    // The leader held exactly three higher cards: once it has
+                    // played them it holds none, and while it needs all the
+                    // hidden ones the other hand holds none.
+                    LeadShows::FourthBest => {
+                        let played_above = (played[lead.leader] & Cards::higher_than(lead.card)).len();
+                        let need = 3usize.saturating_sub(played_above);
+                        if need == 0 {
+                            cannot_hold[k] += above;
+                        }
+                        if need >= above.len() {
+                            cannot_hold[1 - k] += above;
+                        }
+                    }
+                }
+            }
+        }
+        let shown = hidden_order.map(|hidden_seat| {
+            Shown::new(game, convention, hidden_seat, played[hidden_seat], shown_out[hidden_seat], hidden, lead)
+        });
         // Seats by how far clockwise from the player they are.
         let from_me = |s: Seat| s - seat;
         let mut history = [(0, 0); 4];
@@ -656,14 +1878,15 @@ impl View {
         };
         let trumps_index = ((trumps_in(mine).min(3) * 4 + trumps_in(other).min(3)) * 4 + hidden_trumps) * 2
             + trump.is_none() as usize;
-        let later = (1..4 - place).map(|n| seat + n);
-        let hidden_later = later.clone().filter(|&s| s != in_sight);
+        let later: Vec<Seat> = (1..4 - place).map(|n| seat + n).collect();
+        let hidden_later: Vec<Seat> = later.iter().copied().filter(|&s| s != in_sight).collect();
         Some(View {
             role,
             place,
             trump,
             mine,
             other,
+            hidden,
             left,
             sight,
             tricks,
@@ -674,9 +1897,24 @@ impl View {
             contract,
             shown,
             history,
-            other_later: later.clone().any(|s| s == in_sight),
-            hidden_later: hidden_later.clone().next().is_some(),
-            hidden_later_void: hidden_later.fold(Cards::EMPTY, |void, s| void + shown_out[s]),
+            other_later: later.contains(&in_sight),
+            hidden_later: !hidden_later.is_empty(),
+            hidden_later_void: hidden_later.iter().fold(Cards::EMPTY, |void, &s| void + shown_out[s]),
+            hidden_after: hidden_order.map(|s| later.contains(&s)),
+            hidden_partner: hidden_order.map(|s| s == seat + 2),
+            cannot_hold,
+            sizes: std::array::from_fn(|n| hands[seat + n].len()),
+            trick: std::array::from_fn(|i| trick.get(i).copied()),
+            suit_play: std::cell::OnceCell::new(),
+            #[cfg(test)]
+            order: std::array::from_fn(|n| match seat + n {
+                _ if n == 0 => 0,
+                s if s == in_sight => 1,
+                s if s == hidden_order[0] => 2,
+                _ => 3,
+            }),
+            #[cfg(test)]
+            beliefs,
         })
     }
 
@@ -695,16 +1933,745 @@ impl View {
         self.lead.map_or(self.mine, |lead| self.mine.following_suit(lead))
     }
 
-    /// The entries of the tables of `shape`, laid end to end, that playing
-    /// `card` looks up, one in each table.
-    #[cfg(test)]
-    pub(crate) fn entries(&self, card: Card, shape: &Shape) -> Vec<usize> {
-        self.entries_in(card, shape, &mut [0; MOST_TABLES]).to_vec()
+    /// What [`Table::Establish`] says of a card of `suit`: the side's length
+    /// (0 to 3), the cards above its best (0 to 3), and its entries (0 to 2).
+    fn establish(&self, suit: Suit) -> (usize, usize, usize) {
+        let defender = self.role >= 2;
+        let side = if defender { self.mine } else { self.mine + self.other };
+        let partner = if defender {
+            (0..2).find(|&k| self.hidden_partner[k]).map_or(0, |k| self.shown[k].length[suit as usize].0)
+        } else {
+            self.other.in_suit(suit).len()
+        };
+        let length = (self.mine.in_suit(suit).len() + partner).saturating_sub(4).min(3);
+        let left = self.left.in_suit(suit);
+        let above = match side.in_suit(suit).max() {
+            Some(best) => (left & Cards::higher_than(best)).len(),
+            None => left.len(),
+        };
+        let entries = Suit::ALL
+            .into_iter()
+            .filter(|&s| s != suit && self.left.in_suit(s).max().is_some_and(|top| side.contains(top)))
+            .count();
+        (length, above.min(3), entries.min(2))
     }
 
-    /// [`View::entries`], written into `buffer`, so that scoring a card need
-    /// not allocate.
-    pub(crate) fn entries_in<'a>(&self, card: Card, shape: &Shape, buffer: &'a mut [usize; MOST_TABLES]) -> &'a [usize] {
+
+    /// What [`Table::Later2`] says of playing `card`: 4 times the opponents'
+    /// value and then the partner's.  Of the cards that a later hidden hand
+    /// could hold (it may have a card of a suit if the auction and the play
+    /// leave it room for one) those that beat the card and the trick so far
+    /// are the ones that could win; they win by following suit if one is of
+    /// the suit led, and otherwise by ruffing if the hand can be void in the
+    /// suit led.
+    fn later2(&self, card: Card) -> usize {
+        let led = self.lead.unwrap_or(card.suit());
+        let top = match self.winning {
+            Some(winning) if !bridge_solver::beats(card, winning, self.trump) => winning,
+            _ => card,
+        };
+        let mut beating = Cards::higher_than(top);
+        if let Some(trump) = self.trump.filter(|&trump| trump != top.suit()) {
+            beating += Cards::ALL.in_suit(trump);
+        }
+        let beating = beating & self.hidden;
+        let following = Cards::ALL.in_suit(led);
+        // The opponents together, and then the partner: the value of the
+        // hand that could do the most, where beating by following goes before
+        // beating by ruffing, then not beating, then not playing.
+        let mut values = [0, 0];
+        for k in 0..2 {
+            if !self.hidden_after[k] {
+                continue;
+            }
+            let holdable = Suit::ALL
+                .into_iter()
+                .filter(|&suit| self.shown[k].length[suit as usize].1 > 0)
+                .fold(Cards::EMPTY, |cards, suit| cards + Cards::ALL.in_suit(suit));
+            let could = beating & (holdable - self.cannot_hold[k]);
+            let value = if !(could & following).is_empty() {
+                2
+            } else if self.shown[k].length[led as usize].0 == 0 && !(could - following).is_empty() {
+                3
+            } else {
+                1
+            };
+            let side = &mut values[self.hidden_partner[k] as usize];
+            let rank = |value: usize| [0, 1, 3, 2][value];
+            if rank(value) > rank(*side) {
+                *side = value;
+            }
+        }
+        values[0] * 4 + values[1]
+    }
+
+    /// What [`Table::Later3`] says of playing `card`: as
+    /// [`View::later2`] gives it, 4 times the opponents' value and then the
+    /// partner's, but for each way that the hidden hands could hold the
+    /// cards that beat the card and the trick so far, with its chance by the
+    /// player's beliefs, mixed with the truth as [`ORACLE`] says.
+    #[cfg(test)]
+    fn later3(&self, card: Card) -> Vec<(usize, f64)> {
+        let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+        let led = self.lead.unwrap_or(card.suit());
+        let top = match self.winning {
+            Some(winning) if !bridge_solver::beats(card, winning, self.trump) => winning,
+            _ => card,
+        };
+        let mut beating = Cards::higher_than(top);
+        if let Some(trump) = self.trump.filter(|&trump| trump != top.suit()) {
+            beating += Cards::ALL.in_suit(trump);
+        }
+        let beating = beating & self.hidden;
+        let led_cards = self.hidden.in_suit(led);
+        let following = beating.in_suit(led);
+        let ruffing = match self.trump {
+            Some(trump) if trump != led => beating.in_suit(trump),
+            _ => Cards::EMPTY,
+        };
+        // The chances of the states of the player's first and second hidden
+        // hands (see `Beliefs::beating`).
+        let mut chances = [[0.0; 3]; 3];
+        if seen.oracle < 1.0 {
+            let beliefs = seen.beliefs.as_ref().expect("the beliefs");
+            let after = if seen.swapped { [self.hidden_after[1], self.hidden_after[0]] } else { self.hidden_after };
+            let believed = seen.beating.get_or_init(|| beliefs.beater()).beating(led_cards, following, ruffing, after);
+            for (a, row) in believed.iter().enumerate() {
+                for (b, &chance) in row.iter().enumerate() {
+                    let (first, second) = if seen.swapped { (b, a) } else { (a, b) };
+                    chances[first][second] += (1.0 - seen.oracle) * chance;
+                }
+            }
+        }
+        if seen.oracle > 0.0 {
+            let state = |hand: Cards, after: bool| {
+                if !after {
+                    0
+                } else if !(hand & following).is_empty() {
+                    1
+                } else if (hand & led_cards).is_empty() && !(hand & ruffing).is_empty() {
+                    2
+                } else {
+                    0
+                }
+            };
+            let first = seen.truth & self.hidden;
+            chances[state(first, self.hidden_after[0])][state(self.hidden - first, self.hidden_after[1])] += seen.oracle;
+        }
+        let mut entries = [0.0; 16];
+        for (a, row) in chances.iter().enumerate() {
+            for (b, &chance) in row.iter().enumerate() {
+                // As in `later2`: the hand that could do the most, where
+                // beating by following goes before ruffing, then not beating,
+                // then not playing.
+                let mut values = [0, 0];
+                for (k, state) in [a, b].into_iter().enumerate() {
+                    if !self.hidden_after[k] {
+                        continue;
+                    }
+                    let value = [1, 2, 3][state];
+                    let side = &mut values[self.hidden_partner[k] as usize];
+                    let rank = |value: usize| [0, 1, 3, 2][value];
+                    if rank(value) > rank(*side) {
+                        *side = value;
+                    }
+                }
+                entries[values[0] * 4 + values[1]] += chance;
+            }
+        }
+        entries.into_iter().enumerate().filter(|&(_, chance)| chance > 0.0).collect()
+    }
+
+    /// What [`Table::SuitTricks`] says of playing `card`: each number of the
+    /// suit's tricks that it gives away, 0 to 3 or more, with its chance, or
+    /// 4 if it is off the suit led or the suit cannot be worked out.
+    #[cfg(test)]
+    fn suit_tricks(&self, card: Card) -> Vec<(usize, f64)> {
+        let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+        let suit = card.suit();
+        let off = || vec![(4, 1.0)];
+        if self.lead.is_some_and(|lead| lead != suit) || self.trick.iter().flatten().any(|c| c.suit() != suit) {
+            return off();
+        }
+        let free: Vec<Card> = {
+            let mut free: Vec<Card> = seen.free.in_suit(suit).collect();
+            free.sort_by_key(|c| c.rank());
+            free
+        };
+        // By the cards of the suit left in the hands, not by those whose place
+        // is not known, so that the beliefs and the truth leave out the same
+        // suits.
+        if self.left.in_suit(suit).len() > SUIT_TRICKS_MOST {
+            return off();
+        }
+        let kept = seen.suit_losses.lock().unwrap().iter().find(|(c, _)| *c == card).map(|(_, losses)| *losses);
+        let losses = kept.unwrap_or_else(|| {
+            let worked = self.suit_losses(seen, suit, &free);
+            let mut kept = seen.suit_losses.lock().unwrap();
+            kept.extend(worked.iter().copied());
+            worked.iter().find(|(c, _)| *c == card).map(|(_, losses)| *losses).expect("a legal card of the suit")
+        });
+        losses.into_iter().enumerate().filter(|&(_, p)| p > 0.0).collect()
+    }
+
+    /// For each card of `suit` that the player can play, the chances of how
+    /// many of the suit's tricks it gives away (0 to 3 or more), over the
+    /// ways that the `free` cards of the suit, whose place is not known, lie.
+    #[cfg(test)]
+    fn suit_losses(&self, seen: &Seen, suit: Suit, free: &[Card]) -> Vec<(Card, [f64; 4])> {
+        let believed = match &seen.beliefs {
+            Some(beliefs) => seen.joint.get_or_init(|| beliefs.joint()).of(free),
+            None => (0..1 << free.len()).map(|bits| f64::from(u8::from(bits == 0))).collect(),
+        };
+        let true_bits: usize =
+            free.iter().enumerate().filter(|(_, c)| seen.truth.contains(**c) != seen.swapped).map(|(t, _)| 1 << t).sum();
+        let legal: Vec<Card> = self.legal().in_suit(suit).collect();
+        let mut losses = vec![[0.0; 4]; legal.len()];
+        // Only the order of the cards of the suit still in play matters, so
+        // they are numbered from 1 by it, the trick's with them, and the
+        // positions of different deals are the same position.  A suit's
+        // cards come lowest first.
+        let in_play = self.left.in_suit(suit) + self.trick.iter().flatten().fold(Cards::EMPTY, |cards, &c| cards + Cards::singleton(c));
+        let mut number = [0u8; 15];
+        for (i, c) in in_play.in_suit(suit).enumerate() {
+            number[c.rank() as usize] = i as u8 + 1;
+        }
+        let bits_of = |cards: Cards| cards.in_suit(suit).fold(0u16, |bits, c| bits | 1 << number[c.rank() as usize]);
+        let place = self.place;
+        let leader = (4 - place) % 4;
+        let mut ranks = [0u8; 4];
+        for (i, c) in self.trick.iter().flatten().enumerate() {
+            ranks[(leader + i) % 4] = number[c.rank() as usize];
+        }
+        for (bits, &believed) in believed.iter().enumerate() {
+            let chance = (1.0 - seen.oracle) * believed + seen.oracle * f64::from(u8::from(bits == true_bits));
+            if chance == 0.0 {
+                continue;
+            }
+            let mut first = seen.first;
+            for (t, &c) in free.iter().enumerate() {
+                if (bits & (1 << t) != 0) != seen.swapped {
+                    first += Cards::singleton(c);
+                }
+            }
+            let holdings = [self.mine, self.other, first, self.hidden - first].map(bits_of);
+            let hands: [u16; 4] = std::array::from_fn(|n| holdings[self.order[n]]);
+            let values: Vec<u8> = legal
+                .iter()
+                .map(|c| {
+                    let mut after = hands;
+                    let n = number[c.rank() as usize];
+                    after[0] &= !(1 << n);
+                    let mut ranks = ranks;
+                    ranks[0] = n;
+                    SUIT_SOLVER.with(|solver| solver.borrow_mut().tricks(after, leader, place + 1, ranks))
+                })
+                .collect();
+            let best = values.iter().copied().max().unwrap_or(0);
+            for (loss, &value) in losses.iter_mut().zip(&values) {
+                loss[((best - value) as usize).min(3)] += chance;
+            }
+        }
+        legal.into_iter().zip(losses).collect()
+    }
+
+    /// What [`Table::Run`] says of playing `card`: the median of
+    /// [`View::run_runs`], the lower of the middle two for an even number.
+    #[cfg(test)]
+    fn run_median(&self, card: Card) -> usize {
+        let runs = self.run_runs(card);
+        runs[(runs.len() - 1) / 2].0
+    }
+
+    /// The runs of [`Table::Run`] after playing `card`, sorted: over the ways
+    /// that the hidden cards could lie by the player's beliefs (or the
+    /// true way, as [`ORACLE`] says), the tricks in a row that the player's
+    /// side takes from this trick on, found by [`RunSearch`] in each, at most
+    /// [`RUN_MOST`], each with whether the search gave up.
+    #[cfg(test)]
+    fn run_runs(&self, card: Card) -> Vec<(usize, bool)> {
+        let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+        let place = self.place;
+        let leader = (4 - place) % 4;
+        // The ways that the hidden cards could lie are dealt from a seed
+        // that the position makes, so that the same view always gives the
+        // same value, and once, for all the cards of the view.
+        let deals = seen.run_deals.get_or_init(|| {
+            use rand::SeedableRng;
+            let seed = self.hidden.into_iter().chain(self.mine).chain(self.trick.iter().flatten().copied()).fold(0x9e3779b9u64, |h, c| {
+                h.wrapping_mul(0x100000001b3).wrapping_add(c.suit() as u64 * 16 + c.rank() as u64)
+            });
+            let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+            let samples = if seen.beliefs.is_none() { 1 } else { RUN_SAMPLES };
+            (0..samples)
+                .map(|i| match &seen.beliefs {
+                    Some(beliefs) if (i as f64) >= seen.oracle * samples as f64 => {
+                        let dealt = beliefs.deal(&mut rng);
+                        let mut first = seen.first;
+                        for c in seen.free {
+                            if dealt.contains(c) != seen.swapped {
+                                first += Cards::singleton(c);
+                            }
+                        }
+                        first
+                    }
+                    _ => seen.truth & self.hidden,
+                })
+                .collect()
+        });
+        let mut runs: Vec<(usize, bool)> = Vec::with_capacity(deals.len());
+        let mut search = RunSearch { trump: self.trump, nodes: 0 };
+        for &first in deals {
+            let holdings = [self.mine - Cards::singleton(card), self.other, first, self.hidden - first];
+            let mut hands: [Cards; 4] = std::array::from_fn(|n| holdings[self.order[n]]);
+            let mut played: Vec<(usize, Card)> = self.trick.iter().flatten().enumerate().map(|(i, &c)| ((i + 4 - place) % 4, c)).collect();
+            played.push((0, card));
+            search.nodes = 0;
+            let run = search.trick(&mut hands, leader, &mut played, RUN_MOST);
+            runs.push((run, search.nodes > RUN_NODES));
+        }
+        runs.sort_unstable();
+        runs
+    }
+
+    /// The ways that each suit's cards could lie among the four hands, with
+    /// their chances by the beliefs (mixed with the truth as [`ORACLE`] says),
+    /// the cards of the trick in progress left out.
+    #[cfg(test)]
+    fn run_splits(&self, seen: &Seen) -> [Vec<SuitSplit>; 4] {
+        Suit::ALL.map(|suit| {
+            let mut free: Vec<Card> = seen.free.in_suit(suit).collect();
+            free.sort_by_key(|c| c.rank());
+            // The lowest beyond the most, which go to the hidden hands in turn.
+            let low: Vec<Card> = free.drain(..free.len().saturating_sub(RUN_ODDS_MOST_FREE)).collect();
+            let believed = match &seen.beliefs {
+                Some(beliefs) => seen.joint.get_or_init(|| beliefs.joint()).of(&free),
+                None => (0..1 << free.len()).map(|bits| f64::from(u8::from(bits == 0))).collect(),
+            };
+            let true_bits: usize =
+                free.iter().enumerate().filter(|(_, c)| seen.truth.contains(**c) != seen.swapped).map(|(t, _)| 1 << t).sum();
+            let bits_of = |cards: Cards| cards.in_suit(suit).fold(0u16, |bits, c| bits | 1 << c.rank());
+            let mut base = seen.first;
+            for (i, &c) in low.iter().enumerate() {
+                if i % 2 == 0 {
+                    base += Cards::singleton(c);
+                }
+            }
+            let mut splits = Vec::new();
+            for (bits, &believed) in believed.iter().enumerate() {
+                let chance = (1.0 - seen.oracle) * believed + seen.oracle * f64::from(u8::from(bits == true_bits));
+                if chance == 0.0 {
+                    continue;
+                }
+                let mut first = base;
+                for (t, &c) in free.iter().enumerate() {
+                    if (bits & (1 << t) != 0) != seen.swapped {
+                        first += Cards::singleton(c);
+                    }
+                }
+                splits.push(([self.mine, self.other, first, self.hidden - first].map(bits_of), chance));
+            }
+            splits
+        })
+    }
+
+    /// For [`Table::RunOdds`] and [`Table::RunSure`]: the chances of each run,
+    /// 0 to [`RUN_MOST`] tricks in a row from this trick on, after playing
+    /// `card`, and the sure run.
+    #[cfg(test)]
+    fn run_odds(&self, card: Card) -> ([f64; RUN_MOST + 1], usize) {
+        let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+        let splits = seen.run_splits.get_or_init(|| self.run_splits(seen));
+        // The hands of the player's side, and the opponents': the player's
+        // partner is the other hand in sight for the declarer's side, and
+        // the hidden partner for a defender.
+        let partner = if self.role <= 1 { 1 } else if self.hidden_partner[0] { 2 } else { 3 };
+        let ours = [0, partner];
+        let opponents: Vec<usize> = (1..4).filter(|&h| h != partner).collect();
+        let opponents = [opponents[0], opponents[1]];
+        let led = self.lead.unwrap_or(card.suit());
+        let trump = self.trump;
+        let rank_bit = |c: Card| 1u16 << c.rank();
+        // Each hand's trumps, as a state: 0 none, 1 none above `above`, 2 one
+        // above it.
+        let trump_state = |bits: u16, above: u8| if bits == 0 { 0 } else if top_rank(bits) > above { 2 } else { 1 };
+        // The trick so far: the top card as (trumps, rank, hand).
+        let place = self.place;
+        let mut top: Option<(bool, u8, usize)> = None;
+        let beats = |new: (bool, u8), top: Option<(bool, u8, usize)>| match top {
+            None => true,
+            Some((t, r, _)) => (new.0 && !t) || (new.0 == t && new.1 > r),
+        };
+        for (i, c) in self.trick.iter().flatten().enumerate() {
+            let hand = self.order[(i + 4 - place) % 4];
+            let key = (Some(c.suit()) == trump, c.rank());
+            if (c.suit() == led || key.0) && beats(key, top) {
+                top = Some((key.0, key.1, hand));
+            }
+        }
+        let mine_key = (Some(card.suit()) == trump, card.rank());
+        if (card.suit() == led || mine_key.0) && beats(mine_key, top) {
+            top = Some((mine_key.0, mine_key.1, 0));
+        }
+        let above = match top {
+            Some((true, r, _)) => r,
+            _ => 0,
+        };
+        let later: Vec<usize> = (1..4 - place).map(|n| self.order[n]).collect();
+        // The ways of lying of the trump suit, as each hidden hand's trump
+        // state, with the chances, and the trump suit's own runs in each.
+        let trump_suit = trump.filter(|&t| t != led);
+        // The chances of each suit's run but the suit led's, when the
+        // hidden hands' trump states are `states` (any trump counts for a
+        // ruff), the card leaving the player's hand if it is of that suit.
+        let rest = |states: [u8; 2], trump_splits: Option<&[(usize, SuitSplit)]>| -> ([f64; RUN_MOST + 1], usize) {
+            let mut total = [0.0; RUN_MOST + 1];
+            total[0] = 1.0;
+            let mut sure = 0;
+            for suit in Suit::ALL {
+                if suit == led {
+                    continue;
+                }
+                let has_trump = |h: usize| match h {
+                    2 | 3 => states[h - 2] > 0,
+                    _ => trump.is_some_and(|t| !(if h == 0 { self.mine } else { self.other }).in_suit(t).is_empty()),
+                };
+                let ruffs = if trump.is_some_and(|t| t != suit) { opponents.map(has_trump) } else { [false; 2] };
+                let mut odds = [0.0; RUN_MOST + 1];
+                let mut fewest = RUN_MOST;
+                let mut total_chance = 0.0;
+                let from: Vec<(usize, SuitSplit)> = match trump_splits.filter(|_| Some(suit) == trump) {
+                    Some(splits) => splits.to_vec(),
+                    None => splits[suit as usize].iter().map(|&s| (0, s)).collect(),
+                };
+                for (_, (mut hands, chance)) in from {
+                    if card.suit() == suit {
+                        hands[0] &= !rank_bit(card);
+                    }
+                    let run = cash(hands, ours, opponents, ruffs);
+                    odds[run] += chance;
+                    total_chance += chance;
+                    fewest = fewest.min(run);
+                }
+                if total_chance > 0.0 {
+                    odds.iter_mut().for_each(|p| *p /= total_chance);
+                    total = add_runs(&total, &odds);
+                    sure = (sure + fewest).min(RUN_MOST);
+                }
+            }
+            (total, sure)
+        };
+        // The ways of the trump states, when trumps are not led: from the
+        // trump suit's ways of lying, grouped by the hidden hands' states.
+        let groups: Vec<TrumpGroup> = match trump_suit {
+            None => vec![([0, 0], 1.0, Vec::new())],
+            Some(t) => {
+                let mut groups: Vec<TrumpGroup> = Vec::new();
+                for &(hands, chance) in &splits[t as usize] {
+                    let states = [trump_state(hands[2], above), trump_state(hands[3], above)];
+                    match groups.iter_mut().find(|g| g.0 == states) {
+                        Some(g) => {
+                            g.1 += chance;
+                            g.2.push((0, (hands, chance)));
+                        }
+                        None => groups.push((states, chance, vec![(0, (hands, chance))])),
+                    }
+                }
+                let total: f64 = groups.iter().map(|g| g.1).sum();
+                groups.iter_mut().for_each(|g| g.1 /= total);
+                groups
+            }
+        };
+        let mut odds = [0.0; RUN_MOST + 1];
+        let mut sure = RUN_MOST;
+        let led_total: f64 = splits[led as usize].iter().map(|s| s.1).sum();
+        for (states, group_chance, trump_splits) in &groups {
+            // When trumps are led, the states come from the suit led's way.
+            let mut kept: Option<([f64; RUN_MOST + 1], usize)> = None;
+            for &(holdings, chance) in &splits[led as usize] {
+                let mut hands = holdings;
+                if card.suit() == led {
+                    hands[0] &= !rank_bit(card);
+                }
+                let states = if trump == Some(led) { [trump_state(hands[2], above), trump_state(hands[3], above)] } else { *states };
+                // Each later hand plays: to win the trick if its side is not
+                // winning and it can, else its lowest of the suit led.
+                let ruffs = |h: usize| {
+                    trump.is_some_and(|t| t != led)
+                        && match h {
+                            2 | 3 => states[h - 2] == 2,
+                            _ => trump_state((if h == 0 { self.mine } else { self.other }).in_suit(trump.unwrap()).fold(0u16, |b, c| b | 1 << c.rank()), above) == 2,
+                        }
+                };
+                let (top, after, _) = play_out_trick(hands, top, &later, ours, trump == Some(led), ruffs);
+                let won = top.is_some_and(|(_, _, w)| ours.contains(&w));
+                let (runs, fewest) = if won {
+                    let rest = *kept.get_or_insert_with(|| rest(states, Some(trump_splits)));
+                    let ruffs = if trump.is_some_and(|t| t != led) {
+                        opponents.map(|h| match h {
+                            2 | 3 => states[h - 2] > 0,
+                            _ => !(if h == 0 { self.mine } else { self.other }).in_suit(trump.unwrap()).is_empty(),
+                        })
+                    } else {
+                        [false; 2]
+                    };
+                    let more = 1 + cash(after, ours, opponents, ruffs);
+                    let mut runs = [0.0; RUN_MOST + 1];
+                    for (k, &p) in rest.0.iter().enumerate() {
+                        runs[(k + more).min(RUN_MOST)] += p;
+                    }
+                    (runs, (rest.1 + more).min(RUN_MOST))
+                } else {
+                    let mut runs = [0.0; RUN_MOST + 1];
+                    runs[0] = 1.0;
+                    (runs, 0)
+                };
+                if trump == Some(led) {
+                    kept = None;
+                }
+                let weight = group_chance * chance / led_total;
+                for (o, r) in odds.iter_mut().zip(runs) {
+                    *o += weight * r;
+                }
+                sure = sure.min(fewest);
+            }
+        }
+        (odds, sure)
+    }
+
+    /// For [`Table::RunPlan`]: the chances of each run, 0 to [`RUN_MOST`]
+    /// tricks in a row from this trick on, after playing `card`.
+    #[cfg(test)]
+    fn run_plan(&self, card: Card) -> [f64; RUN_MOST + 1] {
+        let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+        let splits = seen.run_splits.get_or_init(|| self.run_splits(seen));
+        let partner = if self.role <= 1 { 1 } else if self.hidden_partner[0] { 2 } else { 3 };
+        let side = [0, partner];
+        let others: Vec<usize> = (1..4).filter(|&h| h != partner).collect();
+        let opponents = [others[0], others[1]];
+        let led = self.lead.unwrap_or(card.suit());
+        let trump = self.trump;
+        let rank_bit = |c: Card| 1u16 << c.rank();
+        let without_card = |suit: Suit, mut hands: [u16; 4]| {
+            if card.suit() == suit {
+                hands[0] &= !rank_bit(card);
+            }
+            hands
+        };
+        // The trick so far, as its top card: (trumps, rank, hand).
+        let place = self.place;
+        let beats = |new: (bool, u8), top: Option<(bool, u8, usize)>| match top {
+            None => true,
+            Some((t, r, _)) => (new.0 && !t) || (new.0 == t && new.1 > r),
+        };
+        let mut top: Option<(bool, u8, usize)> = None;
+        for (i, c) in self.trick.iter().flatten().enumerate() {
+            let key = (Some(c.suit()) == trump, c.rank());
+            if (c.suit() == led || key.0) && beats(key, top) {
+                top = Some((key.0, key.1, self.order[(i + 4 - place) % 4]));
+            }
+        }
+        let key = (Some(card.suit()) == trump, card.rank());
+        if (card.suit() == led || key.0) && beats(key, top) {
+            top = Some((key.0, key.1, 0));
+        }
+        let above = match top {
+            Some((true, r, _)) => r,
+            _ => 0,
+        };
+        let later: Vec<usize> = (1..4 - place).map(|n| self.order[n]).collect();
+        // The ways of lying of the trump suit, in groups that give the four
+        // hands the same trumps for this trick: whether each holds one above
+        // the trick's top trump, and how many it holds (at most RUN_MOST).
+        let trump_key = |hands: &[u16; 4]| hands.map(|b| (top_rank(b) > above, (b.count_ones() as u8).min(RUN_MOST as u8)));
+        type Group = ([(bool, u8); 4], f64, Vec<SuitSplit>);
+        let groups: Vec<Group> = match trump.filter(|&t| t != led) {
+            None => vec![([(false, 0); 4], 1.0, Vec::new())],
+            Some(t) => {
+                let mut groups: Vec<Group> = Vec::new();
+                for &(hands, chance) in &splits[t as usize] {
+                    let hands = without_card(t, hands);
+                    let key = trump_key(&hands);
+                    match groups.iter_mut().find(|g| g.0 == key) {
+                        Some(g) => {
+                            g.1 += chance;
+                            g.2.push((hands, chance));
+                        }
+                        None => groups.push((key, chance, vec![(hands, chance)])),
+                    }
+                }
+                let total: f64 = groups.iter().map(|g| g.1).sum();
+                groups.iter_mut().for_each(|g| g.1 /= total);
+                groups
+            }
+        };
+        // The suits still to play after the suit led.
+        let rest_mask = Suit::ALL.iter().filter(|&&s| s != led).fold(0u8, |mask, &s| mask | 1 << s as usize);
+        let led_total: f64 = splits[led as usize].iter().map(|s| s.1).sum();
+        // Each suit's ways of lying, their chances summing to 1, the card
+        // played leaving the player's hand.
+        let side_ways: [Vec<SuitSplit>; 4] = Suit::ALL.map(|suit| {
+            let total: f64 = splits[suit as usize].iter().map(|s| s.1).sum();
+            splits[suit as usize].iter().map(|&(h, c)| (without_card(suit, h), c / total)).collect()
+        });
+        let mut odds = [0.0; RUN_MOST + 1];
+        for (key, group_chance, trump_splits) in &groups {
+            let mut ways = side_ways.clone();
+            if let Some(t) = trump.filter(|&t| t != led) {
+                let total: f64 = trump_splits.iter().map(|s| s.1).sum();
+                ways[t as usize] = trump_splits.iter().map(|&(h, c)| (h, c / total)).collect();
+            }
+            // The plan after the trick depends on the card only by the suit
+            // that it leaves, if that is not the suit led.
+            let memo_key = (*key, led, (card.suit() != led).then_some(card), above);
+            let mut known: RunMemo = {
+                let mut memos = seen.run_memos.lock().unwrap();
+                match memos.iter().position(|(k, _)| *k == memo_key) {
+                    Some(i) => memos.swap_remove(i).1,
+                    None => RunMemo::new(),
+                }
+            };
+            for &(holdings, chance) in &splits[led as usize] {
+                let hands = without_card(led, holdings);
+                let key = if trump == Some(led) { trump_key(&hands) } else { *key };
+                let ruffs = |h: usize| trump.is_some_and(|t| t != led) && key[h].0;
+                let (top, after, used) = play_out_trick(hands, top, &later, side, trump == Some(led), ruffs);
+                let weight = group_chance * chance / led_total;
+                match top {
+                    Some((_, _, w)) if side.contains(&w) => {
+                        let counts = |h: usize| key[h].1.saturating_sub(used[h]);
+                        let start = RunState {
+                            run: 1,
+                            lead: u8::from(w != 0),
+                            ours: side.map(counts),
+                            ruffed: [used[side[0]], used[side[1]]],
+                            theirs: opponents.map(counts),
+                        };
+                        let state = plan_step(after, start, side, opponents, trump == Some(led), trump.is_some());
+                        let runs = best_rest(state, rest_mask, &ways, side, opponents, trump, &mut known);
+                        for (o, r) in odds.iter_mut().zip(runs) {
+                            *o += weight * r;
+                        }
+                    }
+                    _ => odds[0] += weight,
+                }
+            }
+            seen.run_memos.lock().unwrap().push((memo_key, known));
+        }
+        odds
+    }
+
+    /// The entries of the tables of `shape`, laid end to end, that playing
+    /// `card` looks up, one in each table.
+    /// What [`Table::SuitPlay`] says of playing `card`: 4 times how many
+    /// fewer tricks at the worst split, and then at the best.
+    fn suit_play(&self, card: Card) -> usize {
+        usize::from(self.suit_play.get_or_init(|| self.suit_plays())[card.suit() as usize * 16 + card.rank() as usize])
+    }
+
+    /// [`View::suit_play`] of every legal card, by its offset.
+    fn suit_plays(&self) -> [u8; 64] {
+        use suit_play::{Hands, Search};
+        let ranks = |cards: Cards, suit: Suit| cards.in_suit(suit).fold(0u16, |bits, c| bits | 1 << (c.rank() - 2));
+        // Where the other hand in sight sits, counting clockwise from the
+        // player, and so the two hidden hands, the first after the player
+        // first.
+        let other_at = [2, 2, 1, 3][self.role];
+        let hidden_at: Vec<usize> = (1..4).filter(|&n| n != other_at).collect();
+        // The tricks of the player's side in `suit` at the worst and the
+        // best split of its hidden cards, from `start` with the hands then.
+        let extremes = |suit: Suit, search: &mut Search, start: &mut dyn FnMut(&mut Search, Hands) -> u8| {
+            let hidden = ranks(self.hidden, suit);
+            let k = hidden.count_ones() as usize;
+            let bounds: Vec<(usize, usize)> = (0..2)
+                .map(|h| {
+                    let (least, most) = self.shown[h].length[suit as usize];
+                    (least, most.min(self.sizes[hidden_at[h]]))
+                })
+                .collect();
+            let mut hands: Hands = [0; 4];
+            hands[0] = ranks(self.mine, suit);
+            hands[other_at] = ranks(self.other, suit);
+            let (mut worst, mut best) = (u8::MAX, 0);
+            let mut any = false;
+            for fits in [true, false] {
+                let mut first = hidden;
+                loop {
+                    let n = first.count_ones() as usize;
+                    if !fits || ((bounds[0].0..=bounds[0].1).contains(&n) && (bounds[1].0..=bounds[1].1).contains(&(k - n))) {
+                        hands[hidden_at[0]] = first;
+                        hands[hidden_at[1]] = hidden & !first;
+                        let value = start(search, hands);
+                        (worst, best) = (worst.min(value), best.max(value));
+                        any = true;
+                    }
+                    if first == 0 {
+                        break;
+                    }
+                    first = (first - 1) & hidden;
+                }
+                if any {
+                    break;
+                }
+            }
+            (worst, best)
+        };
+        let legal: Vec<Card> = self.legal().collect();
+        let mut values = [0u8; 64];
+        // The tricks at the worst and best split after each card, or for a
+        // discard what it costs its suit, for the cards that are compared.
+        let mut after: Vec<(Card, (u8, u8))> = Vec::new();
+        let mut searches: [Search; 4] = Default::default();
+        for &card in &legal {
+            let suit = card.suit();
+            let rank = card.rank() as u16 - 2;
+            let search = &mut searches[suit as usize];
+            match self.lead {
+                Some(led) if led != suit => {
+                    if self.trump == Some(suit) {
+                        continue;
+                    }
+                    // A discard: what the suit is worth with the card, less
+                    // what it is worth without, led by the player.
+                    let with = extremes(suit, search, &mut |s, hands| s.led_by(hands, 0));
+                    let without = extremes(suit, search, &mut |s, mut hands| {
+                        hands[0] &= !(1 << rank);
+                        s.led_by(hands, 0)
+                    });
+                    after.push((card, (u8::MAX - (with.0 - without.0.min(with.0)), u8::MAX - (with.1 - without.1.min(with.1)))));
+                }
+                _ => {
+                    // Played to the trick: what went before, then this card.
+                    let mut played = [(0, None); 4];
+                    for (i, before) in self.trick.iter().take(self.place).enumerate() {
+                        let before = before.unwrap();
+                        let hand = 4 - self.place + i;
+                        played[i] = (hand, (before.suit() == suit).then(|| before.rank() as u16 - 2));
+                    }
+                    let place = self.place;
+                    let leader = (4 - place) % 4;
+                    let value = extremes(suit, search, &mut |s, mut hands| {
+                        hands[0] &= !(1 << rank);
+                        let mut played = played;
+                        played[place] = (0, Some(rank));
+                        s.within(hands, leader, &mut played, place + 1)
+                    });
+                    after.push((card, value));
+                }
+            }
+        }
+        // Each card against the best of those it is compared with: the
+        // cards of its suit, or every discard.
+        for &(card, (worst, best)) in &after {
+            let discard = self.lead.is_some_and(|led| led != card.suit());
+            let alike = after.iter().filter(|(c, _)| if discard { c.suit() != self.lead.unwrap() } else { c.suit() == card.suit() });
+            let (top_worst, top_best) = alike.fold((0, 0), |(w, b), &(_, (cw, cb))| (w.max(cw), b.max(cb)));
+            values[card.suit() as usize * 16 + card.rank() as usize] = 4 * (top_worst - worst).min(3) + (top_best - best).min(3);
+        }
+        values
+    }
+
+    pub(crate) fn entries(&self, card: Card, shape: &Shape) -> Entries {
         let suit = card.suit();
         let (role, place) = (self.role, self.place);
         let how = match self.lead {
@@ -768,15 +2735,125 @@ impl View {
             Table::History => ((role * PLAYS + play) * 5 + first) * 4 + rounds,
             Table::Trumps => play * 4 * 4 * 4 * 2 + self.trumps_index,
             Table::Later => (role * PLAYS + play) * 9 + later(),
+            Table::Later2 => (role * PLAYS + play) * 16 + self.later2(card),
+            Table::SuitPlay => (role * PLAYS + play) * 16 + self.suit_play(card),
+            Table::Establish => {
+                let (length, above, entries) = self.establish(suit);
+                (((role * PLAYS + play) * 4 + length) * 4 + above) * 3 * 2 + entries * 2 + usize::from(self.trump.is_none())
+            }
+            Table::EstablishDefence => match (role, how) {
+                (2..=3, 0 | 3) => {
+                    let (length, above, _) = self.establish(suit);
+                    ((((role - 2) * 2 + usize::from(how == 3)) * 4 + length) * 4 + above) * 2 + usize::from(self.trump.is_none())
+                }
+                _ => NO_ENTRY,
+            },
+            Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan => {
+                panic!("{table:?} reads the player's beliefs, which only self-play keeps")
+            }
+        };
+        // The entries of where the three cards just above or below lie, with
+        // the hidden ones told apart, each with its chance.
+        #[cfg(test)]
+        let split = |above: bool| -> Vec<(usize, f64)> {
+            let seen = self.beliefs.as_ref().expect("the beliefs of PLAY_SELF_LOCATIONS or PLAY_SELF_ORACLE");
+            let in_suit = self.left.in_suit(suit);
+            let near: Vec<Card> = if above {
+                in_suit.filter(|c| c.rank() > card.rank()).take(3).collect()
+            } else {
+                in_suit.filter(|c| c.rank() < card.rank()).rev().take(3).collect()
+            };
+            let mut window: Vec<Card> = near.into_iter().filter(|&c| seen.free.contains(c)).collect();
+            window.sort_by_key(|c| c.rank());
+            let mut out = Vec::new();
+            let believed = match &seen.beliefs {
+                Some(beliefs) => seen.joint.get_or_init(|| beliefs.joint()).of(&window),
+                None => (0..1 << window.len()).map(|bits| f64::from(u8::from(bits == 0))).collect(),
+            };
+            // The way the window's cards do lie, in the bits of the beliefs.
+            let true_bits: usize =
+                window.iter().enumerate().filter(|(_, c)| seen.truth.contains(**c) != seen.swapped).map(|(t, _)| 1 << t).sum();
+            for (bits, &believed) in believed.iter().enumerate() {
+                let chance = (1.0 - seen.oracle) * believed + seen.oracle * f64::from(u8::from(bits == true_bits));
+                if chance == 0.0 {
+                    continue;
+                }
+                let mut first = seen.first;
+                for (t, &c) in window.iter().enumerate() {
+                    if (bits & (1 << t) != 0) != seen.swapped {
+                        first += Cards::singleton(c);
+                    }
+                }
+                let renumbered = |cards: Cards| cards.renumbered_among(self.left);
+                let hands = [renumbered(self.mine), renumbered(self.other), renumbered(first), renumbered(self.hidden - first)];
+                let number =
+                    if above { Cards::holders_above(&hands, card_now, 3) } else { Cards::holders_below(&hands, card_now, 3) };
+                out.push((place * 125 + number, chance));
+            }
+            out
         };
         let mut offset = 0;
-        for (slot, &table) in buffer.iter_mut().zip(shape.tables) {
-            let index = index(table);
-            debug_assert!(index < table.size(), "{table:?}");
-            *slot = offset + index;
+        let mut one = Vec::with_capacity(shape.tables.len());
+        #[cfg_attr(not(test), expect(unused_mut, reason = "only self-play's tables are weighted"))]
+        let mut weighted = Vec::new();
+        for &table in shape.tables {
+            match table {
+                #[cfg(test)]
+                Table::AboveSplit | Table::BelowSplit => {
+                    weighted.extend(split(table == Table::AboveSplit).into_iter().map(|(e, p)| (offset + e, p)));
+                }
+                #[cfg(test)]
+                Table::Later3 => {
+                    let start = offset + (role * PLAYS + play) * 16;
+                    weighted.extend(self.later3(card).into_iter().map(|(e, p)| (start + e, p)));
+                }
+                #[cfg(test)]
+                Table::SuitTricks => {
+                    let start = offset + (role * PLAYS + play) * 5;
+                    weighted.extend(self.suit_tricks(card).into_iter().map(|(e, p)| (start + e, p)));
+                }
+                #[cfg(test)]
+                Table::RunOdds => {
+                    let start = offset + (role * PLAYS + play) * 5;
+                    weighted.extend(self.run_odds(card).0.into_iter().enumerate().filter(|&(_, p)| p > 0.0).map(|(k, p)| (start + k, p)));
+                }
+                #[cfg(test)]
+                Table::RunPlan => {
+                    let start = offset + (role * PLAYS + play) * 5;
+                    weighted.extend(self.run_plan(card).into_iter().enumerate().filter(|&(_, p)| p > 0.0).map(|(k, p)| (start + k, p)));
+                }
+                #[cfg(test)]
+                Table::RunSure => {
+                    let start = offset + (role * PLAYS + play) * 5;
+                    weighted.push((start + self.run_odds(card).1, 1.0));
+                }
+                #[cfg(test)]
+                Table::Run => {
+                    let start = offset + (role * PLAYS + play) * 5;
+                    weighted.push((start + self.run_median(card), 1.0));
+                }
+                #[cfg(test)]
+                Table::Later3Knots => {
+                    let start = offset + (role * PLAYS + play) * 16 * KNOTS.len();
+                    for (e, p) in self.later3(card) {
+                        for (j, hat) in hats(p).into_iter().enumerate() {
+                            if hat > 0.0 {
+                                weighted.push((start + e * KNOTS.len() + j, hat));
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    let index = index(table);
+                    if index != NO_ENTRY {
+                        debug_assert!(index < table.size(), "{table:?}");
+                        one.push(offset + index);
+                    }
+                }
+            }
             offset += table.size();
         }
-        &buffer[..shape.tables.len()]
+        Entries { one, weighted, head: shape.heads.head(self.role, self.trump.is_none()) }
     }
 }
 
@@ -1031,12 +3108,23 @@ pub(crate) fn model_card<C>(model: &Model, game: &GameState<C>, convention: &Con
     }
 }
 
+/// A model with random weights, for tests of what uses a model.
+#[cfg(test)]
+pub(crate) fn random_model(seed: u64) -> Model {
+    use rand::{Rng, SeedableRng};
+    const SMALL: Shape = Shape { name: "small", tables: V2.tables, layers: &[4, 3], heads: Heads::One };
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let mut model = Model::new(&SMALL, 3);
+    for p in &mut model.network.params {
+        *p = rng.gen_range(-1.0..1.0);
+    }
+    model
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::ensemble::{
-        plays_for_the_leaders, values_over, Hidden,
-    };
+    use crate::ai::ensemble::{plays_for_the_leaders, values_over, Hidden};
     use crate::ai::fitting;
     use crate::situations::Generator;
     use rand::rngs::StdRng;
@@ -1062,6 +3150,31 @@ mod tests {
     }
 
     #[test]
+    fn shifting_the_scores_moves_every_score_alike() {
+        let mut model = Model::new(&V2_LATER_TRUMPS, 1);
+        let mut rng = StdRng::seed_from_u64(4);
+        let cards: Vec<Vec<usize>> = (0..5)
+            .map(|_| {
+                let mut offset = 0;
+                V2_LATER_TRUMPS
+                    .tables
+                    .iter()
+                    .map(|table| {
+                        offset += table.size();
+                        offset - table.size() + rng.gen_range(0..table.size())
+                    })
+                    .collect()
+            })
+            .collect();
+        let before: Vec<f64> = cards.iter().map(|entries| model.network.score(entries)).collect();
+        model.shift_scores(1.25);
+        for (entries, before) in cards.iter().zip(before) {
+            let after = model.network.score(entries);
+            assert!((after - before - 1.25).abs() < 1e-12, "{before} became {after}");
+        }
+    }
+
+    #[test]
     fn each_entry_of_a_table_is_described_its_own_way() {
         for table in [V2_HISTORY.tables, V2_LATER_TRUMPS.tables].concat() {
             let mut seen = std::collections::HashMap::new();
@@ -1076,6 +3189,213 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A run reads the player's beliefs and never the true deal of the hidden
+    /// hands: with the hidden cards of each game dealt again between the two
+    /// hidden hands, in the same sizes, every card has the same value.  It
+    /// sets [`LOCATIONS`] for the process, so it is run alone.
+    #[test]
+    #[ignore]
+    fn the_run_never_reads_the_hidden_hands() {
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::none(), crate::ai::locations::Evidence::none()));
+        let mut rng = StdRng::seed_from_u64(5);
+        let (mut checked, mut changed) = (0, 0);
+        for game in some_games() {
+            let convention = game.system.convention();
+            let Some(view) = View::new(&game, &convention).filter(|view| view.beliefs.is_some()) else {
+                continue;
+            };
+            let seat = game.lead.unwrap() + game.played.len() % 4;
+            let in_sight = if Some(seat) == game.dummy() { seat + 2 } else { game.dummy().unwrap() };
+            let hidden_seats: Vec<Seat> = (1..4).map(|n| seat + n).filter(|&s| s != in_sight).collect();
+            let mut cards: Vec<Card> = (game.hands[hidden_seats[0]] + game.hands[hidden_seats[1]]).into_iter().collect();
+            let first_size = game.hands[hidden_seats[0]].len();
+            use rand::seq::SliceRandom;
+            cards.shuffle(&mut rng);
+            let mut dealt = game.without_connections();
+            dealt.hands[hidden_seats[0]] = cards[..first_size].iter().fold(Cards::EMPTY, |h, &c| h + Cards::singleton(c));
+            dealt.hands[hidden_seats[1]] = cards[first_size..].iter().fold(Cards::EMPTY, |h, &c| h + Cards::singleton(c));
+            // What each hand has played stays played by it.
+            for &hidden_seat in &hidden_seats {
+                dealt.original_hands[hidden_seat] =
+                    dealt.hands[hidden_seat] + (game.original_hands[hidden_seat] - game.hands[hidden_seat]);
+            }
+            if dealt.hands[hidden_seats[0]] != game.hands[hidden_seats[0]] {
+                changed += 1;
+            }
+            let other = View::new(&dealt, &convention).unwrap();
+            for card in view.legal() {
+                assert_eq!(view.run_median(card), other.run_median(card), "{}", serde_json::to_string(&game).unwrap());
+                checked += 1;
+            }
+        }
+        assert!(changed > 50 && checked > 100, "{changed} games dealt again, {checked} cards");
+    }
+
+    /// The tricks in a row that seats 0 and 2 take from the hands `hands` (a
+    /// string for each seat, which `Cards` reads), led by seat 0, with
+    /// `trump` as trumps, and how many plays the search made.
+    fn run_of(hands: [&str; 4], trump: Option<Suit>) -> (usize, usize) {
+        use std::str::FromStr;
+        let mut hands = hands.map(|h| Cards::from_str(h).unwrap());
+        let mut search = RunSearch { trump, nodes: 0 };
+        let run = search.trick(&mut hands, 0, &mut Vec::new(), RUN_MOST);
+        (run, search.nodes)
+    }
+
+    #[test]
+    fn a_run_of_winners_is_found_without_trying_every_play() {
+        // Seat 0 has the top spades, and all the tricks are theirs.
+        let (run, nodes) = run_of(["SAKQ", "S432", "S765", "SJT9"], None);
+        assert_eq!(run, 3);
+        assert!(nodes < 100, "{nodes} plays");
+        // With more cards the run is cut at the most that is counted.
+    }
+
+    #[test]
+    fn an_opponent_who_can_ruff_stops_the_run() {
+        // Every lead is a diamond, and seat 1 has no diamond, and trumps.
+        let (run, _) = run_of(["DA2", "HKQ", "D34", "C56"], Some(Suit::Hearts));
+        assert_eq!(run, 0);
+        // With no trumps nothing stops the ace, and then seat 2's higher
+        // diamond takes the second trick, the lead being seat 0's.
+        let (run, _) = run_of(["DA2", "HKQ", "D34", "C56"], None);
+        assert_eq!(run, 2);
+    }
+
+    #[test]
+    fn a_cross_ruff_takes_a_trick_in_each_hand() {
+        // Seat 0 leads a diamond that seat 2 ruffs, and seat 2 leads a club
+        // that seat 0 ruffs.
+        let (run, _) = run_of(["DAH3", "CKDK", "H2CA", "CQDQ"], Some(Suit::Hearts));
+        assert_eq!(run, 2);
+    }
+
+    #[test]
+    fn the_run_goes_to_the_hand_that_won_the_trick_to_lead() {
+        // Neither of seat 0's cards wins on its own, but seat 2's ace takes
+        // whichever is led, and then leads the other suit's ace: the run
+        // crosses to the other hand to lead.
+        let (run, _) = run_of(["S2H5", "S3H6", "SAHA", "S4H7"], None);
+        assert_eq!(run, 2);
+    }
+
+    /// [`View::later2`] found card by card, and the soundness of what it says:
+    /// when a later hidden hand really holds a card that it may play and
+    /// that beats the trick so far, the table says that it could win.
+    /// Of the cards that SuitPlay compares, the best at the worst split and
+    /// the best at the best split are each 0 fewer, and a search of a view
+    /// takes little time.
+    #[test]
+    fn suit_play_gives_the_best_cards_nothing_fewer() {
+        let started = std::time::Instant::now();
+        let mut views = 0;
+        for game in some_games() {
+            let convention = game.system.convention();
+            let Some(view) = View::new(&game, &convention) else { continue };
+            views += 1;
+            let legal: Vec<Card> = view.legal().collect();
+            let discard = |c: &Card| view.lead.is_some_and(|led| led != c.suit());
+            for &card in &legal {
+                if discard(&card) && view.trump == Some(card.suit()) {
+                    assert_eq!(view.suit_play(card), 0);
+                    continue;
+                }
+                let alike: Vec<usize> = legal
+                    .iter()
+                    .filter(|c| {
+                        !(discard(c) && view.trump == Some(c.suit()))
+                            && if discard(&card) { discard(c) } else { c.suit() == card.suit() }
+                    })
+                    .map(|&c| view.suit_play(c))
+                    .collect();
+                assert!(alike.iter().any(|v| v / 4 == 0) && alike.iter().any(|v| v % 4 == 0), "{alike:?}");
+            }
+        }
+        println!("{views} views, {:.0} µs a view", started.elapsed().as_secs_f64() * 1e6 / views as f64);
+    }
+
+    /// After a fourth-best opening lead, the next player sees the leader as
+    /// holding at least the three cards of the suit above it.
+    #[test]
+    fn a_fourth_best_lead_shows_three_cards_above_it() {
+        use crate::ai::opening_lead::{candidates::opening_leads, lead_facts, likely_opening_leads, Auction, LeadShows};
+        let mut seen = 0;
+        for mut game in opening_leads(5, 80) {
+            let hand = game.hands[game.turn().unwrap()];
+            game.play(likely_opening_leads(&Auction::new(&game).unwrap(), hand)[0]);
+            let Some(lead) = lead_facts(&game).filter(|lead| lead.shows == LeadShows::FourthBest) else { continue };
+            let convention = game.system.convention();
+            // The dummy is next: its hidden hands are the leader's partner,
+            // then the leader.
+            let view = View::new(&game, &convention).unwrap();
+            assert!(view.shown[1].length[lead.card.suit() as usize].0 >= 3, "{:?}", view.shown[1].length);
+            seen += 1;
+        }
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn later2_is_what_a_search_of_the_cards_finds() {
+        let (mut checked, mut winners) = (0, 0);
+        for game in some_games() {
+            let Some(view) = View::new(&game, &game.system.convention()) else {
+                continue;
+            };
+            let seat = game.lead.unwrap() + game.played.len() % 4;
+            let in_sight = if Some(seat) == game.dummy() { seat + 2 } else { game.dummy().unwrap() };
+            let hidden_seats: Vec<Seat> = (1..4).map(|n| seat + n).filter(|&s| s != in_sight).collect();
+            for card in view.legal() {
+                let led = view.lead.unwrap_or(card.suit());
+                let top = match view.winning {
+                    Some(winning) if !bridge_solver::beats(card, winning, view.trump) => winning,
+                    _ => card,
+                };
+                let mut expected = [0; 2];
+                for k in 0..2 {
+                    if !view.hidden_after[k] {
+                        continue;
+                    }
+                    let (mut follows, mut ruffs) = (false, false);
+                    for other in view.hidden {
+                        let room = view.shown[k].length[other.suit() as usize].1 > 0 && !view.cannot_hold[k].contains(other);
+                        if room && bridge_solver::beats(other, top, view.trump) {
+                            if other.suit() == led {
+                                follows = true;
+                            } else if view.shown[k].length[led as usize].0 == 0 {
+                                ruffs = true;
+                            }
+                        }
+                    }
+                    let value = if follows {
+                        2
+                    } else if ruffs {
+                        3
+                    } else {
+                        1
+                    };
+                    let side = view.hidden_partner[k] as usize;
+                    let rank = |value: usize| [0, 1, 3, 2][value];
+                    if rank(value) > rank(expected[side]) {
+                        expected[side] = value;
+                    }
+                }
+                assert_eq!(view.later2(card), expected[0] * 4 + expected[1]);
+                // What the hands really hold can be done.
+                for (k, &hidden_seat) in hidden_seats.iter().enumerate() {
+                    let hand = game.hands[hidden_seat];
+                    let legal = if hand.in_suit(led).is_empty() { hand } else { hand.in_suit(led) };
+                    let side = expected[view.hidden_partner[k] as usize];
+                    if view.hidden_after[k] && legal.into_iter().any(|c| bridge_solver::beats(c, top, view.trump)) {
+                        winners += 1;
+                        assert!(side >= 2, "{side} for a hidden hand that can win: {}", serde_json::to_string(&game).unwrap());
+                    }
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 100 && winners > 10, "{checked} cards, {winners} that a hidden hand could beat");
     }
 
     #[test]
@@ -1104,9 +3424,9 @@ mod tests {
                     assert!((least..=most).contains(&hand.high_card_points()), "{json}");
                 }
                 for card in game.could_be_played() {
-                    for shape in SHAPES {
+                    for shape in SHAPES.iter().filter(|shape| !shape.reads_beliefs()) {
                         let mut start = 0;
-                        for (table, entry) in shape.tables.iter().zip(view.entries(card, shape)) {
+                        for (table, entry) in shape.tables.iter().zip(view.entries(card, shape).one) {
                             assert!((start..start + table.size()).contains(&entry), "{table:?}");
                             start += table.size();
                         }
@@ -1192,6 +3512,40 @@ mod tests {
         }
     }
 
+    /// The deals that playouts are played on keep every hand that the player
+    /// to play can see, and deal the others the cards that they hold between
+    /// them, as many to each as before, none of a suit that it has shown out
+    /// of, whether or not they are read from the play, and count for as many
+    /// deals as were asked for; with no deals asked for, the game is as it
+    /// was dealt.
+    #[test]
+    fn playouts_deal_only_the_hands_that_the_player_cannot_see() {
+        let mut rng = StdRng::seed_from_u64(5);
+        for game in some_games() {
+            let convention = game.system.convention();
+            let game = game.without_connections();
+            let seats = Hidden::new(&game, &convention).unwrap().seats();
+            let as_dealt = deals_of(&game, &convention, 0, &mut rng);
+            assert_eq!((as_dealt[0].0.hands, as_dealt[0].1), (game.hands, 1.0));
+            {
+                let deals = deals_of(&game, &convention, 5, &mut rng);
+                assert_eq!(5.0, deals.iter().map(|d| d.1).sum::<f64>());
+                for (deal, _) in deals {
+                    for seat in (0..4).map(Seat::from) {
+                        if seats.contains(&seat) {
+                            assert_eq!(deal.hands[seat].len(), game.hands[seat].len());
+                            assert!((deal.hands[seat] & game.shown_out[seat]).is_empty());
+                        } else {
+                            assert_eq!(deal.hands[seat], game.hands[seat]);
+                        }
+                        assert_eq!(deal.original_hands[seat] - deal.hands[seat], game.original_hands[seat] - game.hands[seat]);
+                    }
+                    assert_eq!(deal.hands[seats[0]] + deal.hands[seats[1]], game.hands[seats[0]] + game.hands[seats[1]]);
+                }
+            }
+        }
+    }
+
     /// The model that the build includes, when there is one, is of the shape
     /// that this code plays by.
     #[test]
@@ -1228,15 +3582,18 @@ mod tests {
                 Table::SecondLength,
                 Table::FirstPoints,
             ],
-            hidden: 20,
-            second: 11,
+            layers: &[20, 11],
+            heads: Heads::One,
         };
-        let mut grown: Vec<Model> = SHAPES.iter().filter_map(|&shape| old.grown_to(shape)).collect();
-        assert_eq!(grown.len(), SHAPES.len(), "every shape grows from v2");
+        // The shapes with every table of v2 (the lean ones drop some).
+        let shapes: Vec<&'static Shape> =
+            SHAPES.iter().copied().filter(|shape| !shape.reads_beliefs() && V2.tables.iter().all(|t| shape.tables.contains(t))).collect();
+        let mut grown: Vec<Model> = shapes.iter().filter_map(|&shape| old.grown_to(shape)).collect();
+        assert_eq!(grown.len(), shapes.len(), "every shape grows from v2");
         grown.push(old.grown_to(&MORE).unwrap());
         // Nor can a shape that lacks a table, or has narrower layers.
-        const FEWER: Shape = Shape { name: "fewer", tables: V2.tables.split_at(1).1, hidden: 16, second: 8 };
-        const NARROWER: Shape = Shape { name: "narrower", tables: V2.tables, hidden: 12, second: 8 };
+        const FEWER: Shape = Shape { name: "fewer", tables: V2.tables.split_at(1).1, layers: &[16, 8], heads: Heads::One };
+        const NARROWER: Shape = Shape { name: "narrower", tables: V2.tables, layers: &[12, 8], heads: Heads::One };
         assert!(old.grown_to(&FEWER).is_none() && old.grown_to(&NARROWER).is_none());
         let more = grown.last().unwrap();
         let mut gradient = vec![0.0; more.network.params.len()];
@@ -1249,13 +3606,88 @@ mod tests {
                     let b = model.score(&view, card);
                     assert!((a - b).abs() < 1e-9, "{}: {a} {b}", model.shape.name);
                 }
-                more.network.add_gradient(&more.entries(&view, card), 1.0, &mut gradient);
+                more.network.add_gradient_of(&more.entries(&view, card), 1.0, &mut gradient);
             }
         }
         // The output weights of the new units of the last layer come last,
         // and some of the time those units are active, so that they learn.
-        let new_outputs = &gradient[gradient.len() - (MORE.second - V2.second)..];
+        let new_outputs = &gradient[gradient.len() - (MORE.layers[1] - V2.layers[1])..];
         assert!(new_outputs.iter().all(|&g| g > 0.0), "{new_outputs:?}");
+    }
+
+    /// The tables that a shape written out by [`shape_spec`] can name: every
+    /// one.
+    const NAMED_TABLES: [Table; 27] = [
+        Table::Establish,
+        Table::EstablishDefence,
+        Table::Trick,
+        Table::Above,
+        Table::Below,
+        Table::Rank,
+        Table::Lengths,
+        Table::TricksLeft,
+        Table::Contract,
+        Table::FirstLength,
+        Table::SecondLength,
+        Table::FirstPoints,
+        Table::SecondPoints,
+        Table::History,
+        Table::Trumps,
+        Table::Later,
+        Table::Later2,
+        Table::SuitPlay,
+        Table::AboveSplit,
+        Table::BelowSplit,
+        Table::Later3,
+        Table::Later3Knots,
+        Table::SuitTricks,
+        Table::Run,
+        Table::RunOdds,
+        Table::RunSure,
+        Table::RunPlan,
+    ];
+
+    /// The shape that `spec` names: a shape's name, or tables joined by `+`
+    /// that may start with a shape's name for its tables, and then, after a
+    /// `/`, the sizes of the layers joined by `,` (`/0` for none; one layer
+    /// of 16 if there is no `/`).  So `Trick` is the table alone with a
+    /// layer of 16, `Later2/0` that table's weights alone, and
+    /// `v2-trumps-history+Later2/16` the best shape and Later2 with one
+    /// layer.  A shape that is not one of [`SHAPES`] lives until the program
+    /// ends, and is only for fitting, since no model file can name it.
+    fn shape_spec(spec: &str) -> &'static Shape {
+        if let Some(shape) = Shape::named(spec) {
+            return shape;
+        }
+        let (tables, layers) = spec.split_once('/').unwrap_or((spec, "16"));
+        let layers: Vec<usize> = layers.split(',').map(|n| n.trim().parse().unwrap()).filter(|&n| n > 0).collect();
+        let mut all: Vec<Table> = Vec::new();
+        for (i, name) in tables.split('+').map(str::trim).enumerate() {
+            if let Some(table) = NAMED_TABLES.into_iter().find(|t| format!("{t:?}") == name) {
+                all.push(table);
+            } else if let Some(shape) = Shape::named(name).filter(|_| i == 0) {
+                all.extend(shape.tables);
+            } else {
+                panic!("{spec}: there is no table or first shape {name}");
+            }
+        }
+        Box::leak(Box::new(Shape {
+            name: Box::leak(spec.to_string().into_boxed_str()),
+            tables: Box::leak(all.into_boxed_slice()),
+            layers: Box::leak(layers.into_boxed_slice()),
+            heads: Heads::One,
+        }))
+    }
+
+    #[test]
+    fn a_shape_spec_names_its_tables_and_layers() {
+        let shape = shape_spec("v2-trumps+History/16,8");
+        assert_eq!(shape.tables, V2_TRUMPS_HISTORY.tables);
+        assert_eq!(shape.layers, &[16, 8]);
+        let alone = shape_spec("Later2/0");
+        assert_eq!((alone.tables, alone.layers), (&[Table::Later2][..], &[][..]));
+        assert_eq!(shape_spec("Trick+Rank").layers, &[16]);
+        assert_eq!(shape_spec("v2"), &V2);
     }
 
     /// Screens shapes by a supervised fit to the data in `PLAY_DATA`: for each
@@ -1279,7 +3711,7 @@ mod tests {
         for shape in shapes {
             let train = read_situations(&std::env::var("PLAY_DATA").expect("PLAY_DATA"), shape);
             let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
-            let choices: fitting::Choices = train.into_iter().map(|s| s.choice).collect();
+            let choices: fitting::Choices<fitting::Entries> = train.into_iter().map(|s| s.choice).collect();
             for &penalty in &penalties {
                 let started = std::time::Instant::now();
                 let network =
@@ -1331,6 +3763,8 @@ mod tests {
     #[ignore]
     fn measure_play_tables() {
         let model = read_model(&std::env::var("PLAY_WEIGHTS").expect("PLAY_WEIGHTS"));
+        assert!(!model.shape.reads_beliefs(), "the tables are measured by their one entry each, which a table of the beliefs has not");
+        assert_eq!(model.shape.heads, Heads::One, "the tables are measured by the first head");
         let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), model.shape);
         let network = &model.network;
         let n = test.len() as f64;
@@ -1342,7 +3776,7 @@ mod tests {
                 .iter()
                 .map(|(entries, _)| {
                     let kept: Vec<usize> =
-                        entries.iter().enumerate().filter(|&(t, _)| Some(t) != left_out).map(|(_, &e)| e).collect();
+                        entries.one.iter().enumerate().filter(|&(t, _)| Some(t) != left_out).map(|(_, &e)| e).collect();
                     network.score(&kept)
                 })
                 .collect();
@@ -1378,13 +3812,13 @@ mod tests {
             let spread = test
                 .iter()
                 .map(|s| {
-                    let weights = s.choice.iter().map(|(e, _)| network.params[e[t]]);
+                    let weights = s.choice.iter().map(|(e, _)| network.params[e.one[t]]);
                     weights.clone().fold(f64::MIN, f64::max) - weights.fold(f64::MAX, f64::min)
                 })
                 .sum::<f64>()
                 / n;
             let used: std::collections::HashSet<usize> =
-                test.iter().flat_map(|s| s.choice.iter().map(move |(e, _)| e[t])).collect();
+                test.iter().flat_map(|s| s.choice.iter().map(move |(e, _)| e.one[t])).collect();
             println!(
                 "{:<14} {mean:>+9.4} {error:>7.4} {spread:>8.3} {:>6} of {:<5}",
                 format!("{table:?}"),
@@ -1394,13 +3828,14 @@ mod tests {
             debug_assert!(used.iter().all(|&e| (start..start + table.size()).contains(&e)));
             start += table.size();
         }
-        let (mut first, mut second) = (vec![0usize; model.shape.hidden], vec![0usize; model.shape.second]);
+        let mut counts: Vec<Vec<usize>> = model.shape.layers.iter().map(|&width| vec![0; width]).collect();
         let mut cards = 0;
         for s in &test {
             for (entries, _) in &s.choice {
-                let (a, b) = network.active_units(entries);
-                for (count, on) in first.iter_mut().zip(a).chain(second.iter_mut().zip(b)) {
-                    *count += on as usize;
+                for (layer, active) in counts.iter_mut().zip(network.active_units(&entries.one)) {
+                    for (count, on) in layer.iter_mut().zip(active) {
+                        *count += on as usize;
+                    }
                 }
                 cards += 1;
             }
@@ -1408,8 +3843,9 @@ mod tests {
         let share = |counts: &[usize]| {
             counts.iter().map(|&c| format!("{:.0}%", 100.0 * c as f64 / cards as f64)).collect::<Vec<_>>().join(" ")
         };
-        println!("how often each unit of the first layer is active: {}", share(&first));
-        println!("and of the second: {}", share(&second));
+        for (layer, counts) in counts.iter().enumerate() {
+            println!("how often each unit of layer {} is active: {}", layer + 1, share(counts));
+        }
     }
 
     /// A view of an earlier moment of the play, such as `play_likelihood`
@@ -1467,7 +3903,7 @@ mod tests {
     #[test]
     fn the_chances_add_up_and_cover_only_cards_that_could_be_held() {
         let mut rng = StdRng::seed_from_u64(3);
-        const SMALL: Shape = Shape { name: "small", tables: V2.tables, hidden: 4, second: 3 };
+    const SMALL: Shape = Shape { name: "small", tables: V2.tables, layers: &[4, 3], heads: Heads::One };
         let mut weights = Model::new(&SMALL, 3);
         for p in &mut weights.network.params {
             *p = rng.gen_range(-1.0..1.0);
@@ -1528,7 +3964,7 @@ mod tests {
             let total: f64 = test
                 .iter()
                 .map(|s| {
-                    let odds = fitting::softmax(s.choice.iter().map(|(e, _)| weights.score(e) / temperature));
+                    let odds = fitting::softmax(s.choice.iter().map(|(e, _)| weights.score_of(e) / temperature));
                     let best = s.choice.iter().map(|c| c.1).fold(f64::MIN, f64::max);
                     let on_best: f64 = odds
                         .iter()
@@ -1612,6 +4048,97 @@ mod tests {
         std::fs::write(path, text).unwrap();
     }
 
+    /// Writes a corpus of situations of the play valued by playouts, in the
+    /// form that [`collect_play_data`] writes and [`read_situations`] reads,
+    /// to the file `PLAY_CORPUS`: `PLAY_CORPUS_DEALS` (1000) fresh deals that
+    /// the robot bid, from the seed `PLAY_SEED` (1), are each played by the
+    /// model `PLAY_MODEL` (see [`read_model`]) in every seat at the
+    /// temperature `PLAY_CORPUS_T` (0.03), and of its choices with more than
+    /// one run of touching cards a share `PLAY_CORPUS_SHARE` (0.15) is kept.
+    /// Each card of a kept choice is valued by `PLAY_CORPUS_PLAYOUTS` (32)
+    /// playouts on the true deal by the same model at the same temperature
+    /// (see [`playout_at`]), the playouts after the different cards meeting
+    /// the same luck.  A value is the tricks that the side that led the
+    /// trick takes in the hand.  It runs on `PLAY_THREADS` threads (2), and
+    /// a deal's situations depend only on the seed and its number.
+    #[test]
+    #[ignore]
+    fn collect_playout_corpus() {
+        let path = std::env::var("PLAY_CORPUS").expect("PLAY_CORPUS");
+        let model = read_model(&std::env::var("PLAY_MODEL").expect("PLAY_MODEL"));
+        let count = number("PLAY_CORPUS_DEALS", 1000);
+        let seed = number("PLAY_SEED", 1) as u64;
+        let real = |name: &str, default: f64| var(name, &default.to_string()).parse::<f64>().unwrap();
+        let (temperature, share) = (real("PLAY_CORPUS_T", 0.03), real("PLAY_CORPUS_SHARE", 0.15));
+        let playouts = number("PLAY_CORPUS_PLAYOUTS", 32);
+        let mut dealer = (Generator::new(), StdRng::seed_from_u64(seed), 0);
+        let deals: Vec<String> = (0..count).map(|_| fresh_deal(&mut dealer)).collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let lines = std::sync::Mutex::new(Vec::new());
+        let learners = std::slice::from_ref(&model);
+        let players = [Player::Learning(0); 4];
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..number("PLAY_THREADS", 2) {
+                scope.spawn(|| {
+                    let mut conventions = std::collections::HashMap::new();
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(json) = deals.get(i) else {
+                            break;
+                        };
+                        let mut game: GameState<()> = serde_json::from_str(json).unwrap();
+                        let convention = conventions
+                            .entry(format!("{:?}", game.system))
+                            .or_insert_with(|| game.system.convention());
+                        let mut rng = StdRng::seed_from_u64(seed * 1_000_003 + i as u64);
+                        let mut kept = Vec::new();
+                        while !game.hand_done {
+                            let Some(view) = View::new(&game, convention) else {
+                                game.play(model_card(&model, &game, convention));
+                                continue;
+                            };
+                            let legal: Vec<Card> = view.legal().collect();
+                            if runs_of(&game, &legal).1 > 1 && rng.gen_bool(share) {
+                                let situation = serde_json::to_string(&game).unwrap();
+                                let leaders = plays_for_the_leaders(&game);
+                                let player = game.lead.unwrap() + game.current_trick().len();
+                                let side = |tricks: [usize; 2]| tricks[usize::from(leaders != (player as usize).is_multiple_of(2))];
+                                let mut values = vec![Vec::with_capacity(playouts); legal.len()];
+                                for _ in 0..playouts {
+                                    let qualities: [[f64; 4]; 13] = std::array::from_fn(|_| std::array::from_fn(|_| rng.r#gen()));
+                                    let luck = rng.r#gen();
+                                    for (value, &card) in values.iter_mut().zip(&legal) {
+                                        let tricks =
+                                            playout_at(&game, card, convention, learners, players, temperature, &qualities, luck);
+                                        value.push(side(tricks) as f64);
+                                    }
+                                }
+                                kept.push(serde_json::json!({
+                                    "stage": 13 - game.tricks.len(),
+                                    "situation": situation,
+                                    "leaders": leaders,
+                                    "values": legal.iter().map(|&c| pair(c)).zip(values).collect::<Vec<_>>(),
+                                }));
+                            }
+                            let card = card_at_quality(&game, &view, &model, temperature, rng.r#gen());
+                            game.play(card);
+                        }
+                        let mut lines = lines.lock().unwrap();
+                        lines.extend(kept.into_iter().map(|line| (i, line.to_string())));
+                        if i % 100 == 99 {
+                            println!("{} deals, {} situations, {:.0} s", i + 1, lines.len(), started.elapsed().as_secs_f64());
+                        }
+                    }
+                });
+            }
+        });
+        let mut lines = lines.into_inner().unwrap();
+        lines.sort();
+        let text: String = lines.into_iter().map(|(_, line)| line + "\n").collect();
+        std::fs::write(path, text).unwrap();
+    }
+
     /// The double-dummy tricks of the side that led the trick, after each
     /// card that the player to play in `game` could play (in the order of
     /// `could_be_played`), on each of up to `deals` deals of the hidden hands
@@ -1637,12 +4164,19 @@ mod tests {
     /// player, the tricks of their side, over the ensemble.
     struct Situation {
         stage: usize,
-        choice: Vec<(Vec<usize>, f64)>,
+        choice: Vec<(Entries, f64)>,
     }
 
     /// The situations in the files `paths`, comma-separated, each card with
     /// its entries in the tables of `shape`.
+    ///
+    /// A shape that reads the players' beliefs reads them by the weights in
+    /// the file `PLAY_SELF_LOCATIONS` (see [`read_locations`]).
     fn read_situations(paths: &str, shape: &Shape) -> Vec<Situation> {
+        if shape.reads_beliefs() && LOCATIONS.get().is_none() {
+            let path = std::env::var("PLAY_SELF_LOCATIONS").expect("PLAY_SELF_LOCATIONS, for a shape that reads the beliefs");
+            let _ = LOCATIONS.set(read_locations(&path));
+        }
         let mut situations = Vec::new();
         for path in paths.split(',') {
             for line in std::fs::read_to_string(path.trim()).unwrap().lines() {
@@ -1694,7 +4228,7 @@ mod tests {
         let train = read_situations(&std::env::var("PLAY_DATA").expect("PLAY_DATA"), shape);
         let test = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
         let steps = number("PLAY_STEPS", 500);
-        let choices: fitting::Choices = train.into_iter().map(|s| s.choice).collect();
+        let choices: fitting::Choices<Entries> = train.into_iter().map(|s| s.choice).collect();
         let start = || Model::new(shape, 1).network;
         let (penalty, held_out) =
             fitting::cross_validate(&choices, &start, &[0.0, 0.0001, 0.001, 0.01], steps);
@@ -1732,15 +4266,394 @@ mod tests {
     /// it, each card that could be played, with its entries and chance,
     /// which one was played, the side that chose it (0 for north and south)
     /// and the tricks that side had already won, and, if it was played out
-    /// (see [`playout`]), the tricks that side took after each card.
+    /// (see [`playout`]), the tricks that side took after each card, with
+    /// the weight of 1 over the chance that it was.  Chosen by runs (see
+    /// [`Playouts::by_runs`]), it also has the run of each card, by its
+    /// number, and how many runs there are.
     struct Decision {
         learner: usize,
-        cards: Vec<(Vec<usize>, f64)>,
+        cards: Vec<(Entries, f64)>,
         chosen: usize,
         side: usize,
         trick: usize,
         won_before: usize,
         played_out: Option<Vec<f64>>,
+        weight: f64,
+        run: Vec<usize>,
+        runs: usize,
+        /// 1 for a choice that was also played out mirrored (see
+        /// [`mirrored`]), 2 for the mirrored choice, and 0 for the others.
+        mirror: u8,
+    }
+
+    /// The runs of touching cards among `legal`, the cards that the player
+    /// to play in `game` could play (see
+    /// [`crate::ai::playout::one_of_each_run`]): the number of each card's
+    /// run, and how many runs there are.
+    fn runs_of(game: &GameState<()>, legal: &[Card]) -> (Vec<usize>, usize) {
+        let runs: Vec<Card> = crate::ai::playout::one_of_each_run(game).collect();
+        let run = legal.iter().map(|&card| crate::ai::playout::run_of(&runs, card)).collect();
+        (run, runs.len())
+    }
+
+    /// The score of each of `count` runs, and each card's share of its run,
+    /// from the `scores` of the cards, which are in run `run`, at the
+    /// temperature `t`: a run's score is t log of the mean of
+    /// e<sup>s/t</sup> over its cards, and a card's share is its
+    /// e<sup>s/t</sup> over their sum.  As t falls to 0 a run's score is that
+    /// of its best card, so the likeliest run holds the card that
+    /// [`model_card`] plays; equal cards give the run their score, with no
+    /// bonus for its length, and equal shares, as restricted choice has it;
+    /// and the slope of a run's score is shared among its cards by their
+    /// shares, so every card of a run is learned.
+    fn run_scores(run: &[usize], scores: &[f64], count: usize, t: f64) -> (Vec<f64>, Vec<f64>) {
+        let mut most = vec![f64::MIN; count];
+        for (&r, &score) in run.iter().zip(scores) {
+            most[r] = most[r].max(score);
+        }
+        let mut sums = vec![0.0; count];
+        let mut sizes = vec![0.0; count];
+        for (&r, &score) in run.iter().zip(scores) {
+            sums[r] += ((score - most[r]) / t).exp();
+            sizes[r] += 1.0;
+        }
+        let runs = (0..count).map(|r| most[r] + t * (sums[r] / sizes[r]).ln()).collect();
+        let shares = run.iter().zip(scores).map(|(&r, &score)| ((score - most[r]) / t).exp() / sums[r]).collect();
+        (runs, shares)
+    }
+
+    /// The chance of each run, from the runs' scores (see [`run_scores`]):
+    /// their softmax at `temperature`, in tricks.  The entropy is counted
+    /// over the runs, and each card has its share of its run's chance.
+    fn run_chances(scores: &[f64], temperature: f64) -> Vec<f64> {
+        let most = scores.iter().copied().fold(f64::MIN, f64::max);
+        let odds: Vec<f64> = scores.iter().map(|s| ((s - most) / temperature).exp()).collect();
+        let sum: f64 = odds.iter().sum();
+        odds.into_iter().map(|o| o / sum).collect()
+    }
+
+    /// The slope of the free energy Σ p v + T H(p) of a choice with the
+    /// `scores` of its runs, whose worth is `worth`, at the temperature `t`,
+    /// with p the chances of [`run_chances`]: p<sub>i</sub>(v<sub>i</sub> −
+    /// Σ p v − t(log p<sub>i</sub> − Σ p log p))/t for run i.  It is zero
+    /// when the scores are the worth, up to one constant.
+    fn free_energy_slope(scores: &[f64], worth: &[f64], t: f64) -> Vec<f64> {
+        let p = run_chances(scores, t);
+        let most = scores.iter().copied().fold(f64::MIN, f64::max);
+        let sum: f64 = scores.iter().map(|s| ((s - most) / t).exp()).sum();
+        let log_p: Vec<f64> = scores.iter().map(|s| (s - most) / t - sum.ln()).collect();
+        let mean_worth: f64 = p.iter().zip(worth).map(|(p, v)| p * v).sum();
+        let mean_log: f64 = p.iter().zip(&log_p).map(|(p, l)| p * l).sum();
+        (0..scores.len())
+            .map(|r| p[r] * (worth[r] - mean_worth - t * (log_p[r] - mean_log)) / t)
+            .collect()
+    }
+
+    /// The free energy Σ p v + t H(p) of a choice whose cards, in run `run`
+    /// of `count`, have the `scores`, and whose runs are worth `worth`, with
+    /// the chances of the runs at `t` (see [`run_scores`]).
+    fn free_energy_of(run: &[usize], scores: &[f64], count: usize, worth: &[f64], t: f64) -> f64 {
+        let (runs, _) = run_scores(run, scores, count, t);
+        let p = run_chances(&runs, t);
+        let entropy: f64 = p.iter().filter(|&&p| p > 0.0).map(|p| -p * p.ln()).sum();
+        p.iter().zip(worth).map(|(p, v)| p * v).sum::<f64>() + t * entropy
+    }
+
+    /// A choice played out, for fitting a learner's scale: its cards'
+    /// scores, their runs, how many, the runs' worth and its weight.
+    type Gathered = (Vec<f64>, Vec<usize>, usize, Vec<f64>, f64);
+
+    /// The factor for the scores of `choices` (each its cards' scores, their
+    /// runs, how many, the runs' worth and its weight) that makes the sum of
+    /// their free energies at `t` highest, by golden section on its log
+    /// between 10⁻⁴ and 10.
+    fn best_scale(choices: &[&Gathered], t: f64) -> f64 {
+        let free = |log_scale: f64| -> f64 {
+            let scale = log_scale.exp();
+            choices
+                .iter()
+                .map(|(scores, run, count, worth, weight)| {
+                    let scaled: Vec<f64> = scores.iter().map(|s| s * scale).collect();
+                    weight * free_energy_of(run, &scaled, *count, worth, t)
+                })
+                .sum()
+        };
+        let golden = (5f64.sqrt() - 1.0) / 2.0;
+        let (mut low, mut high) = (1e-4f64.ln(), 10f64.ln());
+        for _ in 0..60 {
+            let (a, b) = (high - golden * (high - low), low + golden * (high - low));
+            if free(a) < free(b) {
+                low = a;
+            } else {
+                high = b;
+            }
+        }
+        ((low + high) / 2.0).exp()
+    }
+
+    /// Scores that are the worth of their runs have their free energy
+    /// highest as they are, at any temperature.
+    #[test]
+    fn the_best_scale_of_scores_that_are_the_worth_is_one() {
+        let choice = (vec![7.0, 6.5, 6.9, 4.0, 6.0], vec![0, 1, 2, 3, 4], 5, vec![7.0, 6.5, 6.9, 4.0, 6.0], 1.0);
+        let twice = (choice.0.iter().map(|s| s * 2.0).collect(), choice.1.clone(), 5, choice.3.clone(), 1.0);
+        for t in [1.0, 0.3, 0.1] {
+            assert!((best_scale(&[&choice], t) - 1.0).abs() < 1e-6);
+            assert!((best_scale(&[&twice], t) - 0.5).abs() < 1e-6);
+        }
+    }
+
+    /// The slope of the free energy is zero where the scores are the worth
+    /// of the runs plus a constant, at any temperature, and it pushes the
+    /// better run up elsewhere; a little way along it the free energy rises.
+    #[test]
+    fn the_free_energy_is_flat_where_the_scores_are_the_worth() {
+        let worth = [7.0, 6.5, 6.9, 4.0];
+        for t in [0.1, 0.3, 1.0] {
+            let at: Vec<f64> = worth.iter().map(|v| v + 3.0).collect();
+            for g in free_energy_slope(&at, &worth, t) {
+                assert!(g.abs() < 1e-12, "{g} at {t}");
+            }
+            let flat = [0.0; 4];
+            let slope = free_energy_slope(&flat, &worth, t);
+            assert!(slope[0] > 0.0 && slope[3] < 0.0, "{slope:?}");
+            let free = |scores: &[f64]| {
+                let p = run_chances(scores, t);
+                let entropy: f64 = p.iter().map(|p| -p * p.ln()).sum();
+                p.iter().zip(&worth).map(|(p, v)| p * v).sum::<f64>() + t * entropy
+            };
+            let stepped: Vec<f64> = flat.iter().zip(&slope).map(|(s, g)| s + 1e-3 * g).collect();
+            assert!(free(&stepped) > free(&flat));
+        }
+    }
+
+    /// A draw of 0 plays the likeliest run, cold that is the run of the card
+    /// that the model plays, and each card is drawn as often as its run's
+    /// chance times its share.
+    #[test]
+    fn a_draw_of_quality_picks_the_runs_in_order_of_their_chances() {
+        let model = random_model(5);
+        for game in some_games().iter().take(20) {
+            let Some(view) = View::new(game, &game.system.convention()) else {
+                continue;
+            };
+            let legal: Vec<Card> = view.legal().collect();
+            let (run, count) = runs_of(game, &legal);
+            let all: Vec<f64> = legal.iter().map(|&card| model.score(&view, card)).collect();
+            let (scores, shares) = run_scores(&run, &all, count, 0.3);
+            let chances = run_chances(&scores, 0.3);
+            // Cold, the likeliest run is that of the card that the model plays.
+            let cold = run_chances(&run_scores(&run, &all, count, 1e-6).0, 1e-6);
+            let played = model_card(&model, game, &game.system.convention());
+            let coldest = (0..count).max_by(|&a, &b| cold[a].total_cmp(&cold[b])).unwrap();
+            assert_eq!(run[legal.iter().position(|&c| c == played).unwrap()], coldest);
+            assert!((chances.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+            let likeliest = (0..chances.len()).max_by(|&a, &b| chances[a].total_cmp(&chances[b])).unwrap();
+            // (Two runs can be equally likely, so compare their chances.)
+            let first = card_at_quality(game, &view, &model, 0.3, 0.0);
+            assert_eq!(chances[run[legal.iter().position(|&c| c == first).unwrap()]], chances[likeliest]);
+            // Many draws play each card about as often as its share.
+            let n = 4000;
+            let mut played = vec![0usize; legal.len()];
+            for k in 0..n {
+                let card = card_at_quality(game, &view, &model, 0.3, (k as f64 + 0.5) / n as f64);
+                played[legal.iter().position(|&c| c == card).unwrap()] += 1;
+            }
+            for (j, &count) in played.iter().enumerate() {
+                let expected = chances[run[j]] * shares[j];
+                assert!((count as f64 / n as f64 - expected).abs() < 2.0 / n as f64 + 1e-9, "{count} of {n} for {expected}");
+            }
+        }
+    }
+
+    /// The card that `model` plays in `view`, the view of the player to play
+    /// in `game`, at `temperature`, when the draw is `quality`, from 0 to 1:
+    /// the runs are put in order of their chances, the likeliest first (and
+    /// by their cards when the chances are equal), and the card is that of
+    /// the run at `quality` in the sum of their chances, and within the run
+    /// at the rest of `quality`, so that a draw of 0 is the likeliest play
+    /// and the same draw is the same degree of error wherever it is used.
+    fn card_at_quality(game: &GameState<()>, view: &View, model: &Model, temperature: f64, quality: f64) -> Card {
+        let legal: Vec<Card> = view.legal().collect();
+        let (run, count) = runs_of(game, &legal);
+        let all: Vec<f64> = legal.iter().map(|&card| model.score(view, card)).collect();
+        let (scores, shares) = run_scores(&run, &all, count, temperature);
+        let chances = run_chances(&scores, temperature);
+        // Each run's lowest card, to put runs of equal chances in order.
+        let lowest: Vec<Card> = (0..count).map(|r| legal[run.iter().position(|&x| x == r).unwrap()]).collect();
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_by(|&a, &b| chances[b].total_cmp(&chances[a]).then(lowest[a].cmp(&lowest[b])));
+        let mut before = 0.0;
+        let mut pick = order[order.len() - 1];
+        for &r in &order {
+            if quality < before + chances[r] || r == pick {
+                pick = r;
+                break;
+            }
+            before += chances[r];
+        }
+        // Within the run, the card at the rest of the draw in the sum of
+        // their shares.
+        let rest = ((quality - before) / chances[pick]).clamp(0.0, 1.0);
+        let members: Vec<usize> = (0..legal.len()).filter(|&i| run[i] == pick).collect();
+        let mut within = 0.0;
+        for &i in &members {
+            within += shares[i];
+            if rest < within {
+                return legal[i];
+            }
+        }
+        legal[members[members.len() - 1]]
+    }
+
+    /// Plays `card` in `game` and the rest of the game after it, as
+    /// [`playout`] does, but with every later card, by either side, played by
+    /// the model of its seat at `temperature` (see [`card_at_quality`]), the
+    /// draw for each trick and seat taken from `qualities`, so that the
+    /// playouts after the different cards of one choice, on one deal, meet
+    /// the same luck.  The players of any card draw from `seed`.
+    #[expect(clippy::too_many_arguments, reason = "a playout's settings, all at hand where it is called")]
+    fn playout_at(
+        game: &GameState<()>,
+        card: Card,
+        convention: &Convention,
+        learners: &[Model],
+        players: [Player; 4],
+        temperature: f64,
+        qualities: &[[f64; 4]; 13],
+        seed: u64,
+    ) -> [usize; 2] {
+        let mut game = game.without_connections();
+        let mut rng = StdRng::seed_from_u64(seed);
+        game.play(card);
+        while !game.hand_done {
+            let seat = game.lead.unwrap() + game.current_trick().len();
+            let model = match players[chooser(&game, seat) as usize] {
+                Player::Learning(learner) => &learners[learner],
+                Player::Past(model, _) => model,
+                Player::Random => {
+                    let legal: Vec<Card> = game.could_be_played().collect();
+                    game.play(legal[rng.gen_range(0..legal.len())]);
+                    continue;
+                }
+            };
+            let Some(view) = View::new(&game, convention) else {
+                break;
+            };
+            let quality = qualities[game.tricks.len().min(12)][seat as usize];
+            game.play(card_at_quality(&game, &view, model, temperature, quality));
+        }
+        [game.ns_tricks, game.ew_tricks]
+    }
+
+    /// The seat that `seat` becomes when the table is reflected through the
+    /// declarer of `game` and the dummy: the declarer's two opponents trade
+    /// places.
+    fn reflected(game: &GameState<()>, seat: Seat) -> Option<Seat> {
+        let declarer = game.dummy()? + 2;
+        Some(declarer + (4 - (seat as usize + 4 - declarer as usize) % 4) % 4)
+    }
+
+    /// `game` at the start of a trick with the declarer's opponents' hands
+    /// trading places and the play so far turned round: each opponent keeps
+    /// its own cards, has played the same cards to the same tricks, and sits
+    /// on the other side of the declarer, so that each trick so far went the
+    /// other way round the table, and the calls that showed each hand still
+    /// show it (see [`GameState::hand_called_by`]).  Reflecting the table and
+    /// reversing the direction of play leaves the game as it was, so this is
+    /// `game` played clockwise to here and the other way from here on: the
+    /// cards that are gone, the suits shown out of and the tricks won are the
+    /// same, and each opponent's cards to come lie on the other side of the
+    /// declarer's.  `None` in the middle of a trick or before the opening lead.
+    fn mirrored(game: &GameState<()>) -> Option<GameState<()>> {
+        if !game.current_trick().is_empty() || game.tricks.is_empty() || game.hand_done {
+            return None;
+        }
+        let m = |seat: Seat| reflected(game, seat).unwrap();
+        reflected(game, Seat::South)?;
+        let mut twin = game.without_connections();
+        let mut callers = Seated::new([Seat::South; 4]);
+        for seat in (0..4).map(Seat::from) {
+            twin.hands[m(seat)] = game.hands[seat];
+            twin.original_hands[m(seat)] = game.original_hands[seat];
+            twin.shown_out[m(seat)] = game.shown_out[seat];
+            callers[m(seat)] = game.hand_called_by(seat);
+        }
+        twin.hands_called_by = Some(callers);
+        let turned = |cards: &[Card]| [cards[0], cards[3], cards[2], cards[1]];
+        twin.tricks = game.tricks.iter().map(|(leader, cards)| (m(*leader), turned(cards))).collect();
+        if game.played.len() == 4 {
+            twin.played = turned(&game.played).to_vec();
+        }
+        twin.lead = game.lead.map(m);
+        Some(twin)
+    }
+
+    #[test]
+    fn mirrored_games_are_the_same_play_turned_round() {
+        let mut rng = StdRng::seed_from_u64(5);
+        let mut twins = 0;
+        for game in crate::ai::opening_lead::candidates::opening_leads(23, 40) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                if let Some(twin) = mirrored(&game) {
+                    twins += 1;
+                    let m = |seat: Seat| reflected(&game, seat).unwrap();
+                    // Mirrored again, it is the game as it was.
+                    let back = mirrored(&twin).unwrap();
+                    assert_eq!(serde_json::to_string(&back.tricks).unwrap(), serde_json::to_string(&game.tricks).unwrap());
+                    assert_eq!(back.hands, game.hands);
+                    assert_eq!(back.lead, game.lead);
+                    assert!((0..4).map(Seat::from).all(|s| back.hand_called_by(s) == s));
+                    // Each card of each trick so far was played by the seat
+                    // its hand now sits in, and each trick was won by the
+                    // seat that leads the next.
+                    let trump = game.trump();
+                    for (k, ((leader, cards), (twin_leader, twin_cards))) in game.tricks.iter().zip(&twin.tricks).enumerate() {
+                        for (i, &card) in cards.iter().enumerate() {
+                            let j = twin_cards.iter().position(|&c| c == card).unwrap();
+                            assert_eq!(*twin_leader + j, m(*leader + i));
+                            assert!(twin.original_hands[*twin_leader + j].contains(card));
+                        }
+                        let mut winner = 0;
+                        for i in 1..4 {
+                            if bridge_solver::beats(twin_cards[i], twin_cards[winner], trump) {
+                                winner = i;
+                            }
+                        }
+                        let next = twin.tricks.get(k + 1).map(|t| t.0).or(twin.lead).unwrap();
+                        assert_eq!(*twin_leader + winner, next);
+                    }
+                    // Each hand that cannot be seen shows the same in both,
+                    // and so do the cards in sight.
+                    if let (Some(view), Some(twin_view)) = (View::new(&game, &convention), View::new(&twin, &convention)) {
+                        assert_eq!(view.mine, twin_view.mine);
+                        assert_eq!(view.other, twin_view.other);
+                        assert_eq!(view.hidden, twin_view.hidden);
+                        assert_eq!(view.contract, twin_view.contract);
+                        // What an opening lead shows is the conventions' of
+                        // the seat that led, which a mirrored game turns.
+                        let lead_facts = crate::ai::opening_lead::lead_facts;
+                        if lead_facts(&game).is_none() && lead_facts(&twin).is_none() {
+                            for (a, b) in view.shown.iter().zip(twin_view.shown.iter().rev()) {
+                                assert_eq!((a.length, a.points), (b.length, b.points));
+                            }
+                        }
+                    }
+                    // The twin plays on to the end.
+                    let mut twin = twin;
+                    while !twin.hand_done {
+                        let legal: Vec<Card> = twin.could_be_played().collect();
+                        twin.play(legal[rng.gen_range(0..legal.len())]);
+                    }
+                    assert_eq!(twin.ns_tricks + twin.ew_tricks, 13);
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        assert!(twins > 100, "only {twins} twins");
     }
 
     /// Plays `card` in `game`, a game of self-play, and the rest of the game
@@ -1782,11 +4695,127 @@ mod tests {
 
     /// Which of the learners' choices self-play plays out (see [`playout`]):
     /// a `share` of those of more than one card with up to `most` tricks
-    /// left.
+    /// left, and `per_game` of those of more than one run of touching cards
+    /// in each game with no player of any card, chosen at random once the
+    /// game is over, which are played out on `deals` deals of the hands
+    /// that the player cannot see (see [`deals_of`]), and fitted to the
+    /// `level` and the `apart` accuracies, in tricks (see
+    /// [`learn_from_playouts`]): an infinite `level` leaves the level of the
+    /// scores out, and the tricks are not put at a level.  With `by_runs`,
+    /// the models choose by the runs of touching cards (see [`run_chances`]),
+    /// in the games and in the playouts, where every later card is drawn at
+    /// the temperature of the games (see [`playout_at`]).
     #[derive(Clone, Copy)]
     struct Playouts {
         share: f64,
         most: usize,
+        per_game: usize,
+        deals: usize,
+        level: f64,
+        apart: f64,
+        by_runs: bool,
+        /// Whether each choice played out on the true deal, when the
+        /// declarer's side is on lead, is also played out in the game
+        /// [`mirrored`], as a choice of its own.
+        mirror: bool,
+    }
+
+    /// About `count` deals of the hands that the player to play in `game`
+    /// cannot see, each as the game would be with them and with how much it
+    /// counts for, or none if there is no one to play; or, with `count` 0,
+    /// the game as it was dealt.  They are deals that fit only the sizes of
+    /// the hands and the suits that they have shown out of (see
+    /// [`Hidden::ensemble`]).
+    fn deals_of(game: &GameState<()>, convention: &Convention, count: usize, rng: &mut StdRng) -> Vec<(GameState<()>, f64)> {
+        if count == 0 {
+            return vec![(game.without_connections(), 1.0)];
+        }
+        let Some(hidden) = Hidden::new(game, convention) else {
+            return Vec::new();
+        };
+        hidden
+            .ensemble(rng, count, None)
+            .iter()
+            .map(|deal| (crate::ai::playout::dealt_as(game, hidden.seats(), deal), 1.0))
+            .collect()
+    }
+
+    /// What a learner's choices played out add up to in self-play: the
+    /// tricks that its likeliest cards lose to the best, how many choices,
+    /// and, learning from playouts, the sums over the choices of the mean
+    /// square of how far its scores are from the tricks that they are
+    /// fitted to, of the mean square of how far each of those misses is
+    /// from the mean miss of its choice, and of the mean of the squares
+    /// that are fitted, and, weighted as the choices are, the sums of the scores
+    /// less the mean of their choice times the tricks less theirs, and of
+    /// the squares of those scores, to find the factor that makes the
+    /// differences of its scores nearest those of the tricks, and the sums
+    /// of the weights, scores and tricks, to find the shift that then makes
+    /// its scores nearest the tricks.
+    /// Learning the free energy, `short` is the sum of how far each choice's
+    /// free energy at the temperature of the games falls short of the best
+    /// card's tricks.
+    #[derive(Clone, Copy, Default)]
+    struct Tally {
+        lost: f64,
+        short: f64,
+        choices: usize,
+        off: f64,
+        off_apart: f64,
+        chi_squared: f64,
+        across: f64,
+        squares: f64,
+        weights: f64,
+        scores: f64,
+        tricks: f64,
+        /// What the likeliest cards lose, and the number of choices, of the
+        /// choices also played out mirrored and of their mirrored twins.
+        paired_lost: [f64; 2],
+        paired: [usize; 2],
+    }
+
+    impl Tally {
+        fn add(&mut self, other: &Tally) {
+            self.lost += other.lost;
+            self.short += other.short;
+            self.choices += other.choices;
+            self.off += other.off;
+            self.off_apart += other.off_apart;
+            self.chi_squared += other.chi_squared;
+            self.across += other.across;
+            self.squares += other.squares;
+            self.weights += other.weights;
+            self.scores += other.scores;
+            self.tricks += other.tricks;
+            for k in 0..2 {
+                self.paired_lost[k] += other.paired_lost[k];
+                self.paired[k] += other.paired[k];
+            }
+        }
+
+        /// The factor that brings the differences of the scores of a choice
+        /// nearest those of the tricks, and the shift that then brings the
+        /// scores nearest the tricks, by least squares.  The level of a
+        /// self-play model's scores means nothing, as its chances do not
+        /// depend on it, so the factor is not fitted to it.
+        fn fit(&self) -> (f64, f64) {
+            let factor = self.across / self.squares;
+            (factor, (self.tricks - factor * self.scores) / self.weights)
+        }
+    }
+
+    /// How the learners of self-play learn.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Learning {
+        /// Up the slope of the tricks after each choice, and of the choices
+        /// played out.
+        Outcomes,
+        /// By fitting the scores of the cards of each choice played out to
+        /// the tricks after them.
+        Playouts,
+        /// Up the slope of the free energy of each choice played out, at a
+        /// temperature that is lowered as it learns.
+        FreeEnergy,
     }
 
     /// How a seat chooses its cards in self-play.
@@ -1830,6 +4859,10 @@ mod tests {
         })];
         game.play(lead);
         let mut decisions = Vec::new();
+        // The choices that could be played out after the game, by their
+        // number among the decisions: the game then, its runs, the cards
+        // that could be played and the side to play.
+        let mut later = Vec::new();
         while !game.hand_done {
             let Some(view) = View::new(&game, convention) else {
                 break;
@@ -1845,10 +4878,20 @@ mod tests {
             };
             let mut considered = Vec::new();
             let card = if let Some((weights, learning)) = weights {
-                // Each card's entries and its chance, as `chances` has it.
-                let entries: Vec<Vec<usize>> = legal.iter().map(|&card| weights.entries(&view, card)).collect();
-                let odds = fitting::softmax(entries.iter().map(|e| weights.network.score(e) / temperature));
-                let cards: Vec<(Vec<usize>, f64)> = entries.into_iter().zip(odds).collect();
+                let (run, count) = if playouts.by_runs { runs_of(&game, &legal) } else { (Vec::new(), 0) };
+                let cards: Vec<(Entries, f64)> = if playouts.by_runs {
+                    // Each run's chance, shared among its cards.
+                    let entries: Vec<Entries> = legal.iter().map(|&card| weights.entries(&view, card)).collect();
+                    let all: Vec<f64> = entries.iter().map(|e| weights.network.score_of(e)).collect();
+                    let (scores, shares) = run_scores(&run, &all, count, temperature);
+                    let chances = run_chances(&scores, temperature);
+                    entries.into_iter().zip(&run).zip(&shares).map(|((e, &r), share)| (e, chances[r] * share)).collect()
+                } else {
+                    chances(&view, weights, temperature)
+                        .into_iter()
+                        .map(|(card, chance)| (weights.entries(&view, card), chance))
+                        .collect()
+                };
                 let mut pick = rng.gen_range(0.0..1.0);
                 let mut chosen = cards.len() - 1;
                 for (i, (_, chance)) in cards.iter().enumerate() {
@@ -1862,7 +4905,13 @@ mod tests {
                     considered = legal.iter().zip(&cards).map(|(&card, c)| (pair(card), c.1)).collect();
                 }
                 if let Some(learner) = learning {
-                    let Playouts { share, most } = playouts;
+                    let Playouts { share, most, per_game, .. } = playouts;
+                    if per_game > 0 && legal.len() > 1 && 13 - game.tricks.len() <= most {
+                        let runs: Vec<Card> = crate::ai::playout::one_of_each_run(&game).collect();
+                        if runs.len() > 1 {
+                            later.push((decisions.len(), game.without_connections(), runs, legal.clone(), side));
+                        }
+                    }
                     let played_out = (share > 0.0
                         && legal.len() > 1
                         && 13 - game.tricks.len() <= most
@@ -1890,6 +4939,10 @@ mod tests {
                         trick: game.tricks.len(),
                         won_before: if side == 0 { game.ns_tricks } else { game.ew_tricks },
                         played_out,
+                        weight: if share > 0.0 { 1.0 / share } else { 0.0 },
+                        run,
+                        runs: count,
+                        mirror: 0,
                     });
                 }
                 legal[chosen]
@@ -1906,6 +4959,122 @@ mod tests {
             }
             game.play(card);
         }
+        let any_card = players.iter().any(|p| matches!(p, Player::Random));
+        let mut twins = Vec::new();
+        if !later.is_empty() && !any_card {
+            let chosen = playouts.per_game.min(later.len());
+            let weight = later.len() as f64 / chosen as f64;
+            for i in rand::seq::index::sample(rng, later.len(), chosen) {
+                let (number, game, runs, legal, side): &(usize, GameState<()>, Vec<Card>, Vec<Card>, usize) = &later[i];
+                // Each deal is played out after each card, so that the cards
+                // are compared on the same deals.
+                // With each deal, the draws of the later plays of each trick
+                // and seat, shared by the playouts after every card.
+                type Dealt = (GameState<()>, f64, u64, [[f64; 4]; 13]);
+                let deals: Vec<Dealt> = deals_of(game, convention, playouts.deals, rng)
+                    .into_iter()
+                    .map(|(deal, weight)| {
+                        let seed = rng.gen::<u64>();
+                        // Drawn only when used, so that the other ways of
+                        // learning draw as they did.
+                        let qualities = if playouts.by_runs {
+                            [(); 13].map(|()| [(); 4].map(|()| rng.gen_range(0.0..1.0)))
+                        } else {
+                            [[0.0; 4]; 13]
+                        };
+                        (deal, weight, seed, qualities)
+                    })
+                    .collect();
+                let counted: f64 = deals.iter().map(|d| d.1).sum();
+                if deals.is_empty() || counted <= 0.0 {
+                    continue;
+                }
+                let mean = |card: Card, players: [Player; 4]| -> f64 {
+                    deals
+                        .iter()
+                        .map(|(deal, w, seed, qualities)| {
+                            let won = if playouts.by_runs {
+                                playout_at(deal, card, convention, learners, players, temperature, qualities, *seed)
+                            } else {
+                                playout(deal, card, convention, learners, players, *seed)
+                            };
+                            w * won[*side] as f64
+                        })
+                        .sum::<f64>()
+                        / counted
+                };
+                let values: Vec<f64> = runs.iter().map(|&card| mean(card, players)).collect();
+                let mut tricks: Vec<f64> =
+                    legal.iter().map(|&card| values[crate::ai::playout::run_of(runs, card)]).collect();
+                let decision = &mut decisions[*number];
+                if playouts.level.is_finite() {
+                    // The tricks from now on, at the level of the learner
+                    // playing every seat after the card that it would play.
+                    let learner = decision.learner;
+                    let own = model_card(&learners[learner], game, convention);
+                    let won = if *side == 0 { game.ns_tricks } else { game.ew_tricks };
+                    let alone = mean(own, [Player::Learning(learner); 4]) - won as f64;
+                    let shift = alone - values[crate::ai::playout::run_of(runs, own)];
+                    tricks.iter_mut().for_each(|t| *t += shift);
+                }
+                decision.played_out = Some(tricks);
+                decision.weight = weight;
+                // The same choice with the opponents' cards to come on the
+                // other side of the declarer's, played out on its own draws
+                // turned round with the table, as a choice of its own.
+                let declarers = game.lead.is_some_and(|lead| chooser(game, lead) as usize % 2 == *side)
+                    && game.dummy().is_some_and(|dummy| dummy as usize % 2 == *side);
+                if playouts.mirror && playouts.by_runs && playouts.deals == 0 && declarers {
+                    if let Some(twin) = mirrored(game) {
+                        let learner = decision.learner;
+                        let model = &learners[learner];
+                        let m = |seat: Seat| reflected(game, seat).unwrap();
+                        let (_, _, seed, qualities) = &deals[0];
+                        let mut turned_players = players;
+                        let mut turned_qualities = *qualities;
+                        for seat in (0..4).map(Seat::from) {
+                            turned_players[m(seat) as usize] = players[seat as usize];
+                            for t in 0..13 {
+                                turned_qualities[t][m(seat) as usize] = qualities[t][seat as usize];
+                            }
+                        }
+                        if let Some(view) = View::new(&twin, convention) {
+                            let legal: Vec<Card> = view.legal().collect();
+                            let (run, count) = runs_of(&twin, &legal);
+                            let entries: Vec<Entries> = legal.iter().map(|&card| model.entries(&view, card)).collect();
+                            let all: Vec<f64> = entries.iter().map(|e| model.network.score_of(e)).collect();
+                            let (scores, shares) = run_scores(&run, &all, count, temperature);
+                            let chances = run_chances(&scores, temperature);
+                            let cards: Vec<(Entries, f64)> =
+                                entries.into_iter().zip(&run).zip(&shares).map(|((e, &r), share)| (e, chances[r] * share)).collect();
+                            let twin_runs: Vec<Card> = crate::ai::playout::one_of_each_run(&twin).collect();
+                            let values: Vec<f64> = twin_runs
+                                .iter()
+                                .map(|&card| {
+                                    let won = playout_at(&twin, card, convention, learners, turned_players, temperature, &turned_qualities, *seed);
+                                    won[*side] as f64
+                                })
+                                .collect();
+                            twins.push(Decision {
+                                learner,
+                                cards,
+                                chosen: 0,
+                                side: *side,
+                                trick: twin.tricks.len(),
+                                won_before: if *side == 0 { twin.ns_tricks } else { twin.ew_tricks },
+                                played_out: Some(legal.iter().map(|&card| values[crate::ai::playout::run_of(&twin_runs, card)]).collect()),
+                                weight,
+                                run,
+                                runs: count,
+                                mirror: 2,
+                            });
+                            decision.mirror = 1;
+                        }
+                    }
+                }
+            }
+        }
+        decisions.extend(twins);
         let watched = record.then(|| {
             let start: GameState<()> = serde_json::from_str(json).unwrap();
             let dummy = start.dummy().unwrap();
@@ -2001,7 +5170,20 @@ mod tests {
     /// the plays of a deal nearly all the same, and its learning stopped.
     /// Each step also shrinks the weights by `PLAY_SELF_DECAY` (0) times its
     /// size, as AdamW's weight decay does, so that they stay small unless the
-    /// games keep calling for them.
+    /// games keep calling for them.  With `PLAY_SELF_COOLING` (0) set to a
+    /// number of rounds t0, the rate cools as rate·√(t0/(t0 + n)), n rounds
+    /// after round `PLAY_SELF_COOLING_START` (the first of the run), so that a
+    /// run started again there warms up again.  That is Adagrad's cooling:
+    /// Adagrad divides by the root of the sum of the squared slopes, which
+    /// grows as n times their mean square, where Adam divides by the root of
+    /// their mean square.  Adam's momentum does not change the drift or the
+    /// noise over more than ten rounds or so, as its weights sum to one.
+    /// The shapes that read the players' beliefs read them as much the truth
+    /// as `PLAY_SELF_ORACLE` (0) says (see [`ORACLE`]); with
+    /// `PLAY_SELF_ORACLE_ROUNDS` (0) set to n, that fades to 0 in a straight
+    /// line over the n rounds from `PLAY_SELF_ORACLE_START` (the first of the
+    /// run), so that a player that learned with the true deal in sight learns
+    /// to do without it.
     ///
     /// Every `PLAY_SELF_SNAPSHOT` (50) rounds, and at the end, it keeps a
     /// snapshot of each learner for the league (written to the directory
@@ -2023,7 +5205,9 @@ mod tests {
     /// play model file (see `model_file`) to `PLAY_SELF_CHECKPOINT`, and
     /// reports the tricks a play each learner's choices lose by the
     /// ensemble's values on the data in `PLAY_TEST` if that is set.  It uses
-    /// `PLAY_THREADS` threads, or else every core.
+    /// `PLAY_THREADS` threads, or else every core, and its random numbers,
+    /// and with it the fresh deals, are seeded by `PLAY_SELF_SEED` (10 more
+    /// than its first round, and the deals by the first round alone).
     ///
     /// With `PLAY_SELF_PLAYOUT_SHARE` above 0, that share of the learners'
     /// choices of more than one card with up to `PLAY_SELF_PLAYOUT_TRICKS`
@@ -2062,27 +5246,222 @@ mod tests {
     /// number (taken again in turn if it has fewer, or its game's model if it
     /// has none), grown into the learner's shape (see [`Model::grown_to`]),
     /// or from nothing if it cannot be; with `#K` after the file's name,
-    /// every learner starts from its learner K (from 1).  A learner
+    /// every learner starts from its learner K (from 1), and with `#K,L,...`
+    /// the learners start from its learners K, L, ... in turn.  A learner
     /// with no state of Adam (see `make_play_model_file`) starts with steps
     /// that grow from nothing over 20 rounds, so that its weights are not
     /// jolted while Adam learns their scale.
     #[test]
     #[ignore]
     fn self_play() {
+        run_self_play(Learning::Outcomes);
+    }
+
+    /// Self-play (see [`self_play`], and its settings) in which the learners
+    /// learn only from playouts, fitting their scores to the tricks after
+    /// each card.  In each game with no player of any card,
+    /// `PLAY_SELF_PLAYOUTS` (1) of the learners' choices of more than one
+    /// run of touching cards, with up to `PLAY_SELF_PLAYOUT_TRICKS` (13)
+    /// tricks left, are chosen at random once the game is over, and played
+    /// out (see [`playout`]) by the players of the game, after each run, on
+    /// the same `PLAY_SELF_PLAYOUT_DEALS` (100) deals of the hands that the
+    /// player cannot see, as the playout yardstick values cards (see
+    /// [`score_on_the_playout_yardstick`]), or with 0 on the deal as it was
+    /// dealt, and the tricks after each card are their mean over the deals.
+    /// With `PLAY_SELF_DEALER` `play` (the default), the deals are those that
+    /// the bidding system and the play so far make likely, the play read by
+    /// the learner's own model at `PLAY_SELF_DEALER_TEMPERATURE` (1), as
+    /// though it had played every card; with `ensemble`, any that fit the
+    /// sizes of the hands and the suits that they have shown out of (see
+    /// [`deals_of`]).  Each learner's step is then down the slope
+    /// of the squares of how far its score of each card that it could have
+    /// played is from the tricks after it, each choice weighted by 1 over
+    /// its chance of being played out, so that a game's choices count the
+    /// same however many it has, divided by the square of
+    /// `PLAY_SELF_LEVEL_ACCURACY` (0.5 tricks), plus the squares of how far
+    /// each of those misses is from the mean miss of the choice, divided by
+    /// the square of `PLAY_SELF_CHOICE_ACCURACY` (0.05 tricks): the first
+    /// fits the scores, the second their differences, as the sum of those
+    /// squares is that of the squared misses of the differences of every
+    /// two cards of the choice, divided by the number of cards.  Each is
+    /// then a number of accuracies, so the differences of the cards, which
+    /// are what choose a card, count a hundred times as much as the level
+    /// for the same miss.  The tricks are those that its side takes
+    /// from then on, less those after the card that the learner would play,
+    /// plus those after that card with the learner playing every seat: the
+    /// cards differ as they do against the players of the game, but the
+    /// level is the learner's own, so that a score says how many tricks
+    /// there are to take, and does not go up when a weak opponent will give
+    /// tricks away later, whatever the card.  With `PLAY_SELF_LEVEL_ACCURACY`
+    /// set to `inf`, only the differences are fitted, which leaves the level
+    /// out, and with `PLAY_SELF_CHOICE_ACCURACY` set to `inf`, only the
+    /// scores.
+    /// The scores are then tricks: a card a trick worse than another ends
+    /// a trick below it, however unlikely it was to be played, and two
+    /// cards of nearly the same worth end nearly together; and as the fit
+    /// is linear in the tricks, the luck of a deal averages out.  The
+    /// cards are chosen in the games at `PLAY_SELF_TEMPERATURE` (0.1)
+    /// tricks, so a card a tenth of a trick worse is played e⁻¹ times as
+    /// often as the best.  Nothing pushes the chances to spread, as each
+    /// card played out learns its worth whatever its chance, and neither
+    /// `PLAY_SELF_PLAYOUT_SHARE` nor the tricks after each choice are used.
+    /// A partner or an opponent who plays worse makes every card worth less,
+    /// which the means take away, but it can change which card is best, so
+    /// what a learner learns is the best against the players it meets: none
+    /// of the games with a player of any card is played out.  The report
+    /// says how far the scores are from the tricks, as well as how many
+    /// tricks a play the likeliest cards lose to the best played out.  A
+    /// learner that starts from a model of self-play, whose scores are not
+    /// tricks, first has its scores all multiplied by the factor, and moved
+    /// by the shift, that bring them nearest the tricks of the first round's
+    /// playouts (see [`Network::scale_scores`] and [`Model::shift_scores`]),
+    /// which keeps the order of its cards, in
+    /// place of that round's step; otherwise its first steps, fitting
+    /// scores many tricks apart, lost what it knew of which card is best.
+    #[test]
+    #[ignore]
+    fn learn_from_playouts() {
+        run_self_play(Learning::Playouts);
+    }
+
+    /// Self-play (see [`self_play`], and its settings) in which the learners
+    /// climb the free energy of their choices, as `robot/PLAYER_TRAINING.md`
+    /// plans.  A model's scores are tricks, and it chooses among the runs of
+    /// touching cards with chances e<sup>s/T</sup> over their sum, each card
+    /// with its share (see [`run_scores`]): a run's score is T log of the mean
+    /// of e<sup>s/T</sup> over its cards, which cold is its best card's, so
+    /// that cold it plays as [`model_card`] does, and the slope of a run is
+    /// shared among its cards, so that all are learned.  Every card of the
+    /// games, by every player, is chosen at `PLAY_SELF_TEMPERATURE` (0.3
+    /// tricks), T<sub>opp</sub>.  In each game with no player of any card,
+    /// `PLAY_SELF_PLAYOUTS` (1) of the learners' choices of more than one
+    /// run, with up to `PLAY_SELF_PLAYOUT_TRICKS` (13) tricks left, are
+    /// chosen at random once the game is over, each weighted by the number
+    /// of such choices over the number chosen, and played out after each run
+    /// on the same `PLAY_SELF_PLAYOUT_DEALS` (0: the deal as it was dealt)
+    /// deals of the hands that the player cannot see, dealt by
+    /// `PLAY_SELF_DEALER` as [`learn_from_playouts`] says, the play read at
+    /// `PLAY_SELF_DEALER_TEMPERATURE` (T<sub>opp</sub>).  Every later card of
+    /// a playout, by either side, is chosen at T<sub>opp</sub> with draws
+    /// shared by the playouts after every run (see [`playout_at`]), and the
+    /// worth v of each run is the mean of its side's tricks.
+    ///
+    /// Each learner's step is up the slope of the free energy Σ p v + T H(p)
+    /// of each choice played out, over its runs, with p the chances at T:
+    /// the score of run i rises by p<sub>i</sub>(v<sub>i</sub> − Σ p v −
+    /// T(log p<sub>i</sub> − Σ p log p))/T.  That is linear in v, so the luck
+    /// of the playouts averages out, and it is zero when the scores are the
+    /// worth of the runs, up to a constant for the choice, at every T.  T is
+    /// annealed from `PLAY_SELF_ANNEAL_FROM` (1 trick) down to
+    /// T<sub>opp</sub>, geometrically over `PLAY_SELF_ANNEAL_ROUNDS` (1000)
+    /// rounds counted from round `PLAY_SELF_ANNEAL_START` (the first of this
+    /// run; give it again to a run that resumes), and is T<sub>opp</sub>
+    /// after; with 0 rounds it is T<sub>opp</sub> from the start, which suits
+    /// a start that is already a trained, cold model, whose order a hot
+    /// slope would melt.  Neither `PLAY_SELF_PLAYOUT_SHARE` nor the tricks after each
+    /// choice are used, and there is no level and no entropy target.
+    ///
+    /// A learner that starts from a model of self-play, whose scores are not
+    /// tricks, first has them put in tricks as `PLAY_SELF_UNITS` says: with
+    /// `fitted` (the default), multiplied by the factor that makes the free
+    /// energy of the first round's choices played out highest, by this
+    /// objective itself, at `PLAY_SELF_ANNEAL_FROM` whether or not the run
+    /// anneals (at a cold T<sub>opp</sub> the free energy is nearly flat in
+    /// the scale, so a fit there lands anywhere), in place of that round's
+    /// step;
+    /// with `cautious`, by T<sub>opp</sub>, which keeps its play in the games
+    /// as it was at temperature 1; with `honest`, by the factor that brings
+    /// the differences of its scores nearest those of the tricks of the
+    /// first round's playouts by least squares, in place of that round's
+    /// step.  A scale is one number, which Adam's steps, each about the same
+    /// size whatever the size of its weight, cannot change uniformly.  After
+    /// it, each step is taken in the units that the weights had before (the
+    /// weights that [`Network::scale_scores`] multiplies are divided by the
+    /// scale for the step and multiplied again after), so that the rate means
+    /// what it did for the model that the learner started from; the scales
+    /// are kept beside the checkpoint, as `.scales`, for a run that resumes.  The
+    /// report gives the temperature, how many tricks a play the likeliest
+    /// cards lose to the best played out, and how far the free energy at
+    /// T<sub>opp</sub> falls short of the best card's tricks.
+    #[test]
+    #[ignore]
+    fn learn_the_free_energy() {
+        run_self_play(Learning::FreeEnergy);
+    }
+
+    /// Self-play, as [`self_play`] and [`learn_from_playouts`] say, the
+    /// learners learning as `learning` says.
+    fn run_self_play(learning: Learning) {
         let float = |name: &str, default: f64| -> f64 { var(name, &default.to_string()).parse().unwrap() };
         let rounds = number("PLAY_SELF_ROUNDS", 100);
         let batch = number("PLAY_SELF_DEALS", 256);
         let group = number("PLAY_SELF_GROUP", 8);
         let report = number("PLAY_SELF_REPORT", 10);
-        let temperature = float("PLAY_SELF_TEMPERATURE", 1.0);
+        let temperature = float(
+            "PLAY_SELF_TEMPERATURE",
+            match learning {
+                Learning::Outcomes => 1.0,
+                Learning::Playouts => 0.1,
+                Learning::FreeEnergy => 0.3,
+            },
+        );
         let rate = float("PLAY_SELF_RATE", 0.01);
+        // The players' beliefs about where the hidden cards lie, for shapes
+        // that read them: the prior's weights and then the evidence's, one a
+        // line, as `learn_card_locations` writes them.  They do not learn.
+        if let Ok(path) = std::env::var("PLAY_SELF_LOCATIONS") {
+            let _ = LOCATIONS.set(read_locations(&path));
+            println!("the players' beliefs come from {path}");
+        }
         let random_share = float("PLAY_SELF_RANDOM", 0.0);
         let past_share = float("PLAY_SELF_PAST", 0.0);
         let entropy_target = float("PLAY_SELF_ENTROPY", 0.25);
         let decay = float("PLAY_SELF_DECAY", 0.0);
-        let playouts = Playouts {
-            share: float("PLAY_SELF_PLAYOUT_SHARE", 0.0),
-            most: number("PLAY_SELF_PLAYOUT_TRICKS", 13),
+        let playouts = match learning {
+            Learning::Outcomes => Playouts {
+                share: float("PLAY_SELF_PLAYOUT_SHARE", 0.0),
+                most: number("PLAY_SELF_PLAYOUT_TRICKS", 13),
+                per_game: 0,
+                deals: 0,
+                level: f64::INFINITY,
+                apart: f64::INFINITY,
+                by_runs: false,
+                mirror: false,
+            },
+            Learning::FreeEnergy => Playouts {
+                share: 0.0,
+                most: number("PLAY_SELF_PLAYOUT_TRICKS", 13),
+                per_game: number("PLAY_SELF_PLAYOUTS", 1),
+                deals: number("PLAY_SELF_PLAYOUT_DEALS", 0),
+                level: f64::INFINITY,
+                apart: f64::INFINITY,
+                by_runs: true,
+                mirror: number("PLAY_SELF_MIRROR", 0) == 1,
+            },
+            Learning::Playouts => Playouts {
+                share: 0.0,
+                most: number("PLAY_SELF_PLAYOUT_TRICKS", 13),
+                per_game: number("PLAY_SELF_PLAYOUTS", 1),
+                deals: number("PLAY_SELF_PLAYOUT_DEALS", 100),
+                level: float("PLAY_SELF_LEVEL_ACCURACY", 0.5),
+                apart: float("PLAY_SELF_CHOICE_ACCURACY", 0.05),
+                by_runs: false,
+                mirror: false,
+            },
+        };
+        let anneal_from = float("PLAY_SELF_ANNEAL_FROM", 1.0);
+        let anneal_rounds = number("PLAY_SELF_ANNEAL_ROUNDS", 1000);
+        #[derive(PartialEq)]
+        enum Units {
+            Cautious,
+            Honest,
+            Fitted,
+        }
+        let units = match var("PLAY_SELF_UNITS", "fitted").as_str() {
+            "cautious" => Units::Cautious,
+            "honest" => Units::Honest,
+            "fitted" => Units::Fitted,
+            other => panic!("PLAY_SELF_UNITS is fitted, cautious or honest, not {other}"),
         };
         let softened = float("PLAY_SELF_PLAYOUT_TEMPERATURE", 1.0);
         let playout_weights: Vec<f64> = var("PLAY_SELF_PLAYOUT_WEIGHTS", "1")
@@ -2129,9 +5508,11 @@ mod tests {
         let mut warmups: Vec<usize> = Vec::new();
         let mut snapshots: Vec<(usize, Model)> = Vec::new();
         let mut first_round = 1;
+        let mut resumed = false;
         if let Ok(path) = std::env::var("PLAY_SELF_RESUME") {
             let file = model_file::ModelFile::read(&path);
             first_round = file.round + 1;
+            resumed = true;
             for learner in file.learners {
                 warmups.push(if learner.adam.is_some() { 0 } else { 20 });
                 adams.push(learner.adam.unwrap_or_else(|| fitting::Adam::new(learner.model.network.params.len())));
@@ -2148,8 +5529,12 @@ mod tests {
         // Or the models of a file, which the learners grow from.
         let mut start = Vec::new();
         if let Ok(path) = std::env::var("PLAY_SELF_START") {
+            // After a `#`, the learners to start from, comma-separated.
             let (path, only) = match path.split_once('#') {
-                Some((file, learner)) => (file.to_string(), Some(learner.parse::<usize>().expect("a learner's number after #"))),
+                Some((file, learners)) => (
+                    file.to_string(),
+                    Some(learners.split(',').map(|l| l.trim().parse::<usize>().expect("a learner's number after #")).collect::<Vec<_>>()),
+                ),
                 None => (path, None),
             };
             let file = model_file::ModelFile::read(&path);
@@ -2161,9 +5546,13 @@ mod tests {
                 file.round
             );
             start = file.learners.into_iter().map(|learner| learner.model).collect();
-            if let Some(learner) = only {
-                start = vec![start.swap_remove(learner - 1)];
-                println!("every learner starts from its learner {learner}");
+            if let Some(chosen) = only {
+                start = chosen.iter().map(|&l| start[l - 1].clone()).collect();
+                if chosen.len() == 1 {
+                    println!("every learner starts from its learner {}", chosen[0]);
+                } else {
+                    println!("the learners start from its learners {chosen:?} in turn");
+                }
             }
             if start.is_empty() {
                 start.push(file.best);
@@ -2172,7 +5561,7 @@ mod tests {
         // The learners that the file lacks take the shapes in turn.
         while learners.len() < population {
             let shape = shapes[learners.len() % shapes.len()];
-            let grown = start.get(learners.len() % start.len().max(1)).and_then(|start| start.grown_to(shape));
+            let grown = start.get(learners.len() % start.len().max(1)).and_then(|start| start.reshaped_to(shape));
             warmups.push(if grown.is_some() { 20 } else { 0 });
             let model = grown.unwrap_or_else(|| Model::new(shape, 11 + learners.len() as u64));
             adams.push(fitting::Adam::new(model.network.params.len()));
@@ -2182,7 +5571,75 @@ mod tests {
             "learners of the shapes {}",
             learners.iter().map(|l| l.shape.name).collect::<Vec<_>>().join(", ")
         );
-        let mut playout_losses = vec![(0.0, 0); learners.len()];
+        // How much each learner's scores have been multiplied by since it
+        // started from a model whose scores were not tricks, to take its
+        // steps in the units that its weights had then (see
+        // `Network::scale_scores`): Adam moves each weight by about the rate
+        // whatever its size, so after the scores are multiplied by 0.01, a
+        // step in the weights that were multiplied would be a hundred times
+        // as large beside them.  A run that resumes reads them from beside
+        // its file, as `.scales`.
+        let mut scales = vec![1.0; learners.len()];
+        if let Ok(path) = std::env::var("PLAY_SELF_RESUME") {
+            if let Ok(text) = std::fs::read_to_string(format!("{path}.scales")) {
+                for (scale, word) in scales.iter_mut().zip(text.split_whitespace()) {
+                    *scale = word.parse().expect("a learner's scale");
+                }
+                println!("the learners' scores have been multiplied by {scales:?}");
+            }
+        }
+        // Learning the free energy, the cautious start puts the scores in
+        // tricks so that the learners play at the temperature of the games
+        // as they did at 1.
+        if learning == Learning::FreeEnergy && !resumed && units == Units::Cautious {
+            for (learner, scale) in learners.iter_mut().zip(&mut scales) {
+                learner.network.scale_scores(temperature);
+                *scale *= temperature;
+            }
+            println!("the learners' scores are multiplied by {temperature}, to play as they did at temperature 1");
+        }
+        let anneal_start = number("PLAY_SELF_ANNEAL_START", first_round);
+        // With `PLAY_SELF_NOISE` 1, the sums of each learner's slopes and of
+        // their squares, weight by weight, and the rounds summed, for how
+        // much of each round's slope is noise (with `PLAY_SELF_RATE` 0 the
+        // learners stay as they are, and every round's slope is a draw of
+        // the same thing).
+        let noise_on = number("PLAY_SELF_NOISE", 0) == 1;
+        let mut noise: Vec<(Vec<f64>, Vec<f64>, usize)> = Vec::new();
+        let cooling = number("PLAY_SELF_COOLING", 0) as f64;
+        let cooling_start = number("PLAY_SELF_COOLING_START", first_round);
+        let cooled = |round: usize| {
+            if cooling > 0.0 {
+                (cooling / (cooling + round.saturating_sub(cooling_start) as f64)).sqrt()
+            } else {
+                1.0
+            }
+        };
+        if cooling > 0.0 {
+            println!(
+                "the rate cools from {} at round {cooling_start} as the root of {cooling}/({cooling} + rounds since), {} at round {first_round}",
+                rate,
+                rate * cooled(first_round)
+            );
+        }
+        let oracle_from = float("PLAY_SELF_ORACLE", 0.0);
+        let oracle_rounds = number("PLAY_SELF_ORACLE_ROUNDS", 0);
+        let oracle_start = number("PLAY_SELF_ORACLE_START", first_round);
+        let oracle_at = |round: usize| {
+            if oracle_rounds == 0 {
+                oracle_from
+            } else {
+                oracle_from * (1.0 - round.saturating_sub(oracle_start) as f64 / oracle_rounds as f64).max(0.0)
+            }
+        };
+        if oracle_from > 0.0 {
+            println!(
+                "the beliefs are {oracle_from} the truth{}, {} at round {first_round}",
+                if oracle_rounds == 0 { String::new() } else { format!(", fading to none over {oracle_rounds} rounds from {oracle_start}") },
+                oracle_at(first_round)
+            );
+        }
+        let mut playout_losses = vec![Tally::default(); learners.len()];
         if snapshots.is_empty() {
             snapshots = learners.iter().map(|l| (first_round - 1, l.clone())).collect();
         }
@@ -2190,7 +5647,8 @@ mod tests {
         let mut best = 0;
         let mut watched: Vec<serde_json::Value> = Vec::new();
         let samples = number("PLAY_SELF_SAMPLES", 2);
-        let mut rng = StdRng::seed_from_u64(10 + first_round as u64);
+        // `PLAY_SELF_SEED` gives a run other random numbers, for a replicate.
+        let mut rng = StdRng::seed_from_u64(number("PLAY_SELF_SEED", 10 + first_round) as u64);
         let threads = number(
             "PLAY_THREADS",
             std::thread::available_parallelism().map_or(4, |n| n.get()),
@@ -2201,13 +5659,31 @@ mod tests {
         // that play, and the deals are the same whatever their number.
         let (dealt, fresh_deals) = std::sync::mpsc::sync_channel::<String>(2 * fresh);
         if fresh > 0 {
-            let mut dealer = (Generator::new(), StdRng::seed_from_u64(1000 + first_round as u64), 10);
+            // The deals too follow `PLAY_SELF_SEED`, so that a replicate meets
+            // other deals; without it, as they always were.
+            let dealing = std::env::var("PLAY_SELF_SEED").ok().map_or(0, |seed| {
+                seed.parse::<u64>().expect("PLAY_SELF_SEED").wrapping_mul(1_000_003)
+            });
+            let mut dealer = (Generator::new(), StdRng::seed_from_u64(1000 + dealing + first_round as u64), 10);
             std::thread::spawn(move || while dealt.send(fresh_deal(&mut dealer)).is_ok() {});
         }
         // The same threads play every round.
         let workers = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
         let started = std::time::Instant::now();
         for round in first_round..=last_round {
+            set_oracle(oracle_at(round));
+            // The temperature of the slope, annealed geometrically down to
+            // that of the games.
+            let annealed = if learning == Learning::FreeEnergy {
+                let done = if anneal_rounds == 0 {
+                    1.0
+                } else {
+                    (round.saturating_sub(anneal_start) as f64 / anneal_rounds as f64).min(1.0)
+                };
+                anneal_from * (temperature / anneal_from).powf(done)
+            } else {
+                temperature
+            };
             let deals: Vec<usize> = if pool.len() == batch {
                 (0..batch).collect()
             } else {
@@ -2217,7 +5693,9 @@ mod tests {
             let chunk = batch.div_ceil(threads);
             let (learners_now, pool_now, past, bonus_now) = (&learners, &pool, &snapshots, bonus);
             let watching = round % report == 0 || round == last_round;
-            type Results = (Vec<Vec<f64>>, Vec<usize>, f64, Vec<serde_json::Value>, Vec<(f64, usize)>);
+            type Results = (Vec<Vec<f64>>, Vec<usize>, f64, Vec<serde_json::Value>, Vec<Tally>, Vec<Vec<Gathered>>);
+            let gathering = learning == Learning::FreeEnergy
+                && ((units == Units::Fitted && round == first_round && !resumed) || watching);
             let results: Vec<Results> = workers.install(|| {
                 deals
                     .par_chunks(chunk)
@@ -2230,7 +5708,8 @@ mod tests {
                             let mut counts = vec![0; learners_now.len()];
                             let mut entropy = 0.0;
                             let mut sampled = Vec::new();
-                            let mut lost = vec![(0.0, 0); learners_now.len()];
+                            let mut lost = vec![Tally::default(); learners_now.len()];
+                            let mut gathered: Vec<Vec<Gathered>> = vec![Vec::new(); learners_now.len()];
                             for (d, &deal) in deals.iter().enumerate() {
                                 let json = &pool_now[deal];
                                 let system: GameState<()> = serde_json::from_str(json).unwrap();
@@ -2331,40 +5810,125 @@ mod tests {
                                             .map(|c| -c.1 * c.1.ln())
                                             .sum();
                                         entropy += spread;
-                                        for (j, (entries, chance)) in d.cards.iter().enumerate() {
-                                            let wanted = if j == d.chosen { 1.0 } else { 0.0 };
-                                            // The slope of the entropy of the
-                                            // choice with this card's score.
-                                            let log = if *chance > 0.0 { chance.ln() } else { 0.0 };
-                                            let spreading = -chance * (log + spread);
-                                            let g = (advantage * (wanted - chance) + bonus_now * spreading) / temperature;
-                                            learners_now[d.learner].network.add_gradient(entries, g, &mut gradients[d.learner]);
-                                        }
-                                        if let Some(values) = &d.played_out {
-                                            let weight = playout_weights[d.learner % playout_weights.len()];
-                                            if weight != 0.0 {
-                                                // The chances at the softened
-                                                // temperature, from those at
-                                                // self-play's.
-                                                let odds: Vec<f64> = d.cards.iter().map(|c| c.1.powf(1.0 / softened)).collect();
-                                                let sum: f64 = odds.iter().sum();
-                                                let soft: Vec<f64> = odds.iter().map(|o| o / sum).collect();
-                                                let mean: f64 = values.iter().zip(&soft).map(|(v, p)| v * p).sum();
-                                                for (((entries, _), value), p) in d.cards.iter().zip(values).zip(&soft) {
-                                                    let g = weight * p * (value - mean) / (playouts.share * softened * temperature);
-                                                    learners_now[d.learner].network.add_gradient(entries, g, &mut gradients[d.learner]);
+                                        let model = &learners_now[d.learner];
+                                        if learning == Learning::FreeEnergy {
+                                            if let Some(values) = &d.played_out {
+                                                // The slope of the free energy
+                                                // at the annealed temperature,
+                                                // over the runs, each run's
+                                                // slope shared among its cards.
+                                                let all: Vec<f64> = d.cards.iter().map(|(e, _)| model.network.score_of(e)).collect();
+                                                let mut worth = vec![0.0; d.runs];
+                                                for (&r, &v) in d.run.iter().zip(values) {
+                                                    worth[r] = v;
+                                                }
+                                                let (scores, shares) = run_scores(&d.run, &all, d.runs, annealed);
+                                                let slope = free_energy_slope(&scores, &worth, annealed);
+                                                for (((entries, _), &r), share) in d.cards.iter().zip(&d.run).zip(&shares) {
+                                                    model.network.add_gradient_of(entries, d.weight * slope[r] * share, &mut gradients[d.learner]);
+                                                }
+                                                // How far the free energy at
+                                                // the games' temperature falls
+                                                // short of the best run.
+                                                let best = worth.iter().copied().fold(f64::MIN, f64::max);
+                                                let free = free_energy_of(&d.run, &all, d.runs, &worth, temperature);
+                                                let (scores, _) = run_scores(&d.run, &all, d.runs, temperature);
+                                                let n = scores.len() as f64;
+                                                let (score_mean, worth_mean) = (scores.iter().sum::<f64>() / n, worth.iter().sum::<f64>() / n);
+                                                let tally = &mut lost[d.learner];
+                                                tally.short += best - free;
+                                                for (s, v) in scores.iter().zip(&worth) {
+                                                    tally.across += d.weight * (s - score_mean) * (v - worth_mean);
+                                                    tally.squares += d.weight * (s - score_mean) * (s - score_mean);
+                                                }
+                                                if gathering && d.mirror != 2 {
+                                                    gathered[d.learner].push((all, d.run.clone(), d.runs, worth, d.weight));
                                                 }
                                             }
+                                        } else if learning == Learning::Playouts {
+                                            if let Some(values) = &d.played_out {
+                                                // Fits the scores to the
+                                                // tricks, and their
+                                                // differences to those of the
+                                                // tricks, by least squares,
+                                                // each square divided by
+                                                // that of its accuracy.
+                                                let scores: Vec<f64> =
+                                                    d.cards.iter().map(|(entries, _)| model.network.score_of(entries)).collect();
+                                                let n = values.len() as f64;
+                                                let value_mean = values.iter().sum::<f64>() / n;
+                                                let score_mean = scores.iter().sum::<f64>() / n;
+                                                for (((entries, _), &value), &score) in d.cards.iter().zip(values).zip(&scores) {
+                                                    let (apart, value_apart) = (score - score_mean, value - value_mean);
+                                                    let (miss, miss_apart) = (score - value, apart - value_apart);
+                                                    let (level, choice) = (playouts.level.powi(-2), playouts.apart.powi(-2));
+                                                    let off = level * miss + choice * miss_apart;
+                                                    let w = d.weight;
+                                                    let tally = &mut lost[d.learner];
+                                                    tally.off += miss * miss / n;
+                                                    tally.off_apart += miss_apart * miss_apart / n;
+                                                    tally.chi_squared += (level * miss * miss + choice * miss_apart * miss_apart) / n;
+                                                    tally.across += w * apart * value_apart;
+                                                    tally.squares += w * apart * apart;
+                                                    tally.weights += w;
+                                                    tally.scores += w * score;
+                                                    tally.tricks += w * value;
+                                                    model.network.add_gradient_of(entries, -w * off, &mut gradients[d.learner]);
+                                                }
+                                            }
+                                        } else {
+                                            for (j, (entries, chance)) in d.cards.iter().enumerate() {
+                                                let wanted = if j == d.chosen { 1.0 } else { 0.0 };
+                                                // The slope of the entropy of the
+                                                // choice with this card's score.
+                                                let log = if *chance > 0.0 { chance.ln() } else { 0.0 };
+                                                let spreading = -chance * (log + spread);
+                                                let g = (advantage * (wanted - chance) + bonus_now * spreading) / temperature;
+                                                learners_now[d.learner].network.add_gradient_of(entries, g, &mut gradients[d.learner]);
+                                            }
+                                            if let Some(values) = &d.played_out {
+                                                let weight = playout_weights[d.learner % playout_weights.len()];
+                                                if weight != 0.0 {
+                                                    // The chances at the softened
+                                                    // temperature, from those at
+                                                    // self-play's.
+                                                    let odds: Vec<f64> = d.cards.iter().map(|c| c.1.powf(1.0 / softened)).collect();
+                                                    let sum: f64 = odds.iter().sum();
+                                                    let soft: Vec<f64> = odds.iter().map(|o| o / sum).collect();
+                                                    let mean: f64 = values.iter().zip(&soft).map(|(v, p)| v * p).sum();
+                                                    for (((entries, _), value), p) in d.cards.iter().zip(values).zip(&soft) {
+                                                        let g = weight * d.weight * p * (value - mean) / (softened * temperature);
+                                                        learners_now[d.learner].network.add_gradient_of(entries, g, &mut gradients[d.learner]);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if let Some(values) = &d.played_out {
+                                            // Chosen by runs, the likeliest
+                                            // run.
+                                            let chance = |a: usize| -> f64 {
+                                                if d.run.is_empty() {
+                                                    d.cards[a].1
+                                                } else {
+                                                    d.run.iter().zip(&d.cards).filter(|(&r, _)| r == d.run[a]).map(|(_, c)| c.1).sum()
+                                                }
+                                            };
                                             let likeliest =
-                                                (0..values.len()).max_by(|&a, &b| d.cards[a].1.total_cmp(&d.cards[b].1)).unwrap();
-                                            lost[d.learner].0 += values.iter().copied().fold(f64::MIN, f64::max) - values[likeliest];
-                                            lost[d.learner].1 += 1;
+                                                (0..values.len()).max_by(|&a, &b| chance(a).total_cmp(&chance(b))).unwrap();
+                                            lost[d.learner].lost += values.iter().copied().fold(f64::MIN, f64::max) - values[likeliest];
+                                            lost[d.learner].choices += 1;
+                                            if d.mirror > 0 {
+                                                let tally = &mut lost[d.learner];
+                                                tally.paired_lost[d.mirror as usize - 1] +=
+                                                    values.iter().copied().fold(f64::MIN, f64::max) - values[likeliest];
+                                                tally.paired[d.mirror as usize - 1] += 1;
+                                            }
                                         }
                                         counts[d.learner] += 1;
                                     }
                                 }
                             }
-                            (gradients, counts, entropy, sampled, lost)
+                            (gradients, counts, entropy, sampled, lost, gathered)
                         }
                     })
                     .collect()
@@ -2376,12 +5940,73 @@ mod tests {
             let entropy: f64 = results.iter().map(|r| r.2).sum::<f64>() / decisions.max(1) as f64;
             bonus = if entropy < entropy_target { bonus * 1.05 } else { bonus * 0.95 }.clamp(1e-4, 1.0);
             for result in &results {
-                for (total, (lost, n)) in playout_losses.iter_mut().zip(&result.4) {
-                    total.0 += lost;
-                    total.1 += n;
+                for (total, tally) in playout_losses.iter_mut().zip(&result.4) {
+                    total.add(tally);
                 }
             }
-            for (i, learner) in learners.iter_mut().enumerate() {
+            // Learning from playouts, a learner whose scores are not yet
+            // tricks, as those of self-play are not, first has them made as
+            // near to the tricks as one factor makes them, which keeps the
+            // order of its cards: the step of that round is skipped.  A run
+            // that resumes one of these has its scores in tricks already.
+            let calibrating = (learning == Learning::Playouts || (learning == Learning::FreeEnergy && units != Units::Cautious))
+                && round == first_round
+                && !resumed;
+            if calibrating && units == Units::Fitted && learning == Learning::FreeEnergy {
+                // The scale of each learner's scores that makes the free
+                // energy at the games' temperature of this round's choices
+                // played out highest, found by golden section on its log.
+                for (i, learner) in learners.iter_mut().enumerate() {
+                    let choices: Vec<&Gathered> = results.iter().flat_map(|r| &r.5[i]).collect();
+                    // At the temperature that the anneal starts from (1 trick
+                    // by default), whether or not it anneals, where the free
+                    // energy is curved in the scale: at a cold T_opp any
+                    // scale that makes the play nearly greedy does as well.
+                    // The scores' fixed point is the worth at every T, so the
+                    // scale found at one T serves at all.
+                    let scale = best_scale(&choices, anneal_from);
+                    learner.network.scale_scores(scale);
+                    scales[i] *= scale;
+                    println!(
+                        "learner {}'s scores are multiplied by {scale:.4}, which makes the free energy at {anneal_from} of {} choices highest",
+                        i + 1,
+                        choices.len()
+                    );
+                }
+            }
+            // As a reading of how well the scores are calibrated in tricks,
+            // the scale that would make the free energy highest at three
+            // temperatures, which is 1 at each for scores that are the worth.
+            let calibration: Option<Vec<[f64; 3]>> = (learning == Learning::FreeEnergy && watching && !calibrating).then(|| {
+                (0..learners.len())
+                    .map(|i| {
+                        let choices: Vec<&Gathered> = results.iter().flat_map(|r| &r.5[i]).collect();
+                        [1.0, 0.3, 0.1].map(|t| best_scale(&choices, t))
+                    })
+                    .collect()
+            });
+            if calibrating && !(units == Units::Fitted && learning == Learning::FreeEnergy) {
+                for (i, learner) in learners.iter_mut().enumerate() {
+                    let mut tally = Tally::default();
+                    for result in &results {
+                        tally.add(&result.4[i]);
+                    }
+                    let (factor, shift) = tally.fit();
+                    if factor.is_finite() && factor > 0.0 {
+                        learner.network.scale_scores(factor);
+                        scales[i] *= factor;
+                        if playouts.level.is_finite() {
+                            learner.shift_scores(shift);
+                            println!("learner {}'s scores are multiplied by {factor:.4} and {shift:+.3} added, to be tricks", i + 1);
+                        } else {
+                            println!("learner {}'s scores are multiplied by {factor:.4} to be tricks", i + 1);
+                        }
+                    } else {
+                        println!("learner {}'s scores are left as they are: {factor}", i + 1);
+                    }
+                }
+            }
+            for (i, learner) in learners.iter_mut().enumerate().filter(|_| !calibrating) {
                 let gradient: Vec<f64> = (0..learner.network.params.len())
                     .map(|j| results.iter().map(|r| r.0[i][j]).sum::<f64>() / counts[i].max(1) as f64)
                     .collect();
@@ -2390,10 +6015,57 @@ mod tests {
                 } else {
                     1.0
                 };
+                // The step in the units of the weights before the scores were
+                // multiplied, which Adam does not see in the slope, as its
+                // steps do not depend on the slope's size.
+                let scale = scales[i];
+                if scale != 1.0 {
+                    learner.network.scale_scores(1.0 / scale);
+                }
+                if noise_on {
+                    if noise.len() <= i {
+                        noise.push((vec![0.0; gradient.len()], vec![0.0; gradient.len()], 0));
+                    }
+                    let (sums, squares, rounds) = &mut noise[i];
+                    for ((sum, square), g) in sums.iter_mut().zip(squares.iter_mut()).zip(&gradient) {
+                        *sum += g;
+                        *square += g * g;
+                    }
+                    *rounds += 1;
+                }
+                let rate = rate * cooled(round);
                 for p in &mut learner.network.params {
                     *p *= 1.0 - rate * ramp * decay;
                 }
                 adams[i].step(&mut learner.network.params, &gradient, rate * ramp);
+                if scale != 1.0 {
+                    learner.network.scale_scores(scale);
+                }
+            }
+            if noise_on && watching && noise.first().is_some_and(|n| n.2 > 1) {
+                // For each learner, the mean slope's square, less what its
+                // noise adds to it, against the variance of one round's
+                // slope: summed over the weights, and over the weights each
+                // in units of its own noise.
+                let each: Vec<String> = noise
+                    .iter()
+                    .map(|(sums, squares, rounds)| {
+                        let r = *rounds as f64;
+                        let (mut signal, mut spread, mut whitened) = (0.0, 0.0, 0.0);
+                        for (sum, square) in sums.iter().zip(squares) {
+                            let mean = sum / r;
+                            let variance = (square / r - mean * mean) * r / (r - 1.0);
+                            let squared = mean * mean - variance / r;
+                            signal += squared;
+                            spread += variance;
+                            if variance > 0.0 {
+                                whitened += squared / variance;
+                            }
+                        }
+                        format!("{signal:.3e}/{spread:.3e} = {:.4}, whitened {whitened:.2}", signal / spread)
+                    })
+                    .collect();
+                println!("round {round}: over {} rounds, each learner's slope squared against the variance of a round's: {}", noise[0].2, each.join("; "));
             }
             for result in results {
                 for mut game in result.3 {
@@ -2491,16 +6163,79 @@ mod tests {
                         .collect();
                     print!(", the test data's choices lose {} tricks a play", losses.join(", "));
                 }
-                if playouts.share > 0.0 {
+                if playouts.share > 0.0 || playouts.per_game > 0 {
                     let lost: Vec<String> = playout_losses
                         .iter()
-                        .map(|&(lost, n)| format!("{:.4} ({n})", lost / n.max(1) as f64))
+                        .map(|t| format!("{:.4} ({})", t.lost / t.choices.max(1) as f64, t.choices))
                         .collect();
                     print!(
                         ", the likeliest cards lose {} tricks a play to the best played out",
                         lost.join(", ")
                     );
-                    playout_losses.iter_mut().for_each(|l| *l = (0.0, 0));
+                    if playouts.mirror {
+                        let paired: Vec<String> = playout_losses
+                            .iter()
+                            .map(|t| {
+                                let [a, b] = [0, 1].map(|k| t.paired_lost[k] / t.paired[k].max(1) as f64);
+                                format!("{a:.4} and {b:.4} ({})", t.paired[1])
+                            })
+                            .collect();
+                        print!(", of those also played out mirrored and of their twins {}", paired.join(", "));
+                    }
+                    if learning == Learning::FreeEnergy {
+                        let short: Vec<String> = playout_losses
+                            .iter()
+                            .map(|t| format!("{:.4}", t.short / t.choices.max(1) as f64))
+                            .collect();
+                        print!(
+                            ", the free energy at {temperature} falls short of the best by {} tricks a play, at the temperature {annealed:.4}",
+                            short.join(", ")
+                        );
+                        // How consistent each learner's steps are: the mean
+                        // over its weights that have moved of Adam's |m|/√v,
+                        // near 1 when each step goes the same way and far
+                        // below it when the steps are mostly noise.
+                        let consistency: Vec<String> = adams
+                            .iter()
+                            .map(|adam| {
+                                let (first, second, steps) = adam.parts();
+                                // With Adam's corrections for its start.
+                                let t = steps.max(1) as f64;
+                                let corrected = (1.0 - 0.999f64.powf(t)).sqrt() / (1.0 - 0.9f64.powf(t));
+                                let moved: Vec<f64> = first
+                                    .iter()
+                                    .zip(second)
+                                    .filter(|(_, &v)| v > 0.0)
+                                    .map(|(m, v)| corrected * m.abs() / v.sqrt())
+                                    .collect();
+                                format!("{:.3}", moved.iter().sum::<f64>() / moved.len().max(1) as f64)
+                            })
+                            .collect();
+                        print!(", the steps' |m|/√v is {}", consistency.join(", "));
+                        if let Some(calibration) = &calibration {
+                            let scales: Vec<String> = calibration
+                                .iter()
+                                .map(|c| format!("{:.2}/{:.2}/{:.2}", c[0], c[1], c[2]))
+                                .collect();
+                            print!(", and this round's free energy is highest with the scores times {} at 1/0.3/0.1", scales.join(", "));
+                        }
+                    }
+                    if learning == Learning::Playouts {
+                        let mean = |t: &Tally, sum: f64| sum / t.choices.max(1) as f64;
+                        let off: Vec<String> =
+                            playout_losses.iter().map(|t| format!("{:.3}", mean(t, t.off).sqrt())).collect();
+                        let apart: Vec<String> =
+                            playout_losses.iter().map(|t| format!("{:.3}", mean(t, t.off_apart).sqrt())).collect();
+                        let chi: Vec<String> =
+                            playout_losses.iter().map(|t| format!("{:.2}", mean(t, t.chi_squared))).collect();
+                        print!(
+                            ", their scores miss the tricks by {}, and their differences by {} (root mean square), and the squares fitted come to {} a card",
+                            off.join(", "),
+                            apart.join(", "),
+                            chi.join(", ")
+                        );
+                    }
+                    playout_losses.iter_mut().for_each(|l| *l = Tally::default());
                 }
                 println!();
                 if let Ok(path) = std::env::var("PLAY_SELF_WEIGHTS") {
@@ -2521,6 +6256,8 @@ mod tests {
                         league: league_of(&snapshots),
                     }
                     .write(&path);
+                    let words: Vec<String> = scales.iter().map(|s| s.to_string()).collect();
+                    std::fs::write(format!("{path}.scales"), words.join(" ") + "\n").unwrap();
                 }
             }
         }
@@ -2590,6 +6327,91 @@ mod tests {
         snapshots[..first].iter().chain(&snapshots[last..]).cloned().collect()
     }
 
+    /// Writes the play model file `PLAY_MODEL_FILE` to `PLAY_MODEL_OUT` with
+    /// its learners' states of Adam left out, so that a run resumed from it
+    /// takes up the same weights and league with a fresh Adam: to see what a
+    /// fresh Adam alone does to a run.
+    #[test]
+    #[ignore]
+    fn without_adam() {
+        let mut file = model_file::ModelFile::read(&std::env::var("PLAY_MODEL_FILE").expect("PLAY_MODEL_FILE"));
+        file.learners.iter_mut().for_each(|learner| learner.adam = None);
+        file.write(&std::env::var("PLAY_MODEL_OUT").expect("PLAY_MODEL_OUT"));
+    }
+
+    /// Folds [`Table::Contract`] of the model of [`V2_BIG`] in
+    /// `PLAY_FOLD_FROM` into [`Table::Trick`], as [`V2_BIG_NO_CONTRACT`]
+    /// says: for each role and play, the states of the contract are weighed
+    /// by how often a card that could be played looks them up, in
+    /// `PLAY_FOLD_DEALS` (2000) contest deals that the model plays in every
+    /// seat.  Each card's score then changes by its contract entry less their
+    /// mean, before the hidden layers.  Says on other deals how often the
+    /// folded model would play another card, and writes it as a play model
+    /// file to `PLAY_FOLD_OUT`, a learner with itself as its league, and as
+    /// weights to `PLAY_FOLD_TEXT` (a name that ends `-v2-big-no-contract.txt`).
+    #[test]
+    #[ignore]
+    fn fold_the_contract_into_the_trick() {
+        let old = read_model(&std::env::var("PLAY_FOLD_FROM").expect("PLAY_FOLD_FROM"));
+        assert_eq!(old.shape.name, V2_BIG.name);
+        let offset = |table: Table| old.shape.tables.iter().take_while(|&&t| t != table).map(|t| t.size()).sum::<usize>();
+        let (contract, trick, size) = (offset(Table::Contract), offset(Table::Trick), Table::Contract.size());
+        assert_eq!(size / 6, Table::Trick.size() / 4);
+        let convention = crate::BiddingSystem::Sayc.convention();
+        let mut counts = vec![0.0; size];
+        for mut game in contest::deals(17, number("PLAY_FOLD_DEALS", 2000)) {
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    for card in view.legal() {
+                        for &e in &old.entries(&view, card).one {
+                            if (contract..contract + size).contains(&e) {
+                                counts[e - contract] += 1.0;
+                            }
+                        }
+                    }
+                }
+                let card = model_card(&old, &game, &convention);
+                game.play(card);
+            }
+        }
+        let states: Vec<f64> = (0..6).map(|c| counts.iter().skip(c).step_by(6).sum()).collect();
+        let all: f64 = states.iter().sum();
+        println!("the states of the contract, beaten to made: {:?}", states.iter().map(|n| format!("{:.3}", n / all)).collect::<Vec<_>>());
+        let mut folded = old.clone();
+        for entry in 0..size / 6 {
+            let total: f64 = counts[entry * 6..entry * 6 + 6].iter().sum();
+            for c in 0..6 {
+                let share = if total > 0.0 { counts[entry * 6 + c] / total } else { 1.0 / 6.0 };
+                for t in 0..4 {
+                    folded.network.add_entry(contract + entry * 6 + c, trick + entry * 4 + t, share);
+                }
+            }
+        }
+        let folded = folded.without_tables(&[Table::Contract]).grown_to(&V2_BIG_NO_CONTRACT).unwrap();
+        let (mut views, mut differ) = (0, 0);
+        for mut game in contest::deals(18, number("PLAY_FOLD_CHECK", 300)) {
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    if view.legal().len() > 1 {
+                        views += 1;
+                        differ += (view.best(&old) != view.best(&folded)) as usize;
+                    }
+                }
+                let card = model_card(&old, &game, &convention);
+                game.play(card);
+            }
+        }
+        println!("the folded model would play another card in {differ} of {views} choices ({:.2}%)", 100.0 * differ as f64 / views as f64);
+        model_file::ModelFile {
+            round: 0,
+            best: folded.clone(),
+            learners: vec![model_file::Learner { model: folded.clone(), adam: None }],
+            league: vec![(0, folded.clone())],
+        }
+        .write(&std::env::var("PLAY_FOLD_OUT").expect("PLAY_FOLD_OUT"));
+        folded.network.write(&std::env::var("PLAY_FOLD_TEXT").expect("PLAY_FOLD_TEXT"));
+    }
+
     /// Writes a play model file (see `model_file`) to `PLAY_MODEL_FILE` for a
     /// run of self-play that did not write one: the weights in the file
     /// `PLAY_WEIGHTS` after round `PLAY_ROUND`, as the game's model and as a
@@ -2602,7 +6424,7 @@ mod tests {
     fn make_play_model_file() {
         let shape = shape_of("PLAY_SHAPE");
         let read = |path: &str| {
-            let network = Network::read(path, shape.entries(), shape.hidden, shape.second);
+            let network = Network::read(path, shape.entries(), shape.layers, shape.heads.count());
             Model { shape, network }
         };
         let weights = read(&std::env::var("PLAY_WEIGHTS").expect("PLAY_WEIGHTS"));
@@ -2645,7 +6467,7 @@ mod tests {
                 .strip_suffix(".txt")
                 .and_then(|stem| SHAPES.iter().filter(|s| stem.ends_with(&format!("-{}", s.name))).max_by_key(|s| s.name.len()));
             let shape = named.copied().unwrap_or_else(|| shape_of("PLAY_SHAPE"));
-            Model { shape, network: Network::read(path, shape.entries(), shape.hidden, shape.second) }
+            Model { shape, network: Network::read(path, shape.entries(), shape.layers, shape.heads.count()) }
         }
     }
 
@@ -2912,6 +6734,1189 @@ mod tests {
             .with_model(model.clone())
             .with_deals(100);
         time("playout (100 deals)", Box::new(move |g| player.play(g)));
+    }
+
+    /// How long views and entries take with the players' beliefs and
+    /// without.
+    #[test]
+    #[ignore]
+    fn time_views_with_beliefs() {
+        let old = Model::new(&V2_TRUMPS, 3);
+        let new = old.grown_to(&V2_TRUMPS_BELIEFS).unwrap();
+        let mut rng = StdRng::seed_from_u64(14);
+        let games: Vec<(GameState<()>, std::sync::Arc<Convention>)> = crate::ai::opening_lead::candidates::opening_leads(45, 30)
+            .iter()
+            .map(|game| {
+                let convention = game.system.convention();
+                let mut game = game.without_connections();
+                let leader = game.turn().unwrap();
+                let legal: Vec<Card> = game.hands[leader].collect();
+                game.play(legal[0]);
+                for _ in 0..rng.gen_range(0..40) {
+                    let legal: Vec<Card> = game.could_be_played().collect();
+                    game.play(legal[rng.gen_range(0..legal.len())]);
+                }
+                (game, convention)
+            })
+            .collect();
+        let time = |what: &str, f: &dyn Fn(&GameState<()>, &Convention) -> f64| {
+            let started = std::time::Instant::now();
+            let mut sum = 0.0;
+            let n = number("PLAY_TIME_REPEATS", 50) as u32;
+            for _ in 0..n {
+                for (game, convention) in &games {
+                    sum += f(game, convention);
+                }
+            }
+            println!("{what}: {:?} a view ({sum})", started.elapsed() / (n * games.len() as u32));
+        };
+        let scores = |model: &Model, game: &GameState<()>, convention: &Convention| -> f64 {
+            View::new(game, convention).map_or(0.0, |view| view.legal().map(|card| model.score(&view, card)).sum())
+        };
+        time("a view without beliefs", &|game, convention| View::new(game, convention).map_or(0.0, |v| v.mine.len() as f64));
+        time("scores without beliefs", &|game, convention| scores(&old, game, convention));
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
+        time("a view with beliefs", &|game, convention| View::new(game, convention).map_or(0.0, |v| v.mine.len() as f64));
+        time("scores of the old shape with beliefs", &|game, convention| scores(&old, game, convention));
+        time("scores of the new shape with beliefs", &|game, convention| scores(&new, game, convention));
+        let later2 = Model::new(&V2_TRUMPS_HISTORY_LATER2, 3);
+        let later3 = later2.grown_to(&V2_TRUMPS_HISTORY_LATER3).unwrap();
+        time("scores with Later2", &|game, convention| scores(&later2, game, convention));
+        time("scores with Later3", &|game, convention| scores(&later3, game, convention));
+        let knots = later2.grown_to(&V2_TRUMPS_HISTORY_LATER3_KNOTS).unwrap();
+        time("scores with Later3Knots", &|game, convention| scores(&knots, game, convention));
+        let suit_tricks = Model::new(shape_spec("Trick+SuitTricks/16"), 3);
+        time("scores with Trick+SuitTricks", &|game, convention| scores(&suit_tricks, game, convention));
+    }
+
+    /// A model grown into a shape of several heads scores every card as it
+    /// did, whichever head scores it, and the heads are chosen by the role:
+    /// every head scores some cards.
+    #[test]
+    fn a_model_given_heads_scores_as_it_did() {
+        let mut rng = StdRng::seed_from_u64(13);
+        let mut old = Model::new(&V2_TRUMPS_HISTORY_LATER2, 4);
+        old.network.params.iter_mut().for_each(|p| *p = rng.gen_range(-0.3..0.3));
+        for shape in [
+            &V2_TRUMPS_HISTORY_LATER2_SIDES,
+            &V2_TRUMPS_HISTORY_LATER2_DEFENDERS,
+            &V2_TRUMPS_HISTORY_LATER2_ROLES,
+            &V2_TRUMPS_HISTORY_LATER2_DEFENCE_NT,
+        ] {
+            let new = old.grown_to(shape).unwrap();
+            assert_eq!(new.network.params.len(), shape.size());
+            assert!(new.grown_to(shape).is_some() && new.grown_to(&V2_TRUMPS_HISTORY_LATER2).is_none());
+            let mut used = vec![0; shape.heads.count()];
+            for game in crate::ai::opening_lead::candidates::opening_leads(43, 12) {
+                let convention = game.system.convention();
+                let mut game = game.without_connections();
+                while !game.hand_done {
+                    if let Some(view) = View::new(&game, &convention) {
+                        for card in view.legal() {
+                            used[new.entries(&view, card).head] += 1;
+                            let (a, b) = (old.score(&view, card), new.score(&view, card));
+                            assert!((a - b).abs() < 1e-9, "{}: {a} against {b}", shape.name);
+                        }
+                    }
+                    let legal: Vec<Card> = game.could_be_played().collect();
+                    game.play(legal[rng.gen_range(0..legal.len())]);
+                }
+            }
+            assert!(used.iter().all(|&n| n > 0), "{}: {used:?}", shape.name);
+        }
+    }
+
+    #[test]
+    fn a_model_grown_to_read_beliefs_scores_as_it_did() {
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
+        let old = Model::new(&V2_TRUMPS, 3);
+        let new = old.grown_to(&V2_TRUMPS_BELIEFS).unwrap();
+        let mut rng = StdRng::seed_from_u64(12);
+        let mut weighted = 0;
+        for game in crate::ai::opening_lead::candidates::opening_leads(41, 20) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    for card in view.legal() {
+                        let entries = new.entries(&view, card);
+                        let total: f64 = entries.weighted.iter().map(|w| w.1).sum();
+                        assert!((total - 2.0).abs() < 1e-9, "the chances of each table sum to {total}");
+                        weighted += entries.weighted.len();
+                        let (a, b) = (old.score(&view, card), new.score(&view, card));
+                        assert!((a - b).abs() < 1e-9, "{a} against {b}");
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        assert!(weighted > 2000, "only {weighted} weighted entries");
+    }
+
+    #[test]
+    fn beliefs_mixed_with_the_truth_are_mixed_entry_by_entry() {
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
+        let models = [
+            Model::new(&V2_TRUMPS, 3).grown_to(&V2_TRUMPS_BELIEFS).unwrap(),
+            Model::new(&V2_TRUMPS_HISTORY_LATER2, 3).grown_to(&V2_TRUMPS_HISTORY_LATER3).unwrap(),
+            Model::new(shape_spec("Trick+SuitTricks/16"), 3),
+        ];
+        let mut rng = StdRng::seed_from_u64(14);
+        let mut compared = 0;
+        // The chances of the weighted entries of `model` in the views of
+        // `game` with the beliefs `lambda` the truth, each table's summing
+        // to 1.
+        let chances = |model: &Model, game: &GameState<()>, convention: &Convention, lambda: f64| {
+            set_oracle(lambda);
+            let view = View::new(game, convention);
+            set_oracle(0.0);
+            let view = view?;
+            let tables =
+                model.shape.tables.iter().filter(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan)).count();
+            let mut chances = std::collections::BTreeMap::<(Card, usize), f64>::new();
+            for card in view.legal() {
+                let weighted = model.entries(&view, card).weighted;
+                let total: f64 = weighted.iter().map(|w| w.1).sum();
+                assert!((total - tables as f64).abs() < 1e-9, "the chances of {tables} tables sum to {total}");
+                for (entry, chance) in weighted {
+                    *chances.entry((card, entry)).or_default() += chance;
+                }
+            }
+            Some(chances)
+        };
+        for game in crate::ai::opening_lead::candidates::opening_leads(47, 12) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                for model in &models {
+                    let (Some(believed), Some(truth), Some(half)) = (
+                        chances(model, &game, &convention, 0.0),
+                        chances(model, &game, &convention, 1.0),
+                        chances(model, &game, &convention, 0.5),
+                    ) else {
+                        continue;
+                    };
+                    for (key, &chance) in &truth {
+                        assert_eq!(chance, 1.0, "the truth is one way the cards lie");
+                        assert!(believed.get(key).is_some_and(|&c| c > 0.0), "the beliefs rule out the truth");
+                    }
+                    for (key, &chance) in &half {
+                        let mixed = 0.5 * believed.get(key).copied().unwrap_or(0.0) + 0.5 * truth.get(key).copied().unwrap_or(0.0);
+                        assert!((chance - mixed).abs() < 1e-12, "{chance} against {mixed}");
+                        compared += 1;
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        assert!(compared > 2000, "only {compared} compared");
+    }
+
+    #[test]
+    fn a_suit_is_cashed_from_the_top() {
+        let bits = |ranks: &[u8]| ranks.iter().fold(0u16, |b, &r| b | 1 << r);
+        let (ours, opponents) = ([0, 2], [1, 3]);
+        // A K Q against small cards: three tricks.
+        let hands = [bits(&[14, 13, 12]), bits(&[5, 4, 3]), bits(&[2]), bits(&[9, 8])];
+        assert_eq!(cash(hands, ours, opponents, [false; 2]), 3);
+        // A Q against the king: one trick, then the king wins.
+        let hands = [bits(&[14, 12]), bits(&[13, 3]), bits(&[2]), bits(&[9, 8])];
+        assert_eq!(cash(hands, ours, opponents, [false; 2]), 1);
+        // A K J against a doubleton queen: the queen drops under the king,
+        // and the jack is the best card left.
+        let hands = [bits(&[14, 13, 11]), bits(&[12, 3]), bits(&[2, 4]), bits(&[9, 8, 7])];
+        assert_eq!(cash(hands, ours, opponents, [false; 2]), 3);
+        // A K Q with a void opponent who can ruff: nothing.
+        let hands = [bits(&[14, 13, 12]), 0, bits(&[2]), bits(&[9, 8])];
+        assert_eq!(cash(hands, ours, opponents, [true, false]), 0);
+        // Partner's long suit runs once the opponents are out of it, at most
+        // the most that is counted.
+        let hands = [bits(&[14]), bits(&[3]), bits(&[13, 12, 11, 10, 9, 8]), bits(&[2])];
+        assert_eq!(cash(hands, ours, opponents, [false; 2]), RUN_MOST);
+        // The run odds add up as independent parts do.
+        let a = [0.5, 0.5, 0.0, 0.0, 0.0];
+        assert_eq!(add_runs(&a, &a), [0.25, 0.5, 0.25, 0.0, 0.0]);
+        let b = [0.0, 0.0, 0.0, 1.0, 0.0];
+        assert_eq!(add_runs(&b, &b), [0.0, 0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_planned_suit_keeps_its_transport_and_ruffs() {
+        let bits = |ranks: &[u8]| ranks.iter().fold(0u16, |b, &r| b | 1 << r);
+        let (side, opponents) = ([0, 2], [1, 3]);
+        let state = |lead: u8, ours: [u8; 2], theirs: [u8; 2]| RunState { run: 0, lead, ours, ruffed: [0; 2], theirs };
+        // The ace alone opposite K Q J: cashed from the player's hand, the
+        // lead stays there and the suit is blocked after one trick, where
+        // cashing with no transport takes all of them.
+        let hands = [bits(&[14]), bits(&[5, 4, 3]), bits(&[13, 12, 11]), bits(&[9, 8, 7])];
+        assert_eq!(plan_step(hands, state(0, [0; 2], [0; 2]), side, opponents, false, false).run, 1);
+        assert_eq!(cash(hands, side, opponents, [false; 2]), 3);
+        // Small cards opposite a void with two trumps, the opponents holding
+        // the top cards: two ruffs, and then the lead is in the void hand.
+        let hands = [bits(&[5, 4, 3]), bits(&[14, 13]), 0, bits(&[12, 11, 2])];
+        let after = plan_step(hands, state(0, [0, 2], [0, 0]), side, opponents, false, true);
+        assert_eq!((after.run, after.lead, after.ours, after.ruffed), (1, 1, [0, 1], [0, 1]));
+        // ...the void hand on lead has none of the suit, so it stops after one;
+        // a hand on lead with the small cards ruffs again only by coming back.
+        // An opponent with none of the suit and a trump overruffs: no ruff.
+        let hands = [bits(&[5, 4, 3]), 0, 0, bits(&[12, 11, 2])];
+        assert_eq!(plan_step(hands, state(0, [0, 2], [3, 0]), side, opponents, false, true).run, 0);
+        // Cashing trumps draws the opponents': A K Q J against 3 2 and 5 4.
+        let hands = [bits(&[14, 13, 12, 11]), bits(&[3, 2]), bits(&[6]), bits(&[5, 4])];
+        let after = plan_step(hands, state(0, [4, 1], [2, 2]), side, opponents, true, true);
+        assert_eq!((after.run, after.theirs), (4, [0, 0]));
+    }
+
+    #[test]
+    fn the_run_odds_add_up_and_the_sure_run_is_the_least() {
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
+        let mut rng = StdRng::seed_from_u64(21);
+        let mut checked = 0;
+        let mut runs = [0usize; RUN_MOST + 1];
+        for game in crate::ai::opening_lead::candidates::opening_leads(53, 16) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention).filter(|v| v.beliefs.is_some()) {
+                    for card in view.legal() {
+                        let (odds, sure) = view.run_odds(card);
+                        let total: f64 = odds.iter().sum();
+                        assert!((total - 1.0).abs() < 1e-9, "the odds sum to {total}");
+                        let planned: f64 = view.run_plan(card).iter().sum();
+                        assert!((planned - 1.0).abs() < 1e-9, "the planned odds sum to {planned}");
+                        let least = odds.iter().position(|&p| p > 0.0).unwrap();
+                        assert_eq!(least, sure, "{odds:?}");
+                        runs[sure] += 1;
+                        checked += 1;
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        assert!(checked > 1000, "only {checked}");
+        // Some cards of every kind of run.
+        assert!(runs.iter().all(|&n| n > 0), "{runs:?}");
+    }
+
+    /// How often [`Table::RunOdds`]'s median run is [`Table::Run`]'s, and how
+    /// long each takes, over the views of random games.
+    #[test]
+    #[ignore]
+    fn compare_the_run_odds_with_the_run() {
+        let _ = LOCATIONS.set(match std::env::var("PLAY_SELF_LOCATIONS") {
+            Ok(path) => read_locations(&path),
+            Err(_) => (crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()),
+        });
+        let mut rng = StdRng::seed_from_u64(22);
+        let (mut same, mut within_one, mut cards) = (0, 0, 0);
+        let (mut plan_same, mut plan_within_one) = (0, 0);
+        let (mut odds_time, mut run_time, mut plan_time) = (std::time::Duration::ZERO, std::time::Duration::ZERO, std::time::Duration::ZERO);
+        let median = |odds: [f64; RUN_MOST + 1]| {
+            let mut sum = 0.0;
+            odds.iter()
+                .position(|&p| {
+                    sum += p;
+                    sum >= 0.5
+                })
+                .unwrap()
+        };
+        let mut table = [[0usize; RUN_MOST + 1]; RUN_MOST + 1];
+        for game in crate::ai::opening_lead::candidates::opening_leads(61, number("PLAY_GAMES", 40)) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                // Two views of each moment, so that each table works its own out.
+                if let (Some(a), Some(b)) = (View::new(&game, &convention), View::new(&game, &convention)) {
+                    if a.beliefs.is_some() {
+                        let started = std::time::Instant::now();
+                        let medians: Vec<usize> = a
+                            .legal()
+                            .map(|card| {
+                                let (odds, _) = a.run_odds(card);
+                                let mut sum = 0.0;
+                                odds.iter().position(|&p| {
+                                    sum += p;
+                                    sum >= 0.5
+                                })
+                                .unwrap()
+                            })
+                            .collect();
+                        odds_time += started.elapsed();
+                        let started = std::time::Instant::now();
+                        let theirs: Vec<usize> = b.legal().map(|card| b.run_median(card)).collect();
+                        run_time += started.elapsed();
+                        let started = std::time::Instant::now();
+                        let planned: Vec<usize> = a.legal().map(|card| median(a.run_plan(card))).collect();
+                        plan_time += started.elapsed();
+                        for ((&m, &r), &q) in medians.iter().zip(&theirs).zip(&planned) {
+                            same += usize::from(m == r);
+                            within_one += usize::from(m.abs_diff(r) <= 1);
+                            plan_same += usize::from(q == r);
+                            plan_within_one += usize::from(q.abs_diff(r) <= 1);
+                            table[r][m] += 1;
+                            cards += 1;
+                        }
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        println!(
+            "{cards} cards: the medians agree for {:.1}%, within one for {:.1}%; RunOdds {:?} a card, Run {:?} a card",
+            100.0 * same as f64 / cards as f64,
+            100.0 * within_one as f64 / cards as f64,
+            odds_time / cards as u32,
+            run_time / cards as u32
+        );
+        println!(
+            "RunPlan's medians agree with Run's for {:.1}%, within one for {:.1}%, at {:?} a card",
+            100.0 * plan_same as f64 / cards as f64,
+            100.0 * plan_within_one as f64 / cards as f64,
+            plan_time / cards as u32
+        );
+        println!("rows Run's median, columns RunOdds': {table:?}");
+    }
+
+    /// Whether [`View::run_splits`], the beliefs' chances of each card and
+    /// the deals that [`Table::Run`] makes agree on where each free card is.
+    #[test]
+    #[ignore]
+    fn the_splits_and_the_deals_put_the_cards_alike() {
+        let _ = LOCATIONS.set(match std::env::var("PLAY_SELF_LOCATIONS") {
+            Ok(path) => read_locations(&path),
+            Err(_) => (crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()),
+        });
+        let mut rng = StdRng::seed_from_u64(24);
+        let (mut worst_splits, mut worst_deals, mut views) = (0.0f64, 0.0f64, 0);
+        for game in crate::ai::opening_lead::candidates::opening_leads(61, 10) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention).filter(|v| v.beliefs.is_some()) {
+                    let seen = view.beliefs.as_ref().unwrap();
+                    let beliefs = seen.beliefs.as_ref().unwrap();
+                    let chances = beliefs.chances();
+                    let splits = view.run_splits(seen);
+                    let n = 400;
+                    let deals: Vec<Cards> = (0..n).map(|_| beliefs.deal(&mut rng)).collect();
+                    for c in seen.free {
+                        // The chance of the card in the player's first hidden hand, three ways.
+                        let by_chances = if seen.swapped { 1.0 - chances.card[crate::ai::locations::index(c)] } else { chances.card[crate::ai::locations::index(c)] };
+                        let suit = &splits[c.suit() as usize];
+                        let total: f64 = suit.iter().map(|s| s.1).sum();
+                        let by_splits = suit.iter().filter(|s| s.0[2] & 1 << c.rank() != 0).map(|s| s.1).sum::<f64>() / total;
+                        let by_deals = deals.iter().filter(|d| d.contains(c) != seen.swapped).count() as f64 / n as f64;
+                        let free_in_suit = seen.free.in_suit(c.suit()).len();
+                        if free_in_suit <= RUN_ODDS_MOST_FREE {
+                            worst_splits = worst_splits.max((by_splits - by_chances).abs());
+                        }
+                        worst_deals = worst_deals.max((by_deals - by_chances).abs());
+                        if (by_deals - by_chances).abs() > 0.15 || (free_in_suit <= RUN_ODDS_MOST_FREE && (by_splits - by_chances).abs() > 0.02) {
+                            println!("{c} (of {free_in_suit} free in its suit), swapped {}: chances {by_chances:.3}, splits {by_splits:.3}, deals {by_deals:.3}", seen.swapped);
+                        }
+                    }
+                    views += 1;
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        println!("{views} views: the splits differ from the chances by at most {worst_splits:.4}, the deals by at most {worst_deals:.4}");
+    }
+
+    /// Prints cards where the median of [`Table::RunPlan`] and that of
+    /// [`Table::Run`] differ, `PLAY_SHOW` (6) of each kind (RunPlan longer, Run
+    /// longer), at most one a game, with the hands (the hidden ones as they
+    /// truly are, which neither reads), Run's runs and RunPlan's and RunOdds'
+    /// chances, and how often each kind happens.
+    #[test]
+    #[ignore]
+    fn show_run_disagreements() {
+        let _ = LOCATIONS.set(match std::env::var("PLAY_SELF_LOCATIONS") {
+            Ok(path) => read_locations(&path),
+            Err(_) => (crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()),
+        });
+        let show = number("PLAY_SHOW", 6);
+        let mut rng = StdRng::seed_from_u64(23);
+        let (mut plan_longer, mut run_longer, mut cards) = (0, 0, 0);
+        let mut by_gap = [[0usize; RUN_MOST + 1]; 2];
+        let (mut shown_plan, mut shown_run) = (0, 0);
+        let median = |odds: &[f64; RUN_MOST + 1]| {
+            let mut sum = 0.0;
+            odds.iter()
+                .position(|&p| {
+                    sum += p;
+                    sum >= 0.5
+                })
+                .unwrap()
+        };
+        let odds_text = |odds: &[f64; RUN_MOST + 1]| odds.iter().map(|p| format!("{p:.2}")).collect::<Vec<_>>().join(" ");
+        for game in crate::ai::opening_lead::candidates::opening_leads(61, number("PLAY_GAMES", 40)) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            let mut shown_this_game = false;
+            while !game.hand_done {
+                if let (Some(a), Some(b)) = (View::new(&game, &convention), View::new(&game, &convention)) {
+                    if a.beliefs.is_some() {
+                        for card in a.legal() {
+                            let plan = a.run_plan(card);
+                            let runs = b.run_runs(card);
+                            let (p, r) = (median(&plan), runs[(runs.len() - 1) / 2].0);
+                            cards += 1;
+                            if p == r {
+                                continue;
+                            }
+                            let plan_is_longer = p > r;
+                            if plan_is_longer {
+                                plan_longer += 1;
+                            } else {
+                                run_longer += 1;
+                            }
+                            by_gap[usize::from(!plan_is_longer)][p.abs_diff(r)] += 1;
+                            let shown = if plan_is_longer { &mut shown_plan } else { &mut shown_run };
+                            if *shown >= show || shown_this_game {
+                                continue;
+                            }
+                            *shown += 1;
+                            shown_this_game = true;
+                            let seat = game.hand_playing().unwrap();
+                            let names = ["me", "LHO", "partner", "RHO"];
+                            let dummy = game.dummy().unwrap();
+                            println!(
+                                "\n{} wins: RunPlan {p}, Run {r}.  {} {:?}, the player is {} ({seat:?}), dummy {dummy:?}, tricks done {}, trick so far {:?}, plays {card}",
+                                if plan_is_longer { "RunPlan" } else { "Run" },
+                                game.highest_contract_bid().map_or("?".to_string(), |b| format!("{b:?}")),
+                                a.trump,
+                                ["declarer", "dummy", "defender (LHO of declarer)", "defender (RHO of declarer)"][a.role],
+                                game.tricks.len(),
+                                a.trick.iter().flatten().map(|c| c.to_string()).collect::<Vec<_>>(),
+                            );
+                            for (n, name) in names.iter().enumerate() {
+                                let s = seat + n;
+                                let hidden = n != 0 && s != dummy && !(seat == dummy && n == 2);
+                                println!("    {name:<8}{} {}", if hidden { "(hidden)" } else { "        " }, game.hands[s]);
+                            }
+                            let gave_up = runs.iter().filter(|r| r.1).count();
+                            println!(
+                                "    Run's runs: {:?}{}",
+                                runs.iter().map(|r| r.0).collect::<Vec<_>>(),
+                                if gave_up > 0 { format!(" ({gave_up} searches gave up)") } else { String::new() }
+                            );
+                            println!("    RunPlan's chances of 0..4+: {}", odds_text(&plan));
+                            println!("    RunOdds' chances of 0..4+: {}", odds_text(&a.run_odds(card).0));
+                        }
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        println!(
+            "\n{cards} cards: RunPlan longer for {plan_longer} ({:.1}%), Run longer for {run_longer} ({:.1}%)",
+            100.0 * plan_longer as f64 / cards as f64,
+            100.0 * run_longer as f64 / cards as f64
+        );
+        println!("by how much longer (1, 2, 3, 4): RunPlan {:?}, Run {:?}", &by_gap[0][1..], &by_gap[1][1..]);
+    }
+
+    #[test]
+    fn a_suit_played_out_alone_takes_its_tricks() {
+        let bits = |ranks: &[u8]| ranks.iter().fold(0u16, |b, &r| b | 1 << r);
+        // The player holds A Q, the king is on the right (hand 3), and
+        // partner (hand 2) leads through it: both tricks.  Led from the
+        // player's hand, the queen loses to the king.
+        let hands = [bits(&[14, 12]), bits(&[6, 5]), bits(&[4, 3]), bits(&[13, 2])];
+        assert_eq!(SuitSolver::default().tricks(hands, 2, 0, [0; 4]), 2);
+        assert_eq!(SuitSolver::default().tricks(hands, 0, 0, [0; 4]), 1);
+        // With the king on the left, partner's lead does not help.
+        let hands = [bits(&[14, 12]), bits(&[13, 2]), bits(&[4, 3]), bits(&[6, 5])];
+        assert_eq!(SuitSolver::default().tricks(hands, 2, 0, [0; 4]), 1);
+        // A K Q J opposite nothing take four however the rest lie.
+        let hands = [bits(&[14, 13, 12, 11]), bits(&[10, 9, 8]), 0, bits(&[7, 6, 5, 4])];
+        assert_eq!(SuitSolver::default().tricks(hands, 0, 0, [0; 4]), 4);
+        // Opponents' A K Q opposite our J 10 9 8 7: two tricks, the last two.
+        let hands = [bits(&[11, 10, 9, 8, 7]), bits(&[14, 13, 12]), bits(&[2]), bits(&[3, 4])];
+        assert_eq!(SuitSolver::default().tricks(hands, 0, 0, [0; 4]), 2);
+        // In the middle of a trick: the right has played the king to the
+        // player's lead of the 2 from partner's hand, and the player can
+        // take it with the ace, but then the 3 loses to the 6.
+        let hands = [bits(&[14, 3]), bits(&[5]), bits(&[4]), bits(&[6])];
+        assert_eq!(SuitSolver::default().tricks(hands, 2, 2, [0, 0, 2, 13]), 1);
+    }
+
+    #[test]
+    fn the_hats_add_up_to_the_chance() {
+        for i in 0..=100 {
+            let p = i as f64 / 100.0;
+            let sum: f64 = hats(p).iter().zip(KNOTS).map(|(h, k)| h * k).sum();
+            assert!((sum - p).abs() < 1e-12, "{p}: {sum}");
+        }
+    }
+
+    #[test]
+    fn a_model_grown_to_later3_knots_scores_as_it_did() {
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
+        let mut rng = StdRng::seed_from_u64(16);
+        let mut later2 = Model::new(&V2_TRUMPS_HISTORY_LATER2, 5);
+        later2.network.params.iter_mut().for_each(|p| *p = rng.gen_range(-0.5..0.5));
+        let later3 = later2.grown_to(&V2_TRUMPS_HISTORY_LATER3).unwrap();
+        let knots = [later2.grown_to(&V2_TRUMPS_HISTORY_LATER3_KNOTS).unwrap(), later3.grown_to(&V2_TRUMPS_HISTORY_LATER3_KNOTS).unwrap()];
+        let mut compared = 0;
+        for game in crate::ai::opening_lead::candidates::opening_leads(49, 10) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    for card in view.legal() {
+                        let a = later3.score(&view, card);
+                        for model in &knots {
+                            let b = model.score(&view, card);
+                            assert!((a - b).abs() < 1e-9, "{a} against {b}");
+                        }
+                        compared += 1;
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        assert!(compared > 1000, "only {compared}");
+    }
+
+    #[test]
+    fn a_model_without_tables_scores_without_them() {
+        let mut rng = StdRng::seed_from_u64(18);
+        let mut full = Model::new(&V2_TRUMPS_HISTORY_LATER2, 4);
+        full.network.params.iter_mut().for_each(|p| *p = rng.gen_range(-0.3..0.3));
+        assert!(full.grown_to(&V2_LEAN).is_none(), "growing never drops a table");
+        let lean = full.reshaped_to(&V2_LEAN).unwrap();
+        let dropped = [Table::Below, Table::FirstPoints, Table::SecondPoints];
+        let mut compared = 0;
+        for game in crate::ai::opening_lead::candidates::opening_leads(55, 6) {
+            let convention = game.system.convention();
+            let mut game = game.without_connections();
+            while !game.hand_done {
+                if let Some(view) = View::new(&game, &convention) {
+                    for card in view.legal() {
+                        // The full model's score with the dropped tables' entries left out.
+                        let entries = full.entries(&view, card);
+                        let kept: Vec<usize> = entries.one.iter().copied().filter(|&e| !dropped_entry(&full, e, &dropped)).collect();
+                        let a = full.network.score(&kept);
+                        let b = lean.score(&view, card);
+                        assert!((a - b).abs() < 1e-9, "{a} against {b}");
+                        compared += 1;
+                    }
+                }
+                let legal: Vec<Card> = game.could_be_played().collect();
+                game.play(legal[rng.gen_range(0..legal.len())]);
+            }
+        }
+        assert!(compared > 300, "only {compared}");
+    }
+
+    /// Whether `entry` of the model's tables laid end to end is in one of `dropped`.
+    fn dropped_entry(model: &Model, entry: usize, dropped: &[Table]) -> bool {
+        let mut start = 0;
+        for &table in model.shape.tables {
+            if entry < start + table.size() {
+                return dropped.contains(&table);
+            }
+            start += table.size();
+        }
+        false
+    }
+
+    #[test]
+    fn a_model_grown_from_later2_to_later3_keeps_its_weights() {
+        let old = Model::new(&V2_TRUMPS_HISTORY_LATER2, 5);
+        let mut old = old;
+        let mut rng = StdRng::seed_from_u64(15);
+        old.network.params.iter_mut().for_each(|p| *p = rng.gen_range(-1.0..1.0));
+        let new = old.grown_to(&V2_TRUMPS_HISTORY_LATER3).unwrap();
+        assert_eq!(old.network.params, new.network.params, "the same tables and entries, so the same weights");
+    }
+
+    /// The prior and the evidence of the players' beliefs in the file at
+    /// `path`: the prior's weights and then the evidence's, one a line, as
+    /// `learn_card_locations` writes them (see [`Evidence::from_weights`]).
+    ///
+    /// [`Evidence::from_weights`]: crate::ai::locations::Evidence::from_weights
+    fn read_locations(path: &str) -> (crate::ai::locations::Prior, crate::ai::locations::Evidence) {
+        let weights: Vec<f64> = std::fs::read_to_string(path).unwrap().lines().map(|l| l.parse().expect("a weight")).collect();
+        let mut prior = crate::ai::locations::Prior::none();
+        let (a, b) = weights.split_at(prior.weights.len());
+        prior.weights.copy_from_slice(a);
+        (prior, crate::ai::locations::Evidence::from_weights(b))
+    }
+
+    /// A tracker's beliefs after a play, what the play added to them if it
+    /// showed something, the first hidden hand then, the tricks done before
+    /// the play, and whether the tracker is a defender's.
+    type Tracked = (crate::ai::locations::Beliefs, Option<crate::ai::locations::Update>, Cards, usize, bool);
+
+    /// A tracker's beliefs before the opening lead, the entries of the prior
+    /// they started from, and the first and second hidden hands.
+    type Started = (crate::ai::locations::Beliefs, crate::ai::locations::Opening, Cards, Cards);
+
+    /// The beliefs of the declarer and both defenders before the opening
+    /// lead, from `prior`, and after each play, with
+    /// `evidence`, in `json` played out by `model` at every seat (each card
+    /// the one it scores highest, the opening lead by
+    /// `likely_opening_leads`), with what each update added, the first
+    /// hidden hand as it then was, and the tricks done before the play.
+    fn tracked_beliefs(
+        json: &str,
+        convention: &Convention,
+        model: &Model,
+        prior: &crate::ai::locations::Prior,
+        evidence: &crate::ai::locations::Evidence,
+    ) -> (Vec<Started>, Vec<Tracked>) {
+        use crate::ai::locations::Tracker;
+        use crate::ai::opening_lead::{likely_opening_leads, Auction};
+        let mut game: GameState<()> = serde_json::from_str(json).unwrap();
+        let Some(dummy) = game.dummy() else {
+            return (Vec::new(), Vec::new());
+        };
+        let declarer = dummy + 2;
+        let mut trackers: Vec<Tracker> =
+            [declarer, declarer + 1, declarer + 3].iter().filter_map(|&viewer| Tracker::new(&game, viewer)).collect();
+        // `PLAY_LOC_POINTS` 0 leaves the hands' points out of the beliefs.
+        let points = std::env::var("PLAY_LOC_POINTS").map_or(true, |v| v != "0");
+        let started: Vec<Started> = trackers
+            .iter_mut()
+            .map(|tracker| {
+                tracker.beliefs.points = points;
+                let opening = tracker.start(&game, convention, prior);
+                (tracker.beliefs.clone(), opening, game.hands[tracker.first], game.hands[tracker.second])
+            })
+            .collect();
+        let mut seen = Vec::new();
+        while !game.hand_done {
+            let card = if game.tricks.is_empty() && game.played.is_empty() {
+                let leader = game.turn().unwrap();
+                likely_opening_leads(&Auction::new(&game).unwrap(), game.hands[leader])[0]
+            } else {
+                model_card(model, &game, convention)
+            };
+            let done = game.tricks.len();
+            let updates: Vec<_> = trackers.iter_mut().map(|t| t.observe(&game, card, evidence)).collect();
+            game.play(card);
+            // The declarer's tracker comes first, and then the defenders'.
+            for (i, (tracker, update)) in trackers.iter().zip(updates).enumerate() {
+                if !tracker.beliefs.unseen.is_empty() {
+                    seen.push((tracker.beliefs.clone(), update, game.hands[tracker.first], done, i > 0));
+                }
+            }
+        }
+        (started, seen)
+    }
+
+    /// Learns what the auction shows of the hidden hands and what their
+    /// plays show (see [`crate::ai::locations::Tracker`]) by log loss on
+    /// the true deal, from games of the play model `PLAY_MODEL` (see
+    /// [`read_model`]) at every seat: `PLAY_LOC_ROUNDS` (200) rounds of
+    /// `PLAY_LOC_GAMES` (128) fresh deals, each giving the beliefs of each
+    /// player before the opening lead to the prior and `PLAY_LOC_EXAMPLES`
+    /// (8) of its plays at random to the evidence, with a step of Adam of
+    /// size `PLAY_LOC_RATE` (0.01) a round for each, the beliefs before each
+    /// play taken as they are, with no slope through them.  The prior starts
+    /// as `PLAY_LOC_PRIOR` (walls, or none): walls make each length and
+    /// number of points outside what the calls showed cost `PLAY_LOC_WALL`
+    /// (10).  Every `PLAY_LOC_REPORT` (20) rounds it prints the log loss a
+    /// play on `PLAY_LOC_HELD` (200) other deals, before the opening lead
+    /// and by the tricks done, against vacant places and the walls (each
+    /// with the exact bookkeeping and no evidence), how often a hand is
+    /// outside what its calls showed, and the calibration of the cards'
+    /// chances.  It writes the prior's and the evidence's weights to
+    /// `PLAY_LOC_OUT` if that is set, and uses `PLAY_THREADS` (1) threads.
+    #[test]
+    #[ignore]
+    fn learn_card_locations() {
+        use crate::ai::locations::{Evidence, Prior};
+        let model = read_model(&std::env::var("PLAY_MODEL").expect("PLAY_MODEL"));
+        let rounds = number("PLAY_LOC_ROUNDS", 200);
+        let games = number("PLAY_LOC_GAMES", 128);
+        let examples = number("PLAY_LOC_EXAMPLES", 8);
+        let float = |name: &str, default: f64| -> f64 { std::env::var(name).map_or(default, |v| v.parse().expect(name)) };
+        let rate = float("PLAY_LOC_RATE", 0.01);
+        let wall = float("PLAY_LOC_WALL", 10.0);
+        let report = number("PLAY_LOC_REPORT", 20);
+        let workers = rayon::ThreadPoolBuilder::new().num_threads(number("PLAY_THREADS", 1)).build().unwrap();
+        let deals = |seed: u64, count: usize| -> Vec<String> {
+            crate::ai::opening_lead::candidates::opening_leads(seed, count)
+                .iter()
+                .map(|game| serde_json::to_string(game).unwrap())
+                .collect()
+        };
+        let held = deals(77, number("PLAY_LOC_HELD", 200));
+        let convention_of = |json: &str| serde_json::from_str::<GameState<()>>(json).unwrap().system.convention();
+        // Before the opening lead, then by the tricks done.
+        let stage = |done: usize| match done {
+            0 => 1,
+            1..=4 => 2,
+            5..=8 => 3,
+            _ => 4,
+        };
+        // For the declarer's beliefs and the defenders', the log likelihood
+        // summed and the beliefs by stage, the hands outside what their calls
+        // showed, and with `calibrate`, for each tenth of the chances, the
+        // chances and the cards there summed and their number.
+        type Judged = ([[(f64, usize); 5]; 2], usize, [(f64, f64, usize); 10]);
+        let judge = |prior: &Prior, evidence: &Evidence, calibrate: bool| -> Judged {
+            let results: Vec<Judged> = workers.install(|| {
+                held.par_iter()
+                    .map(|json| {
+                        let mut by_stage = [[(0.0, 0); 5]; 2];
+                        let mut outside = 0;
+                        let mut bins = [(0.0, 0.0, 0); 10];
+                        let (started, seen) = tracked_beliefs(json, &convention_of(json), &model, prior, evidence);
+                        for (i, (beliefs, opening, first, second)) in started.iter().enumerate() {
+                            let s = &mut by_stage[usize::from(i > 0)][0];
+                            s.0 += beliefs.log_likelihood(*first);
+                            s.1 += 1;
+                            outside += usize::from(opening.outside(*first, *second));
+                        }
+                        for (i, (beliefs, _, first, done, defender)) in seen.iter().enumerate() {
+                            let s = &mut by_stage[usize::from(*defender)][stage(*done)];
+                            s.0 += beliefs.log_likelihood(*first);
+                            s.1 += 1;
+                            if calibrate && i % 4 == 0 {
+                                let chances = beliefs.chances();
+                                for card in beliefs.unseen - beliefs.in_first - beliefs.in_second {
+                                    let p = chances.card[crate::ai::locations::index(card)];
+                                    let bin = &mut bins[((p * 10.0) as usize).min(9)];
+                                    bin.0 += p;
+                                    bin.1 += f64::from(u8::from(first.contains(card)));
+                                    bin.2 += 1;
+                                }
+                            }
+                        }
+                        (by_stage, outside, bins)
+                    })
+                    .collect()
+            });
+            let mut total: Judged = ([[(0.0, 0); 5]; 2], 0, [(0.0, 0.0, 0); 10]);
+            for (s, o, b) in results {
+                for (sum, part) in total.0.iter_mut().flatten().zip(s.iter().flatten()) {
+                    sum.0 += part.0;
+                    sum.1 += part.1;
+                }
+                total.1 += o;
+                for (sum, part) in total.2.iter_mut().zip(b) {
+                    sum.0 += part.0;
+                    sum.1 += part.1;
+                    sum.2 += part.2;
+                }
+            }
+            total
+        };
+        // For each kind of player, the nats lost a play, from the opening
+        // lead on, and by stage.
+        let show = |kinds: &[[(f64, usize); 5]; 2]| -> String {
+            let one = |stages: &[(f64, usize); 5]| -> String {
+                let total: f64 = stages[1..].iter().map(|s| s.0).sum();
+                let count: usize = stages[1..].iter().map(|s| s.1).sum();
+                let each: Vec<String> = stages.iter().map(|s| format!("{:.4}", -s.0 / s.1.max(1) as f64)).collect();
+                format!("{:.4} ({})", -total / count.max(1) as f64, each.join(", "))
+            };
+            format!(
+                "declarer {}, defenders {} a play (before the lead, then by tricks done 0, 1–4, 5–8, 9–12)",
+                one(&kinds[0]),
+                one(&kinds[1])
+            )
+        };
+        let (vacant, _, _) = judge(&Prior::none(), &Evidence::none(), false);
+        let walls = Prior::walls(wall);
+        let (walled, outside, _) = judge(&walls, &Evidence::none(), false);
+        println!("vacant places lose {} nats", show(&vacant));
+        println!(
+            "the walls at {wall} lose {} nats, with {outside} of the {} players' views having a hidden hand outside what its calls showed",
+            show(&walled),
+            walled[0][0].1 + walled[1][0].1
+        );
+        if let Ok(path) = std::env::var("PLAY_LOC_BEFORE") {
+            let (prior, evidence) = read_locations(&path);
+            let (before, _, _) = judge(&prior, &evidence, false);
+            println!("the beliefs of {path} lose {} nats", show(&before));
+        }
+        let mut prior = match std::env::var("PLAY_LOC_PRIOR").as_deref() {
+            Ok("none") => Prior::none(),
+            _ => walls.clone(),
+        };
+        let mut evidence = Evidence::none();
+        let mut prior_adam = fitting::Adam::new(prior.weights.len());
+        let mut evidence_adam = fitting::Adam::new(evidence.weights.len());
+        let started = std::time::Instant::now();
+        for round in 1..=rounds {
+            let dealt = deals(1000 + round as u64, games);
+            let parts: Vec<(Vec<f64>, usize, Vec<f64>, usize)> = workers.install(|| {
+                dealt
+                    .par_iter()
+                    .enumerate()
+                    .map(|(g, json)| {
+                        let mut rng = StdRng::seed_from_u64(round as u64 * 100_003 + g as u64);
+                        let (begun, seen) = tracked_beliefs(json, &convention_of(json), &model, &prior, &evidence);
+                        let mut prior_slope = vec![0.0; prior.weights.len()];
+                        for (beliefs, opening, first, _) in &begun {
+                            opening.add_slope(beliefs, *first, &mut prior_slope);
+                        }
+                        let mut slope = vec![0.0; evidence.weights.len()];
+                        let updated: Vec<_> = seen.iter().filter_map(|(b, u, f, _, _)| Some((b, u.as_ref()?, f))).collect();
+                        let chosen = examples.min(updated.len());
+                        for i in rand::seq::index::sample(&mut rng, updated.len(), chosen) {
+                            let (beliefs, update, first) = updated[i];
+                            update.add_slope(beliefs, *first, &mut slope);
+                        }
+                        (prior_slope, begun.len(), slope, chosen)
+                    })
+                    .collect()
+            });
+            let mean = |slopes: Vec<(&Vec<f64>, usize)>, len: usize| -> Vec<f64> {
+                let count: usize = slopes.iter().map(|s| s.1).sum();
+                let mut gradient = vec![0.0; len];
+                for (slope, _) in slopes {
+                    for (g, s) in gradient.iter_mut().zip(slope) {
+                        *g += s / count.max(1) as f64;
+                    }
+                }
+                gradient
+            };
+            let prior_gradient = mean(parts.iter().map(|p| (&p.0, p.1)).collect(), prior.weights.len());
+            let gradient = mean(parts.iter().map(|p| (&p.2, p.3)).collect(), evidence.weights.len());
+            prior_adam.step(&mut prior.weights, &prior_gradient, rate);
+            evidence_adam.step(&mut evidence.weights, &gradient, rate);
+            if round % report == 0 || round == rounds {
+                let (learned, _, bins) = judge(&prior, &evidence, true);
+                let calibration: Vec<String> = bins
+                    .iter()
+                    .filter(|b| b.2 > 0)
+                    .map(|b| format!("{:.3}/{:.3} ({})", b.0 / b.2 as f64, b.1 / b.2 as f64, b.2))
+                    .collect();
+                let (blind, _, _) = judge(&prior, &evidence.without_the_dummy(), false);
+                println!(
+                    "round {round} at {:.0} s: the beliefs lose {} nats, and {} with the dummy's plays showing nothing; predicted/observed {}",
+                    started.elapsed().as_secs_f64(),
+                    show(&learned),
+                    show(&blind),
+                    calibration.join(", ")
+                );
+                if let Ok(path) = std::env::var("PLAY_LOC_OUT") {
+                    let text: Vec<String> = prior.weights.iter().chain(&evidence.weights).map(|w| w.to_string()).collect();
+                    std::fs::write(&path, text.join("\n") + "\n").unwrap();
+                }
+            }
+        }
+    }
+
+    /// The snapshots of learner `learner` in the directory `directory` from
+    /// round `from` to `to`, with their rounds and paths, and their average.
+    fn averaged(directory: &str, learner: usize, from: usize, to: usize) -> (Vec<(usize, String)>, Vec<Model>, Model) {
+        let mut paths: Vec<(usize, String)> = std::fs::read_dir(directory)
+            .unwrap()
+            .filter_map(|entry| {
+                let path = entry.unwrap().path().to_str()?.to_string();
+                let name = path.rsplit('/').next()?;
+                let digits: String = name.strip_prefix("round-")?.chars().take_while(char::is_ascii_digit).collect();
+                let round: usize = digits.parse().ok()?;
+                let rest = name.strip_prefix(&format!("round-{digits}-learner-{learner}-"))?;
+                (rest.ends_with(".txt") && (from..=to).contains(&round)).then_some((round, path))
+            })
+            .collect();
+        paths.sort();
+        assert!(!paths.is_empty(), "no snapshots of learner {learner} in {directory} from round {from} to {to}");
+        let snapshots: Vec<Model> = paths.iter().map(|(_, path)| read_model(path)).collect();
+        let mut average = snapshots[0].clone();
+        for (j, p) in average.network.params.iter_mut().enumerate() {
+            *p = snapshots.iter().map(|s| s.network.params[j]).sum::<f64>() / snapshots.len() as f64;
+        }
+        (paths, snapshots, average)
+    }
+
+    /// Whether the heads of a learner's model have come apart in what they
+    /// say, or only drifted: on the situations of `PLAY_TEST` that the
+    /// learners' head `PLAY_HEAD` (1) scores, the mean squared difference of
+    /// the scores of each choice's candidates, less their mean over the
+    /// choice, between two heads of a model, beside the same between the same
+    /// head of two learners, which all started from one model.  The models
+    /// are the learners 1 to 4 of the snapshots in `PLAY_SELF_SNAPSHOTS`,
+    /// each averaged from round `PLAY_FROM` to `PLAY_TO` (see [`averaged`]).
+    /// It also prints the correlation between learners of those centred
+    /// differences between the heads, which the shared layers do not enter:
+    /// clearly above 0 if the heads part the same way in every learner.
+    #[test]
+    #[ignore]
+    fn compare_heads_in_scores() {
+        let directory = std::env::var("PLAY_SELF_SNAPSHOTS").expect("PLAY_SELF_SNAPSHOTS");
+        let (from, to) = (number("PLAY_FROM", 0), number("PLAY_TO", usize::MAX));
+        let head = number("PLAY_HEAD", 1);
+        let models: Vec<Model> = (1..=4).map(|l| averaged(&directory, l, from, to).2).collect();
+        let shape = models[0].shape;
+        let situations = read_situations(&std::env::var("PLAY_TEST").expect("PLAY_TEST"), shape);
+        let situations: Vec<&Situation> = situations.iter().filter(|s| s.choice[0].0.head == head).collect();
+        // Each choice's centred scores by a model's head.
+        let scores = |model: &Model, h: usize| -> Vec<Vec<f64>> {
+            situations
+                .iter()
+                .map(|s| {
+                    let raw: Vec<f64> =
+                        s.choice.iter().map(|(e, _)| model.network.score_of(&Entries { head: h, ..e.clone() })).collect();
+                    let mean = raw.iter().sum::<f64>() / raw.len() as f64;
+                    raw.iter().map(|r| r - mean).collect()
+                })
+                .collect()
+        };
+        let apart = |a: &[Vec<f64>], b: &[Vec<f64>]| -> f64 {
+            let per: Vec<f64> = a
+                .iter()
+                .zip(b)
+                .map(|(x, y)| x.iter().zip(y).map(|(p, q)| (p - q).powi(2)).sum::<f64>() / x.len() as f64)
+                .collect();
+            per.iter().sum::<f64>() / per.len() as f64
+        };
+        let by: Vec<[Vec<Vec<f64>>; 2]> = models.iter().map(|m| [scores(m, 0), scores(m, head)]).collect();
+        let size = |a: &[Vec<f64>]| apart(a, &a.iter().map(|x| vec![0.0; x.len()]).collect::<Vec<_>>());
+        println!(
+            "{} situations of head {head}, {shape:?} averaged over rounds {from}-{to}; a centred score's mean square is {:.4} by head 0, {:.4} by head {head}",
+            situations.len(),
+            by.iter().map(|b| size(&b[0])).sum::<f64>() / 4.0,
+            by.iter().map(|b| size(&b[1])).sum::<f64>() / 4.0,
+            shape = shape.name
+        );
+        // Whether the heads part the same way in every learner: the correlation
+        // between learners of the centred differences head - head 0, over
+        // every candidate of every choice.
+        let parted: Vec<Vec<f64>> =
+            by.iter().map(|b| b[0].iter().zip(&b[1]).flat_map(|(x, y)| x.iter().zip(y).map(|(p, q)| q - p)).collect()).collect();
+        let correlation = |a: &[f64], b: &[f64]| {
+            let n = a.len() as f64;
+            let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+            let cov: f64 = a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+            let (va, vb) = (a.iter().map(|x| (x - ma).powi(2)).sum::<f64>(), b.iter().map(|y| (y - mb).powi(2)).sum::<f64>());
+            cov / (va * vb).sqrt()
+        };
+        let pairs: Vec<f64> =
+            (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| correlation(&parted[a], &parted[b])).collect();
+        println!(
+            "head {head} less head 0, correlated between learners over {} candidates: {} (mean {:+.3})",
+            parted[0].len(),
+            pairs.iter().map(|c| format!("{c:+.3}")).collect::<Vec<_>>().join(", "),
+            pairs.iter().sum::<f64>() / pairs.len() as f64
+        );
+        // The same with the part of each difference that only rescales head 0's
+        // scores taken out: head = (1 + scale) head 0 + the rest.
+        let flat = |x: &[Vec<f64>]| -> Vec<f64> { x.iter().flatten().copied().collect() };
+        let rests: Vec<(f64, Vec<f64>)> = by
+            .iter()
+            .zip(&parted)
+            .map(|(b, d)| {
+                let zero = flat(&b[0]);
+                let scale = d.iter().zip(&zero).map(|(x, y)| x * y).sum::<f64>() / zero.iter().map(|y| y * y).sum::<f64>();
+                (scale, d.iter().zip(&zero).map(|(x, y)| x - scale * y).collect())
+            })
+            .collect();
+        let pairs: Vec<f64> =
+            (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| correlation(&rests[a].1, &rests[b].1)).collect();
+        println!(
+            "  head {head} as (1 + scale) head 0 + the rest: scales {}; the rest's share of the difference's square {}; the rest correlated between learners {} (mean {:+.3})",
+            rests.iter().map(|r| format!("{:+.3}", r.0)).collect::<Vec<_>>().join(", "),
+            rests
+                .iter()
+                .zip(&parted)
+                .map(|(r, d)| format!("{:.2}", r.1.iter().map(|x| x * x).sum::<f64>() / d.iter().map(|x| x * x).sum::<f64>()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            pairs.iter().map(|c| format!("{c:+.3}")).collect::<Vec<_>>().join(", "),
+            pairs.iter().sum::<f64>() / pairs.len() as f64
+        );
+        let within: Vec<f64> = by.iter().map(|b| apart(&b[0], &b[1])).collect();
+        println!("head {head} against head 0 of the same learner: {}", within.iter().map(|w| format!("{w:.4}")).collect::<Vec<_>>().join(", "));
+        for (h, name) in [(0, "head 0"), (1, "the other head")] {
+            let between: Vec<f64> =
+                (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).map(|(a, b)| apart(&by[a][h], &by[b][h])).collect();
+            println!(
+                "{name} of one learner against {name} of another: {}",
+                between.iter().map(|w| format!("{w:.4}")).collect::<Vec<_>>().join(", ")
+            );
+        }
+    }
+
+    /// Plays arms of play models against the model of `PLAY_SELF_REFERENCE`
+    /// in two-table matches on `PLAY_MATCH_DEALS` (6000) deals that the robot
+    /// bid (the tournament's, from seed 17, or `PLAY_MATCH_SEED`), the same
+    /// deals for every model,
+    /// and compares the arms with the first, deal by deal.  `PLAY_MATCH_ARMS`
+    /// lists the arms, separated by `;`, each a name, `=`, and its models
+    /// separated by `,`: a model file or snapshot (see [`read_model`]), or
+    /// `DIRECTORY@LEARNER@FROM@TO` for the average of a learner's snapshots
+    /// (see [`averaged`]).  An arm's result on a deal is the mean of its
+    /// models'.  Each deal is split into what the arm's side took as the
+    /// declarer's side, at the table where it declares, and as the defence
+    /// at the other, each against the reference, so that the difference of
+    /// two arms is reported by who played (declarer or defence) and by the
+    /// contract (suit or notrump), with standard errors deal by deal.  It
+    /// uses `PLAY_THREADS` (1) threads.
+    #[test]
+    #[ignore]
+    fn match_arms_by_group() {
+        if let Ok(path) = std::env::var("PLAY_SELF_LOCATIONS") {
+            let _ = LOCATIONS.set(read_locations(&path));
+        }
+        let reference = read_model(&std::env::var("PLAY_SELF_REFERENCE").expect("PLAY_SELF_REFERENCE"));
+        let arms: Vec<(String, Vec<Model>)> = std::env::var("PLAY_MATCH_ARMS")
+            .expect("PLAY_MATCH_ARMS")
+            .split(';')
+            .map(|arm| {
+                let (name, models) = arm.split_once('=').expect("an arm's name and =");
+                let models = models
+                    .split(',')
+                    .map(|spec| match spec.trim().split('@').collect::<Vec<_>>()[..] {
+                        [directory, learner, from, to] => {
+                            averaged(directory, learner.parse().unwrap(), from.parse().unwrap(), to.parse().unwrap()).2
+                        }
+                        _ => read_model(spec.trim()),
+                    })
+                    .collect();
+                (name.trim().to_string(), models)
+            })
+            .collect();
+        let deals: Vec<String> = crate::ai::opening_lead::candidates::opening_leads(number("PLAY_MATCH_SEED", 17) as u64, number("PLAY_MATCH_DEALS", 6000))
+            .iter()
+            .map(|game| serde_json::to_string(game).unwrap())
+            .collect();
+        // Each deal's contract (suit 0 or notrump 1), and the side that declares.
+        let kinds: Vec<(usize, usize)> = deals
+            .iter()
+            .map(|json| {
+                let game: GameState<()> = serde_json::from_str(json).unwrap();
+                let notrump = game.bids.iter().rev().find(|b| matches!(b, Bid::Suit(..) | Bid::NT(_))).is_some_and(|b| matches!(b, Bid::NT(_)));
+                (usize::from(notrump), game.find_declarer().unwrap() as usize % 2)
+            })
+            .collect();
+        let workers = rayon::ThreadPoolBuilder::new().num_threads(number("PLAY_THREADS", 1)).build().unwrap();
+        // For each arm and deal, the tricks of its side as declarer and as
+        // the defence, each its models' mean.
+        let results: Vec<Vec<[f64; 2]>> = arms
+            .iter()
+            .map(|(_, models)| {
+                workers.install(|| {
+                    deals
+                        .par_iter()
+                        .zip(&kinds)
+                        .map(|(json, &(_, declarer))| {
+                            let game: GameState<()> = serde_json::from_str(json).unwrap();
+                            let convention = game.system.convention();
+                            let mut sum = [0.0; 2];
+                            for model in models {
+                                for (part, side) in [declarer, 1 - declarer].into_iter().enumerate() {
+                                    let ns = play_at_a_table(json, &convention, model, side, Some(&reference)) as f64;
+                                    sum[part] += if side == 0 { ns } else { 13.0 - ns };
+                                }
+                            }
+                            sum.map(|s| s / models.len() as f64)
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        let mean_and_error = |values: &[f64]| {
+            let n = values.len() as f64;
+            let mean = values.iter().sum::<f64>() / n;
+            (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
+        };
+        let names = ["declarer, suit", "declarer, notrump", "defence, suit", "defence, notrump"];
+        for (a, (name, models)) in arms.iter().enumerate() {
+            let gains: Vec<f64> = results[a].iter().map(|[d, e]| d + e - 13.0).collect();
+            let (mean, error) = mean_and_error(&gains);
+            print!("{name} ({} models): {mean:+.4} ({error:.4}) tricks a deal against the reference", models.len());
+            if a == 0 {
+                println!();
+                continue;
+            }
+            let more: Vec<f64> = results[a].iter().zip(&results[0]).map(|(x, y)| x[0] + x[1] - y[0] - y[1]).collect();
+            let (mean, error) = mean_and_error(&more);
+            println!(", {mean:+.4} ({error:.4}) more than {}", arms[0].0);
+            for (g, group) in names.iter().enumerate() {
+                let (part, kind) = (g / 2, g % 2);
+                let at: Vec<f64> =
+                    (0..deals.len()).filter(|&i| kinds[i].0 == kind).map(|i| results[a][i][part] - results[0][i][part]).collect();
+                let (mean, error) = mean_and_error(&at);
+                println!("    {group:<17} {:>5} deals: {mean:+.4} ({error:.4}) tricks a deal of the kind", at.len());
+            }
+        }
+    }
+
+    /// Averages the weights of learner `PLAY_LEARNER` (1) over its snapshots
+    /// in the directory `PLAY_SELF_SNAPSHOTS` from round `PLAY_FROM` to
+    /// `PLAY_TO`, and plays the average, and each of those snapshots, against
+    /// the model of `PLAY_SELF_REFERENCE` in two-table matches on the deals of
+    /// self-play's tournament (`PLAY_SELF_TOURNAMENT`, 200).  At a fixed rate
+    /// the weights hover about a center, and the average estimates it, as
+    /// Polyak and Ruppert's does.  It prints the tricks a deal more than the
+    /// reference of the average and of the snapshots on average, and the
+    /// difference of the two deal by deal, with its standard error.  It
+    /// writes the average to `PLAY_AVERAGE` if that is set.  It uses
+    /// `PLAY_THREADS` (1) threads.
+    #[test]
+    #[ignore]
+    fn averaged_snapshots() {
+        let directory = std::env::var("PLAY_SELF_SNAPSHOTS").expect("PLAY_SELF_SNAPSHOTS");
+        // The players' beliefs, for learners of the shapes that read them.
+        if let Ok(path) = std::env::var("PLAY_SELF_LOCATIONS") {
+            let _ = LOCATIONS.set(read_locations(&path));
+        }
+        // How much the beliefs are the truth, as the learner learned with.
+        set_oracle(std::env::var("PLAY_SELF_ORACLE").map_or(0.0, |v| v.parse().expect("PLAY_SELF_ORACLE")));
+        let learner = number("PLAY_LEARNER", 1);
+        let (from, to) = (number("PLAY_FROM", 0), number("PLAY_TO", usize::MAX));
+        let (paths, snapshots, average) = averaged(&directory, learner, from, to);
+        if let Ok(path) = std::env::var("PLAY_AVERAGE") {
+            average.network.write(&path);
+        }
+        let reference = read_model(&std::env::var("PLAY_SELF_REFERENCE").expect("PLAY_SELF_REFERENCE"));
+        let deals: Vec<String> = crate::ai::opening_lead::candidates::opening_leads(17, number("PLAY_SELF_TOURNAMENT", 200))
+            .iter()
+            .map(|game| serde_json::to_string(game).unwrap())
+            .collect();
+        let workers = rayon::ThreadPoolBuilder::new().num_threads(number("PLAY_THREADS", 1)).build().unwrap();
+        let gains = |model: &Model| -> Vec<f64> {
+            workers.install(|| {
+                deals
+                    .par_iter()
+                    .map(|json| {
+                        let game: GameState<()> = serde_json::from_str(json).unwrap();
+                        let convention = game.system.convention();
+                        play_at_a_table(json, &convention, model, 0, Some(&reference)) as f64
+                            - play_at_a_table(json, &convention, model, 1, Some(&reference)) as f64
+                    })
+                    .collect()
+            })
+        };
+        let mean_and_error = |values: &[f64]| {
+            let n = values.len() as f64;
+            let mean = values.iter().sum::<f64>() / n;
+            (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
+        };
+        let of_average = gains(&average);
+        let mut of_snapshots = vec![0.0; deals.len()];
+        for snapshot in &snapshots {
+            for (total, gain) in of_snapshots.iter_mut().zip(gains(snapshot)) {
+                *total += gain / snapshots.len() as f64;
+            }
+        }
+        let differences: Vec<f64> = of_average.iter().zip(&of_snapshots).map(|(a, s)| a - s).collect();
+        let (average_mean, average_error) = mean_and_error(&of_average);
+        let (snapshots_mean, _) = mean_and_error(&of_snapshots);
+        let (difference, difference_error) = mean_and_error(&differences);
+        println!(
+            "learner {learner}, {} snapshots from round {} to {}: against the reference, the average takes {average_mean:+.3} ({average_error:.3}) tricks a deal more, the snapshots {snapshots_mean:+.3} on average, so the average gains {difference:+.3} ({difference_error:.3})",
+            snapshots.len(),
+            paths[0].0,
+            paths[paths.len() - 1].0,
+        );
     }
 
     /// Plays the play model with the weights in the file

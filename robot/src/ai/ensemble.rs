@@ -25,8 +25,8 @@
 //! gives every deal that it keeps the same weight, as though each hand were as
 //! likely as any other that would have been bid the same way.
 
-use super::opening_lead::{likely_opening_leads, Auction, Unseen};
-use super::{CallMatcher, Convention, PlayAI, RandomPlay};
+use super::opening_lead::{lead_facts, likely_opening_leads, Auction, LeadShows, Unseen};
+use super::{CallMatcher, Convention, Hand, PlayAI, RandomPlay};
 use crate::{Bid, GameState, Seat};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use bridge_solver::{DoubleDummy, Starting};
@@ -63,6 +63,11 @@ pub(crate) struct Hidden {
     bids: Vec<Bid>,
     /// Where in the auction each hand made its calls.
     calls: [Vec<usize>; 2],
+    /// What the opening lead shows of a hidden hand that made it (see
+    /// [`lead_facts`]): which of the two hands, the cards of the suit above
+    /// the card led, and how many of them it held (three for a fourth best,
+    /// none for the highest of partner's suit).
+    lead: Option<(usize, Cards, usize)>,
 }
 
 impl Hidden {
@@ -79,6 +84,14 @@ impl Hidden {
         let seats = [seats[0], seats[1]];
         let hands = |seats: [Seat; 2]| seats.map(|seat| game.hands[seat]);
         let [first, second] = hands(seats);
+        let lead = lead_facts(game).and_then(|fact| {
+            let k = seats.iter().position(|&s| s == fact.leader)?;
+            let held = match fact.shows {
+                LeadShows::FourthBest => 3,
+                LeadShows::Highest => 0,
+            };
+            Some((k, Cards::higher_than(fact.card), held))
+        });
         Some(Hidden {
             seats,
             sizes: [first.len(), second.len()],
@@ -88,7 +101,20 @@ impl Hidden {
             bounds: seats.map(|seat| convention.shown_by(game, seat)),
             bids: game.bids.clone(),
             calls: seats.map(|seat| game.calls_of(seat)),
+            lead,
         })
+    }
+
+    /// 1 if the hand that made the opening lead, as `deal` has it with what it
+    /// has played since, did not hold what the lead shows (see
+    /// [`lead_facts`]), and 0 if it did or no hidden hand led: a lead that
+    /// breaks the conventions counts as one more call that the robot would
+    /// not have made, since people do not always lead by them either.
+    pub(crate) fn lead_missed(&self, deal: &[Cards; 2]) -> usize {
+        match self.lead {
+            Some((k, above, held)) => usize::from(((deal[k] + self.played[k]) & above).len() != held),
+            None => 0,
+        }
     }
 
     /// The seats of the two hands.
@@ -111,7 +137,7 @@ impl Hidden {
         count: usize,
     ) -> Vec<[Cards; 2]> {
         let replay = self.replay(convention);
-        closest(deals, count, |deal| replay.calls_missed(deal))
+        closest(deals, count, |deal| replay.calls_missed(deal) + self.lead_missed(deal))
     }
 
     /// An ensemble of `count` deals, or fewer if the cards cannot be dealt.
@@ -189,9 +215,14 @@ impl Hidden {
                 Some(&((false, worst), _)) if closest.len() >= count => most.max(worst),
                 _ => usize::MAX,
             };
-            let Some(missed) = replay.calls_missed_by(&hands, limit) else {
+            let lead_missed = self.lead_missed(&deal);
+            if lead_missed > limit {
+                continue;
+            }
+            let Some(missed) = replay.calls_missed_by(&hands, limit - lead_missed) else {
                 continue;
             };
+            let missed = missed + lead_missed;
             let key = (!fits, missed);
             if closest.len() < count || closest.last().is_some_and(|&(worst, _)| key < worst) {
                 let at = closest.partition_point(|&(other, _)| other <= key);
@@ -223,12 +254,12 @@ impl Hidden {
 
     /// Whether `hands` are hands that the auction could have been made with.
     fn fit_the_bidding(&self, hands: &[Cards; 2]) -> bool {
-        self.fit_the_bounds(&[0, 1].map(|i| (hands[i] + self.played[i]).values()))
+        self.fit_the_bounds(&[0, 1].map(|i| Hand::from(hands[i] + self.played[i])))
     }
 
     /// Whether `bid`, the values of the hands that bid, are within the
     /// bounds that their calls showed.
-    fn fit_the_bounds(&self, bid: &[HandValuation; 2]) -> bool {
+    fn fit_the_bounds(&self, bid: &[Hand; 2]) -> bool {
         (0..2).all(|i| bid[i].within(self.bounds[i].0, self.bounds[i].1))
     }
 
@@ -271,7 +302,9 @@ impl Hidden {
         let mut last = None;
         for _ in 0..ATTEMPTS {
             let hands = proposer.deal(rng);
-            if self.fit_the_bidding(&hands) {
+            // A deal against the opening lead's conventions is taken only by
+            // the chance of a miss.
+            if self.fit_the_bidding(&hands) && (self.lead_missed(&hands) == 0 || rng.gen_bool(MISS)) {
                 return (hands, true);
             }
             last = Some(hands);
@@ -322,7 +355,10 @@ impl<const N: usize> Replay<N> {
     /// each hand which of the bids it made, and `played` is the cards that
     /// each has played since, which with the cards of a deal make the hand
     /// that it bid with.  This takes about a millisecond, which a deal of the
-    /// hands then does not.
+    /// hands then does not.  A call of the competitive judgement is left
+    /// out: it is checked only by what it shows, which the bounds of the
+    /// hands are, since replaying it would deal partner's hands for every
+    /// deal tried.
     pub(crate) fn new(
         convention: &Convention,
         bids: &[Bid],
@@ -333,6 +369,7 @@ impl<const N: usize> Replay<N> {
             calls: std::array::from_fn(|i| {
                 calls[i]
                     .iter()
+                    .filter(|&&call| !convention.judged(&bids[..=call]))
                     .map(|&call| (convention.matcher(&bids[..call]), bids[call]))
                     .collect()
             }),
@@ -354,17 +391,17 @@ impl<const N: usize> Replay<N> {
 
     /// The hands that the hands of `deal` were when they bid, which are
     /// what the calls are tried against.
-    pub(crate) fn hands(&self, deal: &[Cards; N]) -> [HandValuation; N] {
-        std::array::from_fn(|i| (deal[i] + self.played[i]).values())
+    pub(crate) fn hands(&self, deal: &[Cards; N]) -> [Hand; N] {
+        std::array::from_fn(|i| Hand::replayed(deal[i] + self.played[i]))
     }
 
     /// As [`Replay::calls_missed_within`], for the values of the hands that
     /// bid, from [`Replay::hands`].
-    pub(crate) fn calls_missed_by(&self, hands: &[HandValuation; N], most: usize) -> Option<usize> {
+    pub(crate) fn calls_missed_by(&self, hands: &[Hand; N], most: usize) -> Option<usize> {
         let mut missed = 0;
         for (hand, calls) in hands.iter().zip(&self.calls) {
             for (matcher, call) in calls {
-                if matcher.bid_for(hand) != *call {
+                if !matcher.makes(hand, *call) {
                     missed += 1;
                     if missed > most {
                         return None;
@@ -710,6 +747,58 @@ impl PlayAI for EnsemblePlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After a robot's opening lead, a hidden leader as the true deal has it
+    /// holds what the lead shows, a deal that moves its higher cards of the
+    /// suit to the other hand does not, and the ensembles keep the lead's
+    /// facts in all but a few deals.
+    #[test]
+    fn the_ensembles_hold_what_the_lead_shows() {
+        use super::super::opening_lead::candidates::opening_leads;
+        let mut rng = StdRng::seed_from_u64(31);
+        let (mut checked, mut broken, mut drawn, mut off) = (0, 0, 0, 0);
+        for mut game in opening_leads(9, 120) {
+            let leader = game.turn().unwrap();
+            let auction = Auction::new(&game).unwrap();
+            let lead = likely_opening_leads(&auction, game.hands[leader])[0];
+            game.play(lead);
+            if lead_facts(&game).is_none() {
+                continue;
+            }
+            let convention = game.system.table();
+            let hidden = Hidden::new(&game, convention).unwrap();
+            let Some(k) = hidden.seats.iter().position(|&s| s == leader) else {
+                continue;
+            };
+            let truth = hidden.seats.map(|s| game.hands[s]);
+            assert_eq!(hidden.lead_missed(&truth), 0, "the robot's lead keeps the conventions");
+            checked += 1;
+            // The leader's higher cards of the suit, given to the other hand
+            // for as many of its cards of other suits.
+            let above = truth[k] & Cards::higher_than(lead);
+            let others = truth[1 - k] - truth[1 - k].in_suit(lead.suit());
+            if !above.is_empty() && others.len() >= above.len() {
+                let mut back = others;
+                let back = back.pick_rng(&mut rng, above.len()).unwrap();
+                let moved = {
+                    let mut deal = truth;
+                    deal[k] = deal[k] - above + back;
+                    deal[1 - k] = deal[1 - k] - back + above;
+                    deal
+                };
+                assert_eq!(hidden.lead_missed(&moved), 1, "{lead}: {above} moved");
+                broken += 1;
+            }
+            let replay = hidden.replay(convention);
+            for deal in hidden.posterior(&mut rng, 20, &replay, MISS).deals {
+                drawn += 1;
+                off += hidden.lead_missed(&deal);
+            }
+        }
+        assert!(checked > 10 && broken > 5, "{checked} leads checked, {broken} broken");
+        // A deal against the lead is drawn at a tenth of the chance, and padded only when too few keep it.
+        assert!((off as f64) < 0.2 * drawn as f64, "{off} of {drawn} deals break the lead");
+    }
     use crate::situations::Generator;
     use crate::{Bid, BiddingSystem, Seated};
     use std::str::FromStr;
@@ -723,7 +812,7 @@ mod tests {
         convention: &Convention,
         bids: &[Bid],
         calls: &[Vec<usize>],
-        hands: &[HandValuation],
+        hands: &[Hand],
     ) -> usize {
         calls
             .iter()
@@ -731,7 +820,7 @@ mod tests {
             .map(|(calls, hand)| {
                 calls
                     .iter()
-                    .filter(|&&call| convention.bid_for(&bids[..call], hand) != bids[call])
+                    .filter(|&&call| !convention.judged(&bids[..=call]) && convention.bid_for(&bids[..call], hand) != bids[call])
                     .count()
             })
             .sum()
@@ -744,7 +833,7 @@ mod tests {
         /// millisecond a deal.  [`Replay::calls_missed`] says the same much faster,
         /// and this is what it is tested against.
         pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
-            let hands = [0, 1].map(|i| (deal[i] + self.played[i]).values());
+            let hands = [0, 1].map(|i| Hand::replayed(deal[i] + self.played[i]));
             calls_missed(convention, &self.bids, &self.calls, &hands)
     }
 
@@ -1011,11 +1100,11 @@ mod tests {
     }
 
     /// Hands at random, and the hands of `game`, to try a matcher on.
-    fn random_hands(rng: &mut StdRng, count: usize) -> Vec<HandValuation> {
+    fn random_hands(rng: &mut StdRng, count: usize) -> Vec<Hand> {
         (0..count)
             .map(|_| {
                 let mut deck = Cards::ALL;
-                deck.pick_rng(rng, 13).unwrap().values()
+                Hand::from(deck.pick_rng(rng, 13).unwrap())
             })
             .collect()
     }
@@ -1027,17 +1116,13 @@ mod tests {
         for game in games(12, 24) {
             let convention = game.system.convention();
             let mut hands = random_hands(&mut rng, 40);
-            hands.extend(game.original_hands.iter().map(|hand| hand.values()));
+            hands.extend(game.original_hands.iter().map(|&hand| Hand::from(hand)));
             for call in 0..game.bids.len() {
                 let matcher = convention.matcher(&game.bids[..call]);
                 for hand in &hands {
-                    assert_eq!(
-                        convention.bid_for(&game.bids[..call], hand),
-                        matcher.bid_for(hand),
-                        "{:?} after {:?}",
-                        hand,
-                        &game.bids[..call]
-                    );
+                    let bid = convention.bid_for(&game.bids[..call], hand);
+                    assert_eq!(bid, matcher.bid_for(hand), "{:?} after {:?}", hand, &game.bids[..call]);
+                    assert_eq!(bid == game.bids[call], matcher.makes(hand, game.bids[call]), "{:?} after {:?}", hand, &game.bids[..call]);
                     tried += 1;
                 }
             }
@@ -1227,12 +1312,15 @@ mod tests {
         let replay = hidden.replay(&convention);
         let mut rng = StdRng::seed_from_u64(46);
         let dealt = hidden.posterior(&mut rng, 100, &replay, MISS);
-        assert_eq!(0, dealt.padded);
         let exact = dealt
             .deals
             .iter()
             .filter(|deal| replay.calls_missed(deal) == 0)
             .count();
+        // The passes over 1NT mean what the competitive judgement makes them
+        // mean, which few of the hands dealt to fit their bounds miss, so a
+        // few deals may come from beyond them.
+        assert!(dealt.padded * 5 <= dealt.deals.len(), "{} padded", dealt.padded);
         assert!(exact * 3 >= dealt.deals.len() * 2, "{exact} of 100");
     }
 
