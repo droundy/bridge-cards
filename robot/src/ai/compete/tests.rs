@@ -226,7 +226,6 @@ fn score_judged_entries() {
     }
 }
 
-
 /// How the judged bids of the test deals read, at most `COMPETE_DEALS` of
 /// them, bid by their systems' tables: how often the band of each bid
 /// ([`Situation::reading`]) holds the points of the hand that made it, how long reading a bid and responding to it take, how often the
@@ -287,15 +286,13 @@ fn read_judged_bids() {
                 count.within += usize::from((least.hcp..=most.hcp).contains(&hand.hcp));
                 let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
                 if w.chance < 0.5 {
-                    let level = call.level().unwrap() - 1;
-                    count.doubtful[level] += 1;
-                    let strain = trump(call);
+                    let (level, strain) = (call.level().unwrap(), trump(call));
+                    count.doubtful[level - 1] += 1;
                     let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
                     let tricks = usize::from(record.tricks[seat][s]);
-                    if tricks < call.level().unwrap() + 6 {
-                        count.doubtful_down[level] += 1;
-                        let (level, strain) = (call.level().unwrap(), trump(call));
-                        count.doubled_cost[call.level().unwrap() - 1] += imps(score(level, strain, false, tricks) - score(level, strain, true, tricks));
+                    if tricks < level + 6 {
+                        count.doubtful_down[level - 1] += 1;
+                        count.doubled_cost[level - 1] += imps(score(level, strain, false, tricks) - score(level, strain, true, tricks));
                     }
                 }
             }
@@ -347,29 +344,4 @@ fn read_judged_bids() {
             );
         }
     }
-}
-
-
-#[test]
-fn fitting_tells_which_orders_of_the_suits_fit() {
-    // Bounds that random hands sometimes fit, in some orders of their suits
-    // and not others, checked against moving the hand's suits and comparing
-    // every count.
-    let mut rng = rand::rngs::StdRng::seed_from_u64(7);
-    let mut cards: Vec<Card> = Cards::ALL.into_iter().collect();
-    let orders = orders(|_, _| false);
-    let (mut fitted, mut checked) = (0, 0);
-    for _ in 0..2000 {
-        let values = [0, 13, 26].map(|from| draw(&mut cards, from, &mut rng).values());
-        let bounds = (values[1].min(values[2]), values[1].max(values[2]));
-        let fitting = fitting(&values[0], &bounds);
-        for to in &orders {
-            let moved = moved(&values[0], to);
-            let fits = !bounds.0.exceeds(moved) && !moved.exceeds(bounds.1);
-            assert_eq!(fits, (0..4).all(|from| fitting[from] & (1 << to[from]) != 0), "{:?} in {to:?} against {bounds:?}", values[0]);
-            fitted += usize::from(fits);
-            checked += 1;
-        }
-    }
-    assert!(fitted > 0 && fitted < checked, "{fitted} of {checked} fit");
 }

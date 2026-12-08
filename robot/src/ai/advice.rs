@@ -1028,8 +1028,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
     let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
-    let response = situation.responding_to();
-    let whose = if response.is_some() { "partner's" } else { "their" };
+    let whose = if situation.responding_to().is_some() { "partner's" } else { "their" };
     let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
     if call == Bid::Pass {
         return Some(theirs);

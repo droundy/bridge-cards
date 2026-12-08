@@ -568,6 +568,7 @@ use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF
 mod advice;
 mod auction;
 mod compete;
+mod dealing;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
@@ -787,7 +788,7 @@ pub enum Convention {
     /// when the opponents have passed it, which means whatever the
     /// competitive judgement makes it mean (see `compete`).  Like `Natural`,
     /// it is a default, and only where the judgement weighs the calls
-    /// ([`compete::judges`], [`compete::responds`]).
+    /// ([`compete::weighs`]).
     Judged {
         the_name: &'static str,
         auctions: Auctions,
@@ -1254,11 +1255,7 @@ impl Convention {
                     default = Some(i);
                 }
                 Convention::Judged { auctions, .. }
-                    if default.is_none() && auctions.matches(bids) && {
-                        let (history, call) = (&bids[..bids.len() - 1], bids[bids.len() - 1]);
-                        (compete::judges(history) && !(call == Bid::Pass && compete::passes_out(history)))
-                            || compete::responds(self, history, call)
-                    } =>
+                    if default.is_none() && auctions.matches(bids) && compete::weighs(self, bids) =>
                 {
                     default = Some(i);
                 }
