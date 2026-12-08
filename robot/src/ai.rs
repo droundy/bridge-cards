@@ -782,7 +782,7 @@ pub enum Convention {
         the_name: &'static str,
         auctions: Auctions,
     },
-    /// A pass, or a natural bid in a suit up to game, when the opponents have
+    /// A pass, or a natural bid in a suit or notrump up to game, when the opponents have
     /// bid last, which means whatever the competitive judgement makes it
     /// mean (see `compete`).  Like `Natural`, it is a default, and only where
     /// the judgement weighs the calls ([`compete::judges`]).
@@ -2202,18 +2202,18 @@ impl Convention {
         }
     }
 
-    /// After the opponents have bid, passing and natural bids in a suit up
-    /// to game, weighed by the competitive judgement (see `compete`), ahead
+    /// After the opponents have bid, passing and natural bids in a suit or
+    /// notrump up to game, weighed by the competitive judgement (see `compete`), ahead
     /// of the natural bids, which they are to replace.
     fn add_judged_bids(&mut self) {
         self.explain(Explanation::new(
             "Competitive judgement",
             [
                 "When the opponents have bid last, below game and not doubled, a pass or a \
-              natural bid in a suit up to game that nothing else describes is a matter of \
-              judgement: of those calls, the hand makes the one that it expects to gain the \
-              most IMPs over passing.  It bids a suit where it holds six cards, or eight with \
-              the fewest that partner has shown.",
+              natural bid in a suit or notrump up to game that nothing else describes is a \
+              matter of judgement: of those calls, the hand makes the one that it expects to \
+              gain the most IMPs over passing.  It bids notrump with any hand, and a suit \
+              where it holds six cards, or eight with the fewest that partner has shown.",
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \
@@ -2236,6 +2236,7 @@ impl Convention {
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
             .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+            .chain((1..=3).map(|level| format!("{level}N$")))
             .collect();
         self.add(Convention::Judged {
             the_name: "Competitive judgement",
