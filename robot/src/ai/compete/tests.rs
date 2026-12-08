@@ -181,4 +181,3 @@ fn score_judged_entries() {
         changed.iter().sum::<f64>() / n
     );
 }
-

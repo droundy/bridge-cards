@@ -37,6 +37,7 @@ const LOSER: Word = Word::noun("loser", "losers");
 const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
 const CARD: Word = Word::noun("card", "cards");
+const IMP: Word = Word::noun("IMP", "IMPs");
 const KNOW: Word = Word::verb("knows", "know");
 
 fn partner_text() -> Text {
@@ -304,7 +305,11 @@ impl Convention {
             Convention::Either(options) if options.iter().all(|c| c.stated().is_some()) => {
                 Some(self.bounds())
             }
-            _ => None,
+            Convention::Either(_)
+            | Convention::SlamAsk { .. }
+            | Convention::Ordered { .. }
+            | Convention::Contract { .. }
+            | Convention::Judged { .. } => None,
         }
     }
 
@@ -1025,6 +1030,7 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// opponents' contract makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
     use super::points_formula::{threshold, Play};
+    use super::rules::trump;
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
     let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
@@ -1033,26 +1039,24 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(theirs);
     }
     let w = weighed.iter().find(|w| w.call == call)?;
-    let imps = w.score.abs().round();
-    let gain = format!(
-        "about {imps:.0} IMP{} {} than passing",
-        if imps == 1.0 { "" } else { "s" },
-        if w.score >= 0.0 { "better" } else { "worse" }
-    );
+    let imps = w.score.abs().round() as u32;
+    let gain = if imps == 0 {
+        Text::from("about as good as passing")
+    } else {
+        "about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
+    };
     if !full {
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
     }
-    let (level, strain) = match call {
-        Bid::Suit(level, suit) => (level, Some(suit)),
-        Bid::NT(level) => (level, None),
-        _ => return None,
-    };
+    let strain = trump(call);
     let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
-    let line = threshold(Play::Real, true, fit, level + 6)?;
+    let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
     let mut text = Text::from(format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand)))
         + format!("With your hand that counts {} for", half_points(w.count))
         + call
-        + format!(", whose threshold is {line}: it makes about {}, {gain}, where", percent(w.chance))
+        + format!(", whose threshold is {line}: it makes about {},", percent(w.chance))
+        + gain
+        + ", where"
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
@@ -1063,7 +1067,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             instead.push(otherwise);
         }
     }
-    let their_strain = super::rules::trump(pass.contract);
+    let their_strain = trump(pass.contract);
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
             part_text(part, situation.part(hand, part, strain, true), situation.part(hand, part, their_strain, false))
@@ -1522,7 +1526,6 @@ fn a_part_says_what_it_does_to_their_count() {
     assert_eq!("your unprotected honours (−½, their count +½)", text(compete::Part::Unprotected, -0.5, 0.5));
     assert_eq!("your high cards in trumps (+⅛, their count −⅜)", text(compete::Part::TrumpHonours, 0.125, -0.375));
 }
-
 
 #[test]
 fn advice_on_a_judged_notrump() {
