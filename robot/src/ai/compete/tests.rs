@@ -29,12 +29,40 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     let best = weighed.iter().map(|w| w.score).fold(f64::MIN, f64::max);
     assert_eq!(best, weighed.iter().find(|w| w.call == choice).unwrap().score);
     assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
-    // No judgement when the last contract is ours, unless it is a judged
-    // bid of partner's, or when it has been doubled.
+    // No judgement when the last contract has been doubled, or when it is
+    // our own and the auction would end, or before anybody has bid.
     assert!(table.situation(&calls("1H 2S X P")).is_none());
-    assert!(table.situation(&calls("1H P 2H P")).is_none());
-    assert!(table.situation(&calls("1S")).is_some());
     assert!(table.situation(&calls("1S X")).is_none());
+    assert!(table.situation(&calls("P P")).is_none());
+    assert!(table.situation(&calls("1S")).is_some());
+    // When partner's contract stands, passing leaves it, against the bids
+    // that nothing else describes (here the raises are the contract rules').
+    let situation = table.situation(&calls("1H P 2H P")).unwrap();
+    assert!(situation.standing_is_ours());
+    let weighed = situation.weigh(&Hand::from("S A8 H KJ94 D AQ9843 C 7".parse::<Cards>().unwrap()));
+    assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Hearts)), (weighed[0].call, weighed[0].contract));
+    assert!(weighed[0].chance > 0.8, "{weighed:?}");
+    let diamonds = weighed.iter().find(|w| w.call == Bid::Suit(3, Suit::Diamonds)).unwrap();
+    assert!(diamonds.chance > 0.5, "{weighed:?}");
+}
+
+/// The judgement does not pass partner's forcing bid: when it would rather
+/// pass, it makes no call, and leaves the hand to the rest of the table.
+#[test]
+fn it_does_not_pass_a_forcing_bid() {
+    let table = BiddingSystem::Sayc.convention();
+    // A new suit by responder forces opener.
+    let bids = calls("1D P 1S P");
+    assert!(table.check_forcing(&bids[..3]) >= crate::ai::Forcing::Forcing);
+    let mut passed = bids.clone();
+    passed.push(Bid::Pass);
+    assert!(!weighs(&table, &passed));
+    assert!(!matches!(table.refine(&passed), Some(Convention::Judging { .. })));
+    let situation = table.situation(&bids).unwrap();
+    let hand = Hand::from("S 2 H Q832 D AQJ832 C 72".parse::<Cards>().unwrap());
+    if situation.best(&hand) == Bid::Pass {
+        assert!(!matches!(table.choose(&bids, &hand), Some((_, Convention::Judging { .. }))));
+    }
 }
 
 /// A judged call shows what the judgement bids it with, so that later
@@ -156,30 +184,74 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
-/// `table` without its `Judged` entries: the table as it bid before them.
+/// `table` without its `Judged` entries, and with the natural bids up to
+/// game that they replaced ([`natural_bids_up_to_game`]) where the first of
+/// them was: the table as it bid before them.
 fn without_judgement(table: &Convention) -> Convention {
     let mut old = Convention::new("without judgement");
+    let mut naturals = Some(natural_bids_up_to_game());
     for entry in table.entries() {
-        if !matches!(entry, Convention::Judged { .. }) {
+        if matches!(entry, Convention::Judged { .. }) {
+            for natural in naturals.take().into_iter().flatten() {
+                old.add(natural);
+            }
+        } else {
             old.add(entry.clone());
         }
     }
     old
 }
 
+/// The natural bids up to game that the judgement replaced, as they were:
+/// the law of total tricks in competition, and games and three-level bids
+/// by the points that the two hands need.
+fn natural_bids_up_to_game() -> Vec<Convention> {
+    use bridge_deck::Suit::*;
+    use crate::ai::Auctions;
+    let natural = |auctions: &str, min: HandValuation| Convention::Natural {
+        the_name: "Natural",
+        auctions: Auctions::new([auctions]).unwrap(),
+        min,
+        max: HandValuation::MAX,
+    };
+    let min = HandValuation::MIN;
+    let with_length = |suit: Suit, length: u8, hcp: u8| {
+        let mut min = min.with_hcp(hcp);
+        min.length[suit] = length;
+        min
+    };
+    let mut naturals = Vec::new();
+    for suit in [Clubs, Diamonds, Hearts, Spades] {
+        naturals.push(natural(&format!("[12]. [12]. .*2{suit:?}$"), with_length(suit, 8, 0)));
+        naturals.push(natural(&format!("[123]. [123]. .*3{suit:?}$"), with_length(suit, 9, 0)));
+        naturals.push(natural(&format!("[123]. [123]. .*4{suit:?}$"), with_length(suit, 10, 0)));
+    }
+    naturals.push(natural("3N$", min.with_hcp(26)));
+    for major in [Hearts, Spades] {
+        naturals.push(natural(&format!("4{major:?}$"), with_length(major, 8, 26)));
+    }
+    for minor in [Clubs, Diamonds] {
+        naturals.push(natural(&format!("5{minor:?}$"), with_length(minor, 8, 29)));
+    }
+    for suit in [Clubs, Diamonds, Hearts, Spades] {
+        naturals.push(natural(&format!("3{suit:?}$"), with_length(suit, 8, 24)));
+    }
+    naturals
+}
+
 /// Scores the `Judged` entries on the test deals (seed 0 mod 5) of the data
 /// (`datagen::records`), at most `COMPETE_DEALS` of them: each deal is bid by
 /// its system's table, with one side's seats using the table as it is and the
-/// other's the table without its `Judged` entries, and the other way round,
+/// other's the table without its `Judged` entries and with the natural bids
+/// that they replaced ([`without_judgement`]), and the other way round,
 /// against all four without them; the final contracts are scored in double
-/// dummy as the data give them.  Sheets has no `Judged` entries, so its deals
-/// are left out.
+/// dummy as the data give them.
 #[test]
 #[ignore = "bids thousands of deals for minutes"]
 fn score_judged_entries() {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
-    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
-    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne]
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = BiddingSystem::ALL
         .into_iter()
         .map(|system| {
             let table = system.convention();
@@ -209,22 +281,29 @@ fn score_judged_entries() {
             })
         })
         .collect();
-    for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
-        let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
-        let n = (gains.len() * 2) as f64;
-        let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
-        let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
-        println!(
-            "{} deals, each side judging in turn, in {:.0} s, scored {scoring}: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
-            gains.len(),
-            started.elapsed().as_secs_f64(),
-            changed.len(),
-            n,
-            100.0 * changed.len() as f64 / n,
-            mean,
-            (variance / changed.len().max(1) as f64).sqrt(),
-            changed.iter().sum::<f64>() / n
-        );
+    let report = |name: &str, gains: &[[Option<[i32; 2]>; 2]]| {
+        for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
+            let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
+            let n = (gains.len() * 2) as f64;
+            let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
+            let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
+            println!(
+                "{name}: {} deals, each side judging in turn, in {:.0} s, scored {scoring}: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
+                gains.len(),
+                started.elapsed().as_secs_f64(),
+                changed.len(),
+                n,
+                100.0 * changed.len() as f64 / n,
+                mean,
+                (variance / changed.len().max(1) as f64).sqrt(),
+                changed.iter().sum::<f64>() / n
+            );
+        }
+    };
+    report("All systems", &gains);
+    for system in BiddingSystem::ALL {
+        let of: Vec<[Option<[i32; 2]>; 2]> = records.iter().zip(&gains).filter(|(r, _)| r.system == system).map(|(_, g)| *g).collect();
+        report(&format!("{system:?}"), &of);
     }
 }
 

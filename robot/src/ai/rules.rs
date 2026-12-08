@@ -958,6 +958,13 @@ impl Convention {
             .filter_map(|&p| {
                 let mut auction = history.to_vec();
                 auction.push(p);
+                // A bid that the judgement means is not placed by the rules,
+                // and finding what it means would weigh this very auction,
+                // which asks what this bid explores.
+                let default = self.default_for(&bids_string(&auction), &auction);
+                if default.is_some_and(|i| matches!(self.entries()[i], Convention::Judged { .. })) {
+                    return None;
+                }
                 match self.refine(&auction) {
                     Some(c @ Convention::Contracted { .. }) => Some(c),
                     _ => None,

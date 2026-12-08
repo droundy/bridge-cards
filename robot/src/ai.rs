@@ -209,10 +209,12 @@ impl Convention {
                 best = Some((i, b, c));
             }
         }
-        if best.is_none() {
-            best = self
-                .contract_known(history, hand)
-                .map(|(b, c)| (usize::MAX, b, c));
+        // With nothing else, or only the judgement, it bids the contract that
+        // the rules know: where they apply, they know better.
+        if best.as_ref().is_none_or(|(_, _, c)| matches!(c, Convention::Judging { .. })) {
+            if let Some((b, c)) = self.contract_known(history, hand) {
+                best = Some((usize::MAX, b, c));
+            }
         }
         best.map(|(_, b, c)| (b, c))
     }
@@ -349,10 +351,11 @@ impl CallMatcher {
     /// only [`CallMatcher::makes`], which is quicker.
     #[cfg(test)]
     pub(crate) fn bid_for(&self, hand: &Hand) -> Bid {
-        if let Some((b, _)) = self.entries.iter().find(|(_, c)| c.fits(hand)) {
-            return *b;
+        match self.entries.iter().find(|(_, c)| c.fits(hand)) {
+            Some((b, Convention::Judging { .. })) => self.known_for(hand).unwrap_or(*b),
+            Some((b, _)) => *b,
+            None => self.known_for(hand).unwrap_or(Bid::Pass),
         }
-        self.known_for(hand)
     }
 
     /// Whether the robot makes `call` with `hand` after the auction that
@@ -370,14 +373,18 @@ impl CallMatcher {
                 return false;
             }
             if c.fits(hand) {
-                return *b == call;
+                return match c {
+                    Convention::Judging { .. } => self.known_for(hand).unwrap_or(*b) == call,
+                    _ => *b == call,
+                };
             }
         }
-        self.known_for(hand) == call
+        self.known_for(hand).unwrap_or(Bid::Pass) == call
     }
 
-    /// The bid of the contract rules when no entry fits `hand`.
-    fn known_for(&self, hand: &Hand) -> Bid {
+    /// The bid of the contract rules when no entry fits `hand`, or only the
+    /// judgement's, if they know one.
+    fn known_for(&self, hand: &Hand) -> Option<Bid> {
         // No entry fits, so the contract the rules know for the hand, though
         // they would rather have explored: the highest bid that fits it,
         // unless that is a game with no fit in a suit that the hand has not
@@ -391,10 +398,10 @@ impl CallMatcher {
                 Convention::Contracted { choice, .. } if comes_last(choice, hand) => {
                     last = last.or(Some(*b));
                 }
-                _ => return *b,
+                _ => return Some(*b),
             }
         }
-        last.unwrap_or(Bid::Pass)
+        last
     }
 }
 
@@ -784,9 +791,9 @@ pub enum Convention {
         auctions: Auctions,
     },
     /// A pass, or a natural bid in a suit or notrump up to game, when the
-    /// opponents have bid last, or a pass or raise of partner's judged bid
-    /// when the opponents have passed it, which means whatever the
-    /// competitive judgement makes it mean (see `compete`).  Like `Natural`,
+    /// last contract stands, the opponents' or partner's (and after
+    /// partner's judged bid, only a pass or a raise of it), which means
+    /// whatever the judgement makes it mean (see `compete`).  Like `Natural`,
     /// it is a default, and only where the judgement weighs the calls
     /// ([`compete::weighs`]).
     Judged {
@@ -2202,18 +2209,23 @@ impl Convention {
         }
     }
 
-    /// After the opponents have bid, passing and natural bids in a suit or
-    /// notrump up to game, weighed by the competitive judgement (see `compete`), ahead
-    /// of the natural bids, which they are to replace.
+    /// Passing and natural bids in a suit or notrump up to game, weighed by
+    /// the judgement (see `compete`) when the last contract stands, the
+    /// opponents' or partner's, ahead of the natural slams.
     fn add_judged_bids(&mut self) {
         self.explain(Explanation::new(
-            "Competitive judgement",
+            "Judgement",
             [
-                "When the opponents have bid last, up to game and not doubled, a pass or a \
-              natural bid in a suit or notrump up to game that nothing else describes is a \
-              matter of judgement: of those calls, the hand makes the one that it expects to \
-              gain the most IMPs over passing.  It bids notrump with any hand, and a suit \
-              where it holds six cards, or eight with the fewest that partner has shown.",
+                "When the last contract is up to game and not doubled, and was bid by the \
+              opponents, or by partner with the next opponent passing, a pass or a natural bid \
+              in a suit or notrump up to game that nothing else describes is a matter of \
+              judgement: of those calls, the hand makes the one that it expects to gain the \
+              most IMPs over passing.  It bids notrump with any hand, and a suit where it \
+              holds six cards, or eight with the fewest that partner has shown.  Over \
+              partner's forcing bid, or below game once your side has forced to it, it \
+              weighs only games, and where it may not pass but would rather, it bids the \
+              game that gains most of those that make more often than not, or leaves the \
+              call to the rest of the system.",
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \
@@ -2231,8 +2243,9 @@ impl Convention {
               those of fewer than seven included, gives the chances of each number of tricks, \
               and so the score of our contract and of letting theirs be played.  Their \
               contract counts without its overtricks, since they would show the strength that \
-              takes them by bidding on.  A game of ours that fails counts as doubled, once the \
-              opponents have shown any strength.",
+              takes them by bidding on.  Partner's contract counts as ours does, and a bid in \
+              its strain takes the same tricks as it.  A game of ours that fails counts as \
+              doubled, once the opponents have shown any strength.",
                 "What a judged bid shows is read from a thousand deals of the auction, made \
               knowing none of the bidder's cards: the hands in them with which the judgement \
               would make it.  It shows their fewest to most high card points, and the \
@@ -2258,56 +2271,26 @@ impl Convention {
             .chain((1..=3).map(|level| format!("{level}N$")))
             .collect();
         self.add(Convention::Judged {
-            the_name: "Competitive judgement",
+            the_name: "Judgement",
             auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
         });
     }
 
-    /// Natural fallbacks for competitive and slam auctions.
+    /// Natural slams, which the judgement does not weigh, for when nothing
+    /// else describes them.
     fn add_natural_bids(&mut self) {
         let sheets = self;
         sheets.explain(Explanation::new(
-            "Natural bids",
+            "Natural slams",
             [
-                "A bid that nothing else describes is natural: it says that your side has what \
-              the contract needs. Count what your hand has together with the least that \
-              partner has shown.",
+                "A slam that nothing else describes is natural: it says that your side has what \
+              the contract needs, 33 high card points for a small slam and 37 for a grand, \
+              with eight trumps in a suit. Count what your hand has together with the least \
+              that partner has shown.",
             ],
         ));
         use bridge_deck::Suit::*;
-        let max = HandValuation::MAX;
         let min = HandValuation::MIN;
-        for suit in [Clubs, Diamonds, Hearts, Spades].iter().cloned() {
-            let mut min = min;
-            min.length[suit] = 8;
-            sheets.add(Convention::Natural {
-                the_name: "Law of total tricks",
-                auctions: Auctions::new([&format!("[12]. [12]. .*2{:?}$", suit)]).unwrap(),
-                max,
-                min,
-            });
-            min.length[suit] = 9;
-            sheets.add(Convention::Natural {
-                the_name: "Law of total tricks",
-                auctions: Auctions::new([&format!("[123]. [123]. .*3{:?}$", suit)]).unwrap(),
-                max,
-                min,
-            });
-            min.length[suit] = 10;
-            sheets.add(Convention::Natural {
-                the_name: "Law of total tricks",
-                auctions: Auctions::new([&format!("[123]. [123]. .*4{:?}$", suit)]).unwrap(),
-                max,
-                min,
-            });
-        }
-
-        sheets.add(Convention::Natural {
-            the_name: "Natural game",
-            auctions: Auctions::new(["3N$"]).unwrap(),
-            min: min.with_hcp(26),
-            max: HandValuation::MAX,
-        });
         sheets.add(Convention::Natural {
             the_name: "Natural",
             auctions: Auctions::new(["6N$"]).unwrap(),
@@ -2320,34 +2303,6 @@ impl Convention {
             min: min.with_hcp(37),
             max: HandValuation::MAX,
         });
-        for major in [Hearts, Spades].iter().cloned() {
-            let mut length = min.length;
-            length[major] = 8;
-            sheets.add(Convention::Natural {
-                the_name: "Natural game",
-                auctions: Auctions::new([&format!("4{:?}$", major)]).unwrap(),
-                max: HandValuation::MAX,
-                min: HandValuation {
-                    hcp: 26,
-                    length,
-                    ..min
-                },
-            });
-        }
-        for minor in [Clubs, Diamonds].iter().cloned() {
-            let mut length = min.length;
-            length[minor] = 8;
-            sheets.add(Convention::Natural {
-                the_name: "Natural game",
-                auctions: Auctions::new([&format!("5{:?}$", minor)]).unwrap(),
-                max: HandValuation::MAX,
-                min: HandValuation {
-                    hcp: 29,
-                    length,
-                    ..min
-                },
-            });
-        }
         for suit in [Clubs, Diamonds, Hearts, Spades].iter().cloned() {
             let mut length = min.length;
             length[suit] = 8;
@@ -2367,17 +2322,6 @@ impl Convention {
                 max: HandValuation::MAX,
                 min: HandValuation {
                     hcp: 37,
-                    length,
-                    ..min
-                },
-            });
-
-            sheets.add(Convention::Natural {
-                the_name: "Natural",
-                auctions: Auctions::new([&format!("3{:?}$", suit)]).unwrap(),
-                max: HandValuation::MAX,
-                min: HandValuation {
-                    hcp: 24,
                     length,
                     ..min
                 },
@@ -3344,7 +3288,13 @@ impl Convention {
         }
 
         sheets.add_natural_bids();
-        sheets.most_forcing_then_highest()
+        // The judgement comes after everything, as in the other systems, so
+        // that it bids only when nothing in the sorted table fits: sorted
+        // with the rest, its high bids would come before the table's lower
+        // ones.
+        let mut sheets = sheets.most_forcing_then_highest();
+        sheets.add_judged_bids();
+        sheets
     }
 }
 
@@ -4317,7 +4267,8 @@ fn sayc_advances_an_unusual_2nt() {
             Suit(3, Diamonds),
             system_bid(system, &after_double, "S KQJ74 H 65 D 863 C T87")
         );
-        assert_eq!(NT(3), advance(hearts, "S AKQ2 H 65 D AK3 C KT87"));
+        // The judgement chooses the game: here five clubs, with four of them.
+        assert_eq!(Suit(5, Clubs), advance(hearts, "S AKQ2 H 65 D AK3 C KT87"));
     }
 }
 
@@ -4351,7 +4302,7 @@ fn overlaps(convention: &Arc<Convention>, deals: u64) -> Vec<(usize, String)> {
                     .filter(|e| e.matches(&auction))
                     .collect();
                 let is_default = |e: &&Convention| {
-                    matches!(e, Convention::Natural { .. } | Convention::Forced { .. })
+                    matches!(e, Convention::Natural { .. } | Convention::Forced { .. } | Convention::Judged { .. })
                 };
                 let conventional = matching.iter().filter(|e| !is_default(e)).count();
                 // Before tables were read in order, the first entry to match
@@ -4604,9 +4555,11 @@ fn sheets_two_suited_overcalls() {
         Suit(2, Hearts),
         sheets(&michaels, "S 32 H Q54 D K5432 C 432")
     );
-    // With nine trumps between them, the Law of Total Tricks jumps.
+    // Michaels forces, so the judgement weighs only games, and with nine
+    // trumps advancer bids 2H all the same, as there is no law of total
+    // tricks any more.
     assert_eq!(
-        Suit(3, Hearts),
+        Suit(2, Hearts),
         sheets(&michaels, "S 32 H Q542 D K543 C 432")
     );
     assert_eq!(
@@ -5609,11 +5562,11 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
             ),
             "{system:?}"
         );
-        // The double is a last resort, so a bid that fits better is chosen
-        // instead.  Responder has the strength for game and three clubs, and
-        // bids 3NT rather than doubling.
+        // Responder has the strength for game and three clubs.  After our
+        // redouble the judgement leaves the auction to the penalty doubles,
+        // and with no natural 3NT any more, responder doubles.
         assert_eq!(
-            NT(3),
+            Double,
             bid(
                 &[
                     Suit(1, Diamonds),
@@ -5627,10 +5580,10 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
             ),
             "{system:?}"
         );
-        // Opener has five good diamonds and 14 points, and with three clubs
-        // too bids 3D, as it would without the double.
+        // Opener has five good diamonds and 14 points, and three clubs.
+        // With no natural 3D any more, opener doubles the escape.
         assert_eq!(
-            Suit(3, Diamonds),
+            Double,
             bid(
                 &[
                     Suit(1, Diamonds),

@@ -1,7 +1,8 @@
 //! The contracts within reach, and how to bid toward them.
 //!
-//! The natural entries of a convention say what a partnership needs between
-//! them for a contract, such as 26 high card points for 3NT.  Weighing that
+//! The contract rules say what a partnership needs between them for a game
+//! or slam, such as 25 high card points for 3NT, and a convention's natural
+//! entries say it for the slams they describe.  Weighing that
 //! against the hand and what partner has shown says whether the contract is
 //! already sure, depends on partner, or is out of reach.  When it depends on
 //! partner, what matters is what our next bid tells them: once they know we
@@ -109,8 +110,10 @@ impl Convention {
     }
 
     /// What the partnership needs between them for the last bid of `bids`:
-    /// what the contract rules say for a game or slam, where they apply, and
-    /// otherwise what the first natural entry for it says.
+    /// what the contract rules say for a game or slam, where they apply, or
+    /// what the first natural entry for it says, and otherwise what the
+    /// contract rules would say.  Part-scores are the judgement's, which
+    /// says how often each makes.
     fn natural_needs(&self, bids: &[Bid]) -> Option<HandValuation> {
         let auction = bids_string(bids);
         let candidates = self.candidates(&auction);
@@ -123,10 +126,13 @@ impl Convention {
                 return Some(needs);
             }
         }
-        candidates.into_iter().find_map(|i| match &entries[i] {
-            c @ Convention::Natural { min, .. } if c.applies(bids) => Some(*min),
-            _ => None,
-        })
+        candidates
+            .into_iter()
+            .find_map(|i| match &entries[i] {
+                c @ Convention::Natural { min, .. } if c.applies(bids) => Some(*min),
+                _ => None,
+            })
+            .or_else(|| contract_needs(*bids.last()?))
     }
 }
 

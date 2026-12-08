@@ -59,7 +59,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S K H KJT98 D AKQ5 C 752",
         auction: "1H P 1S P 2D P 3S P",
         answers: &["4S"],
-        solved_by: &[],
+        solved_by: &[BiddingSystem::Sheets],
     },
     Puzzle {
         // Matchpoint woes: a balanced minimum rebids 1NT rather than reversing.
@@ -91,7 +91,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S T864 H KT42 D KT42 C 6",
         auction: "1H P 2H P 3C P",
         answers: &["4H", "3D"],
-        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
+        solved_by: &[],
     },
     Puzzle {
         // Resisting temptation: partner's new suit after 2NT shows a singleton opposite our king, so sign off in 4S.
@@ -99,7 +99,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AJ52 H K73 D J6 C A962",
         auction: "1S P 2N P 3H P",
         answers: &["4S"],
-        solved_by: &[],
+        solved_by: &[BiddingSystem::Sheets],
     },
     Puzzle {
         // Inventing a reverse: partner bid a third time, so he has game interest and we bid 4S.
@@ -147,7 +147,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AT54 H AQ D J73 C 6532",
         auction: "1H P 1S P 2D P 2N P 3H P",
         answers: &["4H"],
-        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
+        solved_by: &[BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
     },
     Puzzle {
         // Count your tricks: a balanced 12 with two and a half defensive tricks opens 1D.
