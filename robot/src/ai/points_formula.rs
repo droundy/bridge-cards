@@ -384,7 +384,12 @@ pub fn threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> O
 /// `offset` points above its threshold (below when negative): the normal
 /// curve of the offset over [`SHEET_WIDTH`], from 1% to 99%.
 pub fn percent_by_offset(offset: i32) -> u8 {
-    (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round().clamp(1.0, 99.0) as u8
+    // Beyond [`SHEET_OFFSETS`] it stays at 1% or 99%, so the chances are
+    // worked out once, for the offsets up to it either way.
+    static PERCENTS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+        (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round().clamp(1.0, 99.0) as u8).collect()
+    });
+    PERCENTS[(offset.clamp(-SHEET_OFFSETS, SHEET_OFFSETS) + SHEET_OFFSETS) as usize]
 }
 
 /// The chance of making a contract when the count is `offset` points above

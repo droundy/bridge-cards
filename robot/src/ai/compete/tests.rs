@@ -74,18 +74,22 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
 }
 
-/// Partner reads a judged bid as a band of the bidder's strength.
+/// Partner reads a judged bid as the bidder's hands in the auction's deals
+/// with which the judgement makes it, and the bid shows their points.
 #[test]
-fn partner_reads_a_judged_bid_as_a_band_of_strength() {
+fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let table = BiddingSystem::Sayc.convention();
     let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
     let reading = situation.reading(call);
-    // The hand that made it, with 7 high-card points, is in the band.
-    let hand = "S 4 H KQJ854 D 93 C J932".parse::<Cards>().unwrap();
-    assert!(reading.band.iter().any(|&(hcp, _, _)| hcp == hand.values().hcp), "{reading:?}");
-    assert!((reading.band.iter().map(|b| b.2).sum::<f64>() - 1.0).abs() < 1e-9);
-    // Its own part grows with its points.
-    assert!(reading.band.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1), "{reading:?}");
+    assert!(!reading.samples.is_empty(), "{reading:?}");
+    assert!(reading.samples.iter().all(|s| s.length >= 6), "{reading:?}");
+    // The hand that made it, with 7 high-card points, is among their points,
+    // and the bid shows them.
+    let hand = Hand::from("S 4 H KQJ854 D 93 C J932".parse::<Cards>().unwrap());
+    assert_eq!(call, situation.best(&hand));
+    let (min, max) = situation.bounds(call);
+    assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));
+    assert!(reading.samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
     assert!(reading.assumed > 5.0 && reading.assumed < 15.0, "{reading:?}");
 }
 
@@ -239,6 +243,7 @@ fn read_judged_bids() {
     struct Count {
         bids: usize,
         read_as_made: usize,
+        within: usize,
         reading: f64,
         responses: usize,
         raises: usize,
@@ -271,10 +276,16 @@ fn read_judged_bids() {
                     continue;
                 }
                 count.bids += 1;
+                // A situation made afresh, so that its deals and readings are
+                // worked out again and timed.
+                let fresh = Situation::new(table, &bids[..bids.len() - 1], situation.calls[1..].to_vec()).unwrap();
                 let started = std::time::Instant::now();
-                let reading = situation.reading(call);
+                fresh.reading(call);
                 count.reading += started.elapsed().as_secs_f64();
-                count.read_as_made += usize::from(reading.band.iter().any(|&(hcp, _, _)| hcp == hand.hcp));
+                let reading = situation.reading(call);
+                let (least, most) = situation.bounds(call);
+                count.read_as_made += usize::from(reading.samples.iter().any(|s| s.hcp == hand.hcp));
+                count.within += usize::from((least.hcp..=most.hcp).contains(&hand.hcp));
                 let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
                 if w.chance < 0.5 {
                     let level = call.level().unwrap() - 1;
@@ -295,6 +306,7 @@ fn read_judged_bids() {
     let total = counts.into_iter().fold(Count::default(), |mut t, c| {
         t.bids += c.bids;
         t.read_as_made += c.read_as_made;
+        t.within += c.within;
         t.reading += c.reading;
         t.responses += c.responses;
         t.raises += c.raises;
@@ -307,10 +319,11 @@ fn read_judged_bids() {
         t
     });
     println!(
-        "{} deals: {} judged bids, {:.1}% in a band that holds the points of the hand that made them, {:.1} ms a reading; {} responses, {} raises, {:.1} ms a response",
+        "{} deals: {} judged bids, {:.1}% made with points among those of the hands they read as, {:.1}% within their bounds, {:.1} ms an auction's readings; {} responses, {} raises, {:.1} ms a response",
         records.len(),
         total.bids,
         100.0 * total.read_as_made as f64 / total.bids.max(1) as f64,
+        100.0 * total.within as f64 / total.bids.max(1) as f64,
         1000.0 * total.reading / total.bids.max(1) as f64,
         total.responses,
         total.raises,
@@ -318,7 +331,9 @@ fn read_judged_bids() {
     );
     let sayc = BiddingSystem::Sayc.convention();
     if let Some(Convention::Judging { situation, call, .. }) = sayc.refine(&calls("1S 3H")) {
-        println!("1S (3H) reads as {:?}", situation.reading(call).band.iter().map(|&(hcp, _, chance)| format!("{hcp}:{:.0}%", 100.0 * chance)).collect::<Vec<_>>());
+        let samples = &situation.reading(call).samples;
+        let (least, most) = (samples.iter().map(|s| s.hcp).min(), samples.iter().map(|s| s.hcp).max());
+        println!("1S (3H) reads as {} hands of {least:?} to {most:?} high-card points", samples.len());
     } else {
         println!("1S (3H) is not judged");
     }
