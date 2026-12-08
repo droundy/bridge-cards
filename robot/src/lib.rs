@@ -843,22 +843,22 @@ impl<T> std::ops::IndexMut<Seat> for Seated<T> {
 fn test_bidding_system_survives_redeal_and_serialization() {
     use display_as::format_as;
     let mut game = GameState::<()>::new();
-    assert_eq!(BiddingSystem::Sheets, game.system);
-    game.set_system(BiddingSystem::Sayc);
-    game.redeal();
     assert_eq!(BiddingSystem::Sayc, game.system);
+    game.set_system(BiddingSystem::Sheets);
+    game.redeal();
+    assert_eq!(BiddingSystem::Sheets, game.system);
     // The convention that explains bids is the one chosen.
     assert_eq!(
-        "SAYC",
+        "Sheets",
         format_as!(HTML, game.system.table().name()).into_string()
     );
 
     let mut json: serde_json::Value = serde_json::to_value(&game).unwrap();
-    assert_eq!(serde_json::json!("Sayc"), json["system"]);
-    // A table serialized before systems existed is still Sheets.
+    assert_eq!(serde_json::json!("Sheets"), json["system"]);
+    // A table serialized before systems existed gets the default system.
     json.as_object_mut().unwrap().remove("system");
     let old: GameState<()> = serde_json::from_value(json).unwrap();
-    assert_eq!(BiddingSystem::Sheets, old.system);
+    assert_eq!(BiddingSystem::default(), old.system);
 }
 
 /// A card sent by a browser must be one of the 52.  An offset of 64 or more

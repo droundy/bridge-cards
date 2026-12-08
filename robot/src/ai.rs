@@ -8,9 +8,10 @@ use wasm_bindgen::prelude::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BiddingSystem {
     /// The house conventions, [`Convention::sheets`].
-    #[default]
     Sheets,
-    /// Standard American Yellow Card, [`Convention::sayc`].
+    /// Standard American Yellow Card, [`Convention::sayc`].  The system a
+    /// table plays until its players change it.
+    #[default]
     Sayc,
     /// Two-over-one game force, [`Convention::two_over_one`].
     TwoOverOne,
