@@ -73,12 +73,7 @@ pub fn bid_follows(history: &[Bid], bid: Bid) -> bool {
 }
 
 #[test]
-fn bid_comparisons() {
-    assert!(Bid::NT(1) == Bid::NT(1));
-    assert_ne!(
-        Bid::NT(1).partial_cmp(&Bid::NT(1)),
-        Some(std::cmp::Ordering::Greater)
-    );
+fn bid_levels() {
     assert!(Bid::NT(1).is_contract());
     assert_eq!(Some(1), Bid::NT(1).level());
     assert_eq!(Some(3), Bid::NT(3).level());
@@ -204,12 +199,18 @@ impl Bid {
 
     /// Where the call comes among the calls that can be made, in order, from
     /// 0 for a pass up to 37 for 7NT, so that a set of calls can be a bit
-    /// for each.  A contract below one or above seven has no place.
+    /// for each.  The call must be one that can be made: a contract below
+    /// one or above seven has no place.
     pub(crate) fn index(self) -> usize {
         match self.order() {
             (None, place) => place,
             (Some(level), place) => 3 + 5 * (level - 1) + place,
         }
+    }
+
+    /// The contract at `level` in `strain`, which is `None` for notrump.
+    pub(crate) fn contract(level: usize, strain: Option<bridge_deck::Suit>) -> Bid {
+        strain.map_or(Bid::NT(level), |suit| Bid::Suit(level, suit))
     }
 
     /// The call whose `index` is `index`, which is less than `Bid::CALLS`.

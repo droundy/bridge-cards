@@ -3230,13 +3230,8 @@ fn test_every_system_finishes_seeded_auctions() {
 fn robot_bids_are_what_the_server_accepts() {
     use bridge_deck::Suit::*;
     use Bid::*;
-    let mut every_bid = vec![Pass, Double, Redouble, Suit(0, Clubs), NT(0), NT(8)];
-    for level in 1..8 {
-        for suit in bridge_deck::Suit::ALL.iter().cloned() {
-            every_bid.push(Suit(level, suit));
-        }
-        every_bid.push(NT(level));
-    }
+    let mut every_bid = all_bids();
+    every_bid.extend([Suit(0, Clubs), NT(0), NT(8)]);
     for history in [
         vec![],
         vec![Pass, Pass],

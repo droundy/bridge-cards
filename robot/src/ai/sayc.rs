@@ -1562,8 +1562,7 @@ fn call(level: usize, strain: Option<Suit>) -> String {
 
 /// Is the bid at `level` in `strain` higher than `than`?
 fn above(level: usize, strain: Option<Suit>, than: &Shown) -> bool {
-    let bid = |level, strain: Option<Suit>| strain.map_or(Bid::NT(level), |s| Bid::Suit(level, s));
-    bid(level, strain) > bid(than.level, than.strain)
+    Bid::contract(level, strain) > Bid::contract(than.level, than.strain)
 }
 
 /// Opener's rebids after `1{opening} P {level}{response} P`, as
