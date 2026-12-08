@@ -44,10 +44,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// How many of partner's hands the judgement deals.
 pub(crate) const DEALT: usize = 200;
 
-/// How many deals the judgement tries for each of partner's hands that it
-/// wants, at most, of which those that fit what the calls have shown are
-/// kept: 20,000 in all, a few milliseconds, which finds a handful even when
-/// only one deal in a few thousand fits.
+/// How many shuffles the judgement tries for each of partner's hands that
+/// it wants, at most, each in every order of its hands and suits that the
+/// calls tell apart ([`deal`]), of which the deals that fit what the calls
+/// have shown are kept: 20,000 shuffles in all, which finds a handful even
+/// when only one deal in a million fits.
 const ATTEMPTS: usize = 100;
 
 /// How many hands a situation remembers its call for before it forgets
@@ -576,9 +577,36 @@ impl Situation {
     }
 }
 
-/// Whether `values` fit `bounds`.
-fn fits(values: &HandValuation, (min, max): &(HandValuation, HandValuation)) -> bool {
-    !min.exceeds(*values) && !values.exceeds(*max)
+/// The counts of `values` that stay the same whichever suit is which.
+fn whole_counts(values: &HandValuation) -> [u8; 6] {
+    [values.hcp, values.lhcp, values.shcp, values.nltc2, values.aces, values.kings]
+}
+
+/// The counts of `values` in `suit`, which go with its cards to whichever
+/// suit they are moved to.
+fn suit_counts(values: &HandValuation, suit: Suit) -> [u8; 4] {
+    [values.length[suit], values.hcp_in_suit[suit], values.hcp_outside_suit[suit], values.unprotected_in_suit[suit]]
+}
+
+/// Whether each of `counts` lies between those of `min` and `max`.
+fn between<const N: usize>(counts: [u8; N], min: [u8; N], max: [u8; N]) -> bool {
+    (0..N).all(|k| min[k] <= counts[k] && counts[k] <= max[k])
+}
+
+/// How the hand of `values` can fit `bounds` with its suits in any order:
+/// for each of its suits, a bit for each suit of the bounds, by the suits'
+/// order, that its cards there would fit in; no bits at all if its counts
+/// that stay the same whichever suit is which do not fit.  The hand fits
+/// with its suits moved by `to` ([`moved`]) when each suit's bit for where
+/// it goes is set.
+fn fitting(values: &HandValuation, (min, max): &(HandValuation, HandValuation)) -> [u8; 4] {
+    if !between(whole_counts(values), whole_counts(min), whole_counts(max)) {
+        return [0; 4];
+    }
+    Suit::ALL.map(|from| {
+        let counts = suit_counts(values, from);
+        Suit::ALL.into_iter().enumerate().filter(|&(_, to)| between(counts, suit_counts(min, to), suit_counts(max, to))).fold(0, |bits, (k, _)| bits | (1 << k))
+    })
 }
 
 /// `values` with the cards of each suit moved to the suit that `to` gives
@@ -620,19 +648,18 @@ fn orders(alike: impl Fn(usize, usize) -> bool) -> Vec<[usize; 4]> {
 /// and of its suits, which are deals just as likely, so that one shuffle
 /// finds as many deals that fit as it can; but of the orders that differ
 /// only by swapping hands, or suits, whose bounds are alike, which cannot
-/// change whether a deal fits, only one.  `keep` is asked whether it wants
-/// more once all the orders of a deal have been tried.  Returns how many
-/// deals it tried, each order of each shuffle one.
+/// change whether a deal fits, only one.  Each hand is valued once, and how
+/// it could fit each seat in any order of its suits worked out once
+/// ([`fitting`]); the seats that fewest hands could fit are looked at first,
+/// so that a shuffle, or an order of its suits, that leaves the hardest seat
+/// with no hand is dropped at once.  `keep` is asked whether it wants more
+/// once all the orders of a deal have been tried.  Returns how many deals
+/// it tried, each order of each shuffle one, those dropped included.
 fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[HandValuation; 4]) -> bool) -> usize {
     debug_assert_eq!(cards.len(), 52);
     let suit_alike = |a: usize, b: usize| {
         let (a, b) = (Suit::ALL[a], Suit::ALL[b]);
-        bounds.iter().all(|(min, max)| {
-            [min, max].iter().all(|v| {
-                (v.length[a], v.hcp_in_suit[a], v.hcp_outside_suit[a], v.unprotected_in_suit[a])
-                    == (v.length[b], v.hcp_in_suit[b], v.hcp_outside_suit[b], v.unprotected_in_suit[b])
-            })
-        })
+        bounds.iter().all(|(min, max)| [min, max].iter().all(|v| suit_counts(v, a) == suit_counts(v, b)))
     };
     let (suit_orders, hand_orders) = (orders(suit_alike), orders(|a, b| bounds[a] == bounds[b]));
     let mut tried = 0;
@@ -640,15 +667,30 @@ fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries
         tried += suit_orders.len() * hand_orders.len();
         let hands = [draw(cards, 0, rng), draw(cards, 13, rng), draw(cards, 26, rng), cards[39..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card))];
         let values = hands.map(|hand| hand.values());
+        let fitting: [[[u8; 4]; 4]; 4] = values.map(|v| bounds.map(|b| fitting(&v, b)));
+        // How many hands could fit each seat, in some order of their suits.
+        let could = |seat: usize| (0..4).filter(|&hand| fitting[hand][seat].iter().all(|&bits| bits != 0)).count();
+        let mut seats = [0, 1, 2, 3];
+        seats.sort_by_key(|&seat| could(seat));
+        if could(seats[0]) == 0 {
+            continue;
+        }
         let mut wants = true;
-        for to in &suit_orders {
-            let values = values.map(|v| moved(&v, to));
-            let fit: [[bool; 4]; 4] = values.map(|v| bounds.map(|b| fits(&v, b)));
+        'orders: for to in &suit_orders {
+            let mut fit = [[false; 4]; 4];
+            for &seat in &seats {
+                for hand in 0..4 {
+                    fit[hand][seat] = (0..4).all(|from| fitting[hand][seat][from] & (1 << to[from]) != 0);
+                }
+                if !(0..4).any(|hand| fit[hand][seat]) {
+                    continue 'orders;
+                }
+            }
             for seat_of in &hand_orders {
                 if (0..4).all(|hand| fit[hand][seat_of[hand]]) {
                     let mut seated = [HandValuation::MIN; 4];
                     for hand in 0..4 {
-                        seated[seat_of[hand]] = values[hand];
+                        seated[seat_of[hand]] = moved(&values[hand], to);
                     }
                     wants = keep(&seated) && wants;
                 }

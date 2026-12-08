@@ -348,3 +348,28 @@ fn read_judged_bids() {
         }
     }
 }
+
+
+#[test]
+fn fitting_tells_which_orders_of_the_suits_fit() {
+    // Bounds that random hands sometimes fit, in some orders of their suits
+    // and not others, checked against moving the hand's suits and comparing
+    // every count.
+    let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+    let mut cards: Vec<Card> = Cards::ALL.into_iter().collect();
+    let orders = orders(|_, _| false);
+    let (mut fitted, mut checked) = (0, 0);
+    for _ in 0..2000 {
+        let values = [0, 13, 26].map(|from| draw(&mut cards, from, &mut rng).values());
+        let bounds = (values[1].min(values[2]), values[1].max(values[2]));
+        let fitting = fitting(&values[0], &bounds);
+        for to in &orders {
+            let moved = moved(&values[0], to);
+            let fits = !bounds.0.exceeds(moved) && !moved.exceeds(bounds.1);
+            assert_eq!(fits, (0..4).all(|from| fitting[from] & (1 << to[from]) != 0), "{:?} in {to:?} against {bounds:?}", values[0]);
+            fitted += usize::from(fits);
+            checked += 1;
+        }
+    }
+    assert!(fitted > 0 && fitted < checked, "{fitted} of {checked} fit");
+}
