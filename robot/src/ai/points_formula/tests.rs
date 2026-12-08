@@ -59,8 +59,8 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
 #[test]
 fn the_bidder_weighs_what_the_sheet_prints() {
     let row: Vec<u8> = (-SHEET_OFFSETS..=SHEET_OFFSETS).map(percent_by_offset).collect();
-    assert_eq!(vec![1, 2, 4, 8, 14, 24, 36, 50, 64, 76, 86, 92, 96, 98, 99], row);
-    assert_eq!((1, 99), (percent_by_offset(-20), percent_by_offset(20)));
+    assert_eq!(vec![0, 1, 2, 4, 8, 14, 24, 36, 50, 64, 76, 86, 92, 96, 98, 99, 100], row);
+    assert_eq!((0, 100), (percent_by_offset(-20), percent_by_offset(20)));
     // A count between whole points takes the chance as far between: a half
     // between 36% and 50% is 43%.
     assert!((chance_by_offset(-0.5) - 0.43).abs() < 1e-12);
