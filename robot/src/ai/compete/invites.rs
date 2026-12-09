@@ -52,7 +52,7 @@ impl Invites {
 pub(super) fn game_after(call: Bid) -> Option<Bid> {
     let strain = trump(call);
     let level = game_tricks(strain) - 6;
-    (call.level()? < level).then(|| match strain {
+    (call.level()? < level).then_some(match strain {
         Some(suit) => Bid::Suit(level, suit),
         None => Bid::NT(level),
     })
