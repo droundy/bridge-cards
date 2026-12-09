@@ -184,15 +184,14 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
-/// `table` without its `Judged` entries, and with the natural bids up to
-/// game that they replaced ([`natural_bids_up_to_game`]) where the first of
-/// them was: the table as it bid before them.
+/// `table` without its `Judged` entry, and with the natural bids up to game
+/// that it replaced ([`natural_bids_up_to_game`]) where it was: the table as
+/// it bid before it.
 fn without_judgement(table: &Convention) -> Convention {
     let mut old = Convention::new("without judgement");
-    let mut naturals = Some(natural_bids_up_to_game());
     for entry in table.entries() {
         if matches!(entry, Convention::Judged { .. }) {
-            for natural in naturals.take().into_iter().flatten() {
+            for natural in natural_bids_up_to_game() {
                 old.add(natural);
             }
         } else {

@@ -194,17 +194,10 @@ impl Convention {
                 ))
             })
             .collect();
-        // The robot bids the fitting bid whose table entry comes first, and
-        // the highest of those when one entry describes several.
-        // With nothing else, it bids the contract the rules know.
-        let known = self.contract_known(history, &hand).map(|(bid, _)| bid);
-        // So does the judgement's call give way to it.
-        let fitting = candidates.iter().filter(|c| c.fits()).min_by_key(|c| c.rank);
-        let known = candidates.iter().find(|c| Some(c.bid) == known);
-        let chosen = match fitting {
-            Some(c) if !matches!(c.meaning, Convention::Judging { .. }) => Some(c),
-            _ => known.or(fitting),
-        };
+        // The bid the robot would make, so that the advice never disagrees
+        // with it.
+        let robot = self.choose(history, &hand).map(|(bid, _)| bid);
+        let chosen = candidates.iter().find(|c| Some(c.bid) == robot);
 
         // Partner's bid forces us only if the opponent after them passed.
         let partner_forcing = if n >= 2 && history[n - 1] == Bid::Pass {
@@ -1122,16 +1115,16 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>)
     };
     // Partner's contract is counted as ours is, so a part that adds the
     // same to both is said once.
-    let theirs = match partners {
-        Some(_) if theirs == ours => 0.0,
-        _ => theirs,
-    };
-    match (ours != 0.0, theirs != 0.0, partners) {
-        (true, true, Some(contract)) => Text::from(format!("{what} ({}, {} for", signed(ours), signed(theirs))) + contract + ")",
-        (false, true, Some(contract)) => Text::from(format!("{what} ({} for", signed(theirs))) + contract + ")",
-        (true, true, None) => Text::from(format!("{what} ({}, their count {})", signed(ours), signed(theirs))),
-        (false, true, None) => Text::from(format!("{what} (their count {})", signed(theirs))),
-        _ => Text::from(format!("{what} ({})", signed(ours))),
+    let says_theirs = theirs != 0.0 && !(partners.is_some() && theirs == ours);
+    let ours = (ours != 0.0 || !says_theirs).then(|| signed(ours));
+    let theirs = says_theirs.then(|| match partners {
+        Some(_) => format!("{} for", signed(theirs)),
+        None => format!("their count {}", signed(theirs)),
+    });
+    let text = Text::from(format!("{what} ({}", [ours, theirs].into_iter().flatten().collect::<Vec<_>>().join(", ")));
+    match partners.filter(|_| says_theirs) {
+        Some(contract) => text + contract + ")",
+        None => text + ")",
     }
 }
 

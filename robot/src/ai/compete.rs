@@ -44,7 +44,7 @@ use super::points_formula::pair::{own_part, pair_chance, partner_part};
 use super::points_formula::{chance_at, game_tricks, whole_parts, Counting, Play};
 use super::rules::trump;
 use super::{Convention, Forcing, Hand};
-use crate::Bid;
+use crate::{bid_follows, Bid};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use rand::SeedableRng;
 use std::collections::HashMap;
@@ -195,11 +195,7 @@ fn judges(history: &[Bid]) -> Option<bool> {
 /// to bid: partner's last bid forces, or our side has forced to game and
 /// the contract is below it.
 fn forced(table: &Convention, history: &[Bid]) -> bool {
-    let n = history.len();
-    let standing = history[n - 2];
-    table.check_forcing(&history[..n - 1]) >= Forcing::Forcing
-        || (standing.level().is_some_and(|level| level + 6 < game_tricks(trump(standing)))
-            && (0..n).filter(|i| (n - i).is_multiple_of(2)).any(|i| table.check_forcing(&history[..=i]) == Forcing::GameForcing))
+    table.check_forcing(&history[..history.len() - 1]) >= Forcing::Forcing || table.game_forced_after(history)
 }
 
 /// Whether `bid` is a game: 3NT, four of a major or five of a minor.
@@ -222,7 +218,7 @@ fn responding(table: &Convention, history: &[Bid]) -> Option<(Bid, Arc<Situation
         return None;
     }
     let call = history[n - 2];
-    if call.level()? + 6 >= game_tricks(trump(call)) {
+    if !up_to_game(call) || is_game(call) {
         return None;
     }
     match table.refine(&history[..n - 1])? {
@@ -242,7 +238,7 @@ fn responding(table: &Convention, history: &[Bid]) -> Option<(Bid, Arc<Situation
 /// other entries.
 pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     let Some((&call, history)) = bids.split_last() else { return false };
-    if call.is_contract() && history.iter().rfind(|b| b.is_contract()).is_some_and(|&last| call <= last) {
+    if !bid_follows(history, call) {
         return false;
     }
     match judges(history) {
@@ -251,7 +247,7 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
         Some(true) if responding(table, history).is_some() => call == Bid::Pass || call.same_suit(history[history.len() - 2]),
         // Over partner's forcing bid, the judgement only says whether to
         // bid a game, as natural bids did, and the table says what else.
-        Some(true) if forced(table, history) => call != Bid::Pass && is_game(call),
+        Some(true) if forced(table, history) => is_game(call),
         Some(true) => true,
     }
 }
@@ -273,12 +269,11 @@ impl Situation {
     /// judgement weighs passing against those of `calls` that raise it up to
     /// game.
     pub(crate) fn new(table: &Convention, history: &[Bid], calls: Vec<Bid>) -> Option<Situation> {
-        let compete = || Kind::Compete { public: OnceLock::new(), chosen: OnceLock::new() };
         let ours = judges(history)?;
         let passable = if ours { !forced(table, history) } else { !passes_out(history) };
-        let (standing, kind) = match responding(table, history).filter(|_| ours) {
+        let (standing, kind) = match if ours { responding(table, history) } else { None } {
             Some((bid, bidder)) => (bid, Kind::Respond { bidder }),
-            None => (*history.iter().rev().find(|b| b.is_contract())?, compete()),
+            None => (*history.iter().rev().find(|b| b.is_contract())?, Kind::Compete { public: OnceLock::new(), chosen: OnceLock::new() }),
         };
         // The hands on the left, partner's, on the right and the seat's own
         // called 3, 2, 1 and 4 calls before the seat.
@@ -340,10 +335,10 @@ impl Situation {
         }
     }
 
-    /// [`Situation::weigh_without`] against the opponents, for a hand of
+    /// [`Situation::weigh_without`] where the seat competes, for a hand of
     /// values `mine`, all that the weighing needs of the hand, against
     /// `partners`.  What a pair of hands gives
-    /// depends only on the counts and fits of their contract and ours, which
+    /// depends only on the counts and fits of the standing contract and ours, which
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
@@ -377,8 +372,8 @@ impl Situation {
             };
             let standing_count = count(ours, trump(standing));
             let standing_fit = fit(ours, trump(standing));
-            let their = key(standing_fit, standing_count);
-            let (standing_made, passed) = passed_worked.entry(their).or_insert_with(|| {
+            let standing_key = key(standing_fit, standing_count);
+            let (standing_made, passed) = passed_worked.entry(standing_key).or_insert_with(|| {
                 let chances = at_least(standing_fit, |t| chance_at(Counting::Whole, Play::Real, ours, standing_fit, t, standing_count));
                 let passed = if ours { competing_outcomes(standing, doubling, &chances) } else { passed_outcomes(standing, &chances) };
                 // Most outcomes of a contract have no chance at all, as the
@@ -395,7 +390,7 @@ impl Situation {
                 let strain = trump(w.call);
                 let count = *by_strain[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| count(true, strain));
                 let our_fit = fit(true, strain);
-                let &mut (chance, gain) = gains.entry(*k << 32 | key(our_fit, count) << 16 | their).or_insert_with(|| {
+                let &mut (chance, gain) = gains.entry(*k << 32 | key(our_fit, count) << 16 | standing_key).or_insert_with(|| {
                     let chances = at_least(our_fit, |t| chance_at(Counting::Whole, Play::Real, true, our_fit, t, count));
                     let bid = competing_outcomes(w.call, doubling, &chances);
                     let gain = if ours && trump(w.call) == trump(standing) {
@@ -602,11 +597,13 @@ impl Situation {
     /// the game of the most that makes more often than not, if there is
     /// one, and otherwise a pass, which leaves the call to the table.
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
-        let mut weighed: Vec<&Weighed> = weighed.iter().filter(|w| allowed(w.call)).collect();
+        let mut weighed: Vec<&Weighed> = weighed.iter().collect();
         weighed.sort_by(|a, b| b.score.total_cmp(&a.score));
-        match weighed.first() {
+        // Whether a call is allowed is asked only as far as needed, as
+        // [`Situation::band`] works out the auction's deals.
+        match weighed.iter().find(|w| allowed(w.call)) {
             Some(w) if w.call != Bid::Pass || self.passable => w.call,
-            _ => weighed.iter().find(|w| is_game(w.call) && w.chance > 0.5).map_or(Bid::Pass, |w| w.call),
+            _ => weighed.iter().find(|w| is_game(w.call) && w.chance > 0.5 && allowed(w.call)).map_or(Bid::Pass, |w| w.call),
         }
     }
 

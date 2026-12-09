@@ -199,21 +199,28 @@ impl Convention {
     /// The bid that this table makes with `hand` after `history`, and what it
     /// means, or `None` to pass.
     fn choose(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
+        // With nothing else, it bids the contract that the rules know, and
+        // the judgement, which comes last in every table, gives way to it:
+        // where the rules apply, they know better.  So the judgement, which
+        // deals hands, is asked only when they know nothing.
+        let judged = self.entries().iter().position(|e| matches!(e, Convention::Judged { .. }));
+        self.first_fit_before(history, hand, judged.unwrap_or(usize::MAX))
+            .or_else(|| self.contract_known(history, hand))
+            .or_else(|| judged.and_then(|_| self.first_fit_before(history, hand, usize::MAX)))
+    }
+
+    /// The fitting bid after `history` whose entry comes first, and before
+    /// the entry `before`, and the highest of those when one entry describes
+    /// several.
+    fn first_fit_before(&self, history: &[Bid], hand: &Hand, before: usize) -> Option<(Bid, Convention)> {
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let mut best: Option<(usize, Bid, Convention)> = None;
         for b in legal_bids(history).into_iter().rev() {
             *bids.last_mut().unwrap() = b;
-            let before = best.as_ref().map_or(usize::MAX, |&(j, _, _)| j);
+            let before = best.as_ref().map_or(before, |&(j, _, _)| j);
             if let Some((i, c)) = self.first_fit(&bids, hand, before) {
                 best = Some((i, b, c));
-            }
-        }
-        // With nothing else, or only the judgement, it bids the contract that
-        // the rules know: where they apply, they know better.
-        if best.as_ref().is_none_or(|(_, _, c)| matches!(c, Convention::Judging { .. })) {
-            if let Some((b, c)) = self.contract_known(history, hand) {
-                best = Some((usize::MAX, b, c));
             }
         }
         best.map(|(_, b, c)| (b, c))
@@ -351,11 +358,7 @@ impl CallMatcher {
     /// only [`CallMatcher::makes`], which is quicker.
     #[cfg(test)]
     pub(crate) fn bid_for(&self, hand: &Hand) -> Bid {
-        match self.entries.iter().find(|(_, c)| c.fits(hand)) {
-            Some((b, Convention::Judging { .. })) => self.known_for(hand).unwrap_or(*b),
-            Some((b, _)) => *b,
-            None => self.known_for(hand).unwrap_or(Bid::Pass),
-        }
+        self.bid_unless(hand, |_| false).unwrap_or(Bid::Pass)
     }
 
     /// Whether the robot makes `call` with `hand` after the auction that
@@ -368,24 +371,36 @@ impl CallMatcher {
     pub(crate) fn makes(&self, hand: &Hand, call: Bid) -> bool {
         let last = self.entries.iter().rposition(|(b, _)| *b == call);
         let known = call == Bid::Pass || self.known.iter().any(|(b, _)| *b == call);
-        for (i, (b, c)) in self.entries.iter().enumerate() {
-            if !known && last.is_none_or(|last| i > last) {
-                return false;
-            }
-            if c.fits(hand) {
-                return match c {
-                    Convention::Judging { .. } => self.known_for(hand).unwrap_or(*b) == call,
-                    _ => *b == call,
-                };
-            }
-        }
-        self.known_for(hand).unwrap_or(Bid::Pass) == call
+        self.bid_unless(hand, |i| !known && last.is_none_or(|last| i > last)).is_some_and(|b| b == call)
     }
 
-    /// The bid of the contract rules when no entry fits `hand`, or only the
-    /// judgement's, if they know one.
+    /// The bid that the robot makes with `hand`, as [`Convention::choose`]
+    /// finds it: the bid of the first entry that fits, but on reaching the
+    /// judgement's, which come last, the contract that the rules know, if
+    /// they know one, and with nothing that fits, that or a pass.  Or `None`
+    /// if `stop` says to stop at the entry of that index before it is asked.
+    fn bid_unless(&self, hand: &Hand, stop: impl Fn(usize) -> bool) -> Option<Bid> {
+        let mut known = None;
+        for (i, (b, c)) in self.entries.iter().enumerate() {
+            if stop(i) {
+                return None;
+            }
+            if matches!(c, Convention::Judging { .. }) {
+                if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
+                    return Some(k);
+                }
+            }
+            if c.fits(hand) {
+                return Some(*b);
+            }
+        }
+        Some(known.unwrap_or_else(|| self.known_for(hand)).unwrap_or(Bid::Pass))
+    }
+
+    /// The bid of the contract rules when no entry but the judgement's fits
+    /// `hand`, if they know one.
     fn known_for(&self, hand: &Hand) -> Option<Bid> {
-        // No entry fits, so the contract the rules know for the hand, though
+        // The contract the rules know for the hand, though
         // they would rather have explored: the highest bid that fits it,
         // unless that is a game with no fit in a suit that the hand has not
         // shown, which is bid only if no other contract fits.
@@ -2279,56 +2294,30 @@ impl Convention {
     /// Natural slams, which the judgement does not weigh, for when nothing
     /// else describes them.
     fn add_natural_bids(&mut self) {
-        let sheets = self;
-        sheets.explain(Explanation::new(
+        let needs = |bid| rules::contract_points(bid).expect("a slam");
+        let (small, grand) = (needs(Bid::NT(6)), needs(Bid::NT(7)));
+        self.explain(Explanation::new(
             "Natural slams",
-            [
+            [format!(
                 "A slam that nothing else describes is natural: it says that your side has what \
-              the contract needs, 33 high card points for a small slam and 37 for a grand, \
-              with eight trumps in a suit. Count what your hand has together with the least \
-              that partner has shown.",
-            ],
+                 the contract needs, {small} high card points for a small slam and {grand} for a \
+                 grand, with {} trumps in a suit. Count what your hand has together with the \
+                 least that partner has shown.",
+                rules::TRUMPS
+            )],
         ));
-        use bridge_deck::Suit::*;
-        let min = HandValuation::MIN;
-        sheets.add(Convention::Natural {
-            the_name: "Natural",
-            auctions: Auctions::new(["6N$"]).unwrap(),
-            min: min.with_hcp(33),
-            max: HandValuation::MAX,
-        });
-        sheets.add(Convention::Natural {
-            the_name: "Natural",
-            auctions: Auctions::new(["7N$"]).unwrap(),
-            min: min.with_hcp(37),
-            max: HandValuation::MAX,
-        });
-        for suit in [Clubs, Diamonds, Hearts, Spades].iter().cloned() {
-            let mut length = min.length;
-            length[suit] = 8;
-            sheets.add(Convention::Natural {
-                the_name: "Natural",
-                auctions: Auctions::new([&format!("6{:?}$", suit)]).unwrap(),
-                max: HandValuation::MAX,
-                min: HandValuation {
-                    hcp: 33,
-                    length,
-                    ..min
-                },
-            });
-            sheets.add(Convention::Natural {
-                the_name: "Natural",
-                auctions: Auctions::new([&format!("7{:?}$", suit)]).unwrap(),
-                max: HandValuation::MAX,
-                min: HandValuation {
-                    hcp: 37,
-                    length,
-                    ..min
-                },
-            });
+        for level in [6, 7] {
+            for bid in [Bid::NT(level)].into_iter().chain(Suit::ALL.map(|suit| Bid::Suit(level, suit))) {
+                self.add(Convention::Natural {
+                    the_name: "Natural",
+                    auctions: Auctions::new([format!("{}$", bids_string(&[bid]))]).unwrap(),
+                    min: rules::contract_needs(bid).expect("a slam"),
+                    max: HandValuation::MAX,
+                });
+            }
         }
 
-        sheets.add(Convention::Forced {
+        self.add(Convention::Forced {
             the_name: "Forced NT",
             auctions: Auctions::new(["1. P 1N$", "2. P 2N$"]).unwrap(),
             min: HandValuation::MIN,
