@@ -157,6 +157,29 @@ Key-card and cue-bid answers narrow those hands, and the cap tightens with them.
   add-ons for when partner has shown a short suit. A human can't average over
   dealt hands, so the sheet has to say when each part applies.
 
+Started: `fit_slam_levels` (ignored, in `points_formula/fit.rs`) fits the whole
+count's lines to 13 tricks (`FitTable`) to unbiased deals (`UNBIASED_DATA`, or
+the published data) and scores them on the slam deals (`SLAM_DATA`), which are
+held out and, by their seeds, not among those fitted. `Record` reads the slam
+files (tricks of the solved seats only, and `chance`, so `weight()`), and the
+loaders take `dir/prefix*suffix`. First result, 100,000 unbiased deals against
+116,000 slam deals:
+
+- Lines fitted to the unbiased deals lose only 0.003 to 0.006 nats a question
+  at every number of tricks against lines fitted to the slam deals
+  themselves, so the selection did not change what the formula says by much.
+- 12 tricks is calibrated. 13 is not: it predicts 62% where 49% make, because
+  the published data hold few deals of that strength. More unbiased data is
+  what it needs.
+- Fitted to the slam deals, a column's width is 3.4 to 4.2 against 2.7 to 3.1
+  from the unbiased deals, and the low lines move by up to 3 points. The count
+  says less among strong hands, which is what the new parts are for, and what
+  a refit with them should narrow.
+- A column's width is shared by its levels, so fitting levels to 13 tricks
+  moves the game lines by up to 0.3 points. The formula's tables stay the fit
+  to games only (`whole_questions`), the slam lines are a fit of their own
+  (`slam_questions`), until the parts are settled and the whole is refitted.
+
 ### 5. The judgement weighs slams
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`

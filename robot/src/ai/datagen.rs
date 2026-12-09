@@ -461,12 +461,36 @@ pub(crate) struct Record {
     pub auction: Vec<Bid>,
     #[serde(deserialize_with = "read::hands")]
     pub hands: Seated<Cards>,
-    #[serde(deserialize_with = "read::by_seat")]
-    pub tricks: Seated<[u8; 5]>,
+    /// The tricks that each seat takes as declarer, by [`STRAINS`], for the
+    /// seats that were solved: all four, or the strong side's two in a deal
+    /// of slam data.
+    #[serde(rename = "tricks", deserialize_with = "read::solved")]
+    pub declared: Seated<Option<[u8; 5]>>,
+    /// The chance that slam data chose the deal ([`slam_record`]), if it
+    /// was chosen so.
+    #[serde(default)]
+    pub chance: Option<f64>,
 }
 
 #[cfg(test)]
 impl Record {
+    /// The tricks that `seat` takes as declarer in each of [`STRAINS`], if
+    /// it was solved.
+    pub fn solved(&self, seat: Seat) -> Option<&[u8; 5]> {
+        self.declared[seat].as_ref()
+    }
+
+    /// [`Record::solved`], for the code that reads data of all four seats.
+    pub fn tricks(&self, seat: Seat) -> &[u8; 5] {
+        self.solved(seat).expect("this deal has only some seats' tricks (slam data)")
+    }
+
+    /// How much the deal counts for the mix of all deals: one over the
+    /// chance that slam data chose it, or 1 for a deal that was not chosen.
+    pub fn weight(&self) -> f64 {
+        self.chance.map_or(1.0, |chance| 1.0 / chance)
+    }
+
     /// Whether the deal is one of the test deals, those that nothing is
     /// fitted to: seed 0 mod 5.
     pub fn is_test(&self) -> bool {
@@ -489,10 +513,35 @@ pub(crate) fn records() -> Vec<Record> {
         println!("TRICKS_DATA is not set, so reading the published data");
         return published_records();
     };
-    let texts: Vec<String> = paths
-        .split(',')
+    records_in(&paths)
+}
+
+/// Every deal of the files that `paths` names, separated by commas, in order.
+/// A file name may have one `*` in its last part, standing for any text, as
+/// in `target/slam-data/full-*.jsonl`, for all the files of that directory
+/// that match, in the order of their names.
+#[cfg(test)]
+pub(crate) fn records_in(paths: &str) -> Vec<Record> {
+    let mut files = Vec::new();
+    for path in paths.split(',').map(str::trim).filter(|path| !path.is_empty()) {
+        let (dir, name) = path.rsplit_once('/').unwrap_or((".", path));
+        match name.split_once('*') {
+            None => files.push(path.to_string()),
+            Some((prefix, suffix)) => {
+                let mut found: Vec<String> = std::fs::read_dir(dir)
+                    .unwrap_or_else(|e| panic!("{dir}: {e}"))
+                    .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                    .filter(|file| file.len() >= prefix.len() + suffix.len() && file.starts_with(prefix) && file.ends_with(suffix))
+                    .map(|file| format!("{dir}/{file}"))
+                    .collect();
+                found.sort();
+                files.extend(found);
+            }
+        }
+    }
+    let texts: Vec<String> = files
+        .iter()
         .map(|path| {
-            let path = path.trim();
             let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
             if path.ends_with(".gz") { gunzip(&bytes) } else { String::from_utf8(bytes).unwrap() }
         })
@@ -504,7 +553,7 @@ pub(crate) fn records() -> Vec<Record> {
 #[cfg(test)]
 fn records_of(text: &str) -> Vec<Record> {
     use rayon::prelude::*;
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     lines.par_iter().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
@@ -584,6 +633,13 @@ mod read {
     pub fn seat<'de, D: Deserializer<'de>>(d: D) -> Result<Seat, D::Error> {
         let text = <&str>::deserialize(d)?;
         parse_seat(text).ok_or_else(|| D::Error::custom(format!("no seat {text}")))
+    }
+
+    /// The tricks of the seats that have them, by the seats' letters.
+    pub fn solved<'de, D: Deserializer<'de>>(d: D) -> Result<Seated<Option<[u8; 5]>>, D::Error> {
+        let mut by_letter = HashMap::<&str, [u8; 5]>::deserialize(d)?;
+        let mut take = |seat: Seat| by_letter.remove(seat.name());
+        Ok(Seated::new([take(SEATS[0]), take(SEATS[1]), take(SEATS[2]), take(SEATS[3])]))
     }
 
     /// Calls separated by spaces.

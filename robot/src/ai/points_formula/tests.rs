@@ -153,7 +153,7 @@ fn score_points_formula() {
                 let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let taken = usize::from(record.tricks[declarer.seat(me)][s]);
+                        let taken = usize::from(record.tricks(declarer.seat(me))[s]);
                         for tricks in 7..=game_tricks(strain) {
                             let level = if strain.is_none() { 9 } else { 4 } + tricks - 7;
                             let groups = [kind(strain.is_none(), declarer.ours()), level];
@@ -309,7 +309,7 @@ fn score_two_stage_formula() {
                 let real = Knowledge::exact(knowledge.hand, record.hands[moment.seat + 2]);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let taken = usize::from(record.tricks[declarer.seat(moment.seat)][s]);
+                        let taken = usize::from(record.tricks(declarer.seat(moment.seat))[s]);
                         for tricks in 7..=game_tricks(strain) {
                             let formula = |counting, partner: &Knowledge| chance_of_making(counting, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap();
                             let mean = |counting| partners.iter().map(|p| formula(counting, p)).sum::<f64>() / partners.len() as f64;

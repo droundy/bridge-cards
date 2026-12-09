@@ -193,7 +193,7 @@ fn invitations(deal: &Record, bands: &[Vec<Option<(f64, f64)>>]) -> Vec<Invitati
                     continue;
                 }
                 let s = strain_index(strain);
-                let tricks = usize::from(deal.tricks[x][s].max(deal.tricks[y][s]));
+                let tricks = usize::from(deal.tricks(x)[s].max(deal.tricks(y)[s]));
                 out.push(Invitation { group, strain, level, fit, bidder, partner, tricks });
             }
         }
