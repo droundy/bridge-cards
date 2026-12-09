@@ -47,7 +47,8 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
 }
 
 /// The judgement does not pass partner's forcing bid: when it would rather
-/// pass, it makes no call, and leaves the hand to the rest of the table.
+/// pass, it leaves the call to the rest of the table, and when nothing there
+/// fits, it makes the best of the bids that it weighs.
 #[test]
 fn it_does_not_pass_a_forcing_bid() {
     let table = BiddingSystem::Sayc.convention();
@@ -59,10 +60,29 @@ fn it_does_not_pass_a_forcing_bid() {
     assert!(!weighs(&table, &passed));
     assert!(!matches!(table.refine(&passed), Some(Convention::Judging { .. })));
     let situation = table.situation(&bids).unwrap();
-    let hand = Hand::from("S 2 H Q832 D AQJ832 C 72".parse::<Cards>().unwrap());
-    if situation.best(&hand) == Bid::Pass {
-        assert!(!matches!(table.choose(&bids, &hand), Some((_, Convention::Judging { .. }))));
+    assert!(situation.calls.iter().any(|&call| call != Bid::Pass), "{:?}", situation.calls);
+    let matcher = table.matcher(&bids);
+    let mut rng = <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(0);
+    let mut forced = 0;
+    for _ in 0..200 {
+        let hand = Hand::from({ let mut all = Cards::ALL; all.pick_rng(&mut rng, 13).unwrap() });
+        // Of its own choice, the judgement bids only games here.
+        let best = situation.best(&hand);
+        assert!(best == Bid::Pass || is_game(best), "{best:?} with {}", hand.cards);
+        // Its last resort is a bid, when it weighs one for the hand.
+        let last = situation.forced_bid(&hand);
+        assert!(last.is_none_or(|bid| bid != Bid::Pass && situation.calls.contains(&bid)), "{last:?} with {}", hand.cards);
+        let chosen = table.choose(&bids, &hand);
+        if last.is_some() {
+            assert!(chosen.as_ref().is_some_and(|(call, _)| *call != Bid::Pass), "{chosen:?} with {}", hand.cards);
+        }
+        // A replay of the auction agrees.
+        let call = chosen.as_ref().map_or(Bid::Pass, |(call, _)| *call);
+        assert_eq!(call, matcher.bid_for(&hand), "with {}", hand.cards);
+        assert!(matcher.makes(&hand, call), "{call:?} with {}", hand.cards);
+        forced += usize::from(best == Bid::Pass && call == last.unwrap_or(Bid::Pass) && call != Bid::Pass);
     }
+    assert!(forced > 0);
 }
 
 /// A judged call shows what the judgement bids it with, so that later

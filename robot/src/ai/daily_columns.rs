@@ -59,7 +59,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S K H KJT98 D AKQ5 C 752",
         auction: "1H P 1S P 2D P 3S P",
         answers: &["4S"],
-        solved_by: &[BiddingSystem::Sheets],
+        solved_by: &[],
     },
     Puzzle {
         // Matchpoint woes: a balanced minimum rebids 1NT rather than reversing.
@@ -99,7 +99,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AJ52 H K73 D J6 C A962",
         auction: "1S P 2N P 3H P",
         answers: &["4S"],
-        solved_by: &[BiddingSystem::Sheets],
+        solved_by: &[],
     },
     Puzzle {
         // Inventing a reverse: partner bid a third time, so he has game interest and we bid 4S.

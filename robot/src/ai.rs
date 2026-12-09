@@ -200,13 +200,25 @@ impl Convention {
     /// means, or `None` to pass.
     fn choose(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
         // With nothing else, it bids the contract that the rules know, and
-        // the judgement, which comes last in every table, gives way to it:
-        // where the rules apply, they know better.  So the judgement, which
-        // deals hands, is asked only when they know nothing.
+        // the judgement gives way to it: where the rules apply, they know
+        // better.  So the judgement, which deals hands, is asked only when
+        // they know nothing.  Over partner's forcing bid, with nothing in the
+        // table that fits, the judgement makes the best of its bids rather
+        // than pass.
         let judged = self.entries().iter().position(|e| matches!(e, Convention::Judged { .. }));
         self.first_fit_before(history, hand, judged.unwrap_or(usize::MAX))
             .or_else(|| self.contract_known(history, hand))
             .or_else(|| judged.and_then(|_| self.first_fit_before(history, hand, usize::MAX)))
+            .or_else(|| self.forced_judgement(history, hand))
+    }
+
+    /// Over partner's forcing bid, the judgement's last resort, so as not to
+    /// pass ([`compete::Situation::forced_bid`]), and what it means.
+    fn forced_judgement(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
+        let bid = self.situation(history)?.forced_bid(hand)?;
+        let mut bids = history.to_vec();
+        bids.push(bid);
+        Some((bid, self.refine(&bids)?))
     }
 
     /// The fitting bid after `history` whose entry comes first, and before
@@ -370,14 +382,17 @@ impl CallMatcher {
     /// which deal hands, are asked only when they come first.
     pub(crate) fn makes(&self, hand: &Hand, call: Bid) -> bool {
         let last = self.entries.iter().rposition(|(b, _)| *b == call);
-        let known = call == Bid::Pass || self.known.iter().any(|(b, _)| *b == call);
+        let known = call == Bid::Pass
+            || self.known.iter().any(|(b, _)| *b == call)
+            || self.forced().is_some_and(|_| self.entries.iter().any(|(b, c)| *b == call && matches!(c, Convention::Judging { .. })));
         self.bid_unless(hand, |i| !known && last.is_none_or(|last| i > last)).is_some_and(|b| b == call)
     }
 
     /// The bid that the robot makes with `hand`, as [`Convention::choose`]
     /// finds it: the bid of the first entry that fits, but on reaching the
     /// judgement's, which come last, the contract that the rules know, if
-    /// they know one, and with nothing that fits, that or a pass.  Or `None`
+    /// they know one, and with nothing that fits, that, or over partner's
+    /// forcing bid the judgement's last resort, or a pass.  Or `None`
     /// if `stop` says to stop at the entry of that index before it is asked.
     fn bid_unless(&self, hand: &Hand, stop: impl Fn(usize) -> bool) -> Option<Bid> {
         let mut known = None;
@@ -394,7 +409,17 @@ impl CallMatcher {
                 return Some(*b);
             }
         }
-        Some(known.unwrap_or_else(|| self.known_for(hand)).unwrap_or(Bid::Pass))
+        let known = known.unwrap_or_else(|| self.known_for(hand));
+        Some(known.or_else(|| self.forced()?.forced_bid(hand)).unwrap_or(Bid::Pass))
+    }
+
+    /// The judgement's situation, if partner's bid forces the seat and the
+    /// judgement weighs a call after it.
+    fn forced(&self) -> Option<&compete::Situation> {
+        self.entries.iter().find_map(|(_, c)| match c {
+            Convention::Judging { situation, .. } if situation.is_forced() => Some(&**situation),
+            _ => None,
+        })
     }
 
     /// The bid of the contract rules when no entry but the judgement's fits
@@ -2238,9 +2263,11 @@ impl Convention {
               most IMPs over passing.  It bids notrump with any hand, and a suit where it \
               holds six cards, or eight with the fewest that partner has shown.  Over \
               partner's forcing bid, or below game once your side has forced to it, it \
-              weighs only games, and where it may not pass but would rather, it bids the \
-              game that gains most of those that make more often than not, or leaves the \
-              call to the rest of the system.",
+              weighs only games.  Where it may not pass but would rather, there or when a \
+              pass would let the opponents play, it bids the game that gains most of those \
+              that make more often than not, or leaves the call to the rest of the system.  \
+              Over a forcing bid, when nothing else in the system fits, it does not pass \
+              but makes its bid below game that gains most.",
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \
@@ -4544,9 +4571,8 @@ fn sheets_two_suited_overcalls() {
         Suit(2, Hearts),
         sheets(&michaels, "S 32 H Q54 D K5432 C 432")
     );
-    // Michaels forces, so the judgement weighs only games, and with nine
-    // trumps advancer bids 2H all the same, as there is no law of total
-    // tricks any more.
+    // Michaels forces, and with nine trumps advancer bids 2H all the same,
+    // as there is no law of total tricks any more.
     assert_eq!(
         Suit(2, Hearts),
         sheets(&michaels, "S 32 H Q542 D K543 C 432")
