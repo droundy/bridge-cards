@@ -180,6 +180,39 @@ loaders take `dir/prefix*suffix`. First result, 100,000 unbiased deals against
   to games only (`whole_questions`), the slam lines are a fit of their own
   (`slam_questions`), until the parts are settled and the whole is refitted.
 
+Weighed: `fit_new_parts` (ignored, in `points_formula/fit/parts.rs`) adds
+each part to the count of a suit that our side declares, all weights free,
+fitted to 120,000 unbiased deals and scored on 127,000 held-out slam deals.
+Gains are in thousandths of log loss a question, fitted deals / slam deals:
+
+- **Trump top honours:** +3.0 / +7.3. Both hands' high-card points in trumps,
+  one weight of about +0.3, does as well as a weight for each card. It takes
+  the place of the seat's own trump points.
+- **Partner's short points:** +4.5 / +4.8. Partner's trumps beyond three keep
+  a weight, about half what they had: leaving them out loses.
+- **Unneeded honours:** only +0.2 alone, but about +1.5 / +2.5 once partner's
+  short points are counted. A count of cards does better than their points:
+  the K and Q opposite a singleton or void, and the ace opposite a void, each
+  about −¾. The queen opposite a singleton counts as much as the king, which
+  answers the question above.
+- **The ace opposite a singleton** (not in this plan) is a gain, about +0.6,
+  worth +0.5 / +0.5.
+- **Partner's unprotected honours** (not in this plan): +1.5 / +0.9, with the
+  same weight as the seat's own, so one weight (about −0.6) counts both.
+
+All of them together: +10.8 / +15.3, against +11.2 / +16.0 with a free weight
+for every card. The weights are then: short points +1.72, partner's trumps
+beyond three +0.55, partner's short points +1.30, both hands' trump points
++0.28, unneeded cards −0.77, the ace opposite a singleton +0.63, unprotected
+points −0.58. On the slam deals the columns' own widths fall from 3.3–4.4 to
+3.1–3.4, and 12 tricks stays calibrated. 13 does not improve: it predicts 61%
+where 49% make. The fast-loser cap may be what it needs (not tried).
+
+Still to do before the count uses them: round the weights, refit every table,
+and decide the pair count. Unneeded cards and the ace opposite a singleton
+depend on both hands together, so they cannot be split into each hand's own
+part, as partner's response to a judged bid does now (`compete::Sample`).
+
 ### 5. The judgement weighs slams
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`

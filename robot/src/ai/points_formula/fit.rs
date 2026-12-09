@@ -28,6 +28,20 @@ use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, 
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+mod parts;
+
+/// How many amounts a question has: those of the formula's [`Part`]s, then
+/// those of the new parts that `parts` weighs.
+const AMOUNTS: usize = 26;
+
+/// The weights of the formula's parts, with no weight for the new ones.
+fn padded(weights: [[f64; 5]; 4]) -> [[f64; AMOUNTS]; 4] {
+    weights.map(|kind| std::array::from_fn(|p| kind.get(p).copied().unwrap_or(0.0)))
+}
+
+/// A fit with every weight left as it is.
+const FIXED: [[bool; AMOUNTS]; 4] = [[false; AMOUNTS]; 4];
+
 /// The columns of a [`Table`], in the order of [`Table::columns_mut`]: our
 /// side's suits by its trumps (6 or fewer to 10 or more), theirs by theirs,
 /// then notrump for ours and for theirs.  Each is whether our side declares,
@@ -121,7 +135,7 @@ struct Key {
     column: u8,
     level: u8,
     base: i16,
-    amounts: [u8; 5],
+    amounts: [u8; AMOUNTS],
 }
 
 impl Key {
@@ -147,16 +161,16 @@ struct Group {
 
 /// What gives the questions of a deal: it calls its second argument with
 /// each question's key and whether it made.
-type Questions = dyn Fn(&Record, &mut dyn FnMut(Key, bool)) + Sync;
+type Questions<'a> = dyn Fn(&Record, &mut dyn FnMut(Key, bool)) + Sync + 'a;
 
 /// The groups of the questions of every deal of `records`, as `questions`
 /// gives them.
-fn grouped(records: &[&Record], questions: &Questions) -> Vec<Group> {
+fn grouped(records: &[&Record], questions: &Questions<'_>) -> Vec<Group> {
     grouped_by(records, questions, |_| 1.0)
 }
 
 /// [`grouped`], each deal's questions counting `weight` times as much.
-fn grouped_by(records: &[&Record], questions: &Questions, weight: impl Fn(&Record) -> f64 + Sync) -> Vec<Group> {
+fn grouped_by(records: &[&Record], questions: &Questions<'_>, weight: impl Fn(&Record) -> f64 + Sync) -> Vec<Group> {
     let add = |sums: &mut HashMap<Key, (f64, f64)>, key: Key, made: f64, count: f64| {
         let sum = sums.entry(key).or_default();
         *sum = (sum.0 + made, sum.1 + count);
@@ -180,7 +194,7 @@ fn grouped_by(records: &[&Record], questions: &Questions, weight: impl Fn(&Recor
 /// The lines and widths of a fit, and its weights.
 #[derive(Clone, Debug)]
 struct Fitted {
-    weights: [[f64; 5]; 4],
+    weights: [[f64; AMOUNTS]; 4],
     table: FitTable,
     /// The log-likelihood, and the number of questions.
     log_likelihood: f64,
@@ -189,7 +203,7 @@ struct Fitted {
 
 impl Fitted {
     /// A start from `table` and `weights`.
-    fn new(table: &FitTable, weights: [[f64; 5]; 4]) -> Fitted {
+    fn new(table: &FitTable, weights: [[f64; AMOUNTS]; 4]) -> Fitted {
         Fitted { weights, table: table.clone(), log_likelihood: f64::NAN, questions: 0.0 }
     }
 
@@ -221,7 +235,7 @@ impl Fitted {
 
     /// The parameters that a fit with the weights `free` moves: those
     /// weights, then each column's lines and width.
-    fn parameters(&mut self, free: &[[bool; 5]; 4]) -> Vec<&mut f64> {
+    fn parameters(&mut self, free: &[[bool; AMOUNTS]; 4]) -> Vec<&mut f64> {
         let weights = self.weights.iter_mut().zip(free).flat_map(|(weights, free)| weights.iter_mut().zip(free).filter(|(_, &free)| free).map(|(w, _)| w));
         let columns = self.table.columns_mut().flat_map(|(lines, width)| lines.iter_mut().chain([width]));
         weights.chain(columns).collect()
@@ -237,11 +251,11 @@ fn tails(z: f64) -> (f64, f64) {
 
 /// Fits the lines and widths of `start`, and the weights where `free`, to
 /// `groups` by maximum likelihood.
-fn fit(groups: &[Group], start: Fitted, free: [[bool; 5]; 4]) -> Fitted {
+fn fit(groups: &[Group], start: Fitted, free: [[bool; AMOUNTS]; 4]) -> Fitted {
     // Where each parameter is in the order of `Fitted::parameters`.
-    let mut weight_index = [[None; 5]; 4];
+    let mut weight_index = [[None; AMOUNTS]; 4];
     let mut next = 0;
-    for (k, p) in (0..4).flat_map(|k| (0..5).map(move |p| (k, p))).filter(|&(k, p)| free[k][p]) {
+    for (k, p) in (0..4).flat_map(|k| (0..AMOUNTS).map(move |p| (k, p))).filter(|&(k, p)| free[k][p]) {
         weight_index[k][p] = Some(next);
         next += 1;
     }
@@ -270,7 +284,7 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; 5]; 4]) -> Fitted {
                     let information = g.count * d * d / (p * q);
                     // The slopes of z by the parameters it has: the weights
                     // of the parts it counts, its line and its width.
-                    let mut slopes = [(0, 0.0); 7];
+                    let mut slopes = [(0, 0.0); AMOUNTS + 2];
                     let mut n = 0;
                     for (index, &a) in weight_index[key.kind()].iter().zip(&key.amounts) {
                         if let Some(i) = index.filter(|_| a > 0) {
@@ -391,10 +405,11 @@ fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), leve
             let base = (8.0 * points(&mine, &partner, ours)) as i16;
             for (s, strain) in STRAINS.into_iter().enumerate() {
                 let fit = knowledge.trumps(strain, declarer);
-                let amounts = amounts(&mine, &partner, strain, ours);
+                let mut all = [0; AMOUNTS];
+                all[..5].copy_from_slice(&amounts(&mine, &partner, strain, ours));
                 let Some(taken) = record.solved(declarer.seat(me)).map(|tricks| usize::from(tricks[s])) else { continue };
                 for level in 0..levels(ours, fit) {
-                    question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
+                    question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts: all }, taken >= level + FEWEST_TRICKS);
                 }
             }
         }
@@ -414,7 +429,7 @@ fn pair_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
             let (Some(x), Some(y)) = (record.solved(a), record.solved(b)) else { continue };
             let taken = usize::from(x[s].max(y[s]));
             for level in 0..PAIR.column(true, fit).0.len() {
-                question(Key { column: column(true, fit) as u8, level: level as u8, base, amounts: [0; 5] }, taken >= level + FEWEST_TRICKS);
+                question(Key { column: column(true, fit) as u8, level: level as u8, base, amounts: [0; AMOUNTS] }, taken >= level + FEWEST_TRICKS);
             }
         }
     }
@@ -525,12 +540,12 @@ fn fit_points_formula() {
     let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
     let groups = grouped(&training, &whole_questions);
     println!("{} training deals, {} groups of questions, in {:.0} s", training.len(), groups.len(), started.elapsed().as_secs_f64());
-    let none = [[false; 5]; 4];
-    let hcp = fit(&groups, Fitted::new(&FitTable::from(&HCP), [[0.0; 5]; 4]), none);
+    let none = FIXED;
+    let hcp = fit(&groups, Fitted::new(&FitTable::from(&HCP), [[0.0; AMOUNTS]; 4]), none);
     print_lines("high-card points alone", &hcp, &HCP, true);
-    let whole = fit(&groups, Fitted::new(&FitTable::from(&WHOLE), WEIGHTS), none);
+    let whole = fit(&groups, Fitted::new(&FitTable::from(&WHOLE), padded(WEIGHTS)), none);
     print_lines("the whole count, by the formula's weights", &whole, &WHOLE, true);
-    let free = WEIGHTS.map(|kind| kind.map(|w| w != 0.0));
+    let free = padded(WEIGHTS).map(|kind| kind.map(|w| w != 0.0));
     let freed = fit(&groups, whole.clone(), free);
     println!("the weights left free: log loss {:.5} a question ({:+.5} against the formula's weights)", freed.loss(), freed.loss() - whole.loss());
     println!("{:>22} {}", "", Part::ALL.map(|p| format!("{:>14}", format!("{p:?}"))).join(""));
@@ -558,7 +573,7 @@ fn fit_points_formula() {
     let suit = real_play_shift(&whole, &groups, false, SUIT_EXPERT_LOSS);
     let notrump = real_play_shift(&whole, &groups, true, NOTRUMP_EXPERT_LOSS);
     println!("real play costs {suit:.2} points at a suit (REAL_PLAY_SUIT is {REAL_PLAY_SUIT}) and {notrump:.2} at notrump (REAL_PLAY_NOTRUMP is {REAL_PLAY_NOTRUMP})");
-    let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&FitTable::from(&PAIR), WEIGHTS), none);
+    let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&FitTable::from(&PAIR), padded(WEIGHTS)), none);
     print_lines("the pair count", &pair, &PAIR, false);
     println!("in {:.0} s", started.elapsed().as_secs_f64());
 }
@@ -573,9 +588,8 @@ fn fit_points_formula() {
 fn the_formula_is_the_fit_of_the_published_data() {
     let records = published_records();
     let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
-    let none = [[false; 5]; 4];
-    let whole = fit(&grouped(&training, &whole_questions), Fitted::new(&FitTable::from(&WHOLE), WEIGHTS), none);
-    let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&FitTable::from(&PAIR), WEIGHTS), none);
+    let whole = fit(&grouped(&training, &whole_questions), Fitted::new(&FitTable::from(&WHOLE), padded(WEIGHTS)), FIXED);
+    let pair = fit(&grouped(&training, &pair_questions), Fitted::new(&FitTable::from(&PAIR), padded(WEIGHTS)), FIXED);
     for (name, (line, width)) in [("whole", most_different(&whole, &WHOLE, true)), ("pair", most_different(&pair, &PAIR, false))] {
         assert!(line <= 0.05 && width <= 0.005, "the {name} count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");
     }
@@ -604,8 +618,8 @@ fn fit_slam_levels() {
     let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in target/slam-data/slam-*.jsonl"));
     let (unbiased, held): (Vec<&Record>, Vec<&Record>) = (unbiased.iter().collect(), held.iter().collect());
     println!("{} unbiased deals, {} slam deals (weights up to {:.1})", unbiased.len(), held.len(), held.iter().map(|r| r.weight()).fold(0.0, f64::max));
-    let none = [[false; 5]; 4];
-    let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
+    let none = FIXED;
+    let start = Fitted::new(&FitTable::from(&WHOLE), padded(WEIGHTS));
     let from_unbiased = fit(&grouped(&unbiased, &slam_questions), start.clone(), none);
     print_lines("fitted to the unbiased deals", &from_unbiased, &WHOLE, true);
 
