@@ -104,6 +104,17 @@ Started: `bid-data --double-dummy --slams` (`datagen::slam_record`).
   the published records again for the deals whose auction is unchanged.
 - **The auctions** are those of the tables today, which differ from the
   published data's since the judgement took over the natural bids.
+- **Changed: unselected data.** The selected deals fit the formula where the
+  data are dense, not where it will be consulted, and a misspecified formula
+  is pulled toward the dense part. Weighing by one over each deal's chance
+  keeps 55% of the sample, but the 12 selected hours (about 125,000 deals,
+  the chunks `slam-1000000` to `slam-2100000`) are now only a cross-check.
+  The data to fit are every deal of seeds 100,000 to 999,999, all twenty
+  contracts, as in the published data (about 6 CPU-seconds a deal, about a
+  week), in chunks of 20,000 seeds (`full-<first>.jsonl`), by the same binary
+  (built before phase 1) so that the auctions agree. They are unbiased for
+  every question and need no weights. About 2.5% of deals have a side at
+  strength 33 or more, and 44% at 26 or more.
 - **Still to do.** Publish the results as a release asset, as with
   `tricks-data`, and never in git. `datagen::Record` needs all four seats'
   tricks, so phase 4 has to read these records, with two, its own way.
