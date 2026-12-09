@@ -226,58 +226,15 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
-/// `table` without its `Judged` entry, and with the natural bids up to game
-/// that it replaced ([`natural_bids_up_to_game`]) where it was: the table as
-/// it bid before it.
+/// `table` without its `Judged` entry: the table as it bid before it, with
+/// the natural bids up to game that it keeps for the auctions that the
+/// judgement does not weigh describing them all.
 fn without_judgement(table: &Convention) -> Convention {
     let mut old = Convention::new("without judgement");
-    for entry in table.entries() {
-        if matches!(entry, Convention::Judged { .. }) {
-            for natural in natural_bids_up_to_game() {
-                old.add(natural);
-            }
-        } else {
-            old.add(entry.clone());
-        }
+    for entry in table.entries().iter().filter(|e| !matches!(e, Convention::Judged { .. })) {
+        old.add(entry.clone());
     }
     old
-}
-
-/// The natural bids up to game that the judgement replaced, as they were:
-/// the law of total tricks in competition, and games and three-level bids
-/// by the points that the two hands need.
-fn natural_bids_up_to_game() -> Vec<Convention> {
-    use bridge_deck::Suit::*;
-    use crate::ai::Auctions;
-    let natural = |auctions: &str, min: HandValuation| Convention::Natural {
-        the_name: "Natural",
-        auctions: Auctions::new([auctions]).unwrap(),
-        min,
-        max: HandValuation::MAX,
-    };
-    let min = HandValuation::MIN;
-    let with_length = |suit: Suit, length: u8, hcp: u8| {
-        let mut min = min.with_hcp(hcp);
-        min.length[suit] = length;
-        min
-    };
-    let mut naturals = Vec::new();
-    for suit in [Clubs, Diamonds, Hearts, Spades] {
-        naturals.push(natural(&format!("[12]. [12]. .*2{suit:?}$"), with_length(suit, 8, 0)));
-        naturals.push(natural(&format!("[123]. [123]. .*3{suit:?}$"), with_length(suit, 9, 0)));
-        naturals.push(natural(&format!("[123]. [123]. .*4{suit:?}$"), with_length(suit, 10, 0)));
-    }
-    naturals.push(natural("3N$", min.with_hcp(26)));
-    for major in [Hearts, Spades] {
-        naturals.push(natural(&format!("4{major:?}$"), with_length(major, 8, 26)));
-    }
-    for minor in [Clubs, Diamonds] {
-        naturals.push(natural(&format!("5{minor:?}$"), with_length(minor, 8, 29)));
-    }
-    for suit in [Clubs, Diamonds, Hearts, Spades] {
-        naturals.push(natural(&format!("3{suit:?}$"), with_length(suit, 8, 24)));
-    }
-    naturals
 }
 
 /// Scores the `Judged` entries on the test deals (seed 0 mod 5) of the data

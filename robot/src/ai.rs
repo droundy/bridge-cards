@@ -1292,7 +1292,7 @@ impl Convention {
                     return None;
                 }
                 Convention::Natural { auctions, .. }
-                    if default.is_none() && auctions.matches(bids) && !compete::judges_call(bids) =>
+                    if default.is_none() && auctions.matches(bids) && !(compete::judges_call(bids) && self.judges()) =>
                 {
                     default = Some(i);
                 }
@@ -1313,6 +1313,10 @@ impl Convention {
             }
         }
         default
+    }
+    /// Whether this table has a `Judged` entry, for the calls that it weighs.
+    fn judges(&self) -> bool {
+        self.entries().iter().any(|e| matches!(e, Convention::Judged { .. }))
     }
     /// Whether the last of `bids` is a call of the competitive judgement,
     /// which a replay of the auction checks only by what it shows: replaying
