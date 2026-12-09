@@ -110,8 +110,10 @@ Started: `bid-data --double-dummy --slams` (`datagen::slam_record`).
   keeps 55% of the sample, but the 12 selected hours (about 125,000 deals,
   the chunks `slam-1000000` to `slam-2100000`) are now only a cross-check.
   The data to fit are every deal of seeds 100,000 to 999,999, all twenty
-  contracts, as in the published data (about 6 CPU-seconds a deal, about a
-  week), in chunks of 20,000 seeds (`full-<first>.jsonl`), by the same binary
+  contracts, as in the published data (about 6 CPU-seconds a deal), in
+  chunks of 20,000 seeds of about 3 hours each (`full-<first>.jsonl`, each
+  complete when it appears, so fitting can start on the first ones and the
+  run goes on without end, after seed 999,999 from 3,000,000), by the same binary
   (built before phase 1) so that the auctions agree. They are unbiased for
   every question and need no weights. About 2.5% of deals have a side at
   strength 33 or more, and 44% at 26 or more.
