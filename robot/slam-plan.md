@@ -208,7 +208,14 @@ points −0.58. On the slam deals the columns' own widths fall from 3.3–4.4 to
 3.1–3.4, and 12 tricks stays calibrated. 13 does not improve: it predicts 61%
 where 49% make. The fast-loser cap may be what it needs (not tried).
 
-Still to do before the count uses them: round the weights, refit every table,
+Rounding (`fit_rounded_parts`): in quarters the weights keep 98% of the exact
+fit's gain over today's weights on the fitted deals and 95% on the slam deals.
+For a player, short points of either hand ×1½, partner's trumps ½, trump points
++¼, unneeded cards −1, the ace by a singleton +½ and unprotected points −½ keep
+88% and 89%.  These count both hands.  When partner has shown nothing, partner's
+trumps stay at 1½ (with short points ×1½, unprotected −½, trump points +¼).
+
+Still to do before the count uses them: choose the rounding, refit every table,
 and decide the pair count. Unneeded cards and the ace opposite a singleton
 depend on both hands together, so they cannot be split into each hand's own
 part, as partner's response to a judged bid does now (`compete::Sample`).

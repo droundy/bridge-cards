@@ -236,6 +236,60 @@ fn fit_new_parts() {
     println!("in {:.0} s", started.elapsed().as_secs_f64());
 }
 
+/// Some amounts, each with its weight.
+type Weights = Vec<(usize, f64)>;
+
+/// What rounding the weights costs: each set of weights below is held as it
+/// is while the lines and widths are fitted, and the gains are over the
+/// formula's weights as it has them now, as [`fit_new_parts`] gives gains.
+#[test]
+#[ignore = "prints the fit"]
+fn fit_rounded_parts() {
+    let unbiased = match std::env::var("UNBIASED_DATA") {
+        Ok(paths) => records_in(&paths),
+        Err(_) => published_records(),
+    };
+    let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data"));
+    let (unbiased, held): (Vec<&Record>, Vec<&Record>) = (unbiased.iter().collect(), held.iter().collect());
+    let (short, ptrumps, mine_unp, trumps) = (Part::Short as usize, Part::PartnerTrumps as usize, Part::Unprotected as usize, Part::TrumpHonours as usize);
+    // The weights of a count with both hands' parts, in the order: the seat's
+    // short points, partner's, partner's trumps, both trump points, unneeded
+    // cards, the ace by a singleton, unprotected points.
+    let both = |w: [f64; 7]| -> Weights { [short, PARTNER_SHORT, ptrumps, PAIR_TRUMP_POINTS, UNNEEDED_CARDS, OPPOSITE, PAIR_UNPROTECTED].into_iter().zip(w).collect() };
+    // Of the seat's own hand and partner's trumps, as a player counts when
+    // partner has shown no more.
+    let own = |w: [f64; 4]| -> Weights { [short, ptrumps, mine_unp, trumps].into_iter().zip(w).collect() };
+    let models: [(&str, Weights, bool); 9] = [
+        ("own: the formula's weights now", own([1.0, 1.0, -0.5, 0.125]), false),
+        ("own: free", own([1.42, 1.59, -0.47, 0.18]), true),
+        ("own: 1½ 1½ −½ ¼", own([1.5, 1.5, -0.5, 0.25]), false),
+        ("own: 1½ 1½ −½ 0", own([1.5, 1.5, -0.5, 0.0]), false),
+        ("both: free", both([1.72, 1.30, 0.55, 0.28, -0.77, 0.63, -0.58]), true),
+        ("both: quarters", both([1.75, 1.25, 0.5, 0.25, -0.75, 0.75, -0.5]), false),
+        ("both: 1½ 1½ ½ ¼ −1 ½ −½", both([1.5, 1.5, 0.5, 0.25, -1.0, 0.5, -0.5]), false),
+        ("both: 1½ 1 1 ¼ −1 ½ −½", both([1.5, 1.0, 1.0, 0.25, -1.0, 0.5, -0.5]), false),
+        ("both: 1 1 1 ¼ −½ ½ −½", both([1.0, 1.0, 1.0, 0.25, -0.5, 0.5, -0.5]), false),
+    ];
+    let mut base: Option<(f64, f64)> = None;
+    for (name, weights, free_them) in &models {
+        let used: Vec<usize> = weights.iter().map(|w| w.0).collect();
+        let ask = |record: &Record, question: &mut dyn FnMut(Key, bool)| questions(&used, record, question);
+        let (mut at, mut free) = (padded(WEIGHTS), FIXED);
+        for &(i, w) in weights {
+            at[0][i] = w;
+            free[0][i] = *free_them;
+        }
+        let fitted = fit(&grouped(&unbiased, &ask), Fitted::new(&FitTable::from(&WHOLE), at), free);
+        let losses = (fitted.loss(), loss_at(&fitted, &grouped(&held, &ask), |_| true));
+        let base = *base.get_or_insert(losses);
+        println!("{name:<34} fit {:+6.2}  held {:+6.2}", 1000.0 * (base.0 - losses.0), 1000.0 * (base.1 - losses.1));
+        if *free_them {
+            let written: Vec<String> = used.iter().map(|&i| format!("{:+.2}", fitted.weights[0][i])).collect();
+            println!("    {}", written.join(" "));
+        }
+    }
+}
+
 #[test]
 fn the_new_parts_count_both_hands() {
     // Spades are trumps.  I hold the king and queen of hearts opposite a
