@@ -414,11 +414,20 @@ impl<C> GameState<C> {
                         LeadShows::Highest => 0,
                         LeadShows::FourthBest => 3usize.saturating_sub((gone & Cards::higher_than(lead.card)).len()),
                     };
-                    if need == 0 {
-                        hands[other] += above;
-                        unknown -= above;
+                    let to = if need == 0 {
+                        Some(other)
                     } else if need >= above.len() {
-                        hands[leader] += above;
+                        Some(leader)
+                    } else {
+                        None
+                    };
+                    // A robot's lead need not keep the conventions either
+                    // (its leads are not made by them), and when what it
+                    // would show is more than the hand holds, it shows
+                    // nothing.
+                    let holds = bridge_solver::Starting { hands, unknown }.tricks_remaining();
+                    if let Some(to) = to.filter(|&to| hands[to].len() + above.len() <= holds) {
+                        hands[to] += above;
                         unknown -= above;
                     }
                 }
@@ -1030,3 +1039,4 @@ fn measure_remembering_voids() {
     }
     std::fs::write(std::env::var("VOID_REPORT").unwrap(), out).unwrap();
 }
+
