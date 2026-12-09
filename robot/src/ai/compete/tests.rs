@@ -85,6 +85,28 @@ fn it_does_not_pass_a_forcing_bid() {
     assert!(forced > 0);
 }
 
+/// Where the judgement does not weigh the calls, as after a double, the
+/// natural bids up to game that came before it describe them; where it does,
+/// they do not.
+#[test]
+fn natural_bids_up_to_game_describe_the_auctions_that_are_not_judged() {
+    let natural = |table: &Convention, auction: &str| {
+        let bids = calls(auction);
+        assert!(!weighs(table, &bids), "{auction}");
+        matches!(table.refine(&bids), Some(Convention::Natural { .. }))
+    };
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne, BiddingSystem::Sheets] {
+        let table = system.convention();
+        // Nine trumps over a double, and a game after partner's takeout double.
+        assert!(natural(&table, "1S 2H 2S X 3S"), "{system:?}");
+        assert!(natural(&table, "1S X P 4H"), "{system:?}");
+        // Without a double, the judgement weighs the call.
+        let judged = calls("1S 2H 2S P 3S");
+        assert!(weighs(&table, &judged), "{system:?}");
+        assert!(!matches!(table.refine(&judged), Some(Convention::Natural { .. })), "{system:?}");
+    }
+}
+
 /// A judged call shows what the judgement bids it with, so that later
 /// judgements, the advice and the dealt hands know it.
 #[test]

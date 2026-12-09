@@ -1291,9 +1291,12 @@ impl Convention {
                 {
                     return None;
                 }
-                Convention::Natural { auctions, .. } | Convention::Forced { auctions, .. }
-                    if default.is_none() && auctions.matches(bids) =>
+                Convention::Natural { auctions, .. }
+                    if default.is_none() && auctions.matches(bids) && !compete::judges_call(bids) =>
                 {
+                    default = Some(i);
+                }
+                Convention::Forced { auctions, .. } if default.is_none() && auctions.matches(bids) => {
                     default = Some(i);
                 }
                 Convention::Contract { auctions, .. }
@@ -2318,6 +2321,52 @@ impl Convention {
         });
     }
 
+    /// Natural bids up to game, for the auctions that the judgement does not
+    /// weigh ([`compete::judges_call`]), such as those after a double, where
+    /// nothing else describes them.  Where it does weigh them, they are not
+    /// defaults.
+    fn add_natural_bids_after_doubles(&mut self) {
+        let min = HandValuation::MIN;
+        let long = |suit, length, hcp| {
+            let mut min = min.with_hcp(hcp);
+            min.length[suit] = length;
+            min
+        };
+        for suit in Suit::ALL {
+            for (level, length) in [(2, 8), (3, 9), (4, 10)] {
+                let before = if level == 2 { "[12]. [12]." } else { "[123]. [123]." };
+                self.add(Convention::Natural {
+                    the_name: "Law of total tricks",
+                    auctions: Auctions::new([&format!("{before} .*{level}{suit:?}$")]).unwrap(),
+                    min: long(suit, length, 0),
+                    max: HandValuation::MAX,
+                });
+            }
+            self.add(Convention::Natural {
+                the_name: "Natural",
+                auctions: Auctions::new([&format!("3{suit:?}$")]).unwrap(),
+                min: long(suit, 8, 24),
+                max: HandValuation::MAX,
+            });
+        }
+        self.add(Convention::Natural {
+            the_name: "Natural game",
+            auctions: Auctions::new(["3N$"]).unwrap(),
+            min: min.with_hcp(26),
+            max: HandValuation::MAX,
+        });
+        for (suits, level, hcp) in [([Suit::Hearts, Suit::Spades], 4, 26), ([Suit::Clubs, Suit::Diamonds], 5, 29)] {
+            for suit in suits {
+                self.add(Convention::Natural {
+                    the_name: "Natural game",
+                    auctions: Auctions::new([&format!("{level}{suit:?}$")]).unwrap(),
+                    min: long(suit, 8, hcp),
+                    max: HandValuation::MAX,
+                });
+            }
+        }
+    }
+
     /// Natural slams, which the judgement does not weigh, for when nothing
     /// else describes them.
     fn add_natural_bids(&mut self) {
@@ -3304,6 +3353,7 @@ impl Convention {
         }
 
         sheets.add_natural_bids();
+        sheets.add_natural_bids_after_doubles();
         // The judgement comes after everything, as in the other systems, so
         // that it bids only when nothing in the sorted table fits: sorted
         // with the rest, its high bids would come before the table's lower
@@ -5577,11 +5627,11 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
             ),
             "{system:?}"
         );
-        // Responder has the strength for game and three clubs.  After our
-        // redouble the judgement leaves the auction to the penalty doubles,
-        // and with no natural 3NT any more, responder doubles.
+        // The double is a last resort, so a bid that fits better is chosen
+        // instead.  Responder has the strength for game and three clubs, and
+        // bids 3NT rather than doubling.
         assert_eq!(
-            Double,
+            NT(3),
             bid(
                 &[
                     Suit(1, Diamonds),
@@ -5595,10 +5645,10 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
             ),
             "{system:?}"
         );
-        // Opener has five good diamonds and 14 points, and three clubs.
-        // With no natural 3D any more, opener doubles the escape.
+        // Opener has five good diamonds and 14 points, and with three clubs
+        // too bids 3D, as it would without the double.
         assert_eq!(
-            Double,
+            Suit(3, Diamonds),
             bid(
                 &[
                     Suit(1, Diamonds),
