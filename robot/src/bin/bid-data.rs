@@ -4,7 +4,7 @@
 //! ```text
 //! bid-data --out FILE --model FILE [--deals 1000] [--first 0]
 //!          [--system mixed|sheets|sayc|two-over-one] [--seconds LIMIT]
-//!          [--threads 4] [--double-dummy]
+//!          [--threads 4] [--double-dummy] [--slams]
 //! ```
 //!
 //! Each deal is one line of JSON in FILE: the seed (which gives the deal and
@@ -13,8 +13,11 @@
 //! when the play model plays it out (see `robot::datagen`).  With `mixed`
 //! (the default) the systems take turns by the seed.  With `--double-dummy`
 //! the play model chooses only the opening lead, and the tricks are those of
-//! best play by everyone after it.
-use robot::datagen::{deal_record, Player};
+//! best play by everyone after it.  With `--slams` only the deals that slam
+//! data choose (`robot::datagen::slam_record`, by the hands alone) are
+//! written, with the tricks of the strong side's two declarers only, so that
+//! `--deals` counts the seeds looked at, not the deals written.
+use robot::datagen::{deal_record, slam_record, Player};
 use robot::BiddingSystem;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,6 +30,7 @@ fn main() {
     let mut seconds: Option<f64> = None;
     let mut model: Option<String> = None;
     let mut double_dummy = false;
+    let mut slams = false;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{flag} needs a value"));
         match flag.as_str() {
@@ -37,6 +41,7 @@ fn main() {
             "--seconds" => seconds = Some(value().parse::<f64>().expect("--seconds")),
             "--model" => model = Some(value()),
             "--double-dummy" => double_dummy = true,
+            "--slams" => slams = true,
             "--system" => {
                 system = match value().as_str() {
                     "mixed" => None,
@@ -50,7 +55,7 @@ fn main() {
         }
     }
     let model = model.expect("--model FILE: a play model, in a file named for its shape, as contest-player reads");
-    let out = out.expect("usage: bid-data --out FILE --model FILE [--deals N] [--first SEED] [--system S] [--seconds T] [--threads N] [--double-dummy]");
+    let out = out.expect("usage: bid-data --out FILE --model FILE [--deals N] [--first SEED] [--system S] [--seconds T] [--threads N] [--double-dummy] [--slams]");
     let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
     let file = Mutex::new(std::io::BufWriter::new(std::fs::File::create(&out).expect("cannot create --out")));
     let next = AtomicU64::new(first);
@@ -70,7 +75,14 @@ fn main() {
                         break;
                     }
                     let system = system.unwrap_or(systems[(seed % 3) as usize]);
-                    let record = deal_record(seed, system, &mut player);
+                    let record = if slams {
+                        match slam_record(seed, system, &mut player) {
+                            Some(record) => record,
+                            None => continue,
+                        }
+                    } else {
+                        deal_record(seed, system, &mut player)
+                    };
                     let mut file = file.lock().unwrap();
                     writeln!(file, "{record}").unwrap();
                     file.flush().unwrap();
@@ -83,5 +95,6 @@ fn main() {
         }
     });
     file.lock().unwrap().flush().unwrap();
-    eprintln!("{} deals in {:.1?}", written.load(Ordering::Relaxed), started.elapsed());
+    let looked_at = next.load(Ordering::Relaxed).min(first + deals) - first;
+    eprintln!("{} deals of the {looked_at} seeds from {first} in {:.1?}", written.load(Ordering::Relaxed), started.elapsed());
 }

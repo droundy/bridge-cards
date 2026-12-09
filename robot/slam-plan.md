@@ -69,15 +69,34 @@ everything its entries show.
 
 ### 2. Data for slams
 
-- Count how many slam-range pairs the published data sets hold. A pair is in
-  range when the strong side has, say, 29 or more high-card points, or 25 or
-  more with a fit and a short suit.
-- Deal targeted slam-range hands, chosen by the hands alone, never by the
-  tricks. The likelihood conditioned on the hands is then unbiased.
-- Solve the strong side's 10 contracts double dummy, in background runs on the
-  desktop, at about 5 CPU-seconds a deal.
-- Publish the results as a release asset, as with `tricks-data`, and never in
-  git.
+Started: `bid-data --double-dummy --slams` (`datagen::slam_record`).
+
+- **What the published data hold.** Of its 200,000 sides, 21,477 have 29 or
+  more points, or 25 with a fit and a singleton or void. But double dummy
+  after the robot's lead, a small slam makes half the time at about 29
+  points with no fit or 8-card fit, 27 with a singleton beside a fit and 24
+  with a void, and a grand at about 33, 32½, 30½ and 28½. The cells where
+  slams are in doubt and points are high are the thin ones: a few hundred
+  deals each from 31 points up.
+- **The selection.** `slam_strength` is the pair's points, plus 1 for a fit,
+  2 with a singleton beside it, or 5 with a void, which puts the even chance
+  of a small slam at 29 for every shape, and of a grand at about 33. A deal
+  is kept with chance 1.45^(strength − 33): none below 26, all from 33, and
+  about as many of each strength from 26 to 33 between. That is about one
+  seed in ten, and still by the hands alone, drawn from the seed. Each
+  record says `"selected": "slam range"` and its `"chance"`, so a fit can
+  weigh by one over it where it needs the mix of all deals.
+- **The solving.** Only the strong side's 10 contracts, after the play
+  model's lead, as for the published data, at about 5.5 CPU-seconds a deal.
+  Seeds from 1,000,000 up, apart from the published 0 to 99,999. The test
+  and training split by seed (mod 5) carries over.
+- **The model.** The leads are by `big-s202-soup-v2-big.txt`, which gives
+  the published records again for the deals whose auction is unchanged.
+- **The auctions** are those of the tables today, which differ from the
+  published data's since the judgement took over the natural bids.
+- **Still to do.** Publish the results as a release asset, as with
+  `tricks-data`, and never in git. `datagen::Record` needs all four seats'
+  tricks, so phase 4 has to read these records, with two, its own way.
 
 ### 3. The fast-loser cap
 
