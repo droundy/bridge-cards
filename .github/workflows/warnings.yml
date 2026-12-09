@@ -19,7 +19,12 @@ jobs:
           targets: wasm32-unknown-unknown
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # An exact version, since asking for the latest can fall back to an old
+      # one (0.9.1) whose wasm-opt cannot read our wasm.  check-wasm-pack.sh
+      # asks for the same version when building locally.
       - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
       # abridge embeds robot/pkg, so the wasm build has to come first.  It also
       # checks that robot has no warnings when built for wasm.
       - name: Build robot for wasm

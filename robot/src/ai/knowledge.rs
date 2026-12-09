@@ -124,7 +124,7 @@ pub fn score(level: usize, strain: Option<Suit>, doubled: bool, tricks: usize) -
 pub fn imps(points: i32) -> i32 {
     const STEPS: [i32; 24] =
         [20, 50, 90, 130, 170, 220, 270, 320, 370, 430, 500, 600, 750, 900, 1100, 1300, 1500, 1750, 2000, 2250, 2500, 3000, 3500, 4000];
-    let n = STEPS.iter().filter(|&&s| points.abs() >= s).count() as i32;
+    let n = STEPS.partition_point(|&s| s <= points.abs()) as i32;
     n * points.signum()
 }
 

@@ -3,7 +3,7 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -16,6 +16,10 @@ struct Side {
     /// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (up to
     /// the three level).
     levels: Vec<([i32; 5], Option<i32>)>,
+    /// For each number of tricks from [`FEWEST_TRICKS`] to 6, below the one
+    /// level, for the chances of going down several: the number and its
+    /// thresholds at a suit, as for `levels`, and at notrump.
+    fewer: Vec<(usize, [i32; 5], i32)>,
 }
 
 /// A hand counted for an example: its count for four spades and for three
@@ -75,6 +79,12 @@ impl Sheet {
                     let tricks = level + 6;
                     let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
                     (suit, threshold(Play::Real, ours, None, tricks))
+                })
+                .collect(),
+            fewer: (FEWEST_TRICKS..7)
+                .map(|tricks| {
+                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
+                    (tricks, suit, threshold(Play::Real, ours, None, tricks).unwrap())
                 })
                 .collect(),
         };

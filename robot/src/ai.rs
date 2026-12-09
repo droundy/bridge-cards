@@ -562,6 +562,7 @@ use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF
 mod advice;
 mod auction;
 mod compete;
+mod dealing;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
@@ -776,10 +777,12 @@ pub enum Convention {
         the_name: &'static str,
         auctions: Auctions,
     },
-    /// A pass, or a natural bid in a suit up to game, when the opponents have
-    /// bid last, which means whatever the competitive judgement makes it
-    /// mean (see `compete`).  Like `Natural`, it is a default, and only where
-    /// the judgement weighs the calls ([`compete::judges`]).
+    /// A pass, or a natural bid in a suit or notrump up to game, when the
+    /// opponents have bid last, or a pass or raise of partner's judged bid
+    /// when the opponents have passed it, which means whatever the
+    /// competitive judgement makes it mean (see `compete`).  Like `Natural`,
+    /// it is a default, and only where the judgement weighs the calls
+    /// ([`compete::weighs`]).
     Judged {
         the_name: &'static str,
         auctions: Auctions,
@@ -1246,10 +1249,7 @@ impl Convention {
                     default = Some(i);
                 }
                 Convention::Judged { auctions, .. }
-                    if default.is_none()
-                        && auctions.matches(bids)
-                        && compete::judges(&bids[..bids.len() - 1])
-                        && !(bids.last() == Some(&Bid::Pass) && compete::passes_out(&bids[..bids.len() - 1])) =>
+                    if default.is_none() && auctions.matches(bids) && compete::weighs(self, bids) =>
                 {
                     default = Some(i);
                 }
@@ -2194,33 +2194,52 @@ impl Convention {
         }
     }
 
-    /// After the opponents have bid, passing and natural bids in a suit up
-    /// to game, weighed by the competitive judgement (see `compete`), ahead
+    /// After the opponents have bid, passing and natural bids in a suit or
+    /// notrump up to game, weighed by the competitive judgement (see `compete`), ahead
     /// of the natural bids, which they are to replace.
     fn add_judged_bids(&mut self) {
         self.explain(Explanation::new(
             "Competitive judgement",
             [
-                "When the opponents have bid last, below game and not doubled, a pass or a \
-              natural bid in a suit up to game that nothing else describes is a matter of \
-              judgement: of those calls, the hand makes the one that it expects to gain the \
-              most IMPs over passing.  It bids a suit where it holds six cards, or eight with \
-              the fewest that partner has shown.",
+                "When the opponents have bid last, up to game and not doubled, a pass or a \
+              natural bid in a suit or notrump up to game that nothing else describes is a \
+              matter of judgement: of those calls, the hand makes the one that it expects to \
+              gain the most IMPs over passing.  It bids notrump with any hand, and a suit \
+              where it holds six cards, or eight with the fewest that partner has shown.",
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \
-              For a contract of ours: our two hands' high card points; one more for each of \
-              partner's trumps beyond \
-              three; your short suits, a doubleton 1, a singleton 2 and a void 3, each less \
-              one for each trump you hold fewer than four; half a point less for each of your \
-              high card points outside trumps that is not protected; and an eighth of a point \
-              more for each of your high card points in trumps.  For theirs: 40 less our high \
-              card points, half a point more for each of yours that is not protected, one less \
-              for each trump of a stack, more than half of our trumps in their suit in one \
-              hand, and an eighth of a point less for each of your high card points in their \
-              trumps.  Each count, set against the contract's threshold, gives the chances of \
-              each number of tricks, and so the score of our contract and of letting theirs \
-              be played.",
+              For a contract of ours in a suit: our two hands' high card points; one more for \
+              each of partner's trumps beyond three; your short suits, a doubleton 1, a \
+              singleton 2 and a void 3, each less one for each trump you hold fewer than four; \
+              half a point less for each of your high card points outside trumps that is not \
+              protected; and an eighth of a point more for each of your high card points in \
+              trumps.  At notrump: our two hands' high card points, and half a point less for \
+              each of yours that is not protected.  For theirs: 40 less our high card points, \
+              and half a point more for each of yours that is not protected; and in a suit, \
+              one less for each trump of a stack, more than half of our trumps in their suit \
+              in one hand, and an eighth of a point less for each of your high card points in \
+              their trumps.  Each count, set against the thresholds of each number of tricks, \
+              those of fewer than seven included, gives the chances of each number of tricks, \
+              and so the score of our contract and of letting theirs be played.  Their \
+              contract counts without its overtricks, since they would show the strength that \
+              takes them by bidding on.  A game of ours that fails counts as doubled, once the \
+              opponents have shown any strength.",
+                "What a judged bid shows is read from a thousand deals of the auction, made \
+              knowing none of the bidder's cards: the hands in them with which the judgement \
+              would make it.  It shows their fewest to most high card points, and the \
+              judgement makes it only with a hand within them; if no hand in the deals makes \
+              it, it shows only its length.",
+                "When partner's judged bid is below game and the next opponent passes, you weigh \
+              passing it against raising it in its strain up to game, by the IMPs that each \
+              raise is expected to gain, with a game that fails doubled as above, but counted \
+              another way: for each of the hands with which partner's bid is read, the two \
+              hands count together.  Each hand counts its own part: its high card points; in a \
+              suit, its short suits as above and an eighth of a point more for each of its \
+              high card points in trumps; and half a point less for each that is not \
+              protected, outside trumps in a suit.  The two hands' trumps are the fit.  That \
+              count has thresholds of its own, for the better declarer of the two hands, which \
+              the sheet does not print.  Your pass or raise shows nothing more.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
               auction, where a double may be better, and auctions in which our side has \
               redoubled.",
@@ -2228,6 +2247,7 @@ impl Convention {
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
             .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+            .chain((1..=3).map(|level| format!("{level}N$")))
             .collect();
         self.add(Convention::Judged {
             the_name: "Competitive judgement",
@@ -3402,32 +3422,44 @@ fn test_sheets() {
 /// the seed, the hands (dealer first) and the auction.
 #[cfg(any(test, feature = "benchmarks"))]
 fn seeded_deals(convention: Arc<Convention>, deals: u64) -> Vec<(u64, Vec<Cards>, Vec<Bid>)> {
-    use rand::SeedableRng;
-    let bidder = ConventionalBid(convention);
-    let mut out = Vec::new();
-    for seed in 0..deals {
-        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-        let mut deck = Cards::ALL;
-        let mut hands = Vec::new();
-        for _ in 0..3 {
-            hands.push(deck.pick_rng(&mut rng, 13).unwrap());
-        }
-        hands.push(deck);
-        let mut bids = Vec::new();
-        while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-            let bid = bidder
-                .choose(&bids, hands[bids.len() % 4])
-                .map_or(Bid::Pass, |(bid, _)| bid);
-            bids.push(bid);
-            assert!(
-                bids.len() < 60,
-                "auction never ends: {}",
-                bids_string(&bids)
-            );
-        }
-        out.push((seed, hands, bids));
+    // The deals are bid in parallel in the tests, since the competitive
+    // judgement takes a while; each is the same however they are bid.
+    #[cfg(test)]
+    {
+        use rayon::prelude::*;
+        (0..deals).into_par_iter().map(|seed| seeded_deal(&convention, seed)).collect()
     }
-    out
+    #[cfg(not(test))]
+    {
+        (0..deals).map(|seed| seeded_deal(&convention, seed)).collect()
+    }
+}
+
+/// The deal of [`seeded_deals`] from `seed`.
+#[cfg(any(test, feature = "benchmarks"))]
+fn seeded_deal(convention: &Arc<Convention>, seed: u64) -> (u64, Vec<Cards>, Vec<Bid>) {
+    use rand::SeedableRng;
+    let bidder = ConventionalBid(convention.clone());
+    let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+    let mut deck = Cards::ALL;
+    let mut hands = Vec::new();
+    for _ in 0..3 {
+        hands.push(deck.pick_rng(&mut rng, 13).unwrap());
+    }
+    hands.push(deck);
+    let mut bids = Vec::new();
+    while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+        let bid = bidder
+            .choose(&bids, hands[bids.len() % 4])
+            .map_or(Bid::Pass, |(bid, _)| bid);
+        bids.push(bid);
+        assert!(
+            bids.len() < 60,
+            "auction never ends: {}",
+            bids_string(&bids)
+        );
+    }
+    (seed, hands, bids)
 }
 
 /// One line per deal with the seed and the auction.
@@ -4337,8 +4369,9 @@ fn overlaps(convention: &Arc<Convention>, deals: u64) -> Vec<(usize, String)> {
 /// not cover the hand that made it, so that partner is told something false.
 #[cfg(test)]
 fn holes(convention: &Arc<Convention>, deals: u64) -> Vec<String> {
-    let mut holes = Vec::new();
-    for (seed, hands, bids) in seeded_deals(convention.clone(), deals) {
+    use rayon::prelude::*;
+    let holes_in = |(seed, hands, bids): (u64, Vec<Cards>, Vec<Bid>)| {
+        let mut holes = Vec::new();
         for n in 0..bids.len() {
             let hand = hands[n % 4];
             let values = Hand::from(hand);
@@ -4362,8 +4395,9 @@ fn holes(convention: &Arc<Convention>, deals: u64) -> Vec<String> {
                 }
             }
         }
-    }
-    holes
+        holes
+    };
+    seeded_deals(convention.clone(), deals).into_par_iter().flat_map_iter(holes_in).collect()
 }
 
 #[test]
