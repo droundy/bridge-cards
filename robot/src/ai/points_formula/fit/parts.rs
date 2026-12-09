@@ -88,11 +88,11 @@ fn amounts_at(mine: &HandValuation, partner: &HandValuation, trumps: Suit) -> [u
     all
 }
 
-/// The questions of `record` about the suits that our side declares, with
-/// the amounts of `used` alone, to 13 tricks.  A fit of these alone gives
-/// those columns what a fit of every question would, since no other column
-/// has their lines, widths or weights.
-fn questions(used: &[usize], record: &Record, question: &mut dyn FnMut(Key, bool)) {
+/// The questions of `record` about the suits that our side declares, to 13
+/// tricks, with the amounts that `of` gives the seat's hand, partner's and
+/// the trumps.  A fit of these alone gives those columns what a fit of every
+/// question would, since no other column has their lines, widths or weights.
+fn questions_by(of: &dyn Fn(&HandValuation, &HandValuation, Suit) -> [u8; AMOUNTS], record: &Record, question: &mut dyn FnMut(Key, bool)) {
     for me in SEATS {
         let Some(solved) = record.solved(me) else { continue };
         let (mine, partner) = (record.hands[me].values(), record.hands[me + 2].values());
@@ -100,17 +100,26 @@ fn questions(used: &[usize], record: &Record, question: &mut dyn FnMut(Key, bool
         for (s, strain) in STRAINS.into_iter().enumerate() {
             let Some(trumps) = strain else { continue };
             let fit = usize::from(mine.length[trumps] + partner.length[trumps]);
-            let all = amounts_at(&mine, &partner, trumps);
-            let mut kept = [0; AMOUNTS];
-            for &i in used {
-                kept[i] = all[i];
-            }
+            let amounts = of(&mine, &partner, trumps);
             let taken = usize::from(solved[s]);
             for level in 0..LEVELS {
-                question(Key { column: column(true, Some(fit)) as u8, level: level as u8, base, amounts: kept }, taken >= level + FEWEST_TRICKS);
+                question(Key { column: column(true, Some(fit)) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
             }
         }
     }
+}
+
+/// [`questions_by`] with the amounts of [`amounts_at`] that `used` names.
+fn questions(used: &[usize], record: &Record, question: &mut dyn FnMut(Key, bool)) {
+    let kept = |mine: &HandValuation, partner: &HandValuation, trumps: Suit| {
+        let all = amounts_at(mine, partner, trumps);
+        let mut kept = [0; AMOUNTS];
+        for &i in used {
+            kept[i] = all[i];
+        }
+        kept
+    };
+    questions_by(&kept, record, question);
 }
 
 /// The log loss a question of `fitted` on the questions of `groups` at the
@@ -286,6 +295,100 @@ fn fit_rounded_parts() {
         if *free_them {
             let written: Vec<String> = used.iter().map(|&i| format!("{:+.2}", fitted.weights[0][i])).collect();
             println!("    {}", written.join(" "));
+        }
+    }
+}
+
+/// The values of a doubleton, a singleton and a void.
+type Shapes = [f64; 3];
+
+/// Where [`short_amounts`] has its amounts.  The short suits by shape (a
+/// doubleton, a singleton, a void) for each number of the hand's trumps: 4
+/// or more, 3, 2, and 1 or none.
+const SHAPES: usize = 0;
+/// The short points of a [`Shapes`], in quarters.
+const SCHEME: usize = 12;
+/// Then partner's trumps beyond three, unprotected points, trump points,
+/// unneeded cards and the ace opposite a singleton.
+const OTHERS: usize = 13;
+
+/// The amounts for weighing short suits: those of the seat's hand alone, or
+/// of `both` hands, with the other parts of the same count.  A short suit is
+/// worth its value in `scheme` less 1 for each of that hand's trumps fewer
+/// than 4, never below 0.
+fn short_amounts(mine: &HandValuation, partner: &HandValuation, trumps: Suit, both: bool, scheme: Option<Shapes>) -> [u8; AMOUNTS] {
+    let all = amounts_at(mine, partner, trumps);
+    let mut out = [0; AMOUNTS];
+    let mut quarters = 0.0;
+    for hand in [Some(mine), both.then_some(partner)].into_iter().flatten() {
+        let held = hand.length[trumps];
+        for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
+            let shape = match hand.length[suit] {
+                0..=2 => 2 - usize::from(hand.length[suit]),
+                _ => continue,
+            };
+            match scheme {
+                Some(values) => quarters += 4.0 * (values[shape] - f64::from(4u8.saturating_sub(held))).max(0.0),
+                None => out[SHAPES + 3 * usize::from(4 - held.clamp(1, 4)) + shape] += 1,
+            }
+        }
+    }
+    out[SCHEME] = quarters.round() as u8;
+    let others = if both {
+        [Part::PartnerTrumps as usize, PAIR_UNPROTECTED, PAIR_TRUMP_POINTS, UNNEEDED_CARDS, OPPOSITE].map(|i| all[i])
+    } else {
+        [all[Part::PartnerTrumps as usize], all[Part::Unprotected as usize], all[Part::TrumpHonours as usize], 0, 0]
+    };
+    out[OTHERS..OTHERS + 5].copy_from_slice(&others);
+    out
+}
+
+/// What a doubleton, a singleton and a void are worth: fitted each by
+/// themselves, and in the schemes that players count by, as they are and with
+/// the best multiplier of them.  Every other weight is free throughout, and
+/// the gains are over 1, 2 and 3.
+#[test]
+#[ignore = "prints the fit"]
+fn fit_short_values() {
+    let unbiased = match std::env::var("UNBIASED_DATA") {
+        Ok(paths) => records_in(&paths),
+        Err(_) => published_records(),
+    };
+    let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data"));
+    let (unbiased, held): (Vec<&Record>, Vec<&Record>) = (unbiased.iter().collect(), held.iter().collect());
+    println!("{} unbiased deals, {} held-out slam deals", unbiased.len(), held.len());
+    let schemes: [(&str, Shapes); 7] = [("1/2/3", [1.0, 2.0, 3.0]), ("1½/3/4½", [1.5, 3.0, 4.5]), ("1½/3/5", [1.5, 3.0, 5.0]), ("1/3/4", [1.0, 3.0, 4.0]), ("1/2/4", [1.0, 2.0, 4.0]), ("1/3/5", [1.0, 3.0, 5.0]), ("1/2/5", [1.0, 2.0, 5.0])];
+    for both in [false, true] {
+        println!("{}", if both { "both hands' short suits, with every new part" } else { "the seat's short suits alone, partner having shown nothing" });
+        // Fits `scheme` (or each shape), its multiplier free or 1.
+        let run = |scheme: Option<Shapes>, multiplier_free: bool| {
+            let of = |mine: &HandValuation, partner: &HandValuation, trumps: Suit| short_amounts(mine, partner, trumps, both, scheme);
+            let ask = |record: &Record, question: &mut dyn FnMut(Key, bool)| questions_by(&of, record, question);
+            let (mut at, mut free) = (FIXED.map(|k| k.map(|_| 0.0)), FIXED);
+            at[0][SCHEME] = 0.25;
+            free[0][OTHERS..OTHERS + if both { 5 } else { 3 }].fill(true);
+            if scheme.is_some() {
+                free[0][SCHEME] = multiplier_free;
+            } else {
+                free[0][SHAPES..SHAPES + 12].fill(true);
+            }
+            let fitted = fit(&grouped(&unbiased, &ask), Fitted::new(&FitTable::from(&WHOLE), at), free);
+            let losses = (fitted.loss(), loss_at(&fitted, &grouped(&held, &ask), |_| true));
+            (losses, fitted)
+        };
+        let (base, _) = run(Some(schemes[0].1), false);
+        let gain = |l: (f64, f64)| format!("{:+6.2} {:+6.2}", 1000.0 * (base.0 - l.0), 1000.0 * (base.1 - l.1));
+        println!("  {:<9} {:>15}   {:>15}", "", "as it is", "best multiple");
+        for (name, values) in schemes {
+            let (plain, _) = run(Some(values), false);
+            let (best, fitted) = run(Some(values), true);
+            println!("  {name:<9} {:>15}   {:>15} at ×{:.2}", gain(plain), gain(best), 4.0 * fitted.weights[0][SCHEME]);
+        }
+        let (each, fitted) = run(None, false);
+        println!("  each free {:>15}", gain(each));
+        for (row, trumps) in ["4+ trumps", "3 trumps", "2 trumps", "0-1 trumps"].into_iter().enumerate() {
+            let w: Vec<String> = (0..3).map(|shape| format!("{:+.2}", fitted.weights[0][SHAPES + 3 * row + shape])).collect();
+            println!("    {trumps:<10} doubleton, singleton, void: {}", w.join(", "));
         }
     }
 }

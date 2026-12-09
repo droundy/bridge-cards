@@ -215,6 +215,13 @@ For a player, short points of either hand ×1½, partner's trumps ½, trump poin
 88% and 89%.  These count both hands.  When partner has shown nothing, partner's
 trumps stay at 1½ (with short points ×1½, unprotected −½, trump points +¼).
 
+Short suits by shape (`fit_short_values`): left free, with 4 or more trumps a
+doubleton is worth 1.6, a singleton 3.1 to 3.4 and a void 4.8 to 5.7, and
+with 3 trumps about ½, 1½ and 2½ to 3.  Of the schemes tried, 1½, 3 and 4½
+(or 5), less 1 for each trump fewer than four, does best; it beats multiplying
+the reduced points by 1½.  1/3/4, 1/2/4, 1/3/5 and 1/2/5 all do worse, as
+they leave the doubleton at 1.
+
 Still to do before the count uses them: choose the rounding, refit every table,
 and decide the pair count. Unneeded cards and the ace opposite a singleton
 depend on both hands together, so they cannot be split into each hand's own
