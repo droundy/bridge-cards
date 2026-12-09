@@ -279,6 +279,12 @@ fn score_judged_entries() {
             })
         })
         .collect();
+    // The gain of each side's auction in each deal, so that runs with other
+    // settings can be compared deal by deal.
+    if let Some(path) = std::env::var_os("COMPETE_OUT") {
+        let lines: Vec<String> = gains.iter().map(|g| g.map(|g| g.map_or("-".to_string(), |g| format!("{}/{}", g[0], g[1]))).join(" ")).collect();
+        std::fs::write(path, lines.join("\n")).unwrap();
+    }
     let report = |name: &str, gains: &[[Option<[i32; 2]>; 2]]| {
         for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
             let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
@@ -419,5 +425,23 @@ fn read_judged_bids() {
                 total.doubled_cost[l]
             );
         }
+    }
+}
+
+/// How long settling an auction takes, and what it settles: run with
+/// `JUDGED_INVITES` and `JUDGED_TRACE` set.
+#[test]
+#[ignore = "for experiments"]
+fn settle_an_auction() {
+    let table = BiddingSystem::Sayc.convention();
+    for auction in ["1H 1S", "1S P 2S 3D", "1N 2H", "1D P 1S 2H"] {
+        let situation = table.situation(&calls(auction)).unwrap();
+        let started = std::time::Instant::now();
+        let chosen = situation.chosen().to_vec();
+        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+        for c in chosen {
+            *counts.entry(format!("{c:?}")).or_default() += 1;
+        }
+        println!("{auction}: {:.1} s, {counts:?}", started.elapsed().as_secs_f64());
     }
 }
