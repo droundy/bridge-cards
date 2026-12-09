@@ -910,7 +910,8 @@ impl ValueRange {
     }
 }
 
-/// The length, hcp in suit, and hcp outside suit ranges for every suit.
+/// The length, hcp in suit, hcp outside suit, control and key card ranges for
+/// every suit.
 fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
     format_as!(HTML,
         for suit in Suit::ALL.iter().cloned() {
@@ -933,6 +934,48 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
                 max.hcp_outside_suit[suit],
                 30,
                 &format_as!(HTML, "hcp outside" suit).into_string(),
+            )
+            ""
+            ValueRange::new(
+                min.first_round_control[suit],
+                max.first_round_control[suit],
+                1,
+                &format_as!(HTML, "first-round control of " suit).into_string(),
+            )
+            ""
+            ValueRange::new(
+                min.second_round_control[suit],
+                max.second_round_control[suit],
+                1,
+                &format_as!(HTML, "second-round control of " suit).into_string(),
+            )
+            ""
+            ValueRange::new(
+                min.ace_in_suit[suit],
+                max.ace_in_suit[suit],
+                1,
+                &format_as!(HTML, "ace of " suit).into_string(),
+            )
+            ""
+            ValueRange::new(
+                min.king_in_suit[suit],
+                max.king_in_suit[suit],
+                1,
+                &format_as!(HTML, "king of " suit).into_string(),
+            )
+            ""
+            ValueRange::new(
+                min.queen_in_suit[suit],
+                max.queen_in_suit[suit],
+                1,
+                &format_as!(HTML, "queen of " suit).into_string(),
+            )
+            ""
+            ValueRange::new(
+                min.keycards[suit],
+                max.keycards[suit],
+                5,
+                &format_as!(HTML, "key cards with " suit " as trumps").into_string(),
             )
         }
     )

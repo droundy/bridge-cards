@@ -67,6 +67,16 @@ The rest of the work for this phase:
 Nothing bids differently after this phase. The splinter work can then state
 everything its entries show.
 
+Done: the six per-suit fields, in `HandValuation`, valued by lanes and checked
+against the definitions; the dealer moves them with their suits (a test checks
+`moved` against really permuting the cards); `Measure` has a variant for each,
+so the advice, the misses, the booklet and the HTML table of a bid's ranges say
+them ("first-round control of spades", "the ace of hearts", "no king of
+spades", "2+ key cards with spades as trumps"). Not measured: the dealer
+compares 10 counts of a suit where it compared 4, so the judgement may be a
+little slower; time it against the `bidding` benchmarks before the next phase
+builds on it.
+
 ### 2. Data for slams
 
 Started: `bid-data --double-dummy --slams` (`datagen::slam_record`).

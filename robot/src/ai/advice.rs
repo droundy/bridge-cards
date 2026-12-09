@@ -36,6 +36,7 @@ const SHCP: Word = Word::noun("short high card point", "short high card points")
 const LOSER: Word = Word::noun("loser", "losers");
 const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
+const KEY_CARD: Word = Word::noun("key card", "key cards");
 const CARD: Word = Word::noun("card", "cards");
 const IMP: Word = Word::noun("IMP", "IMPs");
 const KNOW: Word = Word::verb("knows", "know");
@@ -701,6 +702,15 @@ pub(super) enum Measure {
     Kings,
     HcpIn(Suit),
     HcpOutside(Suit),
+    AceIn(Suit),
+    KingIn(Suit),
+    QueenIn(Suit),
+    /// The ace of the suit or a void in it.
+    FirstRound(Suit),
+    /// The king of the suit or a singleton in it, or first-round control.
+    SecondRound(Suit),
+    /// The key cards with the suit as trumps: the four aces and its king.
+    Keycards(Suit),
 }
 
 impl Measure {
@@ -723,6 +733,12 @@ impl Measure {
             )
             .chain(suits().map(Measure::HcpIn))
             .chain(suits().map(Measure::HcpOutside))
+            .chain(suits().map(Measure::FirstRound))
+            .chain(suits().map(Measure::SecondRound))
+            .chain(suits().map(Measure::AceIn))
+            .chain(suits().map(Measure::KingIn))
+            .chain(suits().map(Measure::QueenIn))
+            .chain(suits().map(Measure::Keycards))
     }
     fn of(self, v: &HandValuation) -> u8 {
         match self {
@@ -735,6 +751,12 @@ impl Measure {
             Measure::Kings => v.kings,
             Measure::HcpIn(suit) => v.hcp_in_suit[suit],
             Measure::HcpOutside(suit) => v.hcp_outside_suit[suit],
+            Measure::AceIn(suit) => v.ace_in_suit[suit],
+            Measure::KingIn(suit) => v.king_in_suit[suit],
+            Measure::QueenIn(suit) => v.queen_in_suit[suit],
+            Measure::FirstRound(suit) => v.first_round_control[suit],
+            Measure::SecondRound(suit) => v.second_round_control[suit],
+            Measure::Keycards(suit) => v.keycards[suit],
         }
     }
     /// The value that means no upper bound.
@@ -775,7 +797,29 @@ impl Measure {
             Measure::Kings => KING.into(),
             Measure::HcpIn(s) => Text::from(HCP) + "in" + suit(s),
             Measure::HcpOutside(s) => Text::from(HCP) + "outside" + suit(s),
+            Measure::AceIn(s) => Text::from(ACE) + "of" + suit(s),
+            Measure::KingIn(s) => Text::from(KING) + "of" + suit(s),
+            Measure::QueenIn(s) => Text::from(Word::noun("queen", "queens")) + "of" + suit(s),
+            Measure::FirstRound(s) => Text::from("first-round control of") + suit(s),
+            Measure::SecondRound(s) => Text::from("second-round control of") + suit(s),
+            Measure::Keycards(s) => Text::from(KEY_CARD) + "with" + suit(s) + "as trumps",
         }
+    }
+    /// Is this measure a yes or no, 0 or 1, about a suit, such as whether the
+    /// hand has its ace?
+    fn is_flag(self) -> bool {
+        matches!(
+            self,
+            Measure::AceIn(_)
+                | Measure::KingIn(_)
+                | Measure::QueenIn(_)
+                | Measure::FirstRound(_)
+                | Measure::SecondRound(_)
+        )
+    }
+    /// Is this the card of a suit, which a bound names with "the"?
+    fn is_card(self) -> bool {
+        matches!(self, Measure::AceIn(_) | Measure::KingIn(_) | Measure::QueenIn(_))
     }
     /// Is this one of the ways of counting the strength of the whole hand?
     fn is_points(self) -> bool {
@@ -820,6 +864,14 @@ impl Bound {
     fn text_calling(self, called: Called) -> Text {
         let Bound { m, min, max } = self;
         let noun = || m.noun_calling(called);
+        // A yes or no says what the hand has, or that it has none of it.
+        if m.is_flag() {
+            return match (min, m.is_card()) {
+                (0, _) => Text::from("no") + noun(),
+                (_, true) => Text::from("the") + noun(),
+                (_, false) => noun(),
+            };
+        }
         // Every hand has exactly 13 cards, but there are more points than the
         // most that a bound can ask for.
         if max >= m.limit() && (min != max || m.is_points()) {
@@ -970,7 +1022,8 @@ fn misses(min: &HandValuation, max: &HandValuation, hand: &HandValuation) -> (Ve
                     min: lo,
                     max: hi,
                 }),
-                have: Some((m, have)),
+                // "You have 0" says nothing of a yes or no.
+                have: (!m.is_flag()).then_some((m, have)),
             });
         }
     }
@@ -1600,4 +1653,29 @@ fn advice_on_a_judged_notrump() {
             NT 1NT Competitive judgement: makes about 93%, about 1 IMP worse than passing.
             NT 2NT Competitive judgement: makes about 88%, about 2 IMPs worse than passing."#]],
     );
+}
+
+#[test]
+fn bounds_on_controls_and_key_cards_have_words() {
+    use bridge_deck::Suit::{Hearts, Spades};
+    let said = |min: HandValuation, max: HandValuation| format_as!(UTF8, phrases(describe(&min, &max))).into_string();
+    let mut cue = HandValuation::MIN;
+    cue.first_round_control[Spades] = 1;
+    assert_eq!("first-round control of spades", said(cue, HandValuation::MAX));
+    let mut second = HandValuation::MIN;
+    second.second_round_control[Hearts] = 1;
+    assert_eq!("second-round control of hearts", said(second, HandValuation::MAX));
+    let mut ace = HandValuation::MIN;
+    ace.ace_in_suit[Hearts] = 1;
+    assert_eq!("the ace of hearts", said(ace, HandValuation::MAX));
+    let mut no_king = HandValuation::MAX;
+    no_king.king_in_suit[Spades] = 0;
+    assert_eq!("no king of spades", said(HandValuation::MIN, no_king));
+    let mut keys = HandValuation::MIN;
+    keys.keycards[Spades] = 2;
+    assert_eq!("2+ key cards with spades as trumps", said(keys, HandValuation::MAX));
+    // A hand that has no ace is not told that it has 0 of one.
+    let (misses, _) = misses(&ace, &HandValuation::MAX, &"S AKQ H 5432 D 5432 C 432".parse::<Cards>().unwrap().values());
+    assert_eq!(1, misses.len());
+    assert_eq!("the ace of hearts", format_as!(UTF8, misses.into_iter().next().unwrap().text()).into_string());
 }
