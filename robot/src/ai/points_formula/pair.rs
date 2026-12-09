@@ -37,31 +37,41 @@ use bridge_deck::{Cards, HandValuation, Suit};
 /// for each of its high-card points in trumps; at notrump, its high-card
 /// points less ½ for each that is not protected.
 pub fn own_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    whole_count(&hand.values(), &HandValuation::MIN, strain, true)
+    own_part(&hand.values(), strain)
+}
+
+/// [`own_points`] of a hand's values.
+pub(crate) fn own_part(hand: &HandValuation, strain: Option<Suit>) -> f64 {
+    whole_count(hand, &HandValuation::MIN, strain, true)
 }
 
 /// A hand's part of its partner's whole count in `strain` (`None` for
 /// notrump): its high-card points, and at a suit 1 for each of its trumps
 /// beyond three, which stand for its short suits that partner cannot see.
 pub fn partner_points(hand: Cards, strain: Option<Suit>) -> f64 {
-    whole_count(&HandValuation::MIN, &hand.values(), strain, true)
+    partner_part(&hand.values(), strain)
 }
 
-/// The pair lines (7 to 11 tricks) and the width at a suit, by our side's
+/// [`partner_points`] of a hand's values.
+pub(crate) fn partner_part(hand: &HandValuation, strain: Option<Suit>) -> f64 {
+    whole_count(&HandValuation::MIN, hand, strain, true)
+}
+
+/// The pair lines (4 to 11 tricks) and the width at a suit, by our side's
 /// trumps (6 or fewer, 7, 8, 9, 10 or more): the pair count at which the
 /// contract made half the time, double dummy, by the better of our two
-/// declarers, fitted by maximum likelihood with one width for the five
-/// levels, on the training part of 100,000 deals.
-pub(super) const PAIR_SUIT: [([f64; 5], f64); 5] = [
-    ([24.6, 27.0, 29.4, 31.7, 34.0], 2.99),
-    ([20.0, 22.4, 24.8, 27.2, 29.6], 2.36),
-    ([17.7, 20.2, 22.7, 25.3, 28.0], 2.48),
-    ([15.6, 18.5, 21.2, 24.1, 26.9], 2.70),
-    ([14.1, 17.2, 20.2, 23.4, 26.4], 2.95),
+/// declarers, fitted by maximum likelihood with one width for the eight
+/// numbers of tricks, on the training part of 100,000 deals.
+pub(super) const PAIR_SUIT: [([f64; 8], f64); 5] = [
+    ([17.2, 19.7, 22.2, 24.6, 27.0, 29.5, 31.9, 34.2], 3.12),
+    ([12.9, 15.2, 17.6, 20.0, 22.4, 24.8, 27.2, 29.6], 2.35),
+    ([9.8, 12.4, 15.0, 17.7, 20.2, 22.7, 25.3, 28.0], 2.47),
+    ([6.5, 9.5, 12.7, 15.6, 18.5, 21.2, 24.1, 26.9], 2.71),
+    ([2.9, 6.8, 10.4, 14.1, 17.2, 20.2, 23.4, 26.4], 2.95),
 ];
 
-/// The pair lines (7 to 9 tricks) and the width at notrump.
-pub(super) const PAIR_NOTRUMP: ([f64; 3], f64) = ([19.1, 20.9, 22.6], 2.47);
+/// The pair lines (4 to 9 tricks) and the width at notrump.
+pub(super) const PAIR_NOTRUMP: ([f64; 6], f64) = ([13.9, 15.6, 17.3, 19.1, 20.9, 22.6], 2.44);
 
 /// The pair lines as a table; only our side's half is read.
 pub(super) const PAIR: Table = Table { suit: [PAIR_SUIT; 2], notrump: [PAIR_NOTRUMP; 2] };
@@ -70,8 +80,9 @@ pub(super) const PAIR: Table = Table { suit: [PAIR_SUIT; 2], notrump: [PAIR_NOTR
 /// least `tricks` tricks when the pair count (both hands' [`own_points`]) is
 /// `pair_count`: the normal curve of the count less the pair line, over its
 /// width, with what real play costs added to the line for [`Play::Real`].
-/// `None` for a contract below the one level or above the five (at notrump,
-/// above game).
+/// `None` for no tricks or a contract above the five (at notrump, above
+/// game); below [`FEWEST_TRICKS`](super::FEWEST_TRICKS) the lines go on by
+/// the spacing of the lowest two.
 pub fn pair_chance(play: Play, fit: Option<usize>, tricks: usize, pair_count: f64) -> Option<f64> {
     curve(&PAIR, play, true, fit, tricks, pair_count)
 }
