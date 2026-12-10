@@ -885,3 +885,137 @@ fn score_slam_signals() {
         }
     }
 }
+
+/// A mean and its standard error, from values one at a time.
+#[derive(Clone, Copy, Default)]
+struct Paired {
+    sum: f64,
+    squares: f64,
+    n: f64,
+}
+
+impl Paired {
+    fn add(&mut self, x: f64) {
+        (self.sum, self.squares, self.n) = (self.sum + x, self.squares + x * x, self.n + 1.0);
+    }
+
+    fn join(self, other: Paired) -> Paired {
+        Paired { sum: self.sum + other.sum, squares: self.squares + other.squares, n: self.n + other.n }
+    }
+
+    /// The mean and its standard error.
+    fn mean(&self) -> (f64, f64) {
+        let mean = self.sum / self.n;
+        (mean, ((self.squares / self.n - mean * mean).max(0.0) / (self.n - 1.0)).sqrt())
+    }
+}
+
+/// What a short suit that partner has shown should add to the count up to
+/// game, and what the seat's own honours opposite it should take off, on the
+/// deals of `UNBIASED_DATA` where partner has such a suit beside four trumps.
+/// The seat knows partner's high-card points within 2, four or more trumps,
+/// and the short suit, and deals partner's hand 200 times.
+#[test]
+#[ignore = "deals hands for thousands of deals"]
+fn score_shown_shortness() {
+    use crate::ai::dealing::deal_three;
+    use crate::ai::knowledge::{imps, score};
+    use bridge_deck::{Card, Cards, HandValuation};
+    use rand::SeedableRng;
+    let records = match std::env::var("UNBIASED_DATA") {
+        Ok(paths) => records_in(&paths),
+        Err(_) => published_records(),
+    };
+    // Added for each half of a short point, and for each honour wasted.
+    const VARIANTS: [(f64, f64); 9] = [(0.0, 0.0), (0.25, 0.0), (0.5, 0.0), (0.0, -0.5), (0.25, -0.5), (0.5, -0.5), (0.0, -1.0), (0.25, -1.0), (0.5, -1.0)];
+    #[derive(Clone, Copy, Default)]
+    struct Tally {
+        loss: Paired,
+        imps: Paired,
+        loss_change: Paired,
+        imps_change: Paired,
+    }
+    let tallies = records
+        .par_iter()
+        .filter_map(|record| {
+            let candidates: Vec<_> = SEATS
+                .into_iter()
+                .filter_map(|me| {
+                    let (mine, real) = (record.hands[me].values(), record.hands[me + 2].values());
+                    let (length, trumps) = Suit::ALL.into_iter().map(|s| (mine.length[s] + real.length[s], s)).max_by_key(|&(n, s)| (n, s as u8)).unwrap();
+                    let short = Suit::ALL.into_iter().filter(|&s| s != trumps && real.length[s] <= 1 && real.hcp_in_suit[s] <= 1).min_by_key(|&s| real.length[s])?;
+                    (length >= 8 && real.length[trumps] >= 4).then_some((me, mine, real, trumps, short))
+                })
+                .collect();
+            if candidates.is_empty() {
+                return None;
+            }
+            let (me, mine, real, trumps, short) = candidates[record.seed as usize / 5 % candidates.len()];
+            let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
+            (min.hcp, max.hcp) = (real.hcp.saturating_sub(2), real.hcp + 2);
+            min.length[trumps] = 4;
+            max.length[short] = 1;
+            max.hcp_in_suit[short] = 1;
+            let any = (HandValuation::MIN, HandValuation::MAX);
+            let mut cards: Vec<Card> = (Cards::ALL - record.hands[me]).into_iter().collect();
+            let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed);
+            let partners = deal_three(&mut cards, [&(min, max), &any, &any], 200, 40_000, &mut rng);
+            if partners.is_empty() {
+                return None;
+            }
+            let strain = Some(trumps);
+            let taken = usize::from(record.tricks(me)[STRAINS.iter().position(|&s| s == strain).unwrap()]);
+            let game = game_tricks(strain);
+            let measured = VARIANTS.map(|(shortness, wasted)| {
+                let mut chances = [0.0; 14];
+                for p in &partners {
+                    let honours = match p.length[short] {
+                        0 => mine.ace_in_suit[short] + mine.king_in_suit[short] + mine.queen_in_suit[short],
+                        _ => mine.king_in_suit[short] + mine.queen_in_suit[short],
+                    };
+                    let count = whole_count(&mine, p, strain, true)
+                        + shortness * f64::from(short_halves(p.length[trumps].into(), p.length[short].into()))
+                        + wasted * f64::from(honours);
+                    let fit = Some(usize::from(mine.length[trumps] + p.length[trumps]));
+                    for (tricks, chance) in chances.iter_mut().enumerate().take(game + 1).skip(7) {
+                        *chance += chance_at(Counting::Whole, Play::DoubleDummy, true, fit, tricks, count).unwrap() / partners.len() as f64;
+                    }
+                }
+                let loss: f64 = (7..=game)
+                    .map(|tricks| {
+                        let p = chances[tricks].clamp(0.005, 0.995);
+                        -if taken >= tricks { p.ln() } else { (1.0 - p).ln() }
+                    })
+                    .sum::<f64>()
+                    / (game - 6) as f64;
+                let level = game - 6;
+                let gained = if chances[game] >= 0.45 { f64::from(imps(score(level, strain, false, taken) - score(level - 1, strain, false, taken))) } else { 0.0 };
+                (loss, gained)
+            });
+            let _ = real;
+            let mut tallies = [Tally::default(); VARIANTS.len()];
+            for (tally, (loss, gained)) in tallies.iter_mut().zip(measured) {
+                tally.loss.add(loss);
+                tally.imps.add(gained);
+                tally.loss_change.add(loss - measured[0].0);
+                tally.imps_change.add(gained - measured[0].1);
+            }
+            Some(tallies)
+        })
+        .reduce(
+            || [Tally::default(); VARIANTS.len()],
+            |mut a, b| {
+                for (a, b) in a.iter_mut().zip(b) {
+                    *a = Tally { loss: a.loss.join(b.loss), imps: a.imps.join(b.imps), loss_change: a.loss_change.join(b.loss_change), imps_change: a.imps_change.join(b.imps_change) };
+                }
+                a
+            },
+        );
+    println!("{} deals; changes are against ignoring the shown suit, ± a standard error", tallies[0].imps.n);
+    for ((shortness, wasted), t) in VARIANTS.into_iter().zip(tallies) {
+        let (loss, imps) = (t.loss.mean().0, t.imps.mean().0);
+        let (loss_change, loss_error) = t.loss_change.mean();
+        let (imps_change, imps_error) = t.imps_change.mean();
+        println!("short suit x{:.1}, honour wasted {wasted:+.1}: log loss {loss:.4} ({loss_change:+.4} ± {loss_error:.4}), game IMPs a deal {imps:+.3} ({imps_change:+.3} ± {imps_error:.3})", 2.0 * shortness);
+    }
+}
