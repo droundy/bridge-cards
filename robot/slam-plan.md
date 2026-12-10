@@ -162,6 +162,14 @@ level falls from 0.1797 to 0.1761 on 120,000 unselected deals and from
 of 3NT up.  13 tricks is still a little overpredicted (62% where 54% make,
 against 61% and 49% before).
 
+**Those gains need partner's hand, which no bidder sees.**  Averaged over 200
+hands dealt for partner to fit the auction (`score_two_stage_formula`, at a
+random moment of 10,000 auctions, up to game), little is left: our suits
+0.3953 to 0.3947 and notrump 0.4501 to 0.4494, where partner's real hand
+gives 0.2053 to 0.2027 and 0.3104 to 0.2941.  So it is not worth weighing for
+games.  Whether it is for slams, once key cards and controls have narrowed
+partner's hand, is not measured.
+
 ### 4. The count
 
 - **Lines to 13 tricks.** The formula's lines go up to 13 tricks.

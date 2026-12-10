@@ -22,7 +22,7 @@
 //! log-likelihood is concave in the lines and the inverse width, so it has
 //! one best answer.
 
-use super::losers::quick_losers;
+use super::losers::{quick_losers, CASHED};
 use super::*;
 use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
@@ -683,9 +683,6 @@ fn fit_slam_levels() {
 /// quick losers too many.
 const OVER: usize = 4;
 
-/// The part of the count's chance that a contract keeps when the defenders
-/// can cash more tricks than it can spare.
-const CASHED: f64 = 0.25;
 
 /// The questions of our side's contracts to 13 tricks that have `over` quick
 /// losers too many (0 for those left open, [`OVER`] − 1 for that many or

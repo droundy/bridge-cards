@@ -6,6 +6,11 @@
 
 use bridge_deck::{HandValuation, Suit};
 
+/// The part of the count's chance that a contract keeps when the defenders
+/// can cash more tricks than it can spare, since their lead often does not
+/// cash them (`fit_quick_losers`).
+pub(super) const CASHED: f64 = 0.25;
+
 /// How many of the top cards of `suit`, from the ace down to the jack,
 /// neither hand holds, before the first that one does.
 fn run(a: &HandValuation, b: &HandValuation, suit: Suit) -> u8 {

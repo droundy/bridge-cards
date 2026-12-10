@@ -1,3 +1,4 @@
+use super::losers::{quick_losers, CASHED};
 use super::*;
 use bridge_deck::Cards;
 use display_as::{format_as, HTML};
@@ -300,7 +301,10 @@ impl Loss {
 /// the robot's system on the first `TRICKS_REPLAYED` (10,000) moments, double
 /// dummy as the data are; beside them, high-card points alone averaged the
 /// same way, and the whole count told partner's real hand, the best that a
-/// second stage could do.  On `PLAY_THREADS` (6) threads.
+/// second stage could do.  The last two are those of the whole count with the
+/// quick losers of each pair of hands: our contract keeps [`CASHED`] of its
+/// chance when they are more than it can spare.  On `PLAY_THREADS` (6)
+/// threads.
 #[test]
 #[ignore = "deals hands for every test moment for minutes"]
 fn score_two_stage_formula() {
@@ -313,7 +317,7 @@ fn score_two_stage_formula() {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     let started = std::time::Instant::now();
     let records: Vec<Record> = records().into_iter().filter(Record::is_test).take(replayed).collect();
-    const NAMES: [&str; 3] = ["hcp", "whole", "whole, real hand"];
+    const NAMES: [&str; 5] = ["hcp", "whole", "whole, real hand", "with losers", "losers, real hand"];
     // The losses by model and kind of question.
     let sums: Vec<[Loss; 4]> = pool.install(|| {
         records
@@ -335,7 +339,12 @@ fn score_two_stage_formula() {
                         for tricks in 7..=game_tricks(strain) {
                             let formula = |counting, partner: &Knowledge| chance_of_making(counting, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap();
                             let mean = |counting| partners.iter().map(|p| formula(counting, p)).sum::<f64>() / partners.len() as f64;
-                            let chances = [mean(Counting::Hcp), mean(Counting::Whole), formula(Counting::Whole, &real)];
+                            let capped = |partner: &Knowledge| {
+                                let spare = 13 - quick_losers(&partner.hand.values(), &partner.partner.0, strain);
+                                formula(Counting::Whole, partner) * if declarer.ours() && tricks > spare { CASHED } else { 1.0 }
+                            };
+                            let with_losers = partners.iter().map(capped).sum::<f64>() / partners.len() as f64;
+                            let chances = [mean(Counting::Hcp), mean(Counting::Whole), formula(Counting::Whole, &real), with_losers, capped(&real)];
                             for (by_kind, p) in sums.iter_mut().zip(chances) {
                                 by_kind[kind(strain.is_none(), declarer.ours())].chance(p, taken >= tricks);
                             }
