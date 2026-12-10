@@ -69,6 +69,34 @@ const SHUFFLES: usize = 20_000;
 /// which finds a handful even when only one deal in a few thousand fits.
 const ATTEMPTS: usize = 100;
 
+/// How many of partner's hands each of the seat's hands in the auction's
+/// deals is weighed against in reading a bid ([`Situation::chosen`]), dealt
+/// from the cards that it does not hold; or with no number, partner's hands
+/// of the auction's deals, which may hold some of its cards.
+///
+/// That is not how the judgement weighs the hand that the seat holds, but
+/// it costs nothing measurable.  Of 230 judged bids of the test deals
+/// (`compare_readings`), against partner's hands of other deals 13% of the
+/// seat's hands make another call than against 200 dealt from the rest of
+/// the cards, a sixth fewer make the bid, and the band of their points
+/// narrows from 5.9–14.8 to 6.2–14.1 on average; against 20, 7% make
+/// another call.  But on 10,000 test deals, double dummy, reading with 20
+/// changes 302 of 20,000 auctions, and the judging side gains +0.002 IMPs a
+/// deal (standard error 0.004) undoubled and +0.003 (0.006) with every
+/// contract two or more down doubled (`score_judged_entries`, paired by
+/// `SCORE_OUT`), while readings take six times as long.
+const READ: Option<usize> = None;
+
+/// [`READ`], or in the tests, `READ_PARTNERS` if it is set: a number, or
+/// `other` to weigh against partner's hands of the auction's deals.
+fn read() -> Option<usize> {
+    #[cfg(test)]
+    if let Ok(read) = std::env::var("READ_PARTNERS") {
+        return read.parse().ok();
+    }
+    READ
+}
+
 /// How many hands a situation remembers its call, and partner's hands, for
 /// before it forgets them all.
 const REMEMBERED: usize = 1000;
@@ -147,6 +175,8 @@ enum Kind {
 struct Public {
     partners: Vec<HandValuation>,
     seats: Vec<HandValuation>,
+    /// The cards of the seat's hand in each deal.
+    held: Vec<Cards>,
     /// The fraction of the deals tried that fit what the calls have shown:
     /// how likely the auction's bounds are, of all deals.  Of the bounds
     /// that the deals fit: when none fit them all, the looser ones that
@@ -440,20 +470,21 @@ impl Situation {
             let mut hasher = std::hash::DefaultHasher::new();
             self.seed.hash(&mut hasher);
             let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
-            let (mut partners, mut seats, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(SEATS), 0);
+            let (mut partners, mut seats, mut held, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(SEATS), Vec::with_capacity(SEATS), 0);
             for bounds in [[partner, right, left, own], [partner, &any, &any, &any], [&any; 4]] {
                 if partners.is_empty() {
-                    tried = deal(&mut cards, &bounds, SHUFFLES, &mut rng, |hands| {
+                    tried = deal(&mut cards, &bounds, SHUFFLES, &mut rng, |hands, cards, _| {
                         if partners.len() < DEALT {
                             partners.push(hands[0]);
                         }
                         seats.push(hands[3]);
+                        held.push(cards[3]);
                         seats.len() < SEATS
                     });
                 }
             }
             let fraction = seats.len() as f64 / tried as f64;
-            Public { partners, seats, fraction }
+            Public { partners, seats, held, fraction }
         })
     }
 
@@ -470,6 +501,18 @@ impl Situation {
         if let Some(partners) = self.dealt.lock().unwrap().get(&held) {
             return partners.clone();
         }
+        let partners = Arc::new(self.deal_partners(held, DEALT));
+        let mut remembered = self.dealt.lock().unwrap();
+        if remembered.len() >= REMEMBERED {
+            remembered.clear();
+        }
+        remembered.insert(held, partners.clone());
+        partners
+    }
+
+    /// The first `wanted` of partner's hands of [`Situation::partners`],
+    /// not remembered.
+    fn deal_partners(&self, held: Cards, wanted: usize) -> Vec<HandValuation> {
         let [left, partner, right, _] = &self.shown;
         let any = (HandValuation::MIN, HandValuation::MAX);
         let mut hasher = std::hash::DefaultHasher::new();
@@ -479,28 +522,32 @@ impl Situation {
         let mut partners = Vec::new();
         for bounds in [[partner, right, left], [partner, &any, &any], [&any; 3]] {
             if partners.is_empty() {
-                partners = deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+                partners = deal_three(&mut cards, bounds, wanted, wanted * ATTEMPTS, &mut rng);
             }
         }
-        let partners = Arc::new(partners);
-        let mut remembered = self.dealt.lock().unwrap();
-        if remembered.len() >= REMEMBERED {
-            remembered.clear();
-        }
-        remembered.insert(held, partners.clone());
         partners
     }
 
-    /// The call that the judgement, weighing against partner's hands in the
-    /// auction's deals, makes with each of the seat's hands in them
-    /// ([`Situation::public`]), worked out for them all the first time it is
-    /// asked for.
+    /// The call that the judgement makes with each of the seat's hands in
+    /// the auction's deals ([`Situation::public`]), worked out for them all
+    /// the first time it is asked for: weighed against [`READ`] of partner's
+    /// hands dealt from the cards that it does not hold, as the judgement
+    /// weighs the hand that the seat holds, or with no number, against
+    /// partner's hands of the auction's deals.
     fn chosen(&self) -> &[Bid] {
         let Kind::Compete { chosen, .. } = &self.kind else { unreachable!("only a bid against the opponents is read by the hands that make it") };
         chosen.get_or_init(|| {
             let mut worked = Worked::default();
-            let public = self.public();
-            public.seats.iter().map(|seat| best_of(&self.weigh_over(seat, &public.partners, None, &mut worked))).collect()
+            let (public, read) = (self.public(), read());
+            public
+                .seats
+                .iter()
+                .zip(&public.held)
+                .map(|(seat, &held)| match read {
+                    Some(wanted) => best_of(&self.weigh_over(seat, &self.deal_partners(held, wanted), None, &mut worked)),
+                    None => best_of(&self.weigh_over(seat, &public.partners, None, &mut worked)),
+                })
+                .collect()
         })
     }
 

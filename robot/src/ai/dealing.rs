@@ -52,6 +52,12 @@ fn moved(values: &HandValuation, to: &[usize; 4]) -> HandValuation {
     moved
 }
 
+/// `hand` with the cards of each suit moved to the suit that `to` gives it,
+/// as [`moved`] moves its values.
+fn moved_cards(hand: Cards, to: &[usize; 4]) -> Cards {
+    hand.fold(Cards::EMPTY, |moved, card| moved.insert(Card::new(Suit::ALL[to[card.suit() as usize]], card.rank())))
+}
+
 /// The orders of four things, each giving where each thing goes, but only
 /// one of those that differ by swapping places that are `alike`: the one
 /// that keeps the things that go to them in order.
@@ -73,7 +79,8 @@ fn orders(alike: impl Fn(usize, usize) -> bool) -> Vec<[usize; 4]> {
 
 /// Deals the pack at random, up to `tries` times, to four hands, and hands
 /// each deal in which every hand fits its `bounds` to `keep`, which says
-/// whether it wants more.  Each deal is tried in every order of its hands
+/// whether it wants more, with the deal's cards and the number of the
+/// shuffle that it came from.  Each deal is tried in every order of its hands
 /// and of its suits, which are deals just as likely, so that one shuffle
 /// finds as many deals that fit as it can; but of the orders that differ
 /// only by swapping hands, or suits, whose bounds are alike, which cannot
@@ -86,7 +93,7 @@ fn orders(alike: impl Fn(usize, usize) -> bool) -> Vec<[usize; 4]> {
 /// dealing stops after the shuffle in which it first said so; so it may be
 /// handed a few deals more than it wants.  Returns how many deals it tried,
 /// each order of each shuffle one, those dropped included.
-pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[HandValuation; 4]) -> bool) -> usize {
+pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[HandValuation; 4], &[Cards; 4], usize) -> bool) -> usize {
     debug_assert_eq!(cards.len(), 52);
     let suit_alike = |a: usize, b: usize| {
         let (a, b) = (Suit::ALL[a], Suit::ALL[b]);
@@ -94,7 +101,7 @@ pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation)
     };
     let (suit_orders, hand_orders) = (orders(suit_alike), orders(|a, b| bounds[a] == bounds[b]));
     let mut tried = 0;
-    for _ in 0..tries {
+    for shuffle in 0..tries {
         tried += suit_orders.len() * hand_orders.len();
         let hands = [draw(cards, 0, rng), draw(cards, 13, rng), draw(cards, 26, rng), cards[39..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card))];
         let values = hands.map(|hand| hand.values());
@@ -119,11 +126,12 @@ pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation)
             }
             for seat_of in &hand_orders {
                 if (0..4).all(|hand| fit[hand][seat_of[hand]]) {
-                    let mut seated = [HandValuation::MIN; 4];
+                    let (mut seated, mut cards) = ([HandValuation::MIN; 4], [Cards::EMPTY; 4]);
                     for hand in 0..4 {
                         seated[seat_of[hand]] = moved(&values[hand], to);
+                        cards[seat_of[hand]] = moved_cards(hands[hand], to);
                     }
-                    wants &= keep(&seated);
+                    wants &= keep(&seated, &cards, shuffle);
                 }
             }
         }
@@ -186,11 +194,13 @@ mod tests {
         let all = orders(|_, _| false);
         let (mut fitted, mut checked) = (0, 0);
         for _ in 0..2000 {
-            let values = [0, 13, 26].map(|from| draw(&mut cards, from, &mut rng).values());
+            let hands = [0, 13, 26].map(|from| draw(&mut cards, from, &mut rng));
+            let values = hands.map(|hand| hand.values());
             let bounds = (values[1].min(values[2]), values[1].max(values[2]));
             let fit = fitting(&values[0], &bounds);
             for to in &all {
                 let shifted = moved(&values[0], to);
+                assert_eq!(shifted, moved_cards(hands[0], to).values(), "the cards move as the values do");
                 let fits = shifted.within(bounds.0, bounds.1);
                 assert_eq!(fits, (0..4).all(|from| fit[from] & (1 << to[from]) != 0), "{:?} in {to:?} against {bounds:?}", values[0]);
                 fitted += usize::from(fits);
