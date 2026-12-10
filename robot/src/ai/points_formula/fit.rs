@@ -31,10 +31,10 @@ use std::collections::HashMap;
 /// A fit with every weight left as it is.
 const FIXED: [[bool; PARTS]; 4] = [[false; PARTS]; 4];
 
-/// The weights of the count that the sheet gives a player who knows nothing
-/// of partner's short suits: the seat's own, with [`UNSHOWN_SHORT`] points
-/// for partner's.
-const UNSHOWN: [[f64; PARTS]; 4] = [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0], WEIGHTS[1], WEIGHTS[2], WEIGHTS[3]];
+/// The weights of the count that the sheet gives a player who does not know
+/// partner's trumps: [`WEIGHTS`] without them, with [`UNSHOWN_TRUMPS`] points
+/// in their place.
+const UNSHOWN: [[f64; PARTS]; 4] = [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], WEIGHTS[1], WEIGHTS[2], WEIGHTS[3]];
 
 /// The columns of a [`Table`], in the order of [`Table::columns_mut`]: our
 /// side's suits by its trumps (6 or fewer to 10 or more), theirs by theirs,
@@ -540,7 +540,7 @@ fn real_play_shift(fitted: &Fitted, groups: &[Group], notrump: bool, loss: f64) 
 /// [`WEIGHTS`] it uses, beside [`WHOLE`]; the weights left free, and what
 /// each part is worth, the log loss lost by leaving it out; the points that
 /// real play costs; the width of the sheet's one row of chances; and how far
-/// the count that a player makes who knows nothing of partner's short suits
+/// the count that a player makes who does not know partner's trumps
 /// ([`UNSHOWN`]) is from the whole count's lines, for each number of points
 /// that it might add for them.
 #[test]
@@ -595,7 +595,7 @@ fn fit_points_formula() {
     for more in 0..=4 {
         let questions = grouped(&training, &ours_at_a_suit(more));
         let own_lines = fit(&questions, on_whole_lines.clone(), FIXED);
-        println!("knowing nothing of partner's short suits, {more} more (UNSHOWN_SHORT is {UNSHOWN_SHORT}): {:.5} on the whole count's lines, {:.5} on its own", loss(&on_whole_lines, &questions), loss(&own_lines, &questions));
+        println!("not knowing partner's trumps, {more} more (UNSHOWN_TRUMPS is {UNSHOWN_TRUMPS}): {:.5} on the whole count's lines, {:.5} on its own", loss(&on_whole_lines, &questions), loss(&own_lines, &questions));
     }
     println!("in {:.0} s", started.elapsed().as_secs_f64());
 }

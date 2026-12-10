@@ -363,9 +363,8 @@ impl Situation {
     /// contract that passing leaves, as partner's `samples` read it
     /// ([`Situation::samples`]): for each of the
     /// bidder's hands with which the judgement makes the bid, our side's
-    /// tricks in its strain are spread as the bidder's count of that hand
-    /// and the seat's, and the fit, give them, and each raise is scored
-    /// against
+    /// tricks in its strain are spread as the seat's own count with that
+    /// hand opposite, and the fit, give them, and each raise is scored against
     /// passing on the same tricks, with a game that fails doubled once the
     /// opponents have shown strength, as against them.
     fn weigh_raises(&self, mine: &HandValuation, samples: &[HandValuation]) -> Vec<Weighed> {
@@ -381,7 +380,7 @@ impl Situation {
         let share = 1.0 / samples.len() as f64;
         let doubling = self.opponents_have_shown_strength();
         for bidder in samples {
-            let count = whole_count(bidder, mine, strain, true);
+            let count = whole_count(mine, bidder, strain, true);
             let fit = strain.map(|suit| usize::from(mine.length[suit]) + usize::from(bidder.length[suit]));
             let chances = at_least(fit, |t| chance_at(Counting::Whole, Play::Real, true, fit, t, count));
             let passed = competing_outcomes(standing, doubling, &chances);

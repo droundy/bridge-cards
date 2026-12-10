@@ -1157,6 +1157,7 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
     };
     let what = match part {
         compete::Part::Short => "your short suits",
+        compete::Part::PartnerTrumps => "partner's trumps beyond three",
         compete::Part::PartnerShort => "partner's short suits",
         compete::Part::Stack => "your side's stack of their trumps",
         compete::Part::Unprotected => "your unprotected honours",
@@ -1456,10 +1457,10 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25 for 2♥, whose threshold is 21: it makes about 90%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
+            Suggested: 2♥ Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
-            ♥ 3♥ Competitive judgement: makes about 72%, about 4 IMPs better than passing.
-            ♥ 4♥ Competitive judgement: makes about 40%, about 2 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 67%, about 4 IMPs better than passing.
+            ♥ 4♥ Competitive judgement: makes about 41%, about 2 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21).
             NT 1NT Competitive judgement: makes about 43%, about 1 IMP better than passing.
             NT 2NT Competitive judgement: makes about 23%, about as good as passing.
@@ -1611,13 +1612,13 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
-            Partner bid 3♥, showing 6+ hearts and 4–14 high card points.
+            Partner bid 3♥, showing 6+ hearts and 4–13 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 18–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 96%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 30 for 4♥: it makes about 83%, about 4 IMPs better than passing, where partner's 3♥ would make about 96%.
-            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 4–14)."#]],
+            Together you have 18–27 high card points and 10+ hearts.
+            You should bid: if you passed, partner's 3♥ would make about 97%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 8 high card points. Opposite the hands that partner bids that with, yours count about 28½ for 4♥: it makes about 84%, about 4 IMPs better than passing, where partner's 3♥ would make about 97%.
+            NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 4–13)."#]],
     );
 }
 

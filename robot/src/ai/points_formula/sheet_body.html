@@ -6,19 +6,20 @@ hand that partner might hold and averaging the chances.</p>
 
 <section>
 <h[% self.level %]>How to count</h[% self.level %]>
-<p>Count the high-card points of both hands (ace 4, king 3, queen 2, jack 1), then what the
-shapes add. A <em>short suit</em> is one outside trumps: a doubleton is worth 1½, a singleton 3
-and a void 4½, each less 1 for each trump that hand holds fewer than four, and never below
-0.</p>
+<p>Count the high-card points of both hands (ace 4, king 3, queen 2, jack 1), then what
+trumps add, from your own seat. A <em>short suit</em> is one outside trumps: a doubleton is worth
+1½, a singleton 3 and a void 4½, each less 1 for each trump you hold fewer than four, and never
+below 0.</p>
 <div class="counting">
 <div>
 <h[% self.level + 1 %]>When we declare a suit</h[% self.level + 1 %]>
 <ul>
 <li>our two hands' high-card points,</li>
-<li>+ the short suits of both hands.</li>
+<li>+ my short suits,</li>
+<li>+1 for each of partner's trumps beyond three.</li>
 </ul>
-<p class="note">When you don't know partner's short suits, count your own and add
-[% number(self.sheet.unshown) %] for partner's.</p>
+<p class="note">When partner may hold more trumps than the auction has shown, count those
+shown and add [% number(self.sheet.unshown) %].</p>
 <h[% self.level + 1 %]>When we declare notrump</h[% self.level + 1 %]>
 <ul>
 <li>our two hands' high-card points.</li>
@@ -42,7 +43,7 @@ for suit in Suit::ALL.into_iter().rev() { %] [% suit %][% for c in self.sheet.ex
 opposite <span class="hand">[%
 for suit in Suit::ALL.into_iter().rev() { %] [% suit %][% for c in self.sheet.example.partner.in_suit(*suit).rev() { c.rankname() } } %]</span>,
 for spades: [% self.sheet.example.hand.values().hcp + self.sheet.example.partner.values().hcp %]
-high-card points, +3 for my singleton diamond and +1½ for partner's doubleton heart, is
+high-card points, +3 for my singleton diamond and +1 for partner's fourth spade, is
 [% number(self.sheet.example.spades) %]. Four spades with eight trumps has
 a threshold of [% self.sheet.example.spades_threshold %], so it makes
 [% number(self.sheet.example.spades_percent) %]% of the time. At notrump the high-card points

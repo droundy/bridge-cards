@@ -45,7 +45,7 @@ pub struct Sheet {
     /// The chance of making, in percent, when a count at notrump is half a
     /// point below the threshold.
     half_below: f64,
-    /// What a player adds for partner's short suits when they are not known.
+    /// What a player adds when partner may hold more trumps than shown.
     unshown: f64,
     example: Example,
 }
@@ -94,7 +94,7 @@ impl Sheet {
             sides: [side(true), side(false)],
             offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
             half_below: 100.0 * chance_by_offset(-0.5),
-            unshown: f64::from(super::UNSHOWN_SHORT),
+            unshown: f64::from(super::UNSHOWN_TRUMPS),
             example: Example::new(),
         }
     }
@@ -159,11 +159,11 @@ mod tests {
     fn the_sheets_example_counts_as_it_says() {
         let example = &Sheet::new().example;
         // 13 and 12 high-card points; the singleton diamond and partner's
-        // doubleton heart.
+        // fourth spade.
         assert_eq!((13, 12), (example.hand.values().hcp, example.partner.values().hcp));
-        assert_eq!(13.0 + 12.0 + 3.0 + 1.5, example.spades);
+        assert_eq!(13.0 + 12.0 + 3.0 + 1.0, example.spades);
         assert_eq!(13.0 + 12.0, example.notrump);
-        assert_eq!((27, 80.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((26, 85.0), (example.spades_threshold, example.spades_percent));
         assert_eq!((24, 63.0), (example.notrump_threshold, example.notrump_percent));
         assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }

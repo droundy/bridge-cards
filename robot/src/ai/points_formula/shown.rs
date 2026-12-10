@@ -162,6 +162,7 @@ fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PART
         let fit = usize::from(mine.length[trumps]) + k;
         let (mut mean, mut variance) = (known, theirs_var);
         if ours {
+            mean += w(Part::PartnerTrumps) * k.saturating_sub(3) as f64;
             for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
                 let m = usize::from(mine.length[suit]);
                 mean += w(Part::Short) * n(short_halves(mine.length[trumps].into(), m));
@@ -379,10 +380,12 @@ fn the_expected_count_is_near_the_average_of_dealt_hands() {
         let mut cards: Vec<Card> = (Cards::ALL - hand).into_iter().collect();
         let partners = deal_three(&mut cards, [&(min, max), &any, &any], 4000, 400_000, &mut rng);
         assert!(partners.len() > 1000);
-        let dealt = partners.iter().map(|p| slam_count(&mine, p, Some(trumps), true)).sum::<f64>() / partners.len() as f64;
         let seen = Seen { mine, partner: (min, max), left: any, right: any };
-        let direct: f64 = expected(&seen, Some(trumps), true, &SLAM_WEIGHTS).iter().map(|c| c.chance * c.mean).sum();
-        worst = worst.max((direct - dealt).abs());
+        for (count, weights) in [(whole_count as fn(&_, &_, _, _) -> f64, &WEIGHTS), (slam_count, &SLAM_WEIGHTS)] {
+            let dealt = partners.iter().map(|p| count(&mine, p, Some(trumps), true)).sum::<f64>() / partners.len() as f64;
+            let direct: f64 = expected(&seen, Some(trumps), true, weights).iter().map(|c| c.chance * c.mean).sum();
+            worst = worst.max((direct - dealt).abs());
+        }
     }
     assert!(worst < 1.0, "the counts differ by {worst:.2}");
 }

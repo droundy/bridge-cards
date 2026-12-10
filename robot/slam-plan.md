@@ -329,14 +329,29 @@ the log loss with both hands known.
 - How much of the differences under about 10 IMPs per 1000, or 0.1 IMPs a
   deal, is chance has not been measured.
 
-**Done:** up to game the count is points, both hands' short suits, and the
-stack when they declare (`WEIGHTS`, on the sheet and in the judgement); the
-other parts of the last paragraph are gone.  For slams it also takes off
-unguarded honours and honours opposite shortness (`SLAM_WEIGHTS`, tests only
-until phase 5), and then counts quick losers.
+**Done, then changed:** up to game the count was first points, both hands'
+short suits and the stack.  Partner's short suits are too noisy for a player to
+estimate, so it is now the seat's own short suits and 1 for each of partner's
+trumps beyond three, which the auction tends to tell (`WEIGHTS`, on the sheet
+and in the judgement, with the responder to a judged bid counting from its own
+seat).  Tried against both hands' short suits and against the seat's alone, on
+our suits: log loss with dealt hands 0.396 against 0.397 and 0.402; both hands
+seen 0.219 against 0.214 and 0.234; and as a player would count it (partner's
+points estimated, only shown trumps, and a flat extra), 173 IMPs per 1000 game
+decisions against 167 and 161.  A trump weighs about 1½ left free.  In the judgement, against `main`'s longer
+count: it gains +0.577 IMPs a deal over the table without it against +0.539
+undoubled and +0.116 against +0.113 doubled, in 110 s against 184 s, with log
+loss to game 0.4025 against 0.4015 with dealt hands and 0.2385 against 0.2357
+with both hands seen.
 
-With the judgement as it is (dealt hands), against the longer count: log loss
-to game on the published test deals 0.4030 against 0.4017
+For slams the count is still both hands' short suits, less unguarded honours
+and honours opposite shortness (`SLAM_WEIGHTS`, tests only until phase 5), and
+then quick losers.  It is not the game count with more taken off, which phase 5
+has to settle: a player is better taught one count that grows.
+
+With the judgement as it is (dealt hands), the first of these against the
+longer count: log loss to
+game on the published test deals 0.4030 against 0.4017
 (`score_two_stage_formula`), and the judgement's gain over the table without it
 +0.556 IMPs a deal against +0.528 undoubled, +0.124 against +0.119 doubled
 (`score_judged_entries`, which also ran in less than half the time, 149 s

@@ -36,10 +36,12 @@ fn each_part_counts_what_it_says() {
     // The king and queen opposite partner's singleton, and partner's ace
     // opposite my void.
     assert_eq!(3, of(Part::Unneeded));
+    assert_eq!(1, of(Part::PartnerTrumps));
     assert_eq!((0, 0), (of(Part::Unprotected), of(Part::PartnerUnprotected)));
-    // 12 and 11 high-card points and 7½ of short suits, and for a slam 3 less
-    // for what could have been ruffed.
-    assert_eq!(23.0 + 7.5, whole_count(&mine.values(), &partner.values(), Some(Suit::Spades), true));
+    // 12 and 11 high-card points, 4½ for my void and 1 for partner's fourth
+    // trump; for a slam both hands' 7½ of short suits, and 3 less for what
+    // could have been ruffed.
+    assert_eq!(23.0 + 4.5 + 1.0, whole_count(&mine.values(), &partner.values(), Some(Suit::Spades), true));
     assert_eq!(23.0 + 7.5 - 3.0, slam_count(&mine.values(), &partner.values(), Some(Suit::Spades), true));
 }
 
@@ -65,12 +67,12 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
     assert!(game(Counting::Hcp, Play::Real) < game(Counting::Hcp, Play::DoubleDummy));
     // In whole points real play raises the thresholds, but not always by
     // enough to round to another.
-    assert_eq!(Some(25), threshold(Play::DoubleDummy, true, Some(10), 10));
-    assert_eq!(Some(26), threshold(Play::Real, true, Some(10), 10));
+    assert_eq!(Some(24), threshold(Play::DoubleDummy, true, Some(10), 10));
+    assert_eq!(Some(25), threshold(Play::Real, true, Some(10), 10));
     assert_eq!(Some(24), threshold(Play::Real, true, None, 9));
     assert_eq!(Some(24), threshold(Play::DoubleDummy, true, None, 9));
-    // The two doubletons add 3.
-    assert_eq!(26.0, count(Counting::Whole, &knowledge, spades, Declarer::Me));
+    // My doubleton adds 1½ and partner's fourth trump 1.
+    assert_eq!(25.5, count(Counting::Whole, &knowledge, spades, Declarer::Me));
     // Against their hearts my four of our six are a stack of one.
     assert_eq!(17.0 - 1.0, count(Counting::Whole, &knowledge, Some(Suit::Hearts), Declarer::Left));
 }
@@ -83,21 +85,21 @@ fn the_bidder_weighs_what_the_sheet_prints() {
     // A count between whole points takes the chance as far between: a half
     // between 37% and 50% is 43½%.
     assert!((chance_by_offset(-0.5) - 0.435).abs() < 1e-12);
-    // 4M on 8 trumps in real play: the line is 26.8 + 0.5, so the threshold is 27.
-    assert_eq!(Some(27), threshold(Play::Real, true, Some(8), 10));
+    // 4M on 8 trumps in real play: the line is 25.9 + 0.5, so the threshold is 26.
+    assert_eq!(Some(26), threshold(Play::Real, true, Some(8), 10));
     let chance = |points| chance_at(Counting::Whole, Play::Real, true, Some(8), 10, points).unwrap();
-    assert_eq!([0.08, 0.37, 0.63], [23.0, 26.0, 28.0].map(chance));
+    assert_eq!([0.08, 0.37, 0.63], [22.0, 25.0, 27.0].map(chance));
     let me: Cards = "S AK52 H QJ93 D 84 C 852".parse().unwrap();
     let partner: Cards = "S QJ43 H K2 D AK75 C 643".parse().unwrap();
     let knowledge = Knowledge::exact(me, partner);
     let spades = Some(Suit::Spades);
-    // 26 is a point below the threshold of 27.
+    // 25½ is half a point below the threshold of 26.
     let made = chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
-    assert!((made - 0.37).abs() < 1e-12, "{made}");
+    assert!((made - 0.435).abs() < 1e-12, "{made}");
     assert_eq!(None, chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 11));
     // The sheet prints the same thresholds and row.
     let html = format_as!(HTML, Sheet::new()).into_string();
-    assert!(html.contains("<td class=\"game\">27</td>") && html.contains("<td class=\"zero\">50%</td>"), "{html}");
+    assert!(html.contains("<td class=\"game\">26</td>") && html.contains("<td class=\"zero\">50%</td>"), "{html}");
 }
 
 /// Writes the [`Sheet`], as HTML, to `POINTS_SHEET`.

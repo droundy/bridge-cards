@@ -97,13 +97,15 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// counts every hand that partner may hold and averages the chances.
 ///
 /// When the seat's side declares a suit, to the two hands' high-card points
-/// add each hand's short suits outside trumps (a doubleton 1½, a singleton 3,
-/// a void 4½, each less 1 for each trump the hand holds fewer than 4).  At
-/// notrump the high-card points are the count.  When the opponents declare,
-/// their points are 40 less ours, less 1 at a suit for each trump of a stack
-/// of ours (more than half of our trumps in their suit in one of our hands).
-/// These are the [`WEIGHTS`] of the parts; everything comes from the hands'
-/// values ([`whole_count`]), so that a table's entry can weigh it.
+/// add the seat's short suits outside trumps (a doubleton 1½, a singleton 3,
+/// a void 4½, each less 1 for each trump it holds fewer than 4) and 1 for
+/// each of partner's trumps beyond three.  So the two partners count the same
+/// contract differently, each from its own seat.  At notrump the high-card
+/// points are the count.  When the opponents declare, their points are 40
+/// less ours, less 1 at a suit for each trump of a stack of ours (more than
+/// half of our trumps in their suit in one of our hands).  These are the
+/// [`WEIGHTS`] of the parts; everything comes from the hands' values
+/// ([`whole_count`]), so that a table's entry can weigh it.
 pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> f64 {
     let values = knowledge.hand.values();
     let partner = &knowledge.partner.0;
@@ -122,16 +124,19 @@ pub fn whole_count(mine: &HandValuation, partner: &HandValuation, strain: Option
 }
 
 /// A part of a count beyond the two hands' high-card points.  The first
-/// three make the count up to game ([`WEIGHTS`]), and the rest are for slams,
+/// three make the count up to game ([`WEIGHTS`]), which reads of partner only
+/// what the auction tends to tell, points and trumps; the rest are for slams,
 /// where there is time to go through the hand suit by suit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     /// The seat's short suits, as its trumps can ruff in them.
     Short,
-    /// Partner's short suits, as partner's trumps can ruff in them.
-    PartnerShort,
+    /// Partner's trumps beyond three.
+    PartnerTrumps,
     /// A stack of our trumps in the opponents' suit.
     Stack,
+    /// Partner's short suits, as partner's trumps can ruff in them.
+    PartnerShort,
     /// The seat's high cards that are not protected.
     Unprotected,
     /// Partner's high cards that are not protected.
@@ -141,16 +146,17 @@ pub(crate) enum Part {
 }
 
 /// How many [`Part`]s there are.
-pub(crate) const PARTS: usize = 6;
+pub(crate) const PARTS: usize = 7;
 
 impl Part {
     /// Every part, in the order of [`whole_parts`].
-    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerShort, Part::Stack, Part::Unprotected, Part::PartnerUnprotected, Part::Unneeded];
+    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Unneeded];
 }
 
-/// What the [`Sheet`] has a player add for partner's short suits when they
-/// are not known: the whole points that fit best (`fit_points_formula`).
-pub(crate) const UNSHOWN_SHORT: u8 = 1;
+/// What the [`Sheet`] has a player add when partner may hold more trumps
+/// than the auction has shown: the whole points that fit best
+/// (`fit_points_formula`).
+pub(crate) const UNSHOWN_TRUMPS: u8 = 1;
 
 /// The kinds of question that the parts weigh differently: we declare a
 /// suit, we declare notrump, they declare a suit, they declare notrump.
@@ -165,24 +171,26 @@ pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
 
 /// What each [`Part`] adds to the count up to game for each unit of its
 /// [`amounts`], by the [`kind`] of question.  The short suits' amounts are in
-/// half points, so their weight of ½ counts them in full.  The parts for
-/// slams are left out: they add little here, and a player has less to count.
+/// half points, so their weight of ½ counts them in full.  Partner's short
+/// suits are left out, since a player can seldom tell them, and partner's
+/// trumps beyond three stand for them (left free to fit, a trump is worth
+/// about 1½).  The parts for slams add little here.
 pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 0.5, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, -1.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
 ];
 
-/// The [`WEIGHTS`] of the count for slams, which also takes off the honours
-/// that are not protected and those that could have been ruffed anyway.  Only
-/// the tests use it, until the judgement weighs slams.
+/// The [`WEIGHTS`] of the count for slams: both hands' short suits, less the
+/// honours that are not protected and those that could have been ruffed
+/// anyway.  Only the tests use it, until the judgement weighs slams.
 #[cfg(test)]
 pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 0.5, 0.0, -0.5, -0.5, -1.0],
-    [0.0, 0.0, 0.0, -0.5, 0.0, 0.0],
-    [0.0, 0.0, -1.0, 0.5, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.5, 0.0, 0.0],
+    [0.5, 0.0, 0.0, 0.5, -0.5, -0.5, -1.0],
+    [0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0],
+    [0.0, 0.0, -1.0, 0.0, 0.5, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0],
 ];
 
 /// The count for slams: [`whole_count`] by [`SLAM_WEIGHTS`].
@@ -196,8 +204,9 @@ pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, strain: 
 /// The amounts of the [`Part`]s, in whole numbers, from the values of the
 /// seat's hand, `mine`, and of partner's, `partner`, for `strain` declared by
 /// our side if `ours`.  At a suit of ours, which is where partner's whole
-/// hand is read: each hand's short points in its side suits, in halves
-/// ([`short_halves`]); each hand's points outside trumps that are not
+/// hand is read: partner's trumps beyond three; each hand's short points in
+/// its side suits, in halves ([`short_halves`]); each hand's points outside
+/// trumps that are not
 /// protected; and the kings and queens opposite the other hand's singleton or
 /// void, and the aces opposite a void.  Elsewhere: the seat's points that are
 /// not protected, and at a suit of theirs the trumps of our stack
@@ -216,6 +225,7 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Opt
     // Honours in trumps are never wasted, whatever their length.
     amounts[Part::Unprotected as usize] -= mine.unprotected_in_suit[trumps];
     amounts[Part::PartnerUnprotected as usize] = unprotected(partner) - partner.unprotected_in_suit[trumps];
+    amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
     for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
         for (hand, other, short) in [(mine, partner, Part::Short), (partner, mine, Part::PartnerShort)] {
             amounts[short as usize] += short_halves(usize::from(hand.length[trumps]), usize::from(hand.length[suit]));
@@ -339,15 +349,14 @@ const HCP_SUIT: [([f64; 8], f64); 5] = [
 /// maximum likelihood, one width for the eight numbers of tricks of each
 /// fit and side (six at notrump), on the training part of 100,000 deals
 /// (`fit_points_formula`).
-#[expect(clippy::approx_constant, reason = "a fitted width that happens to be near π")]
 const WHOLE: Table = Table {
     suit: [
         [
-            ([18.0, 20.5, 23.0, 25.4, 27.9, 30.3, 32.7, 35.0], 3.14),
-            ([13.9, 16.3, 18.7, 21.2, 23.6, 26.1, 28.5, 31.0], 2.61),
-            ([11.0, 13.6, 16.3, 19.0, 21.6, 24.2, 26.8, 29.5], 2.62),
-            ([7.8, 10.8, 14.1, 17.0, 20.0, 22.9, 25.7, 28.6], 2.78),
-            ([4.2, 8.2, 12.0, 15.7, 18.9, 22.0, 25.3, 28.4], 2.98),
+            ([17.5, 20.0, 22.5, 24.9, 27.3, 29.7, 32.1, 34.4], 3.17),
+            ([13.3, 15.6, 18.0, 20.4, 22.8, 25.2, 27.6, 30.0], 2.56),
+            ([10.2, 12.8, 15.5, 18.2, 20.7, 23.3, 25.9, 28.6], 2.71),
+            ([6.8, 9.9, 13.2, 16.1, 19.1, 22.0, 24.8, 27.7], 3.00),
+            ([3.2, 7.1, 10.8, 14.6, 17.8, 21.0, 24.3, 27.5], 3.34),
         ],
         [
             ([15.8, 18.4, 20.8, 23.2, 25.7, 28.1, 30.5, 32.8], 3.41),
