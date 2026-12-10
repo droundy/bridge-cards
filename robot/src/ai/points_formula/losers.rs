@@ -91,6 +91,10 @@ fn fewest_cashed(mine: &HandValuation, min: &HandValuation, max: &HandValuation,
         // The defenders have every top card that neither hand holds.
         let missing = 4 - me.honours.into_iter().chain(held).filter(|&held| held).count() as u8;
         let Some(room) = 13u8.checked_sub(me.length + missing) else { continue };
+        // Partner is taken to have a card of the suit, unless a void has
+        // been shown, or first-round control, which may be one.
+        let may_be_void = max.length[suit] == 0 || min.first_round_control[suit] > 0;
+        let shortest = if may_be_void { shortest } else { shortest.max(room.min(1)) };
         for length in shortest..=max.length[suit].min(room) {
             let first = u8::from(ace == 1 || length == 0);
             let second = u8::from(ace == 1 || king == 1 || length <= 1);
@@ -113,9 +117,15 @@ fn fewest_cashed(mine: &HandValuation, min: &HandValuation, max: &HandValuation,
 /// Each suit is taken at its best for us, and one pass over the suits holds
 /// them to partner's totals of aces, kings and key cards.  Every other bound
 /// across suits, such as partner's points or thirteen cards, is let go, which
-/// can only make the answer smaller: it never rules out a slam that partner's
-/// hand could make.  When partner has shown one thing or another, such as
-/// none or all four aces, ask of each and take the least.
+/// can only make the answer smaller.  When partner has shown one thing or
+/// another, such as none or all four aces, ask of each and take the least:
+/// holding an ace, four is impossible, and holding none, four is the least.
+///
+/// Partner is taken to have no void that has not been shown, as a player
+/// does.  So a splinter, or a suit where partner has shown too few points for
+/// the ace, is a quick loser when we lack its ace and cannot ruff it
+/// ourselves.  A surprise void then keeps us out of a slam that would have
+/// made.
 pub(crate) fn fewest_quick_losers(mine: &HandValuation, min: &HandValuation, max: &HandValuation, strain: Option<Suit>) -> Option<usize> {
     let suits = Suit::ALL.map(|suit| fewest_cashed(mine, min, max, strain, suit));
     let within = |value: usize, lo: u8, hi: u8| usize::from(lo) <= value && value <= usize::from(hi);

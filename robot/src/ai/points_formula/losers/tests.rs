@@ -69,18 +69,50 @@ fn a_missing_ace_and_a_king_behind_our_ace_are_one_quick_loser() {
 }
 
 #[test]
-fn an_ace_answer_rules_out_a_grand_only_if_it_denies_a_void() {
+fn an_ace_answer_is_taken_to_deny_a_void() {
     // Two aces are mine and partner answers one, so one of the minor aces is
     // out.
     let mine = values("S AKQJ5 H AKQ4 D K53 C 7");
     let (min, max) = (HandValuation::MIN.with_aces(1), HandValuation::MAX.with_aces(1));
+    for strain in [Some(Suit::Spades), None] {
+        assert!(fewest_quick_losers(&mine, &min, &max, strain) >= Some(1));
+    }
+}
+
+#[test]
+fn a_splinter_is_a_quick_loser_without_the_ace() {
+    // Partner has at most one club, and no honour above the jack.
+    let (min, mut max) = (HandValuation::MIN, HandValuation::MAX);
+    max.length[Suit::Clubs] = 1;
+    max.hcp_in_suit[Suit::Clubs] = 1;
+    let count = |mine: &str, max: &HandValuation| fewest_quick_losers(&values(mine), &min, max, Some(Suit::Spades));
+    assert_eq!(Some(1), count("S AKQJ5 H AKQ D AK5 C 72", &max));
+    // With the ace, or a void of my own, there is none.
+    assert_eq!(Some(0), count("S AKQJ5 H AKQ D AK5 C A2", &max));
+    assert_eq!(Some(0), count("S AKQJ52 H AKQ4 D AK5 C -", &max));
+    // And none opposite a void that partner has shown.
+    max.length[Suit::Clubs] = 0;
+    assert_eq!(Some(0), count("S AKQJ5 H AKQ D AK5 C 72", &max));
+}
+
+#[test]
+fn a_suit_where_partner_cannot_have_the_ace_is_a_quick_loser() {
+    let mine = values("S AKQJ5 H AKQ D 752 C AK");
+    let (min, mut max) = (HandValuation::MIN, HandValuation::MAX);
     let spades = Some(Suit::Spades);
     assert_eq!(Some(0), fewest_quick_losers(&mine, &min, &max, spades));
-    let mut solid = min;
-    solid.length = [1; 4].into();
-    assert_eq!(Some(1), fewest_quick_losers(&mine, &solid, &max, spades));
-    // At notrump there is nothing to ruff with.
-    assert!(fewest_quick_losers(&mine, &min, &max, None) >= Some(1));
+    max.hcp_in_suit[Suit::Diamonds] = 3;
+    assert_eq!(Some(1), fewest_quick_losers(&mine, &min, &max, spades));
+}
+
+#[test]
+fn no_aces_or_four_is_told_apart_by_my_own() {
+    let shown = [0, 4].map(|aces| (HandValuation::MIN.with_aces(aces), HandValuation::MAX.with_aces(aces)));
+    let count = |mine: &str| shown.iter().filter_map(|(min, max)| fewest_quick_losers(&values(mine), min, max, Some(Suit::Spades))).min();
+    // With an ace, partner has none, and three are out.
+    assert_eq!(Some(3), count("S AKQJ5 H KQ4 D KQ3 C K2"));
+    // With none, partner has them all.
+    assert_eq!(Some(0), count("S KQJ95 H KQ4 D KQ3 C K2"));
 }
 
 #[test]
@@ -92,7 +124,7 @@ fn bounds_that_no_hand_fits_are_none() {
 }
 
 /// Over random deals: a hand shown card for card counts as it does when it is
-/// seen, and showing less of it never counts more.
+/// seen, and showing less of it, but for its voids, never counts more.
 #[test]
 fn what_partner_shows_never_counts_more_than_partners_hand() {
     use rand::{seq::SliceRandom, Rng, SeedableRng};
@@ -108,7 +140,9 @@ fn what_partner_shows_never_counts_more_than_partners_hand() {
             let (mut min, mut max) = (partner, partner);
             for suit in Suit::ALL {
                 if rng.gen_bool(0.5) {
-                    (min.length[suit], max.length[suit]) = (0, 13);
+                    if partner.length[suit] > 0 {
+                        (min.length[suit], max.length[suit]) = (0, 13);
+                    }
                     (min.hcp_in_suit[suit], max.hcp_in_suit[suit]) = (0, 10);
                     (min.ace_in_suit[suit], max.ace_in_suit[suit]) = (0, 1);
                     (min.king_in_suit[suit], max.king_in_suit[suit]) = (0, 1);

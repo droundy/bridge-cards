@@ -156,8 +156,11 @@ unable to reach each other's winners, or blocking them.
 for us among partner's holdings within the bounds on that suit, and one pass
 over the suits holds them to partner's aces, kings and key cards.  Bounds
 across suits on points and shape are let go, which only makes the count
-smaller.  A slam with more of them than it can spare has no chance, and
-otherwise the count's, by lines fitted to every contract.  It is easy to
+smaller.  **Partner is taken to have no void that has not been shown** (or
+first-round control, which may be one), so a splinter, or any suit where
+partner's points there stop short of 4, is a quick loser when we lack the ace
+and cannot ruff.  A slam with more of them than it can spare has no chance,
+and otherwise the count's, by lines fitted to every contract.  It is easy to
 explain: if the opponents surely have an ace they can cash, don't risk a made
 small slam by bidding the grand.  The sheet's slam section should say it that
 way.
@@ -170,31 +173,35 @@ game:
 
 | Partner has shown | Count alone | With the rule |
 |---|---|---|
-| nothing more | +2.76 | +2.76 |
-| key cards | +2.96 | +2.96 |
-| key cards, and a void or none | +3.16 | +3.22 |
-| side suits with first-round control, and which lack it | +2.90 | +2.99 |
+| nothing more | +2.75 | +2.75 |
+| key cards | +2.97 | +3.02 |
+| key cards, and a void or none | +3.14 | +3.20 |
+| side suits with first-round control, and which lack it | +2.91 | +3.00 |
 | key cards and controls | +3.02 | +3.15 |
 | (seeing partner's hand) | +3.05 | +3.71 |
-| a splinter, on the 2,553 deals with one | +3.04 (from +2.71) | +3.04 (from +2.71) |
+| a splinter, on the 1,885 deals with one | +3.09 (from +2.56) | +3.11 (from +2.56) |
 
-The rule gains only where the signals rule a card out.  Key cards that say
-nothing of voids never rule out a side ace, since partner may ruff the suit.
-The signals here are free and true: no auction is played, what asking costs or
-reveals is not weighed, and there are no error bars.
+The rule gains only where the signals rule a card out.  A splinter alone is
+one quick loser at most, which stops a grand but no small slam.  Its void is
+taken for a singleton, so the chance stated for a grand is poor (log loss 1.4
+against 0.5), though the decisions are no worse.  The signals here are free
+and true: no auction is played, what asking costs or reveals is not weighed,
+and there are no error bars.  A splinter here is as Sheets bounds it, no
+honour above the jack.
 
 Counting them over the dealt hands instead, which weighs losers that are only
 likely, was tried and set aside as no way a player counts: with a quarter of
 the count's chance, or none and the lines refitted, it gave +2.94 or +2.92
-with nothing more shown, and +3.28 or +3.30 with a splinter (commit c94383a).
+with nothing more shown, and +3.28 or +3.30 with a
+splinter, on a wider set of splinter deals (commit c94383a).
 
-**What the tables show today** is not yet enough:
+**What the tables show today:**
 
-- The ace and king answers (`rules/slam.rs`) give exact counts but deny no
-  void, so in a suit they never rule out a side ace.  Denying one takes a rule
-  for what a hand with a void answers.
+- The ace and king answers (`rules/slam.rs`) give exact counts and say nothing
+  of voids, which the rule takes to be none.
 - "No aces or four" is two fits, and `shown_bounds` is their hull, 0 to 4.
-  The count has to be asked of each fit and the least taken.
+  Asked of each fit and the least taken, the count is right: holding an ace,
+  four is impossible, and holding none, four is the least.
 - No table has control cue bids, so there are none to skip.
 - Sheets' splinters bound the short suit's length and honours above, which
   denies its ace.
@@ -280,6 +287,9 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
 - At 12 and 13 tricks, no chance with more quick losers than can be spared
   (`losers::fewest_quick_losers` over what partner has shown, fit by fit), and
   otherwise the count's, by slam lines fitted to every contract.
+- Deal partner's hands for the count fit by fit too, not by the hull: after
+  "no aces or four", a hand with no ace knows partner has all four, since a
+  side with none has at most 24 points.
 - Respond to any natural bid of partner's by its bounds, not only to judged
   ones. Dealing already works from `shown_bounds`.
 

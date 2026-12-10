@@ -701,7 +701,8 @@ const SIGNALS: [&str; 7] = ["nothing more", "Blackwood", "cue bids", "Blackwood 
 /// trumps, and then also what a signal would show, taken from partner's real
 /// hand: the key cards (Blackwood); which side suits partner controls on the
 /// first round (cue bids); or a side suit in which partner has at most one
-/// card (a splinter, on the deals where partner has one).  It bids a grand
+/// card, and no honour above the jack (a splinter, on the deals where partner
+/// has one).  It bids a grand
 /// slam when the mean chance of 13 tricks is 58% or more, else a small one
 /// when that of 12 is 50% or more, and scores that against game, not
 /// vulnerable.  By each of the [`RULES`].  The last signal is a reply to
@@ -742,7 +743,7 @@ fn score_slam_signals() {
             (min.hcp, max.hcp) = (real.hcp.saturating_sub(2), real.hcp + 2);
             min.length[trumps] = real.length[trumps].min(4);
             let side = || Suit::ALL.into_iter().filter(|&s| s != trumps);
-            let short = side().filter(|&s| real.length[s] <= 1).min_by_key(|&s| real.length[s]);
+            let short = side().filter(|&s| real.length[s] <= 1 && real.hcp_in_suit[s] <= 1).min_by_key(|&s| real.length[s]);
             let any = (HandValuation::MIN, HandValuation::MAX);
             let mut cards: Vec<Card> = (Cards::ALL - record.hands[me]).into_iter().collect();
             let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed);
@@ -772,6 +773,7 @@ fn score_slam_signals() {
                 }
                 if let (5, Some(short)) = (signal, short) {
                     max.length[short] = 1;
+                    max.hcp_in_suit[short] = 1;
                 }
                 let partners = deal_three(&mut cards, [&(min, max), &any, &any], 200, 40_000, &mut rng);
                 if partners.is_empty() {
