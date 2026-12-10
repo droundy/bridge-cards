@@ -144,6 +144,32 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
 }
 
+/// Raising partner's contract short of game invites, and no other bid does.
+#[test]
+fn only_a_raise_of_partners_contract_invites() {
+    let table = BiddingSystem::Sayc.convention();
+    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().invites(parse_call(call).unwrap());
+    assert!(invites("1S P 2S P", "3S"));
+    // A game leaves nothing to invite.
+    assert!(!invites("1S P 2S P", "4S"));
+    // A jump into another strain, a raise of a bid that could not be
+    // passed, and any bid over their contract do not.
+    assert!(!invites("1S P 2S P", "3C"));
+    assert!(!invites("1D P 1S P", "2S"));
+    assert!(!invites("1D P 1S 2H", "3S"));
+}
+
+/// Partner goes on from an invitation with the better half of the hands
+/// that the calls have shown, as in Sheets' 1NT-2NT, which opens 15 to 17.
+#[test]
+fn partner_goes_on_from_an_invitation_with_the_better_half() {
+    let table = Convention::sheets();
+    let auction = calls("1N P 2N P");
+    let answer = |hand: &str| table.bid_for(&auction, &Hand::from(hand.parse::<Cards>().unwrap()));
+    assert_eq!(Bid::Pass, answer("S AQ2 H KJ3 D KJ32 C J32"));
+    assert_eq!(Bid::NT(3), answer("S AQ2 H KJ3 D KJ32 C Q32"));
+}
+
 /// Partner reads a judged bid as the bidder's hands in the auction's deals
 /// with which the judgement makes it, and the bid shows their points.
 #[test]

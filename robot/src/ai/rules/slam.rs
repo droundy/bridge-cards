@@ -23,7 +23,7 @@
 //! four, and the points for a grand slam, it asks for kings, and bids the
 //! grand only with all of them.  A grand slam is never bid unasked.  Partner
 //! answers and leaves the contract to the one who asked.
-use super::super::{all_bids, Auctions, Convention, Fit, Forcing};
+use super::super::{Auctions, Convention, Fit, Forcing};
 use super::{trump, uncontested, Kind, TRUMPS};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -58,14 +58,12 @@ impl Ask {
     }
 }
 
-/// The answers to `ask` in steps: none (or all four), one, two and three.
+/// The answers to `ask` in steps: none (or all four), one, two and three,
+/// the four calls above it.
 fn steps(ask: Bid) -> Vec<Bid> {
-    all_bids()
-        .into_iter()
-        .filter(|b| b.is_contract())
-        .skip_while(|&b| b != ask)
-        .skip(1)
+    (ask.index() + 1..Bid::CALLS)
         .take(4)
+        .map(Bid::from_index)
         .collect()
 }
 
@@ -327,10 +325,7 @@ impl Convention {
         let mut slams = Vec::new();
         for &strain in &strains {
             for &level in levels {
-                let slam = match strain {
-                    Some(suit) => Bid::Suit(level, suit),
-                    None => Bid::NT(level),
-                };
+                let slam = Bid::contract(level, strain);
                 let mut auction = history.to_vec();
                 auction.push(slam);
                 if let Some(mut meaning @ Convention::Contracted { .. }) = self.refine(&auction) {

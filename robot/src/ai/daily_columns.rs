@@ -211,7 +211,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AKQ6 H Q743 D A2 C A92",
         auction: "1D X P 1H P",
         answers: &["2H"],
-        solved_by: &[],
+        solved_by: &[BiddingSystem::Sheets],
     },
     Puzzle {
         // Jump shift: strong enough for slam, so bid 2S and enlist partner's cooperation.

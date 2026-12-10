@@ -34,34 +34,18 @@ pub enum Action {
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}
 
+/// The order of calls: pass, double and redouble, and then the contracts
+/// from 1♣ up to 7NT, by level and, at each level, from clubs up to notrump.
+/// A contract may follow only those below it.
+impl Ord for Bid {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.order().cmp(&other.order())
+    }
+}
+
 impl PartialOrd for Bid {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        use Bid::*;
-        if let Some(self_l) = self.level() {
-            if let Some(other_l) = other.level() {
-                if self == other {
-                    return Some(std::cmp::Ordering::Equal);
-                } else if self_l != other_l {
-                    return self_l.partial_cmp(&other_l);
-                } else if let NT(_) = self {
-                    return Some(std::cmp::Ordering::Greater);
-                } else if let NT(_) = other {
-                    return Some(std::cmp::Ordering::Less);
-                } else if let (Suit(_, me), Suit(_, them)) = (*self, *other) {
-                    return me.partial_cmp(&them);
-                }
-            }
-        }
-        if self == other {
-            return Some(std::cmp::Ordering::Equal);
-        }
-        if *self == Pass || other.is_contract() || *self == Redouble {
-            return Some(std::cmp::Ordering::Greater);
-        }
-        if *other == Pass || self.is_contract() || *other == Redouble {
-            return Some(std::cmp::Ordering::Less);
-        }
-        None
+        Some(self.cmp(other))
     }
 }
 
@@ -96,15 +80,40 @@ pub fn bid_follows(history: &[Bid], bid: Bid) -> bool {
 }
 
 #[test]
-fn bid_comparisons() {
-    assert!(Bid::NT(1) == Bid::NT(1));
-    assert_ne!(
-        Bid::NT(1).partial_cmp(&Bid::NT(1)),
-        Some(std::cmp::Ordering::Greater)
-    );
+fn bid_levels() {
     assert!(Bid::NT(1).is_contract());
     assert_eq!(Some(1), Bid::NT(1).level());
     assert_eq!(Some(3), Bid::NT(3).level());
+}
+
+/// The calls that can be made are in the order of their `index`, and every
+/// call has one place in the order, even a contract that cannot be made.
+#[test]
+fn calls_are_in_one_order() {
+    use bridge_deck::Suit::*;
+    use Bid::*;
+    let calls: Vec<Bid> = (0..Bid::CALLS).map(Bid::from_index).collect();
+    assert_eq!([Pass, Double, Redouble, Suit(1, Clubs)], calls[..4]);
+    assert_eq!([Suit(1, Spades), NT(1), Suit(2, Clubs)], calls[6..9]);
+    assert_eq!(Some(&NT(7)), calls.last());
+    for (i, &call) in calls.iter().enumerate() {
+        assert_eq!(i, call.index());
+    }
+    assert!(calls.windows(2).all(|pair| pair[0] < pair[1]));
+    let mut odd = [NT(8), Suit(0, Clubs), Pass, NT(0), Suit(8, Clubs), NT(7)];
+    odd.sort();
+    assert_eq!(
+        [Pass, Suit(0, Clubs), NT(0), NT(7), Suit(8, Clubs), NT(8)],
+        odd
+    );
+    let all = [&calls[..], &odd[..]].concat();
+    for a in &all {
+        for b in &all {
+            assert_eq!(a == b, a.cmp(b).is_eq(), "{a:?} and {b:?}");
+            assert_eq!(a.cmp(b), b.cmp(a).reverse(), "{a:?} and {b:?}");
+            assert_eq!(Some(a.cmp(b)), a.partial_cmp(b), "{a:?} and {b:?}");
+        }
+    }
 }
 
 #[test]
@@ -174,6 +183,58 @@ impl Bid {
             _ => false,
         }
     }
+
+    /// How many calls can be made: pass, double, redouble and the 35
+    /// contracts.
+    pub(crate) const CALLS: usize = 38;
+
+    /// The call's level, which a pass, a double and a redouble do not have,
+    /// and its place among the calls of the same level: 0, 1 and 2 for a
+    /// pass, a double and a redouble, and for a contract from 0 in clubs up
+    /// to 4 in notrump.  Calls are ordered by these, which gives a place even
+    /// to a contract below one or above seven, though it cannot be made.
+    fn order(self) -> (Option<usize>, usize) {
+        let place = match self {
+            Bid::Pass => 0,
+            Bid::Double => 1,
+            Bid::Redouble => 2,
+            Bid::Suit(_, suit) => suit as usize,
+            Bid::NT(_) => 4,
+        };
+        (self.level(), place)
+    }
+
+    /// Where the call comes among the calls that can be made, in order, from
+    /// 0 for a pass up to 37 for 7NT, so that a set of calls can be a bit
+    /// for each.  The call must be one that can be made: a contract below
+    /// one or above seven has no place.
+    pub(crate) fn index(self) -> usize {
+        match self.order() {
+            (None, place) => place,
+            (Some(level), place) => 3 + 5 * (level - 1) + place,
+        }
+    }
+
+    /// The contract at `level` in `strain`, which is `None` for notrump.
+    pub(crate) fn contract(level: usize, strain: Option<bridge_deck::Suit>) -> Bid {
+        strain.map_or(Bid::NT(level), |suit| Bid::Suit(level, suit))
+    }
+
+    /// The call whose `index` is `index`, which is less than `Bid::CALLS`.
+    pub(crate) fn from_index(index: usize) -> Bid {
+        match index {
+            0 => Bid::Pass,
+            1 => Bid::Double,
+            2 => Bid::Redouble,
+            _ => {
+                let level = (index - 3) / 5 + 1;
+                match (index - 3) % 5 {
+                    4 => Bid::NT(level),
+                    suit => Bid::Suit(level, bridge_deck::Suit::ALL[suit]),
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -224,6 +285,12 @@ pub struct GameState<C> {
 
     #[serde(skip)]
     pub last_action: Option<std::time::Instant>,
+    /// How many times the server has asked the robot what to do at this
+    /// table.  The robot sends the number back with its answer, so that the
+    /// server can ignore an answer to an earlier question: the same position
+    /// asked about again, or the deal before a redeal.
+    #[serde(default)]
+    pub robot_asked: u64,
 
     /// The bidding system the robots play and the bid descriptions explain.
     #[serde(default)]
@@ -284,6 +351,7 @@ impl<C> GameState<C> {
             shown_out: no_cards(),
             tricks: Vec::new(),
             last_action: Some(std::time::Instant::now()),
+            robot_asked: 0,
             system: BiddingSystem::default(),
             hands_called_by: None,
             known_calls: None,
@@ -326,6 +394,7 @@ impl<C> GameState<C> {
             shown_out: self.shown_out,
             tricks: self.tricks.clone(),
             last_action: None,
+            robot_asked: self.robot_asked,
             system: self.system,
             hands_called_by: self.hands_called_by,
             known_calls: self.known_calls,
@@ -466,6 +535,9 @@ impl<C> GameState<C> {
         let connections = std::mem::take(&mut self.connections);
         let count_for_me = self.count_for_me;
         let system = self.system;
+        // The questions keep counting, so that an answer about the old deal
+        // is not taken for one about the new.
+        let robot_asked = self.robot_asked;
         *self = Self {
             names,
             dealer,
@@ -473,6 +545,7 @@ impl<C> GameState<C> {
             ai,
             count_for_me,
             system,
+            robot_asked,
             ..GameState::new()
         }
     }
@@ -836,22 +909,22 @@ impl<T> std::ops::IndexMut<Seat> for Seated<T> {
 fn test_bidding_system_survives_redeal_and_serialization() {
     use display_as::format_as;
     let mut game = GameState::<()>::new();
-    assert_eq!(BiddingSystem::Sheets, game.system);
-    game.set_system(BiddingSystem::Sayc);
-    game.redeal();
     assert_eq!(BiddingSystem::Sayc, game.system);
+    game.set_system(BiddingSystem::Sheets);
+    game.redeal();
+    assert_eq!(BiddingSystem::Sheets, game.system);
     // The convention that explains bids is the one chosen.
     assert_eq!(
-        "SAYC",
+        "Sheets",
         format_as!(HTML, game.system.table().name()).into_string()
     );
 
     let mut json: serde_json::Value = serde_json::to_value(&game).unwrap();
-    assert_eq!(serde_json::json!("Sayc"), json["system"]);
-    // A table serialized before systems existed is still Sheets.
+    assert_eq!(serde_json::json!("Sheets"), json["system"]);
+    // A table serialized before systems existed gets the default system.
     json.as_object_mut().unwrap().remove("system");
     let old: GameState<()> = serde_json::from_value(json).unwrap();
-    assert_eq!(BiddingSystem::Sheets, old.system);
+    assert_eq!(BiddingSystem::default(), old.system);
 }
 
 /// A card sent by a browser must be one of the 52.  An offset of 64 or more
