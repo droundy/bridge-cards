@@ -833,6 +833,9 @@ pub enum Convention {
     Judged {
         the_name: &'static str,
         auctions: Auctions,
+        /// How many IMPs the judgement counts against a contract of ours
+        /// that goes down ([`compete::CAUTION`]).
+        caution: f64,
     },
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
@@ -1308,6 +1311,17 @@ impl Convention {
         }
         default
     }
+    /// The caution of this table's judgement ([`compete::CAUTION`]).
+    fn caution(&self) -> f64 {
+        self.entries()
+            .iter()
+            .find_map(|e| match e {
+                Convention::Judged { caution, .. } => Some(*caution),
+                _ => None,
+            })
+            .unwrap_or(0.0)
+    }
+
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
     fn judges(&self) -> bool {
         self.entries().iter().any(|e| matches!(e, Convention::Judged { .. }))
@@ -1372,7 +1386,7 @@ impl Convention {
                     .collect(),
                 forcing: *forcing,
             }),
-            Convention::Judged { the_name, auctions } if auctions.matches(bids) => {
+            Convention::Judged { the_name, auctions, .. } if auctions.matches(bids) => {
                 if !in_table {
                     return Some(entry.clone());
                 }
@@ -1575,10 +1589,12 @@ impl Convention {
             Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, .. } => {
+            Convention::Judging { the_name, call, situation } => {
                 let (min, max) = self.bounds();
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
+                } else if situation.invites(*call) {
+                    "It invites game: partner goes on with the better half of the hands partner might hold."
                 } else {
                     "It scores best of the bids up to game and passing, by the chances of the points sheet."
                 };
@@ -1867,7 +1883,8 @@ impl Convention {
             forcing: Forcing::Passable,
         });
         sheets.add(Convention::Simple {
-            auctions: Auctions::new([r"^(P )*1N [PX] 2N$"]).unwrap(),
+            // Where the next opponent passes, the judgement invites.
+            auctions: Auctions::new([r"^(P )*1N X 2N$"]).unwrap(),
             max: max.with_hcp(10),
             min: min.with_hcp(8),
             the_description: format_as!(HTML, ""),
@@ -1976,17 +1993,6 @@ impl Convention {
             the_name: "Jacoby transfer response",
             forcing: Forcing::Passable,
         });
-    }
-
-    /// EXPERIMENT: leaves the 1NT-2NT invitation only after a double.
-    fn narrow_one_notrump_invite(&mut self) {
-        let Convention::Ordered { conventions, .. } = self else { unreachable!() };
-        let entry = conventions
-            .iter_mut()
-            .find(|e| matches!(e, Convention::Simple { the_name: "Game invite", auctions, .. } if auctions.matches(&[Bid::NT(1), Bid::Pass, Bid::NT(2)])))
-            .expect("1NT-2NT");
-        let Convention::Simple { auctions, .. } = entry else { unreachable!() };
-        *auctions = Auctions::new([r"^(P )*1N X 2N$"]).unwrap();
     }
 
     /// The strong artificial 2C opening and its responses, as `strong` sets
@@ -2313,10 +2319,21 @@ impl Convention {
               protected, outside trumps in a suit.  The two hands' trumps are the fit.  That \
               count has thresholds of its own, for the better declarer of the two hands, which \
               the sheet does not print.  Your pass or raise shows nothing more.",
+                "Raising partner's suit or notrump short of game, when you could have passed and \
+              partner's bid was not itself judged, invites.  Partner goes on to game with a hand whose own count in that strain is \
+              more than the middle one of the hands partner might hold by the calls so far, \
+              and otherwise passes.  The judgement weighs the raise as partner will answer it.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
               auction, where a double may be better, and auctions in which our side has \
               redoubled.",
-            ],
+            ]
+            .map(String::from)
+            .into_iter()
+            .chain([format!(
+                "It would rather make its contracts than gain the most: it counts a contract \
+              of ours that goes down {} IMPs worse than its score.",
+                compete::CAUTION
+            )]),
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
             .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
@@ -2325,6 +2342,7 @@ impl Convention {
         self.add(Convention::Judged {
             the_name: "Judgement",
             auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
+            caution: compete::CAUTION,
         });
     }
 
@@ -2546,14 +2564,7 @@ impl Convention {
     }
 
     pub fn sheets() -> Self {
-        Convention::sheets_experiment(true)
-    }
-
-    /// EXPERIMENT: `sheets`, or without the limit raises and 1NT-2NT where
-    /// the next opponent passes.
-    pub(crate) fn sheets_experiment(invitations: bool) -> Self {
         let mut sheets = Convention::new("Sheets");
-        let passed = if invitations { "[PX]" } else { "X" };
         use bridge_deck::Suit::*;
         let max = HandValuation::MAX;
         let max_no_5_major = HandValuation {
@@ -3032,7 +3043,8 @@ impl Convention {
             });
             sheets.add(Convention::Simple {
                 the_name: "Limit raise",
-                auctions: Auctions::new([&format!("^(P )*1{:?} {passed} 3{:?}$", opening, opening)])
+                // Where the next opponent passes, the judgement invites.
+                auctions: Auctions::new([&format!("^(P )*1{:?} X 3{:?}$", opening, opening)])
                     .unwrap(),
                 the_description: format_as!(HTML, ""),
                 max: max.with_hcp(12),
@@ -3059,7 +3071,9 @@ impl Convention {
             min_support.length[opening] = 4;
             sheets.add(Convention::Simple {
                 the_name: "Inverted minor limit raise",
-                auctions: Auctions::new([&format!("^(P )*1{:?} {passed} 2{:?}$", opening, opening)])
+                // The table's, though it invites: the raise is inverted, and
+                // opener may answer it with 3NT, which no raise could.
+                auctions: Auctions::new([&format!("^(P )*1{:?} [PX] 2{:?}$", opening, opening)])
                     .unwrap(),
                 the_description: format_as!(HTML, ""),
                 max: max.with_hcp(12),
@@ -3275,9 +3289,6 @@ impl Convention {
         });
 
         sheets.add_notrump((22, 23, 23), 0);
-        if !invitations {
-            sheets.narrow_one_notrump_invite();
-        }
 
         sheets.add_strong_two_clubs(StrongTwo {
             base: 23,
@@ -4776,10 +4787,11 @@ fn sheets_raises_a_major_with_five_trumps() {
     let sheets = |auction: &[Bid], hand: &str| system_bid(BiddingSystem::Sheets, auction, hand);
     let hearts = [Suit(1, Hearts), Pass];
     assert_eq!(Suit(2, Hearts), sheets(&hearts, "S 32 H K9652 D Q43 C J54"));
-    assert_eq!(Suit(3, Hearts), sheets(&hearts, "S 32 H K9652 D AQ3 C Q54"));
+    // With a limit raise's points the judgement bids game itself.
+    assert_eq!(Suit(4, Hearts), sheets(&hearts, "S 32 H K9652 D AQ3 C Q54"));
     let spades = [Suit(1, Spades), Pass];
     assert_eq!(Suit(2, Spades), sheets(&spades, "S K9652 H 32 D Q43 C J54"));
-    assert_eq!(Suit(3, Spades), sheets(&spades, "S K9652 H 32 D AQ3 C Q54"));
+    assert_eq!(Suit(4, Spades), sheets(&spades, "S K9652 H 32 D AQ3 C Q54"));
 }
 
 /// A splinter takes 10 to 12 points outside its short suit, wherever among

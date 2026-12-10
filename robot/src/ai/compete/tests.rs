@@ -144,21 +144,30 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
 }
 
-/// A bid invites only when there was a cheaper way to play in its strain.
+/// Raising partner's contract short of game invites, and no other bid does.
 #[test]
-fn a_bid_invites_only_when_a_cheaper_one_would_have_done() {
+fn only_a_raise_of_partners_contract_invites() {
     let table = BiddingSystem::Sayc.convention();
-    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().is_invitation(parse_call(call).unwrap());
-    // Over their 2H, 2S is the cheapest way to play in spades, and 3S is not.
-    assert!(!invites("1D P 1S 2H", "2S"));
-    assert!(invites("1D P 1S 2H", "3S"));
-    // Raising partner's spades, which we could have passed.
-    assert!(invites("1D 1H 1S P", "2S"));
-    // The same in notrump.
-    assert!(!invites("1H 1S", "1N"));
-    assert!(invites("1H 1S", "2N"));
+    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().invites(parse_call(call).unwrap());
+    assert!(invites("1S P 2S P", "3S"));
     // A game leaves nothing to invite.
-    assert!(!invites("1D P 1S 2H", "4S"));
+    assert!(!invites("1S P 2S P", "4S"));
+    // A jump into another strain, a raise of a bid that could not be
+    // passed, and any bid over their contract do not.
+    assert!(!invites("1S P 2S P", "3C"));
+    assert!(!invites("1D P 1S P", "2S"));
+    assert!(!invites("1D P 1S 2H", "3S"));
+}
+
+/// Partner goes on from an invitation with the better half of the hands
+/// that the calls have shown, as in Sheets' 1NT-2NT, which opens 15 to 17.
+#[test]
+fn partner_goes_on_from_an_invitation_with_the_better_half() {
+    let table = Convention::sheets();
+    let auction = calls("1N P 2N P");
+    let answer = |hand: &str| table.bid_for(&auction, &Hand::from(hand.parse::<Cards>().unwrap()));
+    assert_eq!(Bid::Pass, answer("S AQ2 H KJ3 D KJ32 C J32"));
+    assert_eq!(Bid::NT(3), answer("S AQ2 H KJ3 D KJ32 C Q32"));
 }
 
 /// Partner reads a judged bid as the bidder's hands in the auction's deals
@@ -296,12 +305,6 @@ fn score_judged_entries() {
             })
         })
         .collect();
-    // The gain of each side's auction in each deal, so that runs with other
-    // settings can be compared deal by deal.
-    if let Some(path) = std::env::var_os("COMPETE_OUT") {
-        let lines: Vec<String> = gains.iter().map(|g| g.map(|g| g.map_or("-".to_string(), |g| format!("{}/{}", g[0], g[1]))).join(" ")).collect();
-        std::fs::write(path, lines.join("\n")).unwrap();
-    }
     let report = |name: &str, gains: &[[Option<[i32; 2]>; 2]]| {
         for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
             let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
@@ -442,298 +445,5 @@ fn read_judged_bids() {
                 total.doubled_cost[l]
             );
         }
-    }
-}
-
-/// How long settling an auction takes, and what it settles: run with
-/// `JUDGED_INVITES` and `JUDGED_TRACE` set.
-#[test]
-#[ignore = "for experiments"]
-fn settle_an_auction() {
-    let table = BiddingSystem::Sayc.convention();
-    for auction in ["1H 1S", "1S P 2S 3D", "1N 2H", "1D P 1S 2H"] {
-        let situation = table.situation(&calls(auction)).unwrap();
-        let started = std::time::Instant::now();
-        let chosen = situation.chosen().to_vec();
-        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
-        for c in chosen {
-            *counts.entry(format!("{c:?}")).or_default() += 1;
-        }
-        println!("{auction}: {:.1} s, {counts:?}", started.elapsed().as_secs_f64());
-    }
-}
-
-/// EXPERIMENT: Sheets or SAYC (`TABLE`), with or without its invitations
-/// (`NO_INVITES`), against it without the judgement, on every test deal.
-#[test]
-#[ignore = "experiment"]
-fn score_sheets_invitations() {
-    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
-    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
-    let build = match std::env::var("TABLE").unwrap().as_str() {
-        "sheets" => Convention::sheets_experiment as fn(bool) -> Convention,
-        "sayc" => Convention::sayc_experiment,
-        other => panic!("{other}"),
-    };
-    let table = std::sync::Arc::new(build(std::env::var_os("NO_INVITES").is_none()));
-    let old = without_judgement(&build(true));
-    let lines: Vec<String> = records
-        .par_iter()
-        .enumerate()
-        .flat_map(|(i, record)| {
-            let (dealer, hands) = (record.dealer, &record.hands);
-            let bid = |judging: [bool; 4]| {
-                let mut bids: Vec<Bid> = Vec::new();
-                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-                    let seat = dealer + bids.len();
-                    let by: &Convention = if judging[seat as usize] { &table } else { &old };
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
-                }
-                bids
-            };
-            let plain = bid([false; 4]);
-            [Seat::South, Seat::West]
-                .into_iter()
-                .map(|side| {
-                    let bids = bid(std::array::from_fn(|i| i == side as usize || i == (side + 2) as usize));
-                    let gain = [false, true].map(|penalised| imps(our_score(record, &bids, dealer, side, penalised) - our_score(record, &plain, dealer, side, penalised)));
-                    let result = final_contract(&bids, dealer).map(|(c, d, doubled)| {
-                        let strain = crate::ai::datagen::STRAINS.iter().position(|&x| x == trump(c)).unwrap();
-                        (format!("{c:?}"), d as usize, doubled, record.tricks[d][strain], c.level().unwrap())
-                    });
-                    // The invitations that the judgement made, and whether
-                    // partner went on to game.
-                    let invites: Vec<serde_json::Value> = (0..bids.len())
-                        .filter_map(|n| {
-                            let (seat, call) = (dealer + n, bids[n]);
-                            if !(seat == side || seat == side + 2) || !call.is_contract() {
-                                return None;
-                            }
-                            let hand = Hand::from(hands[seat]);
-                            if !matches!(table.choose(&bids[..n], &hand), Some((b, Convention::Judging { .. })) if b == call) {
-                                return None;
-                            }
-                            // A reply to a judged bid invites nothing.
-                            let situation = table.situation(&bids[..n]).filter(|s| matches!(s.kind, Kind::Compete { .. }))?;
-                            situation.responses_in_use()?.get(call)?;
-                            let strain = trump(call);
-                            let quiet = bids.get(n + 1) == Some(&Bid::Pass);
-                            let accepted = quiet && bids.get(n + 2).is_some_and(|b| b.is_contract() && trump(*b) == strain && b.level().unwrap() >= game_tricks(strain) - 6);
-                            Some(serde_json::json!({"call": format!("{call:?}"), "quiet": quiet, "accepted": accepted, "shaped": situation.is_invitation(call)}))
-                        })
-                        .collect();
-                    let text: Vec<String> = bids.iter().map(|b| format!("{b:?}")).collect();
-                    let shown: Vec<String> = [Seat::South, Seat::West, Seat::North, Seat::East].map(|s| format!("{}", hands[s])).to_vec();
-                    serde_json::json!({"i": i, "side": side as usize, "dealer": dealer as usize, "hands": shown, "bids": text, "gain": gain, "result": result, "invites": invites}).to_string()
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    std::fs::write(std::env::var_os("COMPETE_OUT").unwrap(), lines.join("\n")).unwrap();
-}
-
-#[test]
-#[ignore = "experiment"]
-fn peek() {
-    let table = Convention::sheets_experiment(false);
-    let situation = table.situation(&calls("1N P")).unwrap();
-    for hand in ["S K32 H Q32 D KJ32 C 432", "S K32 H Q32 D KJ32 C J32", "S Q32 H Q32 D Q432 C Q32", "S K32 H A32 D KJ32 C 432"] {
-        let hand = Hand::from(hand.parse::<Cards>().unwrap());
-        let weighed = situation.weigh(&hand);
-        let text: Vec<String> = weighed.iter().map(|w| format!("{:?} {:+.2} ({:.2}) band {:?}", w.call, w.score, w.chance, situation.band(w.call))).collect();
-        println!("hcp {}: {} -> {:?}", hand.hcp, text.join("; "), situation.best(&hand));
-    }
-    println!("invitation 2N: {}", situation.is_invitation(Bid::NT(2)));
-}
-
-#[test]
-#[ignore = "experiment"]
-fn one_notrump_data() {
-    use crate::ai::datagen::STRAINS;
-    let table = Convention::sheets_experiment(false);
-    let situation = table.situation(&calls("1N P")).unwrap();
-    let (_, threshold, _) = situation.median_answer(Bid::NT(2)).expect("median invites");
-    println!("median threshold for opener's part: {threshold}");
-    let nt = STRAINS.iter().position(|&x| x.is_none()).unwrap();
-    let rows: Vec<(u8, bool, [f64; 12])> = records()
-        .par_iter()
-        .flat_map_iter(|record| {
-            let (table, situation) = (&table, &situation);
-            [Seat::South, Seat::West, Seat::North, Seat::East].into_iter().filter_map(move |opener| {
-                let open = Hand::from(record.hands[opener]);
-                if table.bid_for(&[], &open) != Bid::NT(1) || table.bid_for(&[Bid::NT(1)], &record.hands[opener + 1].into()) != Bid::Pass {
-                    return None;
-                }
-                let hand = Hand::from(record.hands[opener + 2]);
-                if !(6..=10).contains(&hand.hcp) || hand.length[Suit::Hearts] >= 4 || hand.length[Suit::Spades] >= 4 {
-                    return None;
-                }
-                let flat = Suit::ALL.into_iter().all(|s| hand.length[s] <= 4);
-                let t = usize::from(record.tricks[opener][nt]);
-                let imp = |level: usize| f64::from(imps(score(level, None, false, t) - score(1, None, false, t)));
-                let (points, parts) = whole_parts(&hand, &open, None, true);
-                let formula = chance_at(Counting::Whole, Play::Real, true, None, 9, points + parts.iter().sum::<f64>()).expect("a line for 3NT");
-                let weighed = situation.weigh(&hand);
-                let get = |c: Bid| weighed.iter().find(|w| w.call == c).map(|w| (w.chance, w.score)).unwrap();
-                let raises = own_part(&open, None) > threshold;
-                Some((hand.hcp, flat, [
-                    f64::from(u8::from(t >= 9)),
-                    formula,
-                    get(Bid::NT(3)).0,
-                    imp(3),
-                    get(Bid::NT(3)).1,
-                    imp(2),
-                    if raises { imp(3) } else { imp(2) },
-                    get(Bid::NT(2)).1,
-                    f64::from(u8::from(raises)),
-                    t as f64,
-                    f64::from(open.hcp),
-                    f64::from(u8::from(situation.best(&hand) == Bid::NT(3))),
-                ]))
-            })
-        })
-        .collect();
-    for (name, which) in [("all", None), ("no 5+ minor", Some(true)), ("with a 5+ minor", Some(false))] {
-        println!("\n== responder {name}");
-        println!("hcp     n | 3N makes: data formula judged | 3N IMPs: data judged | 2N passed IMPs | invite IMPs: data judged | raise% opener tricks bids3N%");
-        for k in 6..=10u8 {
-            let rows: Vec<&[f64; 12]> = rows.iter().filter(|r| r.0 == k && which.is_none_or(|w| r.1 == w)).map(|r| &r.2).collect();
-            let n = rows.len();
-            let m = |i: usize| rows.iter().map(|r| r[i]).sum::<f64>() / n as f64;
-            let se = |i: usize| (rows.iter().map(|r| (r[i] - m(i)).powi(2)).sum::<f64>() / (n as f64 - 1.0) / n as f64).sqrt();
-            println!("{k:3} {n:5} |           {:.3}±{:.3} {:.3} {:.3} |   {:+.2}±{:.2} {:+.2} | {:+.2} | {:+.2}±{:.2} {:+.2} | {:.0} {:.2} {:.2} {:.0}", m(0), se(0), m(1), m(2), m(3), se(3), m(4), m(5), m(6), se(6), m(7), 100.0 * m(8), m(10), m(9), 100.0 * m(11));
-        }
-    }
-}
-
-/// EXPERIMENT: responder's call to a one-level opening that the next hand
-/// (a weak one) passes, by Sheets with or without its invitations.
-#[test]
-#[ignore = "experiment"]
-fn responder_calls() {
-    let table = Convention::sheets_experiment(std::env::var_os("NO_INVITES").is_none());
-    let lines: Vec<String> = records()
-        .into_iter()
-        .filter(|r| r.is_test())
-        .collect::<Vec<_>>()
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(i, record)| {
-            let table = &table;
-            [Seat::South, Seat::West, Seat::North, Seat::East].into_iter().filter_map(move |seat| {
-                let opening = table.bid_for(&[], &record.hands[seat].into());
-                if opening.level() != Some(1) || Hand::from(record.hands[seat + 1]).hcp > 8 {
-                    return None;
-                }
-                let hand = Hand::from(record.hands[seat + 2]);
-                let call = table.bid_for(&[opening, Bid::Pass], &hand);
-                let support = trump(opening).map_or(0, |suit| hand.length[suit]);
-                Some(serde_json::json!({"key": format!("{i} {}", seat as usize), "opening": format!("{opening:?}"), "hcp": hand.hcp, "support": support, "call": format!("{call:?}")}).to_string())
-            })
-        })
-        .collect();
-    std::fs::write(std::env::var_os("COMPETE_OUT").unwrap(), lines.join("\n")).unwrap();
-}
-
-#[test]
-#[ignore = "experiment"]
-fn peek_limit_raises() {
-    let today = Convention::sheets_experiment(true);
-    let new = Convention::sheets_experiment(false);
-    let mut sums: std::collections::BTreeMap<(String, String), (f64, f64, usize)> = Default::default();
-    for record in records().into_iter().filter(|r| r.is_test()) {
-        for seat in [Seat::South, Seat::West, Seat::North, Seat::East] {
-            let opening = today.bid_for(&[], &record.hands[seat].into());
-            let Bid::Suit(1, suit) = opening else { continue };
-            if Hand::from(record.hands[seat + 1]).hcp > 8 {
-                continue;
-            }
-            let hand = Hand::from(record.hands[seat + 2]);
-            let level = if suit >= Suit::Hearts { 3 } else { 2 };
-            if today.bid_for(&[opening, Bid::Pass], &hand) != Bid::Suit(level, suit) {
-                continue;
-            }
-            let family = if level == 3 { "1M" } else { "1m" };
-            for w in new.situation(&[opening, Bid::Pass]).unwrap().weigh(&hand) {
-                let name = match w.call {
-                    Bid::Pass => "pass".to_string(),
-                    Bid::NT(n) => format!("{n}NT"),
-                    Bid::Suit(n, s) if s == suit => format!("{n} of the suit"),
-                    _ => continue,
-                };
-                let entry = sums.entry((family.to_string(), name)).or_default();
-                entry.0 += w.score;
-                entry.1 += w.chance;
-                entry.2 += 1;
-            }
-        }
-    }
-    for ((family, call), (score, chance, n)) in sums {
-        println!("{family} {call:14} mean IMPs {:+.2}  makes {:.2}  ({n} hands)", score / n as f64, chance / n as f64);
-    }
-}
-
-#[test]
-#[ignore = "experiment"]
-fn limit_raise_data() {
-    let today = Convention::sheets_experiment(true);
-    let mut counts = std::collections::BTreeMap::<&str, (usize, usize, usize, usize)>::new();
-    for record in records() {
-        for seat in [Seat::South, Seat::West, Seat::North, Seat::East] {
-            let opening = today.bid_for(&[], &record.hands[seat].into());
-            let Bid::Suit(1, suit) = opening else { continue };
-            if Hand::from(record.hands[seat + 1]).hcp > 8 {
-                continue;
-            }
-            let level = if suit >= Suit::Hearts { 3 } else { 2 };
-            if today.bid_for(&[opening, Bid::Pass], &record.hands[seat + 2].into()) != Bid::Suit(level, suit) {
-                continue;
-            }
-            let strain = |s: Option<Suit>| crate::ai::datagen::STRAINS.iter().position(|&x| x == s).unwrap();
-            let entry = counts.entry(if level == 3 { "1M-3M" } else { "1m-2m" }).or_default();
-            entry.0 += 1;
-            entry.1 += usize::from(usize::from(record.tricks[seat][strain(Some(suit))]) >= if level == 3 { 10 } else { 11 });
-            entry.2 += usize::from(usize::from(record.tricks[seat][strain(None)]) >= 9);
-            entry.3 += usize::from(usize::from(record.tricks[seat][strain(Some(suit))]) >= level + 6);
-        }
-    }
-    for (name, (n, suit_game, notrump, invite)) in counts {
-        let p = |k: usize| k as f64 / n as f64;
-        println!("{name}: {n} hands; game in the suit makes {:.2}, 3NT {:.2}, the invitation level {:.2}", p(suit_game), p(notrump), p(invite));
-    }
-}
-
-/// EXPERIMENT: what opener does over today's Sheets invitations.
-#[test]
-#[ignore = "experiment"]
-fn opener_answers() {
-    let table = Convention::sheets_experiment(true);
-    let mut counts = std::collections::BTreeMap::<(&str, u8), (usize, usize)>::new();
-    for record in records().into_iter().filter(|r| r.is_test()) {
-        for seat in [Seat::South, Seat::West, Seat::North, Seat::East] {
-            let opener = Hand::from(record.hands[seat]);
-            let opening = table.bid_for(&[], &opener);
-            if opening.level() != Some(1) || Hand::from(record.hands[seat + 1]).hcp > 8 {
-                continue;
-            }
-            let (name, invite) = match opening {
-                Bid::NT(_) => ("1NT-2NT", Bid::NT(2)),
-                Bid::Suit(_, suit) if suit >= Suit::Hearts => ("1M-3M", Bid::Suit(3, suit)),
-                Bid::Suit(_, suit) => ("1m-2m", Bid::Suit(2, suit)),
-                _ => continue,
-            };
-            let history = [opening, Bid::Pass, invite, Bid::Pass];
-            if table.bid_for(&history[..2], &record.hands[seat + 2].into()) != invite {
-                continue;
-            }
-            let entry = counts.entry((name, opener.hcp.clamp(10, 18))).or_default();
-            entry.0 += 1;
-            entry.1 += usize::from(table.bid_for(&history, &opener) != Bid::Pass);
-        }
-    }
-    for name in ["1NT-2NT", "1M-3M", "1m-2m"] {
-        let rows: Vec<String> = counts.iter().filter(|((n, _), _)| *n == name).map(|((_, hcp), (n, on))| format!("{hcp}: {}%/{n}", 100 * on / n)).collect();
-        let (n, on) = counts.iter().filter(|((m, _), _)| *m == name).fold((0, 0), |(a, b), (_, (n, on))| (a + n, b + on));
-        println!("{name:8} accepts {:3}% of {n} | by opener's points (accepts/hands) {}", 100 * on / n.max(1), rows.join("  "));
     }
 }

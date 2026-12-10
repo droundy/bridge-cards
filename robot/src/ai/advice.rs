@@ -1032,6 +1032,21 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
     let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
     let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
+    // An invitation of partner's is answered by its rule, not by the IMPs.
+    if let Some(invitation) = situation.invited() {
+        let what = if call == Bid::Pass {
+            theirs
+        } else {
+            let w = weighed.iter().find(|w| w.call == call)?;
+            Text::from(call) + "makes about" + percent(w.chance)
+        };
+        let rule = format!(
+            "Partner's raise invites game: bid it if your own count is more than {}, the middle of what you might hold, and you have {}.",
+            super::points_formula::in_eighths(invitation.threshold),
+            super::points_formula::in_eighths(super::points_formula::pair::own_part(hand, invitation.strain))
+        );
+        return Some(if full { Text::from(rule) + what } else { what });
+    }
     if call == Bid::Pass {
         return Some(theirs);
     }
@@ -1073,7 +1088,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         + call
         + format!("{line}: it makes about {},", percent(w.chance))
         + gain
-        + ", where"
+        + format!(", counting {} IMPs against going down, where", compete::CAUTION)
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
@@ -1085,6 +1100,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         }
     }
     let (standing, ours) = (pass.contract, situation.standing_is_ours());
+    if situation.invites(call) {
+        text = text + "." + Text::from("It invites partner to game, and counts as what partner will then do");
+    }
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
             part_text(part, situation.part(hand, part, strain, true), situation.part(hand, part, trump(standing), ours), ours.then_some(standing))
@@ -1416,14 +1434,14 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24 for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
+            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24 for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
             ♥ 3♥ Judgement: makes about 76%, about 4 IMPs better than passing.
-            ♥ 4♥ Judgement: makes about 43%, about 2 IMPs better than passing.
+            ♥ 4♥ Judgement: makes about 43%, about 1 IMP better than passing.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
-            NT 1NT Judgement: makes about 43%, about 2 IMPs better than passing.
-            NT 2NT Judgement: makes about 32%, about as good as passing.
-            NT 3NT Judgement: makes about 15%, about 6 IMPs worse than passing."#]],
+            NT 1NT Judgement: makes about 43%, about as good as passing.
+            NT 2NT Judgement: makes about 32%, about 2 IMPs worse than passing.
+            NT 3NT Judgement: makes about 15%, about 9 IMPs worse than passing."#]],
     );
 }
 
@@ -1578,14 +1596,26 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
-            Partner bid 3♥, showing 6+ hearts and 4–14 high card points.
+            Partner bid 3♥, showing 6+ hearts and 7–14 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 18–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 95%.
-            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Partner's bid took you for about 9½ in points and trumps beyond three, and you have 15. Together your hands count about 27 for 4♥: it makes about 79%, about 3 IMPs better than passing, where partner's 3♥ would make about 95%.
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 4–14)."#]],
+            Together you have 21–28 high card points and 10+ hearts.
+            You should bid: if you passed, partner's 3♥ would make about 99%.
+            Suggested: 4♥ Judgement. Partner probably holds about 10 high card points. Partner's bid took you for about 9½ in points and trumps beyond three, and you have 15. Together your hands count about 29 for 4♥: it makes about 94%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
+            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
     );
+}
+
+#[test]
+fn advice_on_an_invitation_says_the_rule() {
+    use crate::Bid::*;
+    use std::str::FromStr;
+    // Sheets leaves 1NT-2NT to the judgement, where raising invites.
+    let hand = Cards::from_str("S AQ2 H KJ3 D KJ32 C Q32").unwrap();
+    let advice = Convention::sheets().advice(&[NT(1), Pass, NT(2), Pass], hand);
+    let text = format_as!(UTF8, advice).into_string();
+    assert!(text.contains("Suggested: 3NT"), "{text}");
+    assert!(text.contains("Partner's raise invites game: bid it if your own count is more than 15½"), "{text}");
 }
 
 #[test]
@@ -1602,10 +1632,10 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 4%.
-            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26 for 3NT, whose threshold is 24: it makes about 72%, about 1 IMP better than passing, where their 1♠ would make about 4%.
+            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26 for 3NT, whose threshold is 24: it makes about 72%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 4%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
-            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
-            NT 1NT Judgement: makes about 93%, about 1 IMP worse than passing.
+            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
+            NT 1NT Judgement: makes about 93%, about 2 IMPs worse than passing.
             NT 2NT Judgement: makes about 88%, about 2 IMPs worse than passing."#]],
     );
 }
