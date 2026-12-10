@@ -1,0 +1,88 @@
+[% let comparison = self.comparison;
+   let ns = is_north_south(comparison.seat); %]
+<table class="results">
+<tr><th></th><th>Contract</th><th>Tricks</th><th>[% if ns { %]N–S[% } else { %]E–W[% } %]</th><th>You, IMPs</th></tr>
+[% for (i, row) in comparison.rows.iter().enumerate() { %]
+<tr class="pick[% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
+    <th>[% row.who.label() %]</th>
+    [% if let Some(contract) = comparison.contract(row) { %]
+    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %]</td>
+    <td>[% contract.tricks %]</td>
+    [% } else { %]
+    <td>Passed out</td>
+    <td></td>
+    [% } %]
+    <td>[% comparison.my_score(row) %]</td>
+    <td>[% if i > 0 {
+        let won = comparison.my_imps(row);
+        if won > 0 { %]+[% }
+        won
+    } %]</td>
+</tr>
+[% } %]
+</table>
+[% let row = self.row();
+   let position = comparison.position(row, self.step.unwrap_or(0));
+   let dealer = position.dealer; %]
+<table class="bidhistory">
+    <tr>
+        <th>[% dealer.name() %]</th>
+        <th>[% dealer.next().name() %]</th>
+        <th>[% dealer.next().next().name() %]</th>
+        <th>[% dealer.next().next().next().name() %]</th>
+    </tr>
+    [% for (r, calls) in row.bids.chunks(4).enumerate() { %]
+    <tr>[% for (c, &bid) in calls.iter().enumerate() {
+        if let Some(meaning) = self.meaning(&position, 4 * r + c) {
+            %]<td><span class="hastooltip">[% bid %]<span class="tooltip">[% meaning as HTML %]</span></span></td>[%
+        } else {
+            %]<td>[% bid %]</td>[%
+        }
+    } %]</tr>
+    [% } %]
+</table>
+[% if let Some(step) = self.step {
+    let selected = self.selected;
+    let turn = if step < row.plays.len() { position.hand_playing() } else { None };
+    let dummy = position.dummy(); %]
+<div class="replay">
+    <div class="hand north[% if Some(Seat::North) == dummy { %] dummy[% } %][% if Some(Seat::North) == turn { %] turn[% } %]">
+        <span class="name">North</span>
+        [% self.hand(&position, Seat::North) %]
+    </div>
+    <table><tr>
+        <td>
+        <div class="hand[% if Some(Seat::West) == dummy { %] dummy[% } %][% if Some(Seat::West) == turn { %] turn[% } %]">
+            <span class="name">West</span>
+            [% self.hand(&position, Seat::West) %]
+        </div></td>
+        <td><div class="table">
+            [% for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+                if let Some(card) = self.on_the_table(&position, seat) {
+                    card
+                } else {
+                    %]<span></span>[%
+                }
+            } %]
+        </div></td>
+        <td>
+        <div class="hand[% if Some(Seat::East) == dummy { %] dummy[% } %][% if Some(Seat::East) == turn { %] turn[% } %]">
+            <span class="name">East</span>
+            [% self.hand(&position, Seat::East) %]
+        </div></td>
+    </tr></table>
+    <div class="hand south[% if Some(Seat::South) == dummy { %] dummy[% } %][% if Some(Seat::South) == turn { %] turn[% } %]">
+        <span class="name">South</span>
+        [% self.hand(&position, Seat::South) %]
+    </div>
+    <p class="count">NS: [% position.ns_tricks %] &nbsp; EW: [% position.ew_tricks %]</p>
+    <p>
+        <button onclick="show_robots([% selected %], [% step.saturating_sub(1) %])"[% if step == 0 { %] disabled[% } %]>Back</button>
+        <button onclick="show_robots([% selected %], [% step + 1 %])"[% if step >= row.plays.len() { %] disabled[% } %]>Next card</button>
+        <button onclick="show_robots([% selected %], [% (step / 4 + 1) * 4 %])"[% if step >= row.plays.len() { %] disabled[% } %]>Next trick</button>
+        <button onclick="show_robots([% selected %])">Done</button>
+    </p>
+</div>
+[% } else if !row.plays.is_empty() { %]
+<p><button onclick="show_robots([% self.selected %], 0)">Step through the play</button></p>
+[% } %]

@@ -458,3 +458,51 @@ table {
     visibility: visible;
     left: 3em;
 }
+
+/* What the robots made of the last hand, under the board. */
+#compare {
+    clear: both;
+    text-align: center;
+    font-size: small;
+}
+
+#compare button {
+    width: auto;
+}
+
+.results {
+    border-collapse: collapse;
+}
+
+.results th,
+.results td {
+    padding: 0.2em 0.6em;
+}
+
+.results th {
+    font-weight: normal;
+}
+
+.results tr.pick {
+    cursor: pointer;
+}
+
+.results tr.selected {
+    background-color: var(--dummy-background);
+}
+
+#compare .bidhistory {
+    float: none;
+    margin: 0.5em auto;
+    line-height: 1.1em;
+}
+
+.replay .north,
+.replay .south {
+    margin: auto;
+}
+
+.replay .hand,
+.replay .table {
+    font-size: 18px;
+}
