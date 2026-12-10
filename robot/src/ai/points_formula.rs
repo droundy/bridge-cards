@@ -37,6 +37,7 @@ mod fit;
 /// Only the tests use it, until the judgement weighs it.
 #[cfg(test)]
 mod losers;
+/// Only the tests use it: the count worked from what has been shown.
 #[cfg(test)]
 mod shown;
 mod sheet;

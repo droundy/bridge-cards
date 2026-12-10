@@ -280,32 +280,57 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
   split between them, so partner's response counts each of the bidder's
   hands with its own, on the formula's own lines.
 
-### A trial: the count straight from partner's limits
+### The count straight from partner's limits
 
 Asked for because averaging over hands dealt for partner is not how a player
-counts.  `points_formula/shown.rs` (tests only) is a probit for each kind of
-contract over a seat's own cards and what has been shown of the others:
-partner's points (the average of a hand within the shown range), known aces
-and controls, trump length (a third of the missing cards, within the bounds),
-shown short suits, and a few suit lengths.  It is fitted to a moment of each
-of 80,000 training auctions, and to as many seats told facts of partner's hand
-at random, so that facts the auctions seldom show get a weight.
+counts.  `points_formula/shown.rs` (tests only) works the sheet's own count
+from a seat's hand and what has been shown, with nothing new fitted:
 
-- **To game, at moments of 20,000 test auctions** (`score_shown_count`): log
-  loss 0.408 against 0.403 for dealt hands at our suits, 0.469 against 0.456
-  at our notrump, and much the same for their contracts.  Deciding on game
-  gains as much (243 against 244 IMPs per 1000 decisions), and on small slams
-  too (26 against 25), which these auctions seldom reach.
-- **On strong hands told a slam signal** (`score_slam_signals`): it uses each
-  signal, but gains 0.2 to 0.65 IMPs a deal less than the dealt hands (2.54
-  against 2.75 with nothing more shown, 2.73 against 2.97 with key cards,
-  2.44 against 3.09 with a splinter).
-- It is no use told partner's whole hand, which is unlike anything it was
-  fitted to.
+- partner's points are what a hand within the shown range holds on average,
+  moved up when the opponents have shown few, so that the three hidden hands
+  come to the points the seat lacks;
+- partner's lengths and honours are those of the unseen cards dealt to fit,
+  worked out (not sampled), one case for each of partner's trump lengths;
+- what is not known widens the contract's line.
 
-So it holds for games and not yet for slams.  Not tried: a width that narrows
-as more is known, fitting on slam-range deals, and terms for a fit together
-with a short suit.
+Its mean count is within half a point of the average over 4000 dealt hands.
+It does as well as the dealt hands: log loss to game 0.405 against 0.403 at our
+suits and 0.457 against 0.456 at notrump, and 250 against 244 IMPs per 1000
+game decisions (`score_shown_count`).  On the slam signals it matches them with
+a splinter or nothing more shown (3.14 against 3.11, 2.72 against 2.75 IMPs a
+deal) and trails by 0.1 to 0.2 with key cards or cue bids
+(`score_slam_signals`).  A probit over some 30 features of the hand and the
+limits was tried first and did worse (2.44 with the splinter).
+
+### Fewer rules
+
+For a player to learn it.  Each line is the count from limits with the sheet's
+weights and the lines fitted again (`score_count_rules`): IMPs per 1000 game
+decisions, IMPs a slam deal over game with a splinter and with key cards (quick
+losers counted), and the log loss with both hands known.
+
+| counted besides high-card points | game | splinter | key cards | both known |
+| --- | --- | --- | --- | --- |
+| all seven rules | 250 | 3.15 | 3.03 | 0.187 |
+| short suits, wasted and unguarded honours, stack | 257 | 3.09 | 2.99 | 0.189 |
+| short suits | 248 | 2.71 | 2.98 | 0.195 |
+| nothing | 220 | 1.89 | 0.35 | 0.235 |
+
+- Short suits (both hands) do nearly all the work.
+- Partner's trumps beyond three and an ace opposite a singleton add almost
+  nothing (the lines are by trump length already).  Trump honours add a little
+  with both hands known and nothing to the decisions.
+- Honours opposite shortness matter for splinters, which is to say at slams.
+- The stack counts only when they declare.
+- So: up to game, points and short suits; at a slam, look suit by suit, taking
+  off for honours opposite shortness and unguarded honours, and count quick
+  losers.
+- Counted by hand (one trump length, nothing for partner's unshown suits but a
+  flat point or two) it gives up about 5% of the game IMPs and 0.3 IMPs a slam
+  deal against the computer's working of the same rules.
+
+How much of the differences under about 10 IMPs per 1000, or 0.1 IMPs a deal,
+is chance has not been measured, and the sheet's count is unchanged.
 
 ### 5. The judgement weighs slams
 

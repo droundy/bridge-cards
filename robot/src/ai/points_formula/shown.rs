@@ -1,26 +1,15 @@
-//! A trial: the chance of a contract straight from a seat's own hand and what
-//! the calls have shown of the others, with no hands dealt for partner.  What
-//! has not been shown adds nothing of its own; the levels' intercepts and the
-//! weight on a seat's own cards carry what partner holds on average.
-//!
-//! For each kind of contract it is a probit with one weight for each feature
-//! and an intercept for each number of tricks, fitted by maximum likelihood to
-//! moments of the training deals' auctions.
+//! The sheet's count ([`whole_count`]) worked straight from a seat's own hand
+//! and what the calls have shown of the others, with no hands dealt for
+//! partner and nothing fitted but the sheet's lines.
 
-use super::fit::{slam_chances, solve};
+use super::fit::{slam_chances, slam_lines};
 use super::*;
 use crate::ai::datagen::{records, Record, STRAINS};
 use bridge_deck::HandValuation;
 use rayon::prelude::*;
 
-/// How many features a kind of contract has at most.
-const F: usize = 30;
 /// The fewest tricks a question asks for.
-const FIRST: usize = 7;
-/// The numbers of tricks asked about: [`FIRST`] to 13.
-const LEVELS: usize = 14 - FIRST;
-/// The parameters of a kind: the weights, then the intercepts.
-const N: usize = F + LEVELS;
+pub(super) const FIRST: usize = 7;
 
 /// Bounds on a hand.
 pub(super) type Bounds = (HandValuation, HandValuation);
@@ -33,267 +22,238 @@ pub(super) struct Seen {
     pub(super) right: Bounds,
 }
 
-/// The average of a hand's high-card points between `lo` and `hi`, when
-/// `mean` is the average of all the hands it might be: they spread about it
-/// much as a normal curve with a deviation of 4.
-fn average(lo: u8, hi: u8, mean: f64) -> f64 {
-    let (sum, weights) = (lo..=hi).fold((0.0, 0.0), |(sum, weights), points| {
-        let weight = (-(f64::from(points) - mean).powi(2) / 32.0).exp();
-        (sum + weight * f64::from(points), weights + weight)
+/// The mean and variance of partner's high-card points.  Each hidden hand
+/// has the points of any hand within what it has shown, and the mean of any
+/// hand is moved until the three come to the points that I lack: so partner
+/// is taken to have more when an opponent has shown few.
+fn partners_points(seen: &Seen) -> (f64, f64) {
+    let n = f64::from;
+    let left_over = 40.0 - n(seen.mine.hcp);
+    let hands = [&seen.partner, &seen.left, &seen.right];
+    let ranges = hands.map(|(min, max)| {
+        let hi = n(max.hcp.min(max.lhcp)).min(left_over);
+        // A length point is taken as one above high cards, and short points
+        // as two.
+        let lo = n(min.hcp).max(n(min.lhcp) - 1.0).max(n(min.shcp) - 2.0).clamp(0.0, hi);
+        (lo as u8, hi as u8)
     });
-    if weights > 1e-12 {
-        sum / weights
-    } else {
-        f64::from(lo)
+    let moments = |(lo, hi): (u8, u8), mean: f64| {
+        let (mut weights, mut first, mut second) = (0.0, 0.0, 0.0);
+        for points in lo..=hi {
+            let weight = (-(n(points) - mean).powi(2) / 32.0).exp();
+            (weights, first, second) = (weights + weight, first + weight * n(points), second + weight * n(points) * n(points));
+        }
+        if weights > 1e-12 {
+            (first / weights, (second / weights - (first / weights).powi(2)).max(0.0))
+        } else {
+            (n(lo), 0.0)
+        }
+    };
+    let (mut low, mut high) = (-20.0, 40.0);
+    for _ in 0..20 {
+        let mean = (low + high) / 2.0;
+        if ranges.iter().map(|&r| moments(r, mean).0).sum::<f64>() > left_over {
+            high = mean;
+        } else {
+            low = mean;
+        }
     }
+    moments(ranges[0], (low + high) / 2.0)
 }
 
-/// The features of a contract in `strain` that our side declares or not, as
-/// `seen`.
-fn features(seen: &Seen, strain: Option<Suit>, ours: bool) -> [f64; F] {
+/// One partner trump length that the limits allow: its chance, the declaring
+/// side's trumps, and the mean and variance of the count then.
+struct Case {
+    chance: f64,
+    fit: Option<usize>,
+    mean: f64,
+    variance: f64,
+}
+
+/// The sheet's own count ([`whole_count`]) worked from the limits: what it
+/// comes to on average, and how far it may be from that.  Nothing is fitted.
+/// Partner's lengths are those of the unseen cards dealt to fit the limits,
+/// and each unseen honour is partner's as partner's points and aces make
+/// likely.
+fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PARTS]; 4], player: Option<f64>) -> Vec<Case> {
     let (mine, (min, max), left, right) = (&seen.mine, &seen.partner, &seen.left, &seen.right);
     let n = f64::from;
     let own = n(mine.hcp);
-    let most = |hand: &Bounds| n(hand.1.hcp.min(hand.1.lhcp));
-    // Partner's points: the average of a hand's within what partner has
-    // shown, narrowed by what the others have.  A length point is taken as
-    // one above high cards, and short points as two.
-    let hi = most(&seen.partner).min(40.0 - own - n(left.0.hcp) - n(right.0.hcp)).max(0.0);
-    let lo = n(min.hcp).max(n(min.lhcp) - 1.0).max(n(min.shcp) - 2.0).max(40.0 - own - most(left) - most(right)).clamp(0.0, hi);
-    let theirs_in_all = average(lo as u8, hi as u8, (40.0 - own) / 3.0);
-    let mut f = vec![own, theirs_in_all];
-
-    // The aces that partner is known to have or lack, beyond what those
-    // points would hold, and the suits that partner controls and I do not.
-    let unshown = f64::from(4 - mine.aces) * theirs_in_all / (40.0 - own).max(1.0);
-    let keys = |bound: &HandValuation| strain.map(|t| bound.keycards[t]);
-    let fewest = Suit::ALL.into_iter().map(|s| min.ace_in_suit[s]).sum::<u8>().max(min.aces).max(keys(min).map_or(0, |k| k.saturating_sub(1)));
-    let most_aces = max.aces.min(keys(max).unwrap_or(4)).min(4 - mine.aces).max(fewest);
-    f.push(unshown.clamp(f64::from(fewest), f64::from(most_aces)) - unshown);
-    let covered = Suit::ALL.into_iter().filter(|&s| Some(s) != strain && mine.ace_in_suit[s] == 0 && min.first_round_control[s] > 0).count();
-    f.push(covered as f64);
-
-    let aces = n(mine.aces);
-    let side = || Suit::ALL.into_iter().filter(move |&s| Some(s) != strain);
-    let sum = |value: &dyn Fn(Suit) -> f64| side().map(value).sum::<f64>();
-    let unprotected = sum(&|s| n(mine.unprotected_in_suit[s]));
-    let long = sum(&|s| (n(mine.length[s]) - 4.0).max(0.0));
-    let partner_long = sum(&|s| (n(min.length[s]) - 3.0).max(0.0));
-    let in_partners = sum(&|s| if min.length[s] >= 4 { n(mine.hcp_in_suit[s]) } else { 0.0 });
-    let in_theirs = sum(&|s| if left.0.length[s].max(right.0.length[s]) >= 4 { n(mine.hcp_in_suit[s]) } else { 0.0 });
-    f.extend([aces, unprotected, long, partner_long, in_partners, in_theirs]);
-
-    // The cards of a suit that partner has, taken as a third of those that I
-    // lack, within what has been shown.
-    let partners = |s: Suit| {
-        let unshown = 13.0 - n(mine.length[s]);
-        let hi = n(max.length[s]).min(unshown - n(left.0.length[s]) - n(right.0.length[s])).max(0.0);
-        (unshown / 3.0).clamp(n(min.length[s]).min(hi), hi)
+    let (theirs_mean, theirs_var) = partners_points(seen);
+    let base = if ours { own + theirs_mean } else { 40.0 - own - theirs_mean };
+    // What my own hand adds: the parts that partner's hand has no say in.
+    let weight = weights[kind(strain.is_none(), ours)];
+    let w = |part: Part| weight[part as usize];
+    let unprotected: u8 = Suit::ALL.into_iter().filter(|&s| !(ours && Some(s) == strain)).map(|s| mine.unprotected_in_suit[s]).sum();
+    let mut known = base + w(Part::Unprotected) * n(unprotected);
+    let Some(trumps) = strain else {
+        return vec![Case { chance: 1.0, fit: None, mean: known, variance: theirs_var }];
     };
-    // Our suits of eight cards or more, theirs, their longest, and the suits
-    // they have shown that I do not stop.
-    let our_fits = sum(&|s| (n(mine.length[s]) + partners(s) - 7.0).max(0.0));
-    let their_fits = sum(&|s| (13.0 - n(mine.length[s]) - partners(s) - 7.0).max(0.0));
-    let their_longest = side().map(|s| 13.0 - n(mine.length[s]) - partners(s)).fold(0.0, f64::max);
-    let unstopped = sum(&|s| {
-        let shown = left.0.length[s].max(right.0.length[s]) >= 4;
-        let stopped = mine.ace_in_suit[s] > 0 || (mine.king_in_suit[s] > 0 && mine.length[s] >= 2) || (mine.queen_in_suit[s] > 0 && mine.length[s] >= 3);
-        f64::from(u8::from(shown && !stopped))
+    known += w(Part::TrumpHonours) * n(mine.hcp_in_suit[trumps]);
+
+    // The lengths that partner may have, each way weighted by how many hands
+    // have it.
+    // The cards of each suit that I lack, and those of them that an opponent
+    // has not shown.
+    let unseen = Suit::ALL.map(|s| 13 - mine.length[s]);
+    let free = Suit::ALL.map(|s| (13 - mine.length[s]).saturating_sub(left.0.length[s] + right.0.length[s]));
+    let bounds = Suit::ALL.map(|s| {
+        let hi = max.length[s].min(free[s as usize]);
+        (min.length[s].min(hi), hi)
     });
-    f.extend([our_fits, their_fits, their_longest, unstopped]);
-
-    if let Some(trumps) = strain {
-        let m = n(mine.length[trumps]);
-        let theirs = n(left.0.length[trumps]) + n(right.0.length[trumps]);
-        let phi = n(max.length[trumps]).min(13.0 - m - theirs).max(0.0);
-        let plo = n(min.length[trumps]).min(phi);
-        let pexp = ((13.0 - m) / 3.0).clamp(plo, phi);
-        let short = |holder: u8, length: u8| f64::from(short_halves(holder.into(), length.into())) / 2.0;
-        let my_short = sum(&|s| short(mine.length[trumps], mine.length[s]));
-        let shown_short = sum(&|s| if max.length[s] <= 2 { short(pexp.round() as u8, max.length[s]) } else { 0.0 });
-        // My honours below the ace where partner has shown a singleton or
-        // void, and my ace there.
-        let wasted = sum(&|s| if max.length[s] <= 1 { n(mine.hcp_in_suit[s] - 4 * mine.ace_in_suit[s]) } else { 0.0 });
-        let ace_short = sum(&|s| if max.length[s] == 1 { n(mine.ace_in_suit[s]) } else { 0.0 });
-        f.extend([
-            m,
-            plo,
-            pexp,
-            (m + pexp - 7.0).max(0.0),
-            (m + pexp - 9.0).max(0.0),
-            theirs,
-            n(mine.hcp_in_suit[trumps]),
-            n(min.hcp_in_suit[trumps]),
-            my_short,
-            if ours { shown_short } else { 0.0 },
-            wasted,
-            ace_short,
-        ]);
-    }
-    let mut out = [0.0; F];
-    out[..f.len()].copy_from_slice(&f);
-    out
-}
-
-/// The fitted weights and intercepts of each [`kind`].
-pub(super) struct Direct([[f64; N]; 4]);
-
-/// One question set: a kind, its features, and the tricks taken.
-struct Row {
-    kind: usize,
-    x: [f64; F],
-    taken: usize,
-}
-
-impl Direct {
-    /// The chance of `tricks` or more, from 7 to 13.
-    pub(super) fn chance(&self, seen: &Seen, strain: Option<Suit>, ours: bool, tricks: usize) -> f64 {
-        let beta = &self.0[kind(strain.is_none(), ours)];
-        let x = features(seen, strain, ours);
-        normal(x.iter().zip(beta).map(|(x, b)| x * b).sum::<f64>() + beta[F + tricks - FIRST])
-    }
-
-    /// Fits each kind to `rows` by Fisher scoring, halving a step until the
-    /// likelihood rises.
-    fn fit(rows: &[Row]) -> Direct {
-        let mut out = [[0.0; N]; 4];
-        for (k, beta) in out.iter_mut().enumerate() {
-            let rows: Vec<&Row> = rows.iter().filter(|r| r.kind == k).collect();
-            // The log likelihood, its gradient and its expected curvature.
-            let measure = |beta: &[f64; N]| {
-                let zero = || (0.0, vec![0.0; N], vec![0.0; N * N]);
-                rows.par_chunks(2000)
-                    .map(|chunk| {
-                        let (mut ll, mut g, mut h) = zero();
-                        for row in chunk {
-                            let base: f64 = row.x.iter().zip(beta).map(|(x, b)| x * b).sum();
-                            for level in 0..LEVELS {
-                                let z = base + beta[F + level];
-                                let p = normal(z).clamp(1e-12, 1.0 - 1e-12);
-                                let y = f64::from(u8::from(row.taken >= level + FIRST));
-                                ll += y * p.ln() + (1.0 - y) * (1.0 - p).ln();
-                                let d = density(z);
-                                let (slope, weight) = (d * (y - p) / (p * (1.0 - p)), d * d / (p * (1.0 - p)));
-                                let mut at: Vec<(usize, f64)> = row.x.iter().enumerate().filter(|(_, &x)| x != 0.0).map(|(i, &x)| (i, x)).collect();
-                                at.push((F + level, 1.0));
-                                for &(i, xi) in &at {
-                                    g[i] += slope * xi;
-                                    for &(j, xj) in &at {
-                                        h[i * N + j] += weight * xi * xj;
-                                    }
-                                }
-                            }
-                        }
-                        (ll, g, h)
-                    })
-                    .reduce(zero, |mut a, b| {
-                        a.0 += b.0;
-                        a.1.iter_mut().zip(b.1).for_each(|(a, b)| *a += b);
-                        a.2.iter_mut().zip(b.2).for_each(|(a, b)| *a += b);
-                        a
-                    })
-            };
-            let (mut ll, mut g, mut h) = measure(beta);
-            for _ in 0..60 {
-                for i in 0..N {
-                    h[i * N + i] += 1e-3;
+    let choose = |n: u8, k: u8| (0..k).fold(1.0, |c, i| c * f64::from(n - i) / f64::from(i + 1));
+    let t = trumps as usize;
+    // joint[k][s][j]: the weight of partner having k trumps and j cards of s.
+    let mut joint = [[[0.0; 14]; 4]; 14];
+    let mut total = [0.0; 14];
+    for a in bounds[0].0..=bounds[0].1 {
+        for b in bounds[1].0..=bounds[1].1 {
+            for c in bounds[2].0..=bounds[2].1 {
+                let Some(d) = 13u8.checked_sub(a + b + c) else { continue };
+                if d < bounds[3].0 || d > bounds[3].1 {
+                    continue;
                 }
-                let step = solve(h.clone(), g.clone(), N);
-                let mut scale = 1.0;
-                let better = loop {
-                    let mut next = *beta;
-                    next.iter_mut().zip(&step).for_each(|(b, s)| *b += scale * s);
-                    let measured = measure(&next);
-                    if measured.0 > ll || scale < 1e-4 {
-                        break (next, measured);
-                    }
-                    scale /= 2.0;
-                };
-                let gain = better.1 .0 - ll;
-                if gain <= 0.0 {
-                    break;
-                }
-                *beta = better.0;
-                (ll, g, h) = better.1;
-                if gain < 1e-7 * ll.abs() {
-                    break;
+                let lengths = [a, b, c, d];
+                let ways: f64 = (0..4).map(|s| choose(free[s], lengths[s])).product();
+                let k = usize::from(lengths[t]);
+                total[k] += ways;
+                for s in 0..4 {
+                    joint[k][s][usize::from(lengths[s])] += ways;
                 }
             }
         }
-        Direct(out)
     }
+    let all: f64 = total.iter().sum();
+
+    // How much likelier than any unseen card partner is to hold an unseen
+    // card of a suit, by its rank: 1 is a third of the time.
+    let rich = 3.0 * theirs_mean / (40.0 - own).max(1.0);
+    let keys = (min.keycards[trumps], max.keycards[trumps]);
+    let aces = (min.aces.max(keys.0.saturating_sub(1)), max.aces.min(keys.1));
+    let unseen_aces = 4 - mine.aces;
+    let expected_aces = (n(unseen_aces) * rich / 3.0).clamp(n(aces.0.min(unseen_aces)), n(aces.1.min(unseen_aces).max(aces.0.min(unseen_aces))));
+    let ace_rich = if unseen_aces == 0 { 0.0 } else { 3.0 * expected_aces / n(unseen_aces) };
+
+    // The chance that partner holds the unseen honour `rank` (0 the ace) of
+    // `suit`, having `length` cards of it.
+    let holds = |suit: Suit, rank: usize, length: usize| -> f64 {
+        let of_mine = [mine.ace_in_suit[suit], mine.king_in_suit[suit], mine.queen_in_suit[suit], mine.hcp_in_suit[suit] - 4 * mine.ace_in_suit[suit] - 3 * mine.king_in_suit[suit] - 2 * mine.queen_in_suit[suit]];
+        if of_mine[rank] > 0 || length == 0 {
+            return 0.0;
+        }
+        // A suit with few high-card points shown holds no honour above them.
+        if n(max.hcp_in_suit[suit]) < n(4 - rank as u8) {
+            return 0.0;
+        }
+        if rank == 0 && (min.ace_in_suit[suit] > 0 || min.first_round_control[suit] > 0) {
+            return 1.0;
+        }
+        if rank == 0 && (max.ace_in_suit[suit] == 0 || max.first_round_control[suit] == 0) {
+            return 0.0;
+        }
+        let rich = if rank == 0 { ace_rich } else { rich };
+        (length as f64 / n(unseen[suit as usize]) * rich).min(1.0)
+    };
+
+    let likeliest = (0..14).max_by(|&a, &b| total[a].total_cmp(&total[b])).unwrap();
+    let mut cases = Vec::new();
+    for k in 0..14usize {
+        if total[k] == 0.0 || (player.is_some() && k != likeliest) {
+            continue;
+        }
+        let fit = usize::from(mine.length[trumps]) + k;
+        let (mut mean, mut variance) = (known, theirs_var);
+        if ours {
+            mean += w(Part::PartnerTrumps) * k.saturating_sub(3) as f64;
+            mean += w(Part::PartnerTrumpHonours) * (0..4).map(|r| (4 - r) as f64 * holds(trumps, r, k)).sum::<f64>();
+            mean += player.unwrap_or(0.0);
+            for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
+                let m = usize::from(mine.length[suit]);
+                // A player adds nothing for a suit that partner has not shown
+                // short, but for my honours where mine is short.
+                let unshown = player.is_some() && max.length[suit] > 2;
+                mean += w(Part::Short) * n(short_halves(mine.length[trumps].into(), m));
+                let (mut first, mut second) = (0.0, 0.0);
+                for (j, &ways) in joint[k][suit as usize].iter().enumerate() {
+                    let p = ways / total[k];
+                    if p == 0.0 {
+                        continue;
+                    }
+                    if unshown {
+                        break;
+                    }
+                    let mut value = w(Part::PartnerShort) * n(short_halves(k, j));
+                    // Partner's honours that are not protected.
+                    let unprotected = match j {
+                        1 => 2.0 * (holds(suit, 1, j) + holds(suit, 2, j)) + holds(suit, 3, j),
+                        2 => holds(suit, 1, j) + holds(suit, 2, j) + holds(suit, 3, j),
+                        _ => 0.0,
+                    };
+                    value += w(Part::PartnerUnprotected) * unprotected;
+                    // Partner's honours opposite my shortness.
+                    let (ace, king_or_queen) = (holds(suit, 0, j), holds(suit, 1, j) + holds(suit, 2, j));
+                    match m {
+                        0 => value += w(Part::Unneeded) * (ace + king_or_queen),
+                        1 => value += w(Part::Unneeded) * king_or_queen + w(Part::AceBySingleton) * ace,
+                        _ => {}
+                    }
+                    // Mine opposite partner's.
+                    let (my_ace, mine_below) = (n(mine.ace_in_suit[suit]), n(mine.king_in_suit[suit] + mine.queen_in_suit[suit]));
+                    match j {
+                        0 => value += w(Part::Unneeded) * (my_ace + mine_below),
+                        1 => value += w(Part::Unneeded) * mine_below + w(Part::AceBySingleton) * my_ace,
+                        _ => {}
+                    }
+                    first += p * value;
+                    second += p * value * value;
+                }
+                mean += first;
+                variance += (second - first * first).max(0.0);
+            }
+        } else {
+            mean += w(Part::Stack) * stack(mine.length[trumps].into(), k);
+        }
+        cases.push(Case { chance: if player.is_some() { 1.0 } else { total[k] / all }, fit: Some(if ours { fit } else { 13 - fit.min(13) }), mean, variance });
+    }
+    cases
+}
+
+/// A count to weigh from limits: its weights, the line and width of each
+/// contract, and whether what is not known widens it.
+pub(super) struct Model<L> {
+    pub(super) weights: [[f64; PARTS]; 4],
+    pub(super) line: L,
+    pub(super) widen: bool,
+    /// Count as a player would: one trump length for partner, the likeliest,
+    /// and nothing of partner's other suits but this many points in all,
+    /// unless partner has shown a suit short.
+    pub(super) player: Option<f64>,
+}
+
+/// The chance of `tricks` or more by the [`expected`] count: for each trump
+/// length of partner's, how far its mean is past the contract's line, in
+/// widths that its variance has widened.  `line` gives the line and width.
+pub(super) fn expected_chance(seen: &Seen, strain: Option<Suit>, ours: bool, tricks: usize, model: &Model<impl Fn(bool, Option<usize>, usize) -> (f64, f64)>) -> f64 {
+    expected(seen, strain, ours, &model.weights, model.player)
+        .iter()
+        .map(|case| {
+            let (line, width) = (model.line)(ours, case.fit, tricks);
+            let variance = if model.widen { case.variance } else { 0.0 };
+            case.chance * normal((case.mean - line) / (width * width + variance).sqrt())
+        })
+        .sum()
 }
 
 /// A moment of the auction of `record`, as in `score_two_stage_formula`.
-fn moment(record: &Record) -> (crate::Seat, Knowledge) {
+pub(super) fn moment(record: &Record) -> (crate::Seat, Knowledge) {
     use rand::{Rng, SeedableRng};
     let calls = rand::rngs::StdRng::seed_from_u64(record.seed ^ 0x7ac1).gen_range(0..record.auction.len() - 3);
     let seat = record.dealer + calls;
     (seat, Knowledge::new(record.system.table(), record.dealer, &record.auction[..calls], seat, record.hands[seat]))
 }
 
-/// What a seat knows when facts of partner's hand are told it at random,
-/// whatever the hand is, so that the fit learns what each is worth, even one
-/// that the data's auctions seldom show.
-fn told(mine: HandValuation, real: HandValuation, rng: &mut impl rand::Rng) -> Seen {
-    let any = (HandValuation::MIN, HandValuation::MAX);
-    let (mut min, mut max) = any;
-    if rng.gen_bool(0.8) {
-        min.hcp = real.hcp.saturating_sub(rng.gen_range(0..=4));
-        if rng.gen_bool(0.6) {
-            max.hcp = real.hcp + rng.gen_range(0..=4);
-        }
-    }
-    for suit in Suit::ALL {
-        if rng.gen_bool(0.25) {
-            min.length[suit] = rng.gen_range(0..=real.length[suit]);
-        }
-        if rng.gen_bool(0.15) {
-            max.length[suit] = real.length[suit] + rng.gen_range(0..=1);
-        }
-        if rng.gen_bool(0.1) {
-            (min.first_round_control[suit], max.first_round_control[suit]) = (real.first_round_control[suit], real.first_round_control[suit]);
-        }
-    }
-    if rng.gen_bool(0.2) {
-        (min.aces, max.aces) = (real.aces, real.aces);
-    }
-    Seen { mine, partner: (min, max), left: any, right: any }
-}
-
-fn seen(knowledge: &Knowledge) -> Seen {
+pub(super) fn seen(knowledge: &Knowledge) -> Seen {
     Seen { mine: knowledge.hand.values(), partner: knowledge.partner, left: knowledge.left, right: knowledge.right }
-}
-
-/// Fits [`Direct`] to up to `count` training deals: of each, a moment of its
-/// auction, and a seat told facts of partner's hand at random ([`told`]).
-pub(super) fn train(records: &[Record], count: usize) -> Direct {
-    let rows: Vec<Row> = records
-        .par_iter()
-        .filter(|r| !r.is_test())
-        .take_any(count)
-        .flat_map_iter(|record| {
-            use rand::SeedableRng;
-            let (seat, knowledge) = moment(record);
-            let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed ^ 0x701d);
-            let other = seat + 1;
-            let random = told(record.hands[other].values(), record.hands[other + 2].values(), &mut rng);
-            let mut rows = Vec::new();
-            for (seat, seen) in [(seat, seen(&knowledge)), (other, random)] {
-                for declarer in Declarer::ALL {
-                    for (s, strain) in STRAINS.into_iter().enumerate() {
-                        rows.push(Row {
-                            kind: kind(strain.is_none(), declarer.ours()),
-                            x: features(&seen, strain, declarer.ours()),
-                            taken: usize::from(record.tricks(declarer.seat(seat))[s]),
-                        });
-                    }
-                }
-            }
-            rows
-        })
-        .collect();
-    Direct::fit(&rows)
 }
 
 /// What a model's chances come to: the log loss of the contracts to game and
@@ -305,25 +265,22 @@ struct Tally {
     imps: [(f64, f64); 2],
 }
 
-/// Scores [`Direct`] against the count averaged over 200 hands dealt for
+/// Scores [`expected_chance`] against the count averaged over 200 hands dealt for
 /// partner to fit the same bounds, and against partner's real hand, on a
 /// moment of each of `SHOWN_TEST` (5000) test deals, for every declarer,
-/// strain and number of tricks from 7.  Fitted to `SHOWN_TRAIN` (20,000)
-/// training deals.
+/// strain and number of tricks from 7.
 #[test]
 #[ignore = "fits and deals for minutes"]
 fn score_shown_count() {
     use crate::ai::knowledge::{imps, score};
     use rand::SeedableRng;
-    let var = |name: &str, default: usize| std::env::var(name).map_or(default, |v| v.parse().unwrap());
-    let (to_fit, to_score) = (var("SHOWN_TRAIN", 20_000), var("SHOWN_TEST", 5000));
+    let to_score: usize = std::env::var("SHOWN_TEST").map_or(5000, |v| v.parse().unwrap());
     let started = std::time::Instant::now();
     let records = records();
-    let direct = train(&records, to_fit);
-    println!("fitted in {:.0} s", started.elapsed().as_secs_f64());
     let training: Vec<&Record> = records.iter().filter(|r| !r.is_test()).collect();
     let slam = slam_chances(&training);
-    const NAMES: [&str; 3] = ["sample hands", "shown limits", "real hand"];
+    let model = Model { weights: WEIGHTS, line: slam_lines(&training), widen: true, player: None };
+    const NAMES: [&str; 3] = ["sample hands", "from limits", "real hand"];
     let tallies = records
         .par_iter()
         .filter(|r| r.is_test())
@@ -351,7 +308,7 @@ fn score_shown_count() {
                     let chances: Vec<[f64; 3]> = (FIRST..=13)
                         .map(|tricks| {
                             let dealt = partners.iter().map(|p| formula(p, tricks)).sum::<f64>() / partners.len().max(1) as f64;
-                            [dealt, direct.chance(&seen, strain, ours, tricks), formula(&real, tricks)]
+                            [dealt, expected_chance(&seen, strain, ours, tricks, &model), formula(&real, tricks)]
                         })
                         .collect();
                     if partners.is_empty() {
@@ -414,4 +371,34 @@ fn score_shown_count() {
         println!("IMPs per 1000 decisions on {name:<18} {}", cells.join(""));
     }
     println!("in {:.0} s", started.elapsed().as_secs_f64());
+}
+
+/// The count worked from limits is, on average, the count of the hands that
+/// partner may hold within them.
+#[test]
+fn the_expected_count_is_near_the_average_of_dealt_hands() {
+    use crate::ai::dealing::deal_three;
+    use bridge_deck::{Card, Cards};
+    use rand::{seq::SliceRandom, SeedableRng};
+    let any = (HandValuation::MIN, HandValuation::MAX);
+    let mut rng = rand::rngs::StdRng::seed_from_u64(1);
+    let mut worst: f64 = 0.0;
+    for _ in 0..40 {
+        let mut deck: Vec<Card> = Cards::ALL.into_iter().collect();
+        deck.shuffle(&mut rng);
+        let hand = deck[..13].iter().fold(Cards::EMPTY, |hand, &card| hand + Cards::singleton(card));
+        let mine = hand.values();
+        let trumps = Suit::ALL.into_iter().max_by_key(|&s| mine.length[s]).unwrap();
+        let (mut min, mut max) = any;
+        (min.hcp, max.hcp) = (6, 12);
+        min.length[trumps] = 3;
+        let mut cards: Vec<Card> = (Cards::ALL - hand).into_iter().collect();
+        let partners = deal_three(&mut cards, [&(min, max), &any, &any], 4000, 400_000, &mut rng);
+        assert!(partners.len() > 1000);
+        let dealt = partners.iter().map(|p| whole_count(&mine, p, Some(trumps), true)).sum::<f64>() / partners.len() as f64;
+        let seen = Seen { mine, partner: (min, max), left: any, right: any };
+        let direct: f64 = expected(&seen, Some(trumps), true, &WEIGHTS, None).iter().map(|c| c.chance * c.mean).sum();
+        worst = worst.max((direct - dealt).abs());
+    }
+    assert!(worst < 1.0, "the counts differ by {worst:.2}");
 }
