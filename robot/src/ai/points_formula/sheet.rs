@@ -26,7 +26,7 @@ struct Side {
 /// notrump, and the chance of each.
 struct Example {
     hand: Cards,
-    partner_hcp: u8,
+    partner: Cards,
     spades: f64,
     spades_threshold: i32,
     spades_percent: f64,
@@ -106,7 +106,7 @@ impl Default for Sheet {
 impl Example {
     fn new() -> Self {
         let hand: Cards = "S AK52 H QJ93 D K C 8652".parse().unwrap();
-        let partner: Cards = "S QJ43 H K2 D A752 C J43".parse().unwrap();
+        let partner: Cards = "S QJ43 H K2 D Q752 C A43".parse().unwrap();
         let knowledge = Knowledge::exact(hand, partner);
         let spades = count(Counting::Whole, &knowledge, Some(Suit::Spades), Declarer::Me);
         let notrump = count(Counting::Whole, &knowledge, None, Declarer::Me);
@@ -115,7 +115,7 @@ impl Example {
         let percent = |count: f64, threshold: i32| (100.0 * chance_by_offset(count - f64::from(threshold))).round();
         Example {
             hand,
-            partner_hcp: partner.values().hcp,
+            partner,
             spades,
             spades_threshold,
             spades_percent: percent(spades, spades_threshold),
@@ -155,13 +155,14 @@ mod tests {
     #[test]
     fn the_sheets_example_counts_as_it_says() {
         let example = &Sheet::new().example;
-        // 13 and 11 high-card points, partner's fourth spade, the singleton
-        // diamond, less the singleton king.
-        assert_eq!((13, 11), (example.hand.values().hcp, example.partner_hcp));
-        assert_eq!(13.0 + 11.0 + 1.0 + 2.0 - 1.0 + 0.875, example.spades);
-        assert_eq!(13.0 + 11.0 - 1.0, example.notrump);
-        assert_eq!((26, 62.0), (example.spades_threshold, example.spades_percent));
-        assert_eq!((24, 36.0), (example.notrump_threshold, example.notrump_percent));
+        // 13 and 12 high-card points; the singleton diamond and partner's
+        // doubleton heart; partner's fourth spade; the spade honours; less
+        // the two short kings, and partner's queen opposite the singleton.
+        assert_eq!((13, 12), (example.hand.values().hcp, example.partner.values().hcp));
+        assert_eq!(13.0 + 12.0 + 3.0 + 1.5 + 0.5 + 2.5 - 1.5 - 1.0, example.spades);
+        assert_eq!(13.0 + 12.0 - 1.0, example.notrump);
+        assert_eq!((29, 64.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((24, 50.0), (example.notrump_threshold, example.notrump_percent));
         assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }
 }

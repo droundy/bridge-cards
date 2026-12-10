@@ -1078,8 +1078,8 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// chance that its contract makes and the IMPs that it is expected to gain
 /// over passing; with `full`, for the bid that the hand makes, also partner's
 /// likely high-card points, the count and the threshold that the chance
-/// comes from (in response to partner's judged bid, what partner took the
-/// hand for and the pair count), the contract that passing leaves, and the
+/// comes from (in response to partner's judged bid, the count alone, over
+/// the hands that partner bids it with), the contract that passing leaves, and the
 /// parts of the count without which the hand would call otherwise.  For a
 /// pass, how often the contract that passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
@@ -1105,26 +1105,14 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     let strain = trump(call);
     let partner = format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand));
-    // The pair count, of both hands' own parts, has lines of its own, which
-    // the sheet does not print.
-    let (counted, line) = match situation.assumed(hand) {
-        Some((assumed, has)) => (
-            format!(
-                // At notrump, a hand's part of partner's count is its high
-                // card points alone.
-                "Partner's bid took you for about {} in {}, and you have {}. Together your hands count about {} for",
-                half_points(assumed),
-                if strain.is_some() { "points and trumps beyond three" } else { "high card points" },
-                half_points(has),
-                half_points(w.count)
-            ),
-            String::new(),
-        ),
-        None => {
-            let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
-            let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
-            (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
-        }
+    // In response, the count is the mean over partner's hands, whose fits
+    // differ, so it has no one threshold to give.
+    let (counted, line) = if situation.responding_to().is_some() {
+        (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
+    } else {
+        let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
+        let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
+        (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
     };
     let mut text = Text::from(partner)
         + counted
@@ -1173,6 +1161,11 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
         compete::Part::Unprotected => "your unprotected honours",
         compete::Part::Stack => "your side's stack of their trumps",
         compete::Part::TrumpHonours => "your high cards in trumps",
+        compete::Part::PartnerShort => "partner's short suits",
+        compete::Part::PartnerUnprotected => "partner's unprotected honours",
+        compete::Part::PartnerTrumpHonours => "partner's high cards in trumps",
+        compete::Part::Unneeded => "honours opposite a short suit",
+        compete::Part::AceBySingleton => "aces opposite a singleton",
     };
     Text::from(format!("{what} ({amount})"))
 }
@@ -1467,10 +1460,10 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 24 for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
+            Suggested: 2♥ Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 28 for 2♥, whose threshold is 22: it makes about 96%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
-            ♥ 3♥ Competitive judgement: makes about 76%, about 4 IMPs better than passing.
-            ♥ 4♥ Competitive judgement: makes about 43%, about 2 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 81%, about 5 IMPs better than passing.
+            ♥ 4♥ Competitive judgement: makes about 49%, about 3 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21).
             NT 1NT Competitive judgement: makes about 43%, about 2 IMPs better than passing.
             NT 2NT Competitive judgement: makes about 32%, about as good as passing.
@@ -1627,8 +1620,8 @@ fn advice_on_a_judged_raise() {
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 18–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 95%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Partner's bid took you for about 9½ in points and trumps beyond three, and you have 15. Together your hands count about 27 for 4♥: it makes about 79%, about 3 IMPs better than passing, where partner's 3♥ would make about 95%.
+            You should bid: if you passed, partner's 3♥ would make about 94%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 8 high card points. Opposite the hands that partner bids that with, yours count about 30 for 4♥: it makes about 70%, about 2 IMPs better than passing, where partner's 3♥ would make about 94%.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 4–14)."#]],
     );
 }

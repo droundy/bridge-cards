@@ -180,52 +180,37 @@ loaders take `dir/prefix*suffix`. First result, 100,000 unbiased deals against
   to games only (`whole_questions`), the slam lines are a fit of their own
   (`slam_questions`), until the parts are settled and the whole is refitted.
 
-Weighed: `fit_new_parts` (ignored, in `points_formula/fit/parts.rs`) adds
-each part to the count of a suit that our side declares, all weights free,
-fitted to 120,000 unbiased deals and scored on 127,000 held-out slam deals.
-Gains are in thousandths of log loss a question, fitted deals / slam deals:
+Done, but for the offset, the lines to 13 tricks and the cap: the count of a
+suit that our side declares has every part above but trump top honours as
+cards (both hands' trump points do as well), plus aces opposite a singleton
+and partner's unprotected honours, with weights rounded for a player
+(`points_formula::WEIGHTS`; the sheet says them).  Weighing each part, on
+120,000 unselected deals and 127,000 held-out slam deals, is in commit
+f03e483 (`points_formula/fit/parts.rs`), removed since:
 
-- **Trump top honours:** +3.0 / +7.3. Both hands' high-card points in trumps,
-  one weight of about +0.3, does as well as a weight for each card. It takes
-  the place of the seat's own trump points.
-- **Partner's short points:** +4.5 / +4.8. Partner's trumps beyond three keep
-  a weight, about half what they had: leaving them out loses.
-- **Unneeded honours:** only +0.2 alone, but about +1.5 / +2.5 once partner's
-  short points are counted. A count of cards does better than their points:
-  the K and Q opposite a singleton or void, and the ace opposite a void, each
-  about −¾. The queen opposite a singleton counts as much as the king, which
-  answers the question above.
-- **The ace opposite a singleton** (not in this plan) is a gain, about +0.6,
-  worth +0.5 / +0.5.
-- **Partner's unprotected honours** (not in this plan): +1.5 / +0.9, with the
-  same weight as the seat's own, so one weight (about −0.6) counts both.
-
-All of them together: +10.8 / +15.3, against +11.2 / +16.0 with a free weight
-for every card. The weights are then: short points +1.72, partner's trumps
-beyond three +0.55, partner's short points +1.30, both hands' trump points
-+0.28, unneeded cards −0.77, the ace opposite a singleton +0.63, unprotected
-points −0.58. On the slam deals the columns' own widths fall from 3.3–4.4 to
-3.1–3.4, and 12 tricks stays calibrated. 13 does not improve: it predicts 61%
-where 49% make. The fast-loser cap may be what it needs (not tried).
-
-Rounding (`fit_rounded_parts`): in quarters the weights keep 98% of the exact
-fit's gain over today's weights on the fitted deals and 95% on the slam deals.
-For a player, short points of either hand ×1½, partner's trumps ½, trump points
-+¼, unneeded cards −1, the ace by a singleton +½ and unprotected points −½ keep
-88% and 89%.  These count both hands.  When partner has shown nothing, partner's
-trumps stay at 1½ (with short points ×1½, unprotected −½, trump points +¼).
-
-Short suits by shape (`fit_short_values`): left free, with 4 or more trumps a
-doubleton is worth 1.6, a singleton 3.1 to 3.4 and a void 4.8 to 5.7, and
-with 3 trumps about ½, 1½ and 2½ to 3.  Of the schemes tried, 1½, 3 and 4½
-(or 5), less 1 for each trump fewer than four, does best; it beats multiplying
-the reduced points by 1½.  1/3/4, 1/2/4, 1/3/5 and 1/2/5 all do worse, as
-they leave the doubleton at 1.
-
-Still to do before the count uses them: choose the rounding, refit every table,
-and decide the pair count. Unneeded cards and the ace opposite a singleton
-depend on both hands together, so they cannot be split into each hand's own
-part, as partner's response to a judged bid does now (`compete::Sample`).
+- Gains over the old count, in thousandths of log loss a question (fitted
+  deals / slam deals): trump points +3.0 / +7.3, partner's short suits
+  +4.5 / +4.8, all together +10.8 / +15.3.
+- Unneeded honours gain little until partner's short suits are counted.  A
+  queen opposite a singleton counts as much as a king, an ace opposite a
+  singleton is a gain, and one opposite a void a loss.
+- Short suits of 1½, 3 and 4½, less 1 for each trump fewer than four, beat
+  1/2/3, 1/3/4, 1/2/4, 1/3/5 and 1/2/5.  Left free, with four trumps they
+  are 1.6, 3.4 and 5.7, much the same without a penalty for unprotected
+  honours.  With each holding free, a singleton is worth 3.5 small, 3.3 the
+  ace, 2.9 the jack, 2.0 the queen and 1.7 the king, which the rule matches
+  to within half a point.
+- On the published test deals, double dummy, the log loss of the sheet's
+  chances at our suits fell from 0.2198 to 0.2037.  The judgement's gain over
+  the table without it stayed the same within noise (+0.52 IMPs a deal
+  undoubled, +0.11 doubled), and reading a judged auction went from about
+  133 ms to 199 ms (native, one thread), which is not the counting of the new
+  parts and is not yet explained.
+- A game in a major with eight trumps now has a threshold of 29 where it had
+  26, as the count is larger.
+- `points_formula::pair` is gone: parts that depend on both hands cannot be
+  split between them, so partner's response counts each of the bidder's
+  hands with its own, on the formula's own lines.
 
 ### 5. The judgement weighs slams
 

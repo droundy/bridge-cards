@@ -27,17 +27,15 @@
 //! A bid shows its length and the fewest to the most high-card points of
 //! those hands, and the judgement makes it only with a hand whose points are
 //! among theirs ([`Situation::choose`]).  After our judged bid and a pass,
-//! partner weighs passing against raising it up to game: for each of those
-//! hands, partner's own part of the count and the bidder's make the pair
-//! count of [`super::points_formula::pair`], and the two hands' lengths the
-//! fit.  Those deals, and so what a bid means, depend on the auction alone,
+//! partner weighs passing against raising it up to game: each of those hands
+//! is counted with partner's own, as the bidder would count them knowing it,
+//! and the two hands' lengths give the fit.  Those deals, and so what a bid means, depend on the auction alone,
 //! so the robot, partner and the advice all read a bid the same way.
 
 pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score};
-use super::points_formula::pair::{own_part, pair_chance, partner_part};
-use super::points_formula::{chance_at, game_tricks, whole_parts, Counting, Play};
+use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play};
 use super::rules::trump;
 use super::{Convention, Hand};
 use crate::Bid;
@@ -153,18 +151,6 @@ struct Public {
     /// were dealt instead.
     #[expect(dead_code, reason = "nothing reads it yet")]
     fraction: f64,
-}
-
-/// One of the seat's hands in the auction's deals, as partner reads it from
-/// a judged bid ([`Situation::samples`]): its high-card points, its own part
-/// of the count in the bid's strain
-/// ([`pair::own_points`](super::points_formula::pair::own_points)) and its
-/// length in the bid's suit (0 at notrump).
-#[derive(Clone, Copy, Debug)]
-struct Sample {
-    hcp: u8,
-    own: f64,
-    length: u8,
 }
 
 /// Whether the competitive judgement weighs the calls after `history`: the
@@ -377,11 +363,12 @@ impl Situation {
     /// contract that passing leaves, as partner's `samples` read it
     /// ([`Situation::samples`]): for each of the
     /// bidder's hands with which the judgement makes the bid, our side's
-    /// tricks in its strain are spread as the pair count, both hands' own
-    /// parts, and the fit give them, and each raise is scored against
+    /// tricks in its strain are spread as the bidder's count of that hand
+    /// and the seat's, and the fit, give them, and each raise is scored
+    /// against
     /// passing on the same tricks, with a game that fails doubled once the
     /// opponents have shown strength, as against them.
-    fn weigh_raises(&self, mine: &HandValuation, samples: &[Sample]) -> Vec<Weighed> {
+    fn weigh_raises(&self, mine: &HandValuation, samples: &[HandValuation]) -> Vec<Weighed> {
         let standing = self.theirs;
         let strain = trump(standing);
         let mut pass = Weighed::new(Bid::Pass, standing);
@@ -391,13 +378,12 @@ impl Situation {
             .filter(|&&call| call != Bid::Pass && trump(call) == strain)
             .map(|&call| Weighed::new(call, call))
             .collect();
-        let own = own_part(mine, strain);
         let share = 1.0 / samples.len() as f64;
         let doubling = self.opponents_have_shown_strength();
-        for sample in samples {
-            let count = own + sample.own;
-            let fit = strain.map(|suit| usize::from(mine.length[suit]) + usize::from(sample.length));
-            let chances = at_least(fit, |t| pair_chance(Play::Real, fit, t, count));
+        for bidder in samples {
+            let count = whole_count(bidder, mine, strain, true);
+            let fit = strain.map(|suit| usize::from(mine.length[suit]) + usize::from(bidder.length[suit]));
+            let chances = at_least(fit, |t| chance_at(Counting::Whole, Play::Real, true, fit, t, count));
             let passed = competing_outcomes(standing, doubling, &chances);
             pass.add(share, made(&passed, standing), 0.0, count);
             for w in &mut bids {
@@ -412,17 +398,6 @@ impl Situation {
     /// Partner's bid that the seat responds to, if it does.
     pub(crate) fn responding_to(&self) -> Option<Bid> {
         matches!(self.kind, Kind::Respond { .. }).then_some(self.theirs)
-    }
-
-    /// When the seat responds to partner's judged bid, what partner assumed
-    /// of the seat's part of the count in the bid's strain, and what `hand`
-    /// has ([`pair::partner_points`](super::points_formula::pair::partner_points)).
-    pub(crate) fn assumed(&self, hand: &HandValuation) -> Option<(f64, f64)> {
-        let Kind::Respond { bidder } = &self.kind else { return None };
-        let strain = trump(self.theirs);
-        let partners = &bidder.public().partners;
-        let assumed = partners.iter().map(|p| partner_part(p, strain)).sum::<f64>() / partners.len() as f64;
-        Some((assumed, partner_part(hand, strain)))
     }
 
     /// The auction as anybody can deal it, knowing only what the calls have
@@ -514,15 +489,13 @@ impl Situation {
     /// partner: the seat's hands in the auction's deals with which the
     /// judgement makes it; or if it makes it with none of them, all those
     /// with the bid's length, which show nothing more.
-    fn samples(&self, call: Bid) -> Vec<Sample> {
-        let strain = trump(call);
-        let sample = |seat: &HandValuation| Sample { hcp: seat.hcp, own: own_part(seat, strain), length: strain.map_or(0, |suit| seat.length[suit]) };
-        let samples: Vec<Sample> = self.making(call).map(sample).collect();
+    fn samples(&self, call: Bid) -> Vec<HandValuation> {
+        let samples: Vec<HandValuation> = self.making(call).copied().collect();
         if !samples.is_empty() {
             return samples;
         }
         let (least, _) = self.length_bounds(call);
-        self.public().seats.iter().filter(|seat| !least.exceeds(**seat)).map(sample).collect()
+        self.public().seats.iter().filter(|seat| !least.exceeds(**seat)).copied().collect()
     }
 
     /// The fewest and the most high-card points of the hands with which the

@@ -2,7 +2,7 @@
 //! what a player can count at the table, and what a bidder can explain.
 //!
 //! The declaring side's points, counted from one seat's hand and partner's
-//! points and trumps (as [`Knowledge::exact`] tells them), are compared with
+//! (as [`Knowledge::exact`] tells it), are compared with
 //! the points that the contract needs to make half the time, its line, and
 //! the chance is the normal curve of the difference over a width:
 //!
@@ -34,7 +34,6 @@ use bridge_deck::{HandValuation, Suit};
 
 #[cfg(test)]
 mod fit;
-pub mod pair;
 mod sheet;
 
 pub use sheet::{Sheet, SheetBody};
@@ -44,8 +43,8 @@ pub use sheet::{Sheet, SheetBody};
 pub enum Counting {
     /// The two hands' high-card points alone.
     Hcp,
-    /// High-card points, adjusted for the seat's hand and partner's trumps
-    /// by the parts of [`WEIGHTS`], for a player to count.
+    /// High-card points, adjusted for the shapes and honours of the two
+    /// hands by the parts of [`WEIGHTS`], for a player to count.
     Whole,
 }
 
@@ -86,32 +85,41 @@ pub const REAL_PLAY_SUIT: f64 = 0.5;
 pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 
 /// The points that the declaring side counts, with the seat's hand and
-/// partner's points and trumps from `knowledge`, for `strain` declared by
-/// `declarer`.
+/// partner's from `knowledge`, for `strain` declared by `declarer`.  Partner's
+/// values are those of a whole hand ([`Knowledge::exact`]): bounds on what
+/// partner may hold will not do, so a seat that does not know partner's hand
+/// counts every hand that partner may hold and averages the chances.
 ///
 /// When the seat's side declares a suit, to the two hands' high-card points
-/// add partner's trumps beyond three, and the seat's short suits outside
-/// trumps (a doubleton 1, a singleton 2, a void 3) by how many trumps the
-/// seat has to ruff with, and take away its honours that are not protected;
-/// at notrump only the honours that are not protected count.  When the
-/// opponents declare, their points are 40 less ours, and the seat's honours
-/// that are not protected help them, as do its top trumps against them, and
-/// a stack of trumps (more than half of our trumps in their suit in one of
-/// our hands) costs them.
+/// add, for each hand, its short suits outside trumps (a doubleton 1½, a
+/// singleton 3, a void 4½, each less 1 for each trump the hand holds fewer
+/// than 4), ¼ for each of its high-card points in trumps, and take ½ for each
+/// of its points outside trumps that are not protected; add ½ for each of
+/// partner's trumps beyond three; take 1 for each king or queen opposite the
+/// other hand's singleton or void, and for each ace opposite a void; and add
+/// ½ for each ace opposite a singleton.  At notrump only the seat's honours
+/// that are not protected count.  When the opponents declare, their points
+/// are 40 less ours, and the seat's honours that are not protected help them,
+/// as do its top trumps against them, and a stack of trumps (more than half
+/// of our trumps in their suit in one of our hands) costs them.
 ///
 /// | Part | we declare a suit | we declare notrump | they declare a suit | they declare notrump |
 /// |---|---|---|---|---|
-/// | the seat's short points, less 1 for each trump fewer than 4 | 1 | | | |
-/// | partner's trumps beyond 3 | 1 | | | |
+/// | the seat's short points, and partner's | 1 | | | |
+/// | partner's trumps beyond 3 | ½ | | | |
 /// | the seat's points not protected (outside trumps, at our suit) | −½ | −½ | +½ | +½ |
+/// | partner's, outside trumps | −½ | | | |
 /// | a stack, by its trumps | | | −1 | |
-/// | the seat's high-card points in trumps | +⅛ | | −⅛ | |
+/// | the seat's high-card points in trumps | +¼ | | −⅛ | |
+/// | partner's | +¼ | | | |
+/// | honours that could have been ruffed anyway | −1 | | | |
+/// | aces opposite a singleton | +½ | | | |
 ///
 /// These are the [`WEIGHTS`] of the parts.
 /// The points that are not protected are those that `shcp` leaves out: 2
 /// of a singleton king or queen, 1 of a singleton jack or of a doubleton
-/// king, queen or jack.  In whole points everything comes from the hands'
-/// values ([`whole_count`]), so that a table's entry can weigh it.
+/// king, queen or jack.  Everything comes from the hands' values
+/// ([`whole_count`]), so that a table's entry can weigh it.
 pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> f64 {
     let values = knowledge.hand.values();
     let partner = &knowledge.partner.0;
@@ -122,8 +130,8 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
 }
 
 /// [`count`] in whole points, from the values of the seat's hand, `mine`,
-/// and of partner's, `partner` (of which only the high-card points and the
-/// length in trumps are read), for `strain` declared by our side if `ours`.
+/// and of partner's whole hand, `partner`, for `strain` declared by our side
+/// if `ours`.
 pub fn whole_count(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
     let (points, parts) = whole_parts(mine, partner, strain, ours);
     points + parts.iter().sum::<f64>()
@@ -142,11 +150,35 @@ pub(crate) enum Part {
     Stack,
     /// The seat's high cards in trumps, ours or theirs.
     TrumpHonours,
+    /// Partner's short suits, as partner's trumps can ruff in them.
+    PartnerShort,
+    /// Partner's high cards that are not protected.
+    PartnerUnprotected,
+    /// Partner's high cards in our trumps.
+    PartnerTrumpHonours,
+    /// The honours of either hand that the other could have ruffed anyway.
+    Unneeded,
+    /// The aces of either hand opposite a singleton.
+    AceBySingleton,
 }
+
+/// How many [`Part`]s there are.
+pub(crate) const PARTS: usize = 10;
 
 impl Part {
     /// Every part, in the order of [`whole_parts`].
-    pub(crate) const ALL: [Part; 5] = [Part::Short, Part::PartnerTrumps, Part::Unprotected, Part::Stack, Part::TrumpHonours];
+    pub(crate) const ALL: [Part; PARTS] = [
+        Part::Short,
+        Part::PartnerTrumps,
+        Part::Unprotected,
+        Part::Stack,
+        Part::TrumpHonours,
+        Part::PartnerShort,
+        Part::PartnerUnprotected,
+        Part::PartnerTrumpHonours,
+        Part::Unneeded,
+        Part::AceBySingleton,
+    ];
 }
 
 /// The kinds of question that the parts weigh differently: we declare a
@@ -161,42 +193,61 @@ pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
 }
 
 /// What each [`Part`] adds to the count for each unit of its [`amounts`], by
-/// the [`kind`] of question.  Left free to fit the double-dummy data
-/// (`fit_points_formula`, on the training part of 100,000 deals), they are
-/// 1.33, 1.37, −0.51 and 0.13 at our suit, −0.35 at our notrump, 0.45,
-/// −1.27 and −0.18 at their suit, and 0.48 at their notrump, which lowers
-/// the log loss by 0.0007 a question, against 0.012 for all the parts
-/// together.  These are rounded for a player to count.
-pub(crate) const WEIGHTS: [[f64; 5]; 4] = [
-    [1.0, 1.0, -0.5, 0.0, 0.125],
-    [0.0, 0.0, -0.5, 0.0, 0.0],
-    [0.0, 0.0, 0.5, -1.0, -0.125],
-    [0.0, 0.0, 0.5, 0.0, 0.0],
+/// the [`kind`] of question.  The short suits' amounts are in half points, so
+/// their weight of ½ counts them in full.  Left free to fit the double-dummy
+/// data (`fit_points_formula`, on the training part of 100,000 deals), they
+/// are, at our suit and in the order of [`Part::ALL`], 0.62, 0.67, −0.62,
+/// 0.27, 0.46, −0.68, 0.23, −0.94 and 0.45; −0.40 at our notrump; 0.44,
+/// −1.18 and −0.18 at their suit; and 0.41 at their notrump, which lowers the
+/// log loss by 0.0009 a question, against 0.018 for all the parts together.
+/// These are rounded for a player to count.
+pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
+    [0.5, 0.5, -0.5, 0.0, 0.25, 0.5, -0.5, 0.25, -1.0, 0.5],
+    [0.0, 0.0, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.5, -1.0, -0.125, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
 ];
 
 /// The amounts of the [`Part`]s, in whole numbers, from the values of the
-/// seat's hand, `mine`, and of partner's, `partner` (of which only the
-/// length in trumps is read), for `strain` declared by our side if `ours`:
-/// the seat's short points in each side suit less 1 for each trump fewer
-/// than 4; partner's trumps beyond three; the seat's points that are not
-/// protected, outside trumps when our side declares a suit; the trumps of a
-/// stack; and the seat's high-card points in trumps.  An amount counts only
-/// where [`WEIGHTS`] weighs it for the kind of question.
-pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; 5] {
-    let mut amounts = [0; 5];
-    let unprotected: u8 = Suit::ALL.into_iter().map(|s| mine.unprotected_in_suit[s]).sum();
-    amounts[Part::Unprotected as usize] = unprotected;
-    if let Some(trumps) = strain {
-        let mine_trumps = usize::from(mine.length[trumps]);
-        amounts[Part::TrumpHonours as usize] = mine.hcp_in_suit[trumps];
-        if ours {
-            let short: usize = Suit::ALL.into_iter().filter(|&s| s != trumps).map(|s| whole_short_points(mine_trumps, usize::from(mine.length[s]))).sum();
-            amounts[Part::Short as usize] = short as u8;
-            amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
-            // Honours in trumps are never wasted, whatever their length.
-            amounts[Part::Unprotected as usize] -= mine.unprotected_in_suit[trumps];
-        } else {
-            amounts[Part::Stack as usize] = stack(mine_trumps, usize::from(partner.length[trumps])) as u8;
+/// seat's hand, `mine`, and of partner's, `partner`, for `strain` declared by
+/// our side if `ours`.  At a suit of ours, which is where partner's whole
+/// hand is read: each hand's short points in its side suits, in halves
+/// ([`short_halves`]); partner's trumps beyond three; each hand's points
+/// outside trumps that are not protected, and its high-card points in trumps;
+/// the kings and queens opposite the other hand's singleton or void, and the
+/// aces opposite a void; and the aces opposite a singleton.  Elsewhere: the
+/// seat's points that are not protected, its high-card points in their
+/// trumps, and the trumps of a stack.  An amount counts only where
+/// [`WEIGHTS`] weighs it for the kind of question.
+pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; PARTS] {
+    let mut amounts = [0; PARTS];
+    let unprotected = |hand: &HandValuation| -> u8 { Suit::ALL.into_iter().map(|s| hand.unprotected_in_suit[s]).sum() };
+    amounts[Part::Unprotected as usize] = unprotected(mine);
+    let Some(trumps) = strain else { return amounts };
+    amounts[Part::TrumpHonours as usize] = mine.hcp_in_suit[trumps];
+    if !ours {
+        amounts[Part::Stack as usize] = stack(usize::from(mine.length[trumps]), usize::from(partner.length[trumps])) as u8;
+        return amounts;
+    }
+    debug_assert_eq!(13, Suit::ALL.into_iter().map(|s| partner.length[s]).sum::<u8>(), "partner's values must be a whole hand's");
+    // Honours in trumps are never wasted, whatever their length.
+    amounts[Part::Unprotected as usize] -= mine.unprotected_in_suit[trumps];
+    amounts[Part::PartnerUnprotected as usize] = unprotected(partner) - partner.unprotected_in_suit[trumps];
+    amounts[Part::PartnerTrumpHonours as usize] = partner.hcp_in_suit[trumps];
+    amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
+    for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
+        for (hand, other, short) in [(mine, partner, Part::Short), (partner, mine, Part::PartnerShort)] {
+            amounts[short as usize] += short_halves(usize::from(hand.length[trumps]), usize::from(hand.length[suit]));
+            // What the other hand's honours in the suit are worth opposite
+            // this one's shortness in it.
+            match hand.length[suit] {
+                0 => amounts[Part::Unneeded as usize] += other.ace_in_suit[suit] + other.king_in_suit[suit] + other.queen_in_suit[suit],
+                1 => {
+                    amounts[Part::Unneeded as usize] += other.king_in_suit[suit] + other.queen_in_suit[suit];
+                    amounts[Part::AceBySingleton as usize] += other.ace_in_suit[suit];
+                }
+                _ => {}
+            }
         }
     }
     amounts
@@ -211,7 +262,7 @@ pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) 
 
 /// [`whole_count`] in its parts: the declaring side's high-card points, and
 /// what each [`Part`] adds, in the order of [`Part::ALL`].
-pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; 5]) {
+pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, strain, ours);
     let weights = WEIGHTS[kind(strain.is_none(), ours)];
@@ -234,11 +285,17 @@ pub(crate) fn stack(mine: usize, his: usize) -> f64 {
     mine.max(his) as f64 - ((mine + his) as f64 / 2.0).ceil()
 }
 
-/// The whole points of a side suit of `length` cards when the seat has
-/// `trumps` trumps to ruff with: its short points (a doubleton 1, a
-/// singleton 2, a void 3) less 1 for each trump fewer than 4.
-pub(crate) fn whole_short_points(trumps: usize, length: usize) -> usize {
-    3usize.saturating_sub(length).saturating_sub(4usize.saturating_sub(trumps))
+/// The short points, in halves, of a side suit of `length` cards in a hand
+/// with `trumps` trumps to ruff with: a doubleton 1½, a singleton 3, a void
+/// 4½, each less 1 for each trump fewer than 4, never below 0.
+pub(crate) fn short_halves(trumps: usize, length: usize) -> u8 {
+    let shape: usize = match length {
+        0 => 9,
+        1 => 6,
+        2 => 3,
+        _ => 0,
+    };
+    shape.saturating_sub(2 * 4usize.saturating_sub(trumps)) as u8
 }
 
 /// The fewest tricks that a table has a fitted line for, so that the
@@ -304,15 +361,14 @@ const HCP_SUIT: [([f64; 8], f64); 5] = [
 /// maximum likelihood, one width for the eight numbers of tricks of each
 /// fit and side (six at notrump), on the training part of 100,000 deals
 /// (`fit_points_formula`).
-#[expect(clippy::approx_constant, reason = "a fitted width of 3.14 that is not π")]
 const WHOLE: Table = Table {
     suit: [
         [
-            ([17.2, 19.8, 22.2, 24.6, 27.0, 29.4, 31.8, 34.1], 3.14),
-            ([12.9, 15.2, 17.6, 20.0, 22.3, 24.7, 27.1, 29.5], 2.45),
-            ([9.7, 12.3, 15.0, 17.6, 20.2, 22.7, 25.3, 28.0], 2.66),
-            ([6.2, 9.2, 12.5, 15.4, 18.4, 21.3, 24.1, 27.0], 3.01),
-            ([2.3, 6.2, 10.0, 13.8, 17.0, 20.2, 23.5, 26.7], 3.40),
+            ([18.5, 21.1, 23.6, 26.1, 28.6, 31.1, 33.6, 35.9], 3.03),
+            ([14.7, 17.1, 19.7, 22.2, 24.6, 27.1, 29.6, 32.1], 2.46),
+            ([11.9, 14.6, 17.4, 20.2, 22.8, 25.4, 28.2, 30.9], 2.53),
+            ([8.8, 12.0, 15.4, 18.4, 21.5, 24.4, 27.4, 30.3], 2.79),
+            ([5.3, 9.6, 13.5, 17.4, 20.7, 23.9, 27.2, 30.4], 3.06),
         ],
         [
             ([15.7, 18.2, 20.7, 23.1, 25.6, 28.0, 30.4, 32.8], 3.38),
@@ -362,9 +418,10 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
     curve(counting.table(), play, ours, fit, tricks, points)
 }
 
-/// The width, in points, of the sheet's one row of chances: the width of
-/// the normal curve for every contract that fits the data best by log loss
-/// (the contracts' own widths are 2.35 to 3.76).
+/// The width, in points, of the sheet's one row of chances: about the width
+/// of the normal curve for every contract that fits the data best by log
+/// loss (2.9 by `fit_points_formula`; the contracts' own widths are 2.41 to
+/// 3.77).
 pub const SHEET_WIDTH: f64 = 2.8;
 
 /// How far from the threshold the sheet's row of chances goes either way:

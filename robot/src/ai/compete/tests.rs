@@ -82,16 +82,14 @@ fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
     let samples = situation.samples(call);
     assert!(!samples.is_empty(), "{samples:?}");
-    assert!(samples.iter().all(|s| s.length >= 6), "{samples:?}");
+    let Bid::Suit(_, suit) = call else { panic!("{call:?} is not in a suit") };
+    assert!(samples.iter().all(|s| s.length[suit] >= 6), "{samples:?}");
     // A hand that makes it is among their points, and the bid shows them.
     let hand = Hand::from("S 4 H KQJT854 D K93 C 93".parse::<Cards>().unwrap());
     assert_eq!(call, situation.best(&hand));
     let (min, max) = situation.bounds(call);
     assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));
     assert!(samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
-    // Partner, responding, sees what the bidder took partner for.
-    let (assumed, _) = table.situation(&calls("1S 3H P")).unwrap().assumed(&hand).unwrap();
-    assert!(assumed > 5.0 && assumed < 15.0, "{assumed}");
 }
 
 /// When the judgement weighs an auction, the robot makes the call that it
