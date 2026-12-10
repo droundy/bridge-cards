@@ -34,6 +34,9 @@ use bridge_deck::{HandValuation, Suit};
 
 #[cfg(test)]
 mod fit;
+/// Only the tests use it, until the judgement weighs it.
+#[cfg(test)]
+mod losers;
 mod sheet;
 
 pub use sheet::{Sheet, SheetBody};

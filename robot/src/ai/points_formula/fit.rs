@@ -22,6 +22,7 @@
 //! log-likelihood is concave in the lines and the inverse width, so it has
 //! one best answer.
 
+use super::losers::quick_losers;
 use super::*;
 use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
@@ -675,4 +676,133 @@ fn fit_slam_levels() {
         }
     }
     println!("in {:.0} s", started.elapsed().as_secs_f64());
+}
+
+/// How many classes of contract [`loser_questions`] tells apart: those that
+/// the quick losers leave open, and those with one, two, or three or more
+/// quick losers too many.
+const OVER: usize = 4;
+
+/// The part of the count's chance that a contract keeps when the defenders
+/// can cash more tricks than it can spare.
+const CASHED: f64 = 0.25;
+
+/// The questions of our side's contracts to 13 tricks that have `over` quick
+/// losers too many (0 for those left open, [`OVER`] − 1 for that many or
+/// more).
+fn loser_questions(over: usize) -> impl Fn(&Record, &mut dyn FnMut(Key, bool)) + Sync {
+    move |record, question| {
+        for me in SEATS {
+            let Some(tricks) = record.solved(me) else { continue };
+            let (mine, partner) = (record.hands[me].values(), record.hands[me + 2].values());
+            let base = (8.0 * points(&mine, &partner, true)) as i16;
+            for (s, strain) in STRAINS.into_iter().enumerate() {
+                let fit = strain.map(|trumps| usize::from(mine.length[trumps] + partner.length[trumps]));
+                let amounts = amounts(&mine, &partner, strain, true);
+                let cap = 13 - quick_losers(&mine, &partner, strain);
+                for level in 0..LEVELS {
+                    if (level + FEWEST_TRICKS).saturating_sub(cap).min(OVER - 1) == over {
+                        question(Key { column: column(true, fit) as u8, level: level as u8, base, amounts }, usize::from(tricks[s]) >= level + FEWEST_TRICKS);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the quick losers add to the chances of our side's contracts.  A
+/// contract that has more quick losers than it can afford is made all the
+/// same when the defence does not cash them, so it has a chance by whether it
+/// is at a suit and how many too many there are.  It prints the log loss of:
+/// the count alone; the lesser of the count's chance and that one; that one,
+/// with the count's lines fitted again to the contracts left open; the
+/// count's chance times how often such a contract is made against how often
+/// the count says; and [`CASHED`] of the count's chance, by the count's lines
+/// as they are and fitted again to the contracts left open.  Fitted to `UNBIASED_DATA` (or the published data) and
+/// scored on it and on the held-out slam deals of `SLAM_DATA`.
+#[test]
+#[ignore = "prints the fit"]
+fn fit_quick_losers() {
+    let unbiased = match std::env::var("UNBIASED_DATA") {
+        Ok(paths) => records_in(&paths),
+        Err(_) => published_records(),
+    };
+    let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in target/slam-data/slam-*.jsonl"));
+    let (unbiased, held): (Vec<&Record>, Vec<&Record>) = (unbiased.iter().collect(), held.iter().collect());
+    println!("{} unbiased deals, {} held-out slam deals", unbiased.len(), held.len());
+    let by_over = |records: &[&Record]| -> [Vec<Group>; OVER] { std::array::from_fn(|over| grouped(records, &loser_questions(over))) };
+    let (fitted_to, scored) = (by_over(&unbiased), by_over(&held));
+    let all: Vec<Group> = fitted_to.iter().flatten().copied().collect();
+    let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
+    let alone = fit(&all, start, FIXED);
+    let gated = fit(&fitted_to[0], alone.clone(), FIXED);
+    // For each strain's kind and number of quick losers too many: how often
+    // such a contract is made, and that against how often the count says.
+    let rates: [[(f64, f64); OVER]; 2] = [false, true].map(|notrump| {
+        std::array::from_fn(|over| {
+            let of = || fitted_to[over].iter().filter(|g| g.key.column().1.is_none() == notrump);
+            let (made, count): (f64, f64) = (of().map(|g| g.made).sum(), of().map(|g| g.count).sum());
+            let said: f64 = of().map(|g| {
+                let (c, line, width) = alone.count(&g.key);
+                g.count * normal((c - line) / width)
+            }).sum();
+            (made / count, made / said)
+        })
+    });
+    for (name, rates) in ["a suit", "notrump"].into_iter().zip(rates) {
+        let written: Vec<String> = (1..OVER).map(|over| format!("{:.2}% ({:.3} of what the count says)", 100.0 * rates[over].0, rates[over].1)).collect();
+        println!("at {name}, made with one, two, three or more quick losers too many: {}", written.join(", "));
+    }
+    const MODELS: [&str; 6] = ["count alone", "the lesser", "gated, refit", "scaled", "a quarter", "quarter, refit"];
+    // A group's chance by each model.
+    let chance = |model: usize, g: &Group, over: usize| {
+        let fitted = if model == 2 || model == 5 { &gated } else { &alone };
+        let (count, line, width) = fitted.count(&g.key);
+        let p = normal((count - line) / width);
+        let (made, scale) = rates[usize::from(g.key.column().1.is_none())][over];
+        match model {
+            _ if over == 0 || model == 0 => p,
+            1 => p.min(made),
+            2 => made,
+            3 => p * scale,
+            _ => p * CASHED,
+        }
+    };
+    for (name, groups) in [("the fitted deals", &fitted_to), ("the held-out slam deals", &scored)] {
+        println!("{name}: log loss a question by tricks: {}", MODELS.join(", "));
+        let questions = || groups.iter().enumerate().flat_map(|(over, groups)| groups.iter().map(move |g| (g, over)));
+        for tricks in [Some(7), Some(9), Some(10), Some(11), Some(12), Some(13), None] {
+            let at = |g: &Group| tricks.is_none_or(|t| usize::from(g.key.level) + FEWEST_TRICKS == t);
+            let count: f64 = questions().filter(|(g, _)| at(g)).map(|(g, _)| g.count).sum();
+            let ruled: f64 = questions().filter(|(g, over)| *over > 0 && at(g)).map(|(g, _)| g.count).sum();
+            let losses: Vec<String> = (0..MODELS.len())
+                .map(|model| {
+                    let loss: f64 = questions()
+                        .filter(|(g, _)| at(g))
+                        .map(|(g, over)| {
+                            let p = chance(model, g, over).clamp(1e-9, 1.0 - 1e-9);
+                            g.made * p.ln() + (g.count - g.made) * (1.0 - p).ln()
+                        })
+                        .sum();
+                    format!("{:.4}", -loss / count)
+                })
+                .collect();
+            let label = tricks.map_or("all".to_string(), |t| t.to_string());
+            println!("  {label:>4}: {}   ({:.1}% with too many)", losses.join("  "), 100.0 * ruled / count);
+        }
+        for tricks in [12, 13] {
+            for (model, label) in MODELS.iter().enumerate() {
+                let edges = [0.02, 0.25, 0.5, 0.75, 0.9, 1.0001];
+                let mut bins = [(0.0, 0.0, 0.0); 5];
+                for (g, over) in questions().filter(|(g, _)| usize::from(g.key.level) + FEWEST_TRICKS == tricks) {
+                    let p = chance(model, g, over);
+                    if let Some(bin) = edges.windows(2).position(|e| p >= e[0] && p < e[1]) {
+                        bins[bin] = (bins[bin].0 + g.count * p, bins[bin].1 + g.count, bins[bin].2 + g.made);
+                    }
+                }
+                let written: Vec<String> = bins.iter().filter(|b| b.1 > 0.0).map(|(p, n, made)| format!("{:.0}→{:.0} ({n:.0})", 100.0 * p / n, 100.0 * made / n)).collect();
+                println!("  {tricks} tricks {label:>12}, predicted→made %: {}", written.join(", "));
+            }
+        }
+    }
 }

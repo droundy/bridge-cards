@@ -138,6 +138,30 @@ the cap allows. Each deal that does shows a case the definition misses.
 At the table, the cap is averaged over the dealt hands like everything else.
 Key-card and cue-bid answers narrow those hands, and the cap tightens with them.
 
+Built: `losers::quick_losers` (compiled for tests only until the judgement
+weighs it), from the values of the two hands.  A suit's winners are the top
+cards down to the jack that neither hand holds, no more than half of the
+cards that the hands lack, rounded up; a side suit also stops when a hand
+with trumps runs out of it; at notrump a suit runs once the winners outlast
+both hands.
+
+As a bound (`check_quick_losers`, 100,000 deals): at a suit 0.66% of
+contracts take more than it allows after the robot's lead, but only 1.6% of
+those still do with the best lead, so about 0.01% of contracts; at notrump
+2.08% and 8.6% of those, about 0.18%.  What is left is the defenders being
+unable to reach each other's winners, or blocking them.
+
+For the chances (`fit_quick_losers`), the lesser of the two does worse than
+the count alone at 12 and 13 tricks, since the robot's lead often does not
+cash: a contract with more quick losers than it can spare keeps about a
+quarter of the count's chance, much the same at a suit or notrump and
+however many too many.  A flat quarter, with the count's lines fitted again
+to the contracts left open, does best: log loss over our contracts of every
+level falls from 0.1797 to 0.1761 on 120,000 unselected deals and from
+0.2079 to 0.2008 on the held-out slam deals, with gains from the nine tricks
+of 3NT up.  13 tricks is still a little overpredicted (62% where 54% make,
+against 61% and 49% before).
+
 ### 4. The count
 
 - **Lines to 13 tricks.** The formula's lines go up to 13 tricks.
