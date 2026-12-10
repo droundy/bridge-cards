@@ -32,10 +32,11 @@ that by itself, from what the splinter shows.
   and everything is fitted again together, by maximum likelihood on double-dummy
   data. The standard formula is expected to change. Each part is kept only if it
   improves the held-out likelihood.
-- **Parts that nothing has shown are averaged.** Every part is always in the
-  pair formula. When the auction says nothing about it, its value is averaged
-  over partner's dealt hands. When a convention shows it, every dealt hand has
-  it. So a part counts in full once shown, with no switch.
+- **Average only what a player can estimate.** What the auction says nothing
+  about is averaged over partner's dealt hands, but only where a player can
+  estimate it from experience, as partner's points and trumps. Partner's short
+  suits are too noisy for that, so the count up to game leaves them out. The
+  slam count still has them, which phase 5 must settle.
 
 ## Phases
 
@@ -129,8 +130,7 @@ The tricks can't exceed 13 less the tricks the defenders can cash at once.
   from the ace down, until the shorter of our two hands runs out and can
   ruff. A void stops even the ace. Trumps count by their own top-card rule.
 - **Notrump.** Nothing can be ruffed, so this needs its own definition: the
-  defenders' run of top cards against our length in each suit. That
-  definition is still open, and the data settle it.
+  defenders' run of top cards against our length in each suit, as built below.
 
 Check it as an upper bound on the data. No deal should take more tricks than
 the cap allows. Each deal that does shows a case the definition misses.
@@ -248,7 +248,9 @@ loaders take `dir/prefix*suffix`. First result, 100,000 unbiased deals against
   to games only (`whole_questions`), the slam lines are a fit of their own
   (`slam_questions`), until the parts are settled and the whole is refitted.
 
-Done, but for the offset, the lines to 13 tricks and the cap: the count of a
+Done, but for the offset, the lines to 13 tricks and the cap, and since
+shortened (see "Done, then changed" below, so this part's weights, figures and
+thresholds are the longer count's): the count of a
 suit that our side declares has every part above but trump top honours as
 cards (both hands' trump points do as well), plus aces opposite a singleton
 and partner's unprotected honours, with weights rounded for a player
@@ -273,9 +275,10 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
   the table without it stayed the same within noise (+0.52 IMPs a deal
   undoubled, +0.11 doubled), and reading a judged auction went from about
   133 ms to 199 ms (native, one thread), which is not the counting of the new
-  parts and is not yet explained.
+  parts and was not explained.  Reading has not been timed since the count was
+  shortened.
 - A game in a major with eight trumps now has a threshold of 29 where it had
-  26, as the count is larger.
+  26, as the count is larger.  With the shorter count it is 26 again.
 - `points_formula::pair` is gone: parts that depend on both hands cannot be
   split between them, so partner's response counts each of the bidder's
   hands with its own, on the formula's own lines.
@@ -365,6 +368,10 @@ from the limits now comes within 0.1 of the dealt hands on every signal.
   already has.
 - Count slams by `SLAM_WEIGHTS`, on lines of their own, and give the sheet a
   section for them.
+- **To settle first:** `SLAM_WEIGHTS` counts partner's short suits whether or
+  not they have been shown, and not partner's trumps beyond three, so it does
+  not grow out of the count up to game.  And the count up to game gives a short
+  suit of partner's no weight even when it has been shown, as by a splinter.
 - At 12 and 13 tricks, no chance with more quick losers than can be spared
   (`losers::fewest_quick_losers` over what partner has shown, fit by fit), and
   otherwise the count's, by slam lines fitted to every contract.
