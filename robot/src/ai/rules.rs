@@ -753,10 +753,7 @@ impl Strain<'_> {
             (Kind::SmallSlam, _) => 6,
             (Kind::GrandSlam, _) => 7,
         };
-        let bid = match self.strain {
-            Some(suit) => Bid::Suit(level, suit),
-            None => Bid::NT(level),
-        };
+        let bid = Bid::contract(level, self.strain);
         self.legal().any(|b| b == bid).then_some(bid)
     }
     /// The bid that places a contract of `kind`, unless this side already
