@@ -803,3 +803,138 @@ fn fit_quick_losers() {
         }
     }
 }
+
+/// What [`score_slam_signals`] adds up for one signal and model: the log loss
+/// of the chances of 12 and of 13 tricks, the IMPs that bidding by them gains
+/// over stopping in game, and how many deals there were.
+#[derive(Clone, Copy, Default)]
+struct SlamScore {
+    loss: [f64; 2],
+    imps: f64,
+    deals: f64,
+}
+
+/// What a slam signal of partner's would tell, in [`score_slam_signals`].
+const SIGNALS: [&str; 6] = ["nothing more", "Blackwood", "cue bids", "Blackwood and cue bids", "splinter deals, nothing more", "splinter deals, the splinter"];
+
+/// Whether slam signals and quick losers help decide on a suit slam, on the
+/// held-out slam deals of `SLAM_DATA` (`SLAM_DEALS` of them, 6000).  A seat
+/// of the strong side with an eight-card fit deals partner's hand 200 times,
+/// knowing partner's high-card points within 2 and up to four of partner's
+/// trumps, and then also what a signal would show, taken from partner's real
+/// hand: the key cards (Blackwood); which side suits partner controls on the
+/// first round (cue bids); or a side suit in which partner has at most one
+/// card (a splinter, on the deals where partner has one).  It bids a grand
+/// slam when the mean chance of 13 tricks is 58% or more, else a small one
+/// when that of 12 is 50% or more, and scores that against game, not
+/// vulnerable.  By the count alone, and with the quick losers.
+#[test]
+#[ignore = "deals hands for thousands of slam deals"]
+fn score_slam_signals() {
+    use crate::ai::dealing::deal_three;
+    use crate::ai::knowledge::{imps, score};
+    use bridge_deck::{Card, Cards, HandValuation};
+    use rand::SeedableRng;
+    let unbiased = match std::env::var("UNBIASED_DATA") {
+        Ok(paths) => records_in(&paths),
+        Err(_) => published_records(),
+    };
+    let deals: usize = std::env::var("SLAM_DEALS").map_or(6000, |n| n.parse().unwrap());
+    let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in target/slam-data/slam-*.jsonl"));
+    let unbiased: Vec<&Record> = unbiased.iter().collect();
+    let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
+    let alone = fit(&grouped(&unbiased, &slam_questions), start, FIXED);
+    let gated = fit(&grouped(&unbiased, &loser_questions(0)), alone.clone(), FIXED);
+    // For each signal: the count alone, with quick losers, and both again
+    // with partner's real hand.
+    let sums = held
+        .par_iter()
+        .step_by((held.len() / deals).max(1))
+        .map(|record| {
+            let mut sums = [[SlamScore::default(); 4]; SIGNALS.len()];
+            let strong: Vec<_> = SEATS.into_iter().filter(|&seat| record.solved(seat).is_some()).collect();
+            let me = strong[record.seed as usize % strong.len()];
+            let (mine, real) = (record.hands[me].values(), record.hands[me + 2].values());
+            let (length, trumps) = Suit::ALL.into_iter().map(|s| (mine.length[s] + real.length[s], s)).max_by_key(|&(n, s)| (n, s as u8)).unwrap();
+            if length < 8 {
+                return sums;
+            }
+            let taken = usize::from(record.tricks(me)[STRAINS.iter().position(|&s| s == Some(trumps)).unwrap()]);
+            let game = if matches!(trumps, Suit::Hearts | Suit::Spades) { 4 } else { 5 };
+            let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
+            (min.hcp, max.hcp) = (real.hcp.saturating_sub(2), real.hcp + 2);
+            min.length[trumps] = real.length[trumps].min(4);
+            let side = || Suit::ALL.into_iter().filter(|&s| s != trumps);
+            let short = side().filter(|&s| real.length[s] <= 1).min_by_key(|&s| real.length[s]);
+            let any = (HandValuation::MIN, HandValuation::MAX);
+            let mut cards: Vec<Card> = (Cards::ALL - record.hands[me]).into_iter().collect();
+            let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed);
+            for (signal, sums) in sums.iter_mut().enumerate() {
+                if signal >= 4 && short.is_none() {
+                    continue;
+                }
+                let (mut min, mut max) = (min, max);
+                if signal == 1 || signal == 3 {
+                    (min.keycards[trumps], max.keycards[trumps]) = (real.keycards[trumps], real.keycards[trumps]);
+                }
+                if signal == 2 || signal == 3 {
+                    for s in side() {
+                        (min.first_round_control[s], max.first_round_control[s]) = (real.first_round_control[s], real.first_round_control[s]);
+                    }
+                }
+                if let (5, Some(short)) = (signal, short) {
+                    max.length[short] = 1;
+                }
+                let partners = deal_three(&mut cards, [&(min, max), &any, &any], 200, 40_000, &mut rng);
+                if partners.is_empty() {
+                    continue;
+                }
+                // The chances of 12 and 13 tricks opposite `partner`.
+                let chances = |partner: &HandValuation, losers: bool| -> [f64; 2] {
+                    let fitted = if losers { &gated } else { &alone };
+                    let count = whole_count(&mine, partner, Some(trumps), true);
+                    let (lines, width) = fitted.table.column(true, Some(usize::from(mine.length[trumps] + partner.length[trumps])));
+                    let spare = 13 - quick_losers(&mine, partner, Some(trumps));
+                    [12, 13].map(|tricks| normal((count - lines[tricks - FEWEST_TRICKS]) / width) * if losers && tricks > spare { CASHED } else { 1.0 })
+                };
+                for (model, sums) in sums.iter_mut().enumerate() {
+                    let (losers, seen) = (model % 2 == 1, model >= 2);
+                    let p = if seen {
+                        chances(&real, losers)
+                    } else {
+                        let mut p = [0.0; 2];
+                        for partner in &partners {
+                            let q = chances(partner, losers);
+                            p = [p[0] + q[0], p[1] + q[1]];
+                        }
+                        p.map(|p| p / partners.len() as f64)
+                    };
+                    for (i, tricks) in [12, 13].into_iter().enumerate() {
+                        let p = p[i].clamp(1e-6, 1.0 - 1e-6);
+                        sums.loss[i] -= if taken >= tricks { p.ln() } else { (1.0 - p).ln() };
+                    }
+                    let level = if p[1] >= 0.58 { 7 } else if p[0] >= 0.5 { 6 } else { game };
+                    sums.imps += f64::from(imps(score(level, Some(trumps), false, taken) - score(game, Some(trumps), false, taken)));
+                    sums.deals += 1.0;
+                }
+            }
+            sums
+        })
+        .reduce(
+            || [[SlamScore::default(); 4]; SIGNALS.len()],
+            |mut a, b| {
+                for (a, b) in a.iter_mut().flatten().zip(b.iter().flatten()) {
+                    a.loss = [a.loss[0] + b.loss[0], a.loss[1] + b.loss[1]];
+                    a.imps += b.imps;
+                    a.deals += b.deals;
+                }
+                a
+            },
+        );
+    println!("IMPs a deal over stopping in game, and the log loss of 12 and 13 tricks: by the count alone, then with quick losers");
+    for (name, sums) in SIGNALS.iter().zip(sums) {
+        let cell = |s: SlamScore| format!("{:+.2} IMPs, {:.3} {:.3}", s.imps / s.deals, s.loss[0] / s.deals, s.loss[1] / s.deals);
+        println!("{name:>30} ({:.0} deals): {}  |  {}", sums[0].deals, cell(sums[0]), cell(sums[1]));
+        println!("{:>43} {}  |  {}", "seeing partner's hand:", cell(sums[2]), cell(sums[3]));
+    }
+}

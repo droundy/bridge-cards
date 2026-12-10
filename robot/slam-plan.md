@@ -170,6 +170,27 @@ gives 0.2053 to 0.2027 and 0.3104 to 0.2941.  So it is not worth weighing for
 games.  Whether it is for slams, once key cards and controls have narrowed
 partner's hand, is not measured.
 
+**With slam signals** (`score_slam_signals`, 5,589 held-out slam deals with an
+eight-card fit): a seat knows partner's high-card points within 2 and up to
+four trumps, then what a signal would show from partner's real hand, and bids
+by the mean chance over 200 dealt hands.  IMPs a deal over stopping in game,
+by the count alone / with quick losers:
+
+| Partner has shown | Count alone | With quick losers |
+|---|---|---|
+| nothing more | +2.76 | +2.94 |
+| key cards | +2.96 | +3.05 |
+| side suits with first-round control | +2.90 | +2.95 |
+| both | +3.02 | +3.15 |
+| (seeing partner's hand) | +3.05 | +3.65 |
+| a splinter, on the 2,553 deals with one | +3.04 (from +2.71) | +3.28 (from +2.78) |
+| (seeing partner's hand, those deals) | +3.48 | +4.27 |
+
+So the signals help, the count by itself uses them (a splinter gains with no
+code for it), and quick losers add about 0.1 to 0.2 IMPs a deal.  The signals
+here are free and true: no auction is played, and what asking costs or
+reveals is not weighed.
+
 ### 4. The count
 
 - **Lines to 13 tricks.** The formula's lines go up to 13 tricks.
