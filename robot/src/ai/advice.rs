@@ -1158,7 +1158,7 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
     let what = match part {
         compete::Part::Short => "your short suits",
         compete::Part::PartnerTrumps => "partner's trumps beyond three",
-        compete::Part::PartnerShort => "partner's short suits",
+        compete::Part::PartnerShort => "partner's shown short suit",
         compete::Part::Stack => "your side's stack of their trumps",
         compete::Part::Unprotected => "your unprotected honours",
         compete::Part::PartnerUnprotected => "partner's unprotected honours",

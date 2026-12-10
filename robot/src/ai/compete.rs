@@ -282,7 +282,7 @@ impl Situation {
     /// `strain`, ours if `ours`, for `hand`: the mean over partner's hands.
     pub(crate) fn part(&self, hand: &Hand, part: Part, strain: Option<Suit>, ours: bool) -> f64 {
         let partners = self.partners(hand.cards);
-        partners.iter().map(|p| whole_parts(hand, p, strain, ours).1[part as usize]).sum::<f64>() / partners.len() as f64
+        partners.iter().map(|p| whole_parts(hand, p, &self.shown[1].1, strain, ours).1[part as usize]).sum::<f64>() / partners.len() as f64
     }
 
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
@@ -319,7 +319,7 @@ impl Situation {
         for partner in partners.iter() {
             // The declaring side's count of a contract in `strain`.
             let count = |ours: bool, strain: Option<Suit>| {
-                let (points, parts) = whole_parts(mine, partner, strain, ours);
+                let (points, parts) = whole_parts(mine, partner, &self.shown[1].1, strain, ours);
                 let left_out = without.map_or(0.0, |part| parts[part as usize]);
                 points + parts.iter().sum::<f64>() - left_out
             };
@@ -380,7 +380,7 @@ impl Situation {
         let share = 1.0 / samples.len() as f64;
         let doubling = self.opponents_have_shown_strength();
         for bidder in samples {
-            let count = whole_count(mine, bidder, strain, true);
+            let count = whole_count(mine, bidder, &self.shown[1].1, strain, true);
             let fit = strain.map(|suit| usize::from(mine.length[suit]) + usize::from(bidder.length[suit]));
             let chances = at_least(fit, |t| chance_at(Counting::Whole, Play::Real, true, fit, t, count));
             let passed = competing_outcomes(standing, doubling, &chances);

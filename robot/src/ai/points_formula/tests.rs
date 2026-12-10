@@ -14,7 +14,7 @@ fn the_normal_curve_is_right() {
 #[test]
 fn honours_and_short_suits_count_as_the_tables_say() {
     let hand: Cards = "S K H Q2 D J9876 C A98765".parse().unwrap();
-    let unprotected = amounts(&hand.values(), &HandValuation::MIN, None, true)[Part::Unprotected as usize];
+    let unprotected = amounts(&hand.values(), &HandValuation::MIN, &HandValuation::MAX, None, true)[Part::Unprotected as usize];
     assert_eq!(3, unprotected, "2 of the singleton king and 1 of the doubleton queen");
     // With four trumps a doubleton is 1½, a singleton 3 and a void 4½, each
     // less 1 for each trump fewer.
@@ -29,20 +29,26 @@ fn each_part_counts_what_it_says() {
     // singleton, and partner the ace of diamonds opposite my void.
     let mine: Cards = "S AK432 H KQ32 C 5432".parse().unwrap();
     let partner: Cards = "S QJ65 H 4 D A5432 C A76".parse().unwrap();
-    let amounts = amounts(&mine.values(), &partner.values(), Some(Suit::Spades), true);
-    let of = |part: Part| amounts[part as usize];
-    // My void with five trumps, and partner's singleton with four.
-    assert_eq!((9, 6), (of(Part::Short), of(Part::PartnerShort)));
-    // The king and queen opposite partner's singleton, and partner's ace
-    // opposite my void.
-    assert_eq!(3, of(Part::Unneeded));
-    assert_eq!(1, of(Part::PartnerTrumps));
-    assert_eq!((0, 0), (of(Part::Unprotected), of(Part::PartnerUnprotected)));
+    let (mine, partner) = (mine.values(), partner.values());
+    let mut shown = HandValuation::MAX;
+    shown.length[Suit::Hearts] = 1;
+    let of = |shown: &HandValuation, part: Part| amounts(&mine, &partner, shown, Some(Suit::Spades), true)[part as usize];
+    // My void with five trumps, and partner's singleton with four once it has
+    // been shown.
+    assert_eq!((9, 6), (of(&shown, Part::Short), of(&shown, Part::PartnerShort)));
+    assert_eq!(0, of(&HandValuation::MAX, Part::PartnerShort));
+    // Partner's ace opposite my void, and once the singleton is shown, the
+    // king and queen opposite it.
+    assert_eq!((1, 3), (of(&HandValuation::MAX, Part::Unneeded), of(&shown, Part::Unneeded)));
+    assert_eq!(1, of(&shown, Part::PartnerTrumps));
+    assert_eq!((0, 0), (of(&shown, Part::Unprotected), of(&shown, Part::PartnerUnprotected)));
     // 12 and 11 high-card points, 4½ for my void and 1 for partner's fourth
-    // trump; for a slam both hands' 7½ of short suits, and 3 less for what
-    // could have been ruffed.
-    assert_eq!(23.0 + 4.5 + 1.0, whole_count(&mine.values(), &partner.values(), Some(Suit::Spades), true));
-    assert_eq!(23.0 + 7.5 - 3.0, slam_count(&mine.values(), &partner.values(), Some(Suit::Spades), true));
+    // trump, with 3 more for the singleton once shown; and for a slam, less
+    // what could have been ruffed.
+    let count = |shown| whole_count(&mine, &partner, shown, Some(Suit::Spades), true);
+    assert_eq!((23.0 + 4.5 + 1.0, 23.0 + 4.5 + 1.0 + 3.0), (count(&HandValuation::MAX), count(&shown)));
+    let slam = |shown| slam_count(&mine, &partner, shown, Some(Suit::Spades), true);
+    assert_eq!((23.0 + 5.5 - 1.0, 23.0 + 8.5 - 3.0), (slam(&HandValuation::MAX), slam(&shown)));
 }
 
 #[test]
@@ -329,8 +335,8 @@ fn score_two_stage_formula() {
                 let calls = [1, 2, 3].map(|k| (0..history.len()).filter(|&i| record.dealer + i == moment.seat + k).collect::<Vec<_>>());
                 let replay = Replay::new(record.system.table(), history, &calls, [Cards::EMPTY; 3]);
                 let deals = closest(knowledge.deals(&mut rng, dealt * OVERSAMPLE), dealt, |d| replay.calls_missed(&[d[1], d[2], d[3]]));
-                let partners: Vec<Knowledge> = deals.iter().map(|d| Knowledge::exact(knowledge.hand, d[2])).collect();
-                let real = Knowledge::exact(knowledge.hand, record.hands[moment.seat + 2]);
+                let partners: Vec<Knowledge> = deals.iter().map(|d| knowledge.dealt(d[2])).collect();
+                let real = knowledge.dealt(record.hands[moment.seat + 2]);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
                         let taken = usize::from(record.tricks(declarer.seat(moment.seat))[s]);

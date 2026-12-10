@@ -37,9 +37,6 @@ mod fit;
 /// Only the tests use it, until the judgement weighs it.
 #[cfg(test)]
 mod losers;
-/// Only the tests use it: the count worked from what has been shown.
-#[cfg(test)]
-mod shown;
 mod sheet;
 
 pub use sheet::{Sheet, SheetBody};
@@ -98,9 +95,11 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 ///
 /// When the seat's side declares a suit, to the two hands' high-card points
 /// add the seat's short suits outside trumps (a doubleton 1½, a singleton 3,
-/// a void 4½, each less 1 for each trump it holds fewer than 4) and 1 for
-/// each of partner's trumps beyond three.  So the two partners count the same
-/// contract differently, each from its own seat.  At notrump the high-card
+/// a void 4½, each less 1 for each trump it holds fewer than 4), 1 for
+/// each of partner's trumps beyond three, and, counted as the seat's own are,
+/// by partner's trumps, each side suit that the calls have shown partner to
+/// have at most one card of.  So the two partners count the same contract
+/// differently, each from its own seat.  At notrump the high-card
 /// points are the count.  When the opponents declare, their points are 40
 /// less ours, less 1 at a suit for each trump of a stack of ours (more than
 /// half of our trumps in their suit in one of our hands).  These are the
@@ -111,22 +110,25 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
     let partner = &knowledge.partner.0;
     match counting {
         Counting::Hcp => points(&values, partner, declarer.ours()),
-        Counting::Whole => whole_count(&values, partner, strain, declarer.ours()),
+        Counting::Whole => whole_count(&values, partner, &knowledge.partner_shows, strain, declarer.ours()),
     }
 }
 
 /// [`count`] in whole points, from the values of the seat's hand, `mine`,
 /// and of partner's whole hand, `partner`, for `strain` declared by our side
-/// if `ours`.
-pub fn whole_count(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
-    let (points, parts) = whole_parts(mine, partner, strain, ours);
+/// if `ours`.  `shown` is the most that the calls have shown of partner's
+/// hand ([`HandValuation::MAX`] when nothing), which says which of partner's
+/// short suits the seat knows of.
+pub fn whole_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
+    let (points, parts) = whole_parts(mine, partner, shown, strain, ours);
     points + parts.iter().sum::<f64>()
 }
 
 /// A part of a count beyond the two hands' high-card points.  The first
-/// three make the count up to game ([`WEIGHTS`]), which reads of partner only
-/// what the auction tends to tell, points and trumps; the rest are for slams,
-/// where there is time to go through the hand suit by suit.
+/// four make the count up to game ([`WEIGHTS`]), which reads of partner only
+/// what the auction tends to tell, points and trumps, and the short suits
+/// that it has told; the rest are taken off for slams, where there is time to
+/// go through the hand suit by suit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     /// The seat's short suits, as its trumps can ruff in them.
@@ -135,7 +137,8 @@ pub(crate) enum Part {
     PartnerTrumps,
     /// A stack of our trumps in the opponents' suit.
     Stack,
-    /// Partner's short suits, as partner's trumps can ruff in them.
+    /// Partner's short suits that have been shown, as partner's trumps can
+    /// ruff in them.
     PartnerShort,
     /// The seat's high cards that are not protected.
     Unprotected,
@@ -171,23 +174,23 @@ pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
 
 /// What each [`Part`] adds to the count up to game for each unit of its
 /// [`amounts`], by the [`kind`] of question.  The short suits' amounts are in
-/// half points, so their weight of ½ counts them in full.  Partner's short
-/// suits are left out, since a player can seldom tell them, and partner's
-/// trumps beyond three stand for them (left free to fit, a trump is worth
-/// about 1½).  The parts for slams add little here.
+/// half points, so their weight of ½ counts them in full.  A player can
+/// seldom tell partner's short suits, so they count only once shown, and
+/// partner's trumps beyond three stand for the rest (left free to fit, a
+/// trump is worth about 1½).  The parts for slams add little here.
 pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.5, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0],
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
     [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
 ];
 
-/// The [`WEIGHTS`] of the count for slams: both hands' short suits, less the
+/// The [`WEIGHTS`] of the count for slams: those up to game, less the
 /// honours that are not protected and those that could have been ruffed
 /// anyway.  Only the tests use it, until the judgement weighs slams.
 #[cfg(test)]
 pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 0.0, 0.0, 0.5, -0.5, -0.5, -1.0],
+    [0.5, 1.0, 0.0, 0.5, -0.5, -0.5, -1.0],
     [0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0],
     [0.0, 0.0, -1.0, 0.0, 0.5, 0.0, 0.0],
     [0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0],
@@ -195,8 +198,8 @@ pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = [
 
 /// The count for slams: [`whole_count`] by [`SLAM_WEIGHTS`].
 #[cfg(test)]
-pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
-    let amounts = amounts(mine, partner, strain, ours);
+pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
+    let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = SLAM_WEIGHTS[kind(strain.is_none(), ours)];
     points(mine, partner, ours) + amounts.iter().zip(weights).map(|(&amount, weight)| weight * f64::from(amount)).sum::<f64>()
 }
@@ -208,11 +211,13 @@ pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, strain: 
 /// its side suits, in halves ([`short_halves`]); each hand's points outside
 /// trumps that are not
 /// protected; and the kings and queens opposite the other hand's singleton or
-/// void, and the aces opposite a void.  Elsewhere: the seat's points that are
+/// void, and the aces opposite a void.  Partner's short suits are only those
+/// in which `shown` allows partner one card at most, for the short points and
+/// for the seat's honours opposite them alike.  Elsewhere: the seat's points that are
 /// not protected, and at a suit of theirs the trumps of our stack
 /// ([`stack`]).  Every amount is 0 where no count weighs it for the kind of
 /// question.
-pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; PARTS] {
+pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; PARTS] {
     let mut amounts = [0; PARTS];
     let unprotected = |hand: &HandValuation| -> u8 { Suit::ALL.into_iter().map(|s| hand.unprotected_in_suit[s]).sum() };
     amounts[Part::Unprotected as usize] = unprotected(mine);
@@ -228,6 +233,9 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, strain: Opt
     amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
     for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
         for (hand, other, short) in [(mine, partner, Part::Short), (partner, mine, Part::PartnerShort)] {
+            if short == Part::PartnerShort && shown.length[suit] > 1 {
+                continue;
+            }
             amounts[short as usize] += short_halves(usize::from(hand.length[trumps]), usize::from(hand.length[suit]));
             // What the other hand's honours in the suit are worth opposite
             // this one's shortness in it.
@@ -250,9 +258,9 @@ pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) 
 
 /// [`whole_count`] in its parts: the declaring side's high-card points, and
 /// what each [`Part`] adds, in the order of [`Part::ALL`].
-pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
-    let amounts = amounts(mine, partner, strain, ours);
+    let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = WEIGHTS[kind(strain.is_none(), ours)];
     (points, std::array::from_fn(|p| weights[p] * f64::from(amounts[p])))
 }

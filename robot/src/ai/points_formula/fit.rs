@@ -24,6 +24,7 @@
 
 use super::losers::fewest_quick_losers;
 use super::*;
+use bridge_deck::HandValuation;
 use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -382,16 +383,16 @@ fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
 /// [`WHOLE`].  A column's width is shared by all its levels, so the lines
 /// that it is fitted with are not the same as when more levels are fitted.
 fn whole_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
-    whole_questions_to(record, question, |ours, fit| WHOLE.column(ours, fit).0.len());
+    whole_questions_to(record, question, &HandValuation::MAX, |ours, fit| WHOLE.column(ours, fit).0.len());
 }
 
 /// [`whole_questions`] to 13 tricks, for the lines of slams.
 fn slam_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
-    whole_questions_to(record, question, |_, _| LEVELS);
+    whole_questions_to(record, question, &HandValuation::MAX, |_, _| LEVELS);
 }
 
 /// [`whole_questions`] at each column's levels up to `levels`.
-fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), levels: impl Fn(bool, Option<usize>) -> usize) {
+fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), shown: &HandValuation, levels: impl Fn(bool, Option<usize>) -> usize) {
     for me in SEATS {
         let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
         let (mine, partner) = (knowledge.hand.values(), knowledge.partner.0);
@@ -399,35 +400,13 @@ fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), leve
             let base = (8.0 * points(&mine, &partner, ours)) as i16;
             for (s, strain) in STRAINS.into_iter().enumerate() {
                 let fit = knowledge.trumps(strain, declarer);
-                let amounts = amounts(&mine, &partner, strain, ours);
+                let amounts = amounts(&mine, &partner, shown, strain, ours);
                 let Some(taken) = record.solved(declarer.seat(me)).map(|tricks| usize::from(tricks[s])) else { continue };
                 for level in 0..levels(ours, fit) {
                     question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
                 }
             }
         }
-    }
-}
-
-/// The chance of `tricks` that the slam count gives by lines to 13 tricks
-/// fitted to `records`: of a count, for our side or theirs and its trumps.
-pub(super) fn slam_chances(records: &[&Record]) -> impl Fn(f64, bool, Option<usize>, usize) -> f64 + Sync {
-    let start = Fitted::new(&FitTable::from(&WHOLE), SLAM_WEIGHTS);
-    let fitted = fit(&grouped(records, &slam_questions), start, FIXED);
-    move |count, ours, trumps, tricks| {
-        let (lines, width) = fitted.table.column(ours, trumps);
-        normal((count - lines[tricks - FEWEST_TRICKS]) / width)
-    }
-}
-
-/// The line and width of each question, to 13 tricks, of the count by
-/// `weights`, fitted to `records`.
-pub(super) fn slam_lines(records: &[&Record], weights: [[f64; PARTS]; 4]) -> impl Fn(bool, Option<usize>, usize) -> (f64, f64) + Sync {
-    let start = Fitted::new(&FitTable::from(&WHOLE), weights);
-    let fitted = fit(&grouped(records, &slam_questions), start, FIXED);
-    move |ours, trumps, tricks| {
-        let (lines, width) = fitted.table.column(ours, trumps);
-        (lines[tricks - FEWEST_TRICKS], width)
     }
 }
 
@@ -556,7 +535,10 @@ fn fit_points_formula() {
     let whole = fit(&groups, Fitted::new(&FitTable::from(&WHOLE), WEIGHTS), FIXED);
     let levels = |ours, fit| WHOLE.column(ours, fit).0.len();
     print_lines("the whole count, by the formula's weights", &whole, &WHOLE, levels);
-    let free = WEIGHTS.map(|kind| kind.map(|w| w != 0.0));
+    let mut free = WEIGHTS.map(|kind| kind.map(|w| w != 0.0));
+    // Nothing is shown to the fit, so partner's short suits never count in it
+    // (`score_slam_signals` scores them).
+    free[0][Part::PartnerShort as usize] = false;
     let freed = fit(&groups, whole.clone(), free);
     println!("the weights left free: log loss {:.5} a question ({:+.5} against the formula's weights)", freed.loss(), freed.loss() - whole.loss());
     for (k, name) in KINDS.iter().enumerate() {
@@ -692,20 +674,14 @@ fn fit_slam_levels() {
     println!("in {:.0} s", started.elapsed().as_secs_f64());
 }
 
-#[derive(Clone, Copy, Default)]
-struct SlamScore {
-    loss: [f64; 2],
-    imps: f64,
-    deals: f64,
-}
-
-/// How [`score_slam_signals`] judges the chances: the count alone, and the
-/// count with none for a slam that has more quick losers than it can spare,
-/// counted as a player does, the fewest that what partner has shown allows
-/// ([`fewest_quick_losers`]).  Both by the lines fitted to every contract.
-/// Then the same two with the count worked straight from partner's limits
-/// ([`super::shown`]) in place of the one averaged over dealt hands.
-const RULES: [&str; 4] = ["count alone", "shown losers", "from limits", "from limits and losers"];
+/// How [`score_slam_signals`] judges the chances: by the old count, which
+/// had both hands' short suits whether shown or not and not partner's trumps,
+/// and by the count of [`SLAM_WEIGHTS`], which grows out of the count up to
+/// game; each alone, and with none for a slam that has more quick losers
+/// than it can spare, counted as a player does, the fewest that what partner
+/// has shown allows ([`fewest_quick_losers`]).  Both by lines fitted to
+/// every contract.
+const RULES: [&str; 4] = ["old count", "old, shown losers", "count", "count, shown losers"];
 
 /// What a slam signal of partner's would tell, in [`score_slam_signals`].
 const SIGNALS: [&str; 7] = ["nothing more", "Blackwood", "cue bids", "Blackwood and cue bids", "splinter deals, nothing more", "splinter deals, the splinter", "Blackwood with voids"];
@@ -781,17 +757,16 @@ fn slam_deal(record: &Record) -> Option<SlamDeal> {
 /// hand: the key cards (Blackwood); which side suits partner controls on the
 /// first round (cue bids); or a side suit in which partner has at most one
 /// card, and no honour above the jack (a splinter, on the deals where partner
-/// has one).  It bids a grand
-/// slam when the mean chance of 13 tricks is 58% or more, else a small one
-/// when that of 12 is 50% or more, and scores that against game, not
-/// vulnerable.  By each of the [`RULES`].  The last signal is a reply to
-/// Blackwood that also shows a void or denies one.
+/// has one).  The last signal is a reply to Blackwood that also shows a void
+/// or denies one.  It bids a grand slam when the mean chance of 13 tricks is
+/// 58% or more, else a small one when that of 12 is 50% or more, and scores
+/// that against game, not vulnerable.  By each of the [`RULES`].
 #[test]
 #[ignore = "deals hands for thousands of slam deals"]
 fn score_slam_signals() {
     use crate::ai::dealing::deal_three;
     use crate::ai::knowledge::{imps, score};
-    use bridge_deck::{Card, Cards, HandValuation};
+    use bridge_deck::{Card, Cards};
     use rand::SeedableRng;
     let unbiased = match std::env::var("UNBIASED_DATA") {
         Ok(paths) => records_in(&paths),
@@ -800,51 +775,50 @@ fn score_slam_signals() {
     let deals: usize = std::env::var("SLAM_DEALS").map_or(6000, |n| n.parse().unwrap());
     let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in target/slam-data/slam-*.jsonl"));
     let unbiased: Vec<&Record> = unbiased.iter().collect();
-    let start = Fitted::new(&FitTable::from(&WHOLE), SLAM_WEIGHTS);
-    let alone = fit(&grouped(&unbiased, &slam_questions), start, FIXED);
-    let from_limits = super::shown::Model {
-        weights: SLAM_WEIGHTS,
-        line: |ours, fit, tricks: usize| {
-            let (lines, width) = alone.table.column(ours, fit);
-            (lines[tricks - FEWEST_TRICKS], width)
-        },
+    // The old count's weights, and what it took to be shown: everything.
+    let old_weights = [[0.5, 0.0, 0.0, 0.5, -0.5, -0.5, -1.0], SLAM_WEIGHTS[1], SLAM_WEIGHTS[2], SLAM_WEIGHTS[3]];
+    let fitted = |weights, shown: HandValuation| {
+        let questions = move |record: &Record, question: &mut dyn FnMut(Key, bool)| whole_questions_to(record, question, &shown, |_, _| LEVELS);
+        fit(&grouped(&unbiased, &questions), Fitted::new(&FitTable::from(&WHOLE), weights), FIXED)
     };
-    // For each signal: each rule over partner's dealt hands, then each with
-    // partner's real hand.
-    let sums = held
+    let lines = [fitted(old_weights, HandValuation::MIN), fitted(SLAM_WEIGHTS, HandValuation::MAX)];
+    // For each deal and signal: by each rule over partner's dealt hands, then
+    // by each with partner's real hand, the log loss of 12 and of 13 tricks
+    // and the IMPs gained over game.
+    type Results = [Option<[[f64; 3]; 2 * RULES.len()]>; SIGNALS.len()];
+    let results: Vec<Results> = held
         .par_iter()
         .step_by((held.len() / deals).max(1))
-        .map(|record| {
-            let mut sums = [[SlamScore::default(); 2 * RULES.len()]; SIGNALS.len()];
-            let Some(SlamDeal { me, mine, real, trumps, taken, game, shown }) = slam_deal(record) else { return sums };
+        .filter_map(|record| {
+            let SlamDeal { me, mine, real, trumps, taken, game, shown } = slam_deal(record)?;
             let any = (HandValuation::MIN, HandValuation::MAX);
             let mut cards: Vec<Card> = (Cards::ALL - record.hands[me]).into_iter().collect();
             let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed);
-            for (shown, sums) in shown.into_iter().zip(&mut sums) {
-                let Some((min, max)) = shown else { continue };
+            Some(shown.map(|shown| {
+                let (min, max) = shown?;
                 let partners = deal_three(&mut cards, [&(min, max), &any, &any], 200, 40_000, &mut rng);
                 if partners.is_empty() {
-                    continue;
+                    return None;
                 }
-                // The count's chances of 12 and 13 tricks opposite `partner`.
-                let chances = |partner: &HandValuation| -> [f64; 2] {
-                    let count = slam_count(&mine, partner, Some(trumps), true);
-                    let (lines, width) = alone.table.column(true, Some(usize::from(mine.length[trumps] + partner.length[trumps])));
+                // A count's chances of 12 and 13 tricks opposite `partner`.
+                let chances = |new: usize, partner: &HandValuation, most: &HandValuation| -> [f64; 2] {
+                    let (weights, most) = if new == 0 { (old_weights, &HandValuation::MIN) } else { (SLAM_WEIGHTS, most) };
+                    let amounts = amounts(&mine, partner, most, Some(trumps), true);
+                    let count = points(&mine, partner, true) + amounts.iter().zip(weights[0]).map(|(&a, w)| w * f64::from(a)).sum::<f64>();
+                    let (lines, width) = lines[new].table.column(true, Some(usize::from(mine.length[trumps] + partner.length[trumps])));
                     [12, 13].map(|tricks| normal((count - lines[tricks - FEWEST_TRICKS]) / width))
                 };
-                let mut dealt = [0.0; 2];
-                for partner in &partners {
-                    let q = chances(partner);
-                    dealt = [dealt[0] + q[0], dealt[1] + q[1]];
-                }
-                let dealt = dealt.map(|p| p / partners.len() as f64);
-                for (model, sums) in sums.iter_mut().enumerate() {
+                Some(std::array::from_fn(|model| {
                     let (rule, seen) = (model % RULES.len(), model >= RULES.len());
-                    let partner = if seen { (real, real) } else { (min, max) };
-                    let known = super::shown::Seen { mine, partner, left: any, right: any };
-                    let mut p = match rule / 2 {
-                        0 => if seen { chances(&real) } else { dealt },
-                        _ => [12, 13].map(|tricks| super::shown::expected_chance(&known, Some(trumps), true, tricks, &from_limits)),
+                    let mut p = if seen {
+                        chances(rule / 2, &real, &real)
+                    } else {
+                        let mut sum = [0.0; 2];
+                        for partner in &partners {
+                            let q = chances(rule / 2, partner, &max);
+                            sum = [sum[0] + q[0], sum[1] + q[1]];
+                        }
+                        sum.map(|p| p / partners.len() as f64)
                     };
                     if rule % 2 == 1 {
                         let (min, max) = if seen { (&real, &real) } else { (&min, &max) };
@@ -855,33 +829,44 @@ fn score_slam_signals() {
                             }
                         }
                     }
-                    for (i, tricks) in [12, 13].into_iter().enumerate() {
-                        let p = p[i].clamp(1e-6, 1.0 - 1e-6);
-                        sums.loss[i] -= if taken >= tricks { p.ln() } else { (1.0 - p).ln() };
-                    }
+                    let loss = [12, 13].map(|tricks| {
+                        let p = p[tricks - 12].clamp(1e-6, 1.0 - 1e-6);
+                        -if taken >= tricks { p.ln() } else { (1.0 - p).ln() }
+                    });
                     let level = if p[1] >= 0.58 { 7 } else if p[0] >= 0.5 { 6 } else { game };
-                    sums.imps += f64::from(imps(score(level, Some(trumps), false, taken) - score(game, Some(trumps), false, taken)));
-                    sums.deals += 1.0;
-                }
-            }
-            sums
+                    [loss[0], loss[1], f64::from(imps(score(level, Some(trumps), false, taken) - score(game, Some(trumps), false, taken)))]
+                }))
+            }))
         })
-        .reduce(
-            || [[SlamScore::default(); 2 * RULES.len()]; SIGNALS.len()],
-            |mut a, b| {
-                for (a, b) in a.iter_mut().flatten().zip(b.iter().flatten()) {
-                    a.loss = [a.loss[0] + b.loss[0], a.loss[1] + b.loss[1]];
-                    a.imps += b.imps;
-                    a.deals += b.deals;
-                }
-                a
-            },
-        );
+        .collect();
+    // The mean, and its standard error, of what `of` gives of each deal.
+    let mean = |of: &dyn Fn(&Results) -> Option<f64>| {
+        let mut paired = Paired::default();
+        results.iter().filter_map(of).for_each(|x| paired.add(x));
+        let (mean, error) = paired.mean();
+        (mean, error, paired.n)
+    };
     println!("IMPs a deal over stopping in game (and the log loss of 12 and of 13 tricks), by each rule: {}", RULES.join(", "));
-    for (name, sums) in SIGNALS.iter().zip(sums) {
-        for (who, sums) in [(*name, &sums[..RULES.len()]), ("seeing partner's hand", &sums[RULES.len()..])] {
-            let cells: Vec<String> = sums.iter().map(|s| format!("{:+.2} ({:.3} {:.3})", s.imps / s.deals, s.loss[0] / s.deals, s.loss[1] / s.deals)).collect();
-            println!("{who:>30} [{:.0}]: {}", sums[0].deals, cells.join("  "));
+    for (signal, name) in SIGNALS.iter().enumerate() {
+        for (who, first) in [(*name, 0), ("seeing partner's hand", RULES.len())] {
+            let cells: Vec<String> = (first..first + RULES.len())
+                .map(|m| {
+                    let of = |k: usize| mean(&|r| r[signal].map(|s| s[m][k])).0;
+                    format!("{:+.2} ({:.3} {:.3})", of(2), of(0), of(1))
+                })
+                .collect();
+            println!("{who:>30} [{:.0}]: {}", mean(&|r| r[signal].map(|_| 0.0)).2, cells.join("  "));
+        }
+        let change = |from: usize, to: usize| {
+            let (mean, error, _) = mean(&|r| r[signal].map(|s| s[to][2] - s[from][2]));
+            format!("{mean:+.3} ± {error:.3}")
+        };
+        println!("{:>30} new for old {}, with losers {}; losers {}", "changes", change(0, 2), change(1, 3), change(2, 3));
+        // What the signal is worth, on the same deals as nothing more.
+        let (base, signals) = if signal == 5 { (4, true) } else { (0, signal != 0 && signal != 4) };
+        if signals {
+            let (mean, error, _) = mean(&|r| Some(r[signal]?[3][2] - r[base]?[3][2]));
+            println!("{:>30} {mean:+.3} ± {error:.3}", "worth of the signal");
         }
     }
 }
@@ -899,123 +884,9 @@ impl Paired {
         (self.sum, self.squares, self.n) = (self.sum + x, self.squares + x * x, self.n + 1.0);
     }
 
-    fn join(self, other: Paired) -> Paired {
-        Paired { sum: self.sum + other.sum, squares: self.squares + other.squares, n: self.n + other.n }
-    }
-
     /// The mean and its standard error.
     fn mean(&self) -> (f64, f64) {
         let mean = self.sum / self.n;
         (mean, ((self.squares / self.n - mean * mean).max(0.0) / (self.n - 1.0)).sqrt())
-    }
-}
-
-/// What a short suit that partner has shown should add to the count up to
-/// game, and what the seat's own honours opposite it should take off, on the
-/// deals of `UNBIASED_DATA` where partner has such a suit beside four trumps.
-/// The seat knows partner's high-card points within 2, four or more trumps,
-/// and the short suit, and deals partner's hand 200 times.
-#[test]
-#[ignore = "deals hands for thousands of deals"]
-fn score_shown_shortness() {
-    use crate::ai::dealing::deal_three;
-    use crate::ai::knowledge::{imps, score};
-    use bridge_deck::{Card, Cards, HandValuation};
-    use rand::SeedableRng;
-    let records = match std::env::var("UNBIASED_DATA") {
-        Ok(paths) => records_in(&paths),
-        Err(_) => published_records(),
-    };
-    // Added for each half of a short point, and for each honour wasted.
-    const VARIANTS: [(f64, f64); 9] = [(0.0, 0.0), (0.25, 0.0), (0.5, 0.0), (0.0, -0.5), (0.25, -0.5), (0.5, -0.5), (0.0, -1.0), (0.25, -1.0), (0.5, -1.0)];
-    #[derive(Clone, Copy, Default)]
-    struct Tally {
-        loss: Paired,
-        imps: Paired,
-        loss_change: Paired,
-        imps_change: Paired,
-    }
-    let tallies = records
-        .par_iter()
-        .filter_map(|record| {
-            let candidates: Vec<_> = SEATS
-                .into_iter()
-                .filter_map(|me| {
-                    let (mine, real) = (record.hands[me].values(), record.hands[me + 2].values());
-                    let (length, trumps) = Suit::ALL.into_iter().map(|s| (mine.length[s] + real.length[s], s)).max_by_key(|&(n, s)| (n, s as u8)).unwrap();
-                    let short = Suit::ALL.into_iter().filter(|&s| s != trumps && real.length[s] <= 1 && real.hcp_in_suit[s] <= 1).min_by_key(|&s| real.length[s])?;
-                    (length >= 8 && real.length[trumps] >= 4).then_some((me, mine, real, trumps, short))
-                })
-                .collect();
-            if candidates.is_empty() {
-                return None;
-            }
-            let (me, mine, real, trumps, short) = candidates[record.seed as usize / 5 % candidates.len()];
-            let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
-            (min.hcp, max.hcp) = (real.hcp.saturating_sub(2), real.hcp + 2);
-            min.length[trumps] = 4;
-            max.length[short] = 1;
-            max.hcp_in_suit[short] = 1;
-            let any = (HandValuation::MIN, HandValuation::MAX);
-            let mut cards: Vec<Card> = (Cards::ALL - record.hands[me]).into_iter().collect();
-            let mut rng = rand::rngs::StdRng::seed_from_u64(record.seed);
-            let partners = deal_three(&mut cards, [&(min, max), &any, &any], 200, 40_000, &mut rng);
-            if partners.is_empty() {
-                return None;
-            }
-            let strain = Some(trumps);
-            let taken = usize::from(record.tricks(me)[STRAINS.iter().position(|&s| s == strain).unwrap()]);
-            let game = game_tricks(strain);
-            let measured = VARIANTS.map(|(shortness, wasted)| {
-                let mut chances = [0.0; 14];
-                for p in &partners {
-                    let honours = match p.length[short] {
-                        0 => mine.ace_in_suit[short] + mine.king_in_suit[short] + mine.queen_in_suit[short],
-                        _ => mine.king_in_suit[short] + mine.queen_in_suit[short],
-                    };
-                    let count = whole_count(&mine, p, strain, true)
-                        + shortness * f64::from(short_halves(p.length[trumps].into(), p.length[short].into()))
-                        + wasted * f64::from(honours);
-                    let fit = Some(usize::from(mine.length[trumps] + p.length[trumps]));
-                    for (tricks, chance) in chances.iter_mut().enumerate().take(game + 1).skip(7) {
-                        *chance += chance_at(Counting::Whole, Play::DoubleDummy, true, fit, tricks, count).unwrap() / partners.len() as f64;
-                    }
-                }
-                let loss: f64 = (7..=game)
-                    .map(|tricks| {
-                        let p = chances[tricks].clamp(0.005, 0.995);
-                        -if taken >= tricks { p.ln() } else { (1.0 - p).ln() }
-                    })
-                    .sum::<f64>()
-                    / (game - 6) as f64;
-                let level = game - 6;
-                let gained = if chances[game] >= 0.45 { f64::from(imps(score(level, strain, false, taken) - score(level - 1, strain, false, taken))) } else { 0.0 };
-                (loss, gained)
-            });
-            let _ = real;
-            let mut tallies = [Tally::default(); VARIANTS.len()];
-            for (tally, (loss, gained)) in tallies.iter_mut().zip(measured) {
-                tally.loss.add(loss);
-                tally.imps.add(gained);
-                tally.loss_change.add(loss - measured[0].0);
-                tally.imps_change.add(gained - measured[0].1);
-            }
-            Some(tallies)
-        })
-        .reduce(
-            || [Tally::default(); VARIANTS.len()],
-            |mut a, b| {
-                for (a, b) in a.iter_mut().zip(b) {
-                    *a = Tally { loss: a.loss.join(b.loss), imps: a.imps.join(b.imps), loss_change: a.loss_change.join(b.loss_change), imps_change: a.imps_change.join(b.imps_change) };
-                }
-                a
-            },
-        );
-    println!("{} deals; changes are against ignoring the shown suit, ± a standard error", tallies[0].imps.n);
-    for ((shortness, wasted), t) in VARIANTS.into_iter().zip(tallies) {
-        let (loss, imps) = (t.loss.mean().0, t.imps.mean().0);
-        let (loss_change, loss_error) = t.loss_change.mean();
-        let (imps_change, imps_error) = t.imps_change.mean();
-        println!("short suit x{:.1}, honour wasted {wasted:+.1}: log loss {loss:.4} ({loss_change:+.4} ± {loss_error:.4}), game IMPs a deal {imps:+.3} ({imps_change:+.3} ± {imps_error:.3})", 2.0 * shortness);
     }
 }

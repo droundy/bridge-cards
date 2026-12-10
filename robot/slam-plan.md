@@ -35,8 +35,9 @@ that by itself, from what the splinter shows.
 - **Average only what a player can estimate.** What the auction says nothing
   about is averaged over partner's dealt hands, but only where a player can
   estimate it from experience, as partner's points and trumps. Partner's short
-  suits are too noisy for that, so the count up to game leaves them out. The
-  slam count still has them, which phase 5 must settle.
+  suits are too noisy for that, so they count only once the auction has shown
+  them (at most one card in a suit, by partner's bounds), at game and slam
+  alike.
 
 ## Phases
 
@@ -285,6 +286,8 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
 
 ### The count straight from partner's limits
 
+Set aside for dealt hands, and removed (it is in commit a73ef0a).
+
 Asked for because averaging over hands dealt for partner is not how a player
 counts.  `points_formula/shown.rs` (tests only) works the count then on the
 sheet from a seat's hand and what has been shown, with nothing new fitted:
@@ -362,16 +365,39 @@ against 334 s).  17% of 2000 SAYC auctions change.  On the slam signals the
 slam count loses about 0.1 IMPs a deal to the longer one with dealt hands, and
 from the limits now comes within 0.1 of the dealt hands on every signal.
 
+### Shown short suits
+
+The count up to game gave a short suit of partner's no weight even when a
+splinter had shown it.  Now it counts it as the seat's own are counted
+(`WEIGHTS`), and the slam count is that count less honours not protected or
+ruffable anyway (`SLAM_WEIGHTS`), so there is one count that grows.
+
+- Up to game, on 133,434 deals where partner has such a suit beside four
+  trumps and has shown it, counting it gains 0.336 ± 0.007 IMPs a deal on
+  game decisions over ignoring it, and counting half of it 0.243.  Taking off
+  the seat's honours opposite it as well changes that by 0.006 at most, so it
+  is not done (`score_shown_shortness`, in commit b825367).
+- At slams, against the count with both hands' short suits and no trumps, in
+  IMPs a deal with quick losers (`score_slam_signals`, 5,589 deals): nothing
+  more shown +0.055 ± 0.035, key cards +0.106 ± 0.035, cue bids +0.009 ±
+  0.036, both +0.037 ± 0.036, a splinter +0.12 ± 0.14, key cards and voids
+  +0.188 ± 0.045, and on the splinter deals before the splinter -0.082 ±
+  0.051.
+- Quick losers gain 0.06 to 0.22 IMPs a deal with a signal shown, each more
+  than three standard errors.
+- A signal is worth, over nothing more: key cards 0.27, cue bids 0.25, both
+  0.39, key cards and voids 0.55 (each ± 0.05 or 0.06), a splinter 0.72 ±
+  0.17.  Asking can be worth no more than the answers, less what it costs.
+- No judged auction of the published data shows a short suit, so the
+  judgement's scores are as before.  A splinter in SAYC or 2/1 would be the
+  first to.
+
 ### 5. The judgement weighs slams
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`
   already has.
-- Count slams by `SLAM_WEIGHTS`, on lines of their own, and give the sheet a
-  section for them.
-- **To settle first:** `SLAM_WEIGHTS` counts partner's short suits whether or
-  not they have been shown, and not partner's trumps beyond three, so it does
-  not grow out of the count up to game.  And the count up to game gives a short
-  suit of partner's no weight even when it has been shown, as by a splinter.
+- Count slams by `SLAM_WEIGHTS`, on lines of their own fitted with nothing
+  shown, and give the sheet a section for them.
 - At 12 and 13 tricks, no chance with more quick losers than can be spared
   (`losers::fewest_quick_losers` over what partner has shown, fit by fit), and
   otherwise the count's, by slam lines fitted to every contract.
