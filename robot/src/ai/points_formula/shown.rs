@@ -1,6 +1,6 @@
-//! The sheet's count ([`whole_count`]) worked straight from a seat's own hand
+//! A count ([`whole_count`], or [`slam_count`] for slams) worked straight from a seat's own hand
 //! and what the calls have shown of the others, with no hands dealt for
-//! partner and nothing fitted but the sheet's lines.
+//! partner and nothing fitted but the count's lines.
 
 use super::fit::{slam_chances, slam_lines};
 use super::*;
@@ -70,12 +70,12 @@ struct Case {
     variance: f64,
 }
 
-/// The sheet's own count ([`whole_count`]) worked from the limits: what it
+/// A count, by its `weights`, worked from the limits: what it
 /// comes to on average, and how far it may be from that.  Nothing is fitted.
 /// Partner's lengths are those of the unseen cards dealt to fit the limits,
 /// and each unseen honour is partner's as partner's points and aces make
 /// likely.
-fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PARTS]; 4], player: Option<f64>) -> Vec<Case> {
+fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PARTS]; 4]) -> Vec<Case> {
     let (mine, (min, max), left, right) = (&seen.mine, &seen.partner, &seen.left, &seen.right);
     let n = f64::from;
     let own = n(mine.hcp);
@@ -85,11 +85,10 @@ fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PART
     let weight = weights[kind(strain.is_none(), ours)];
     let w = |part: Part| weight[part as usize];
     let unprotected: u8 = Suit::ALL.into_iter().filter(|&s| !(ours && Some(s) == strain)).map(|s| mine.unprotected_in_suit[s]).sum();
-    let mut known = base + w(Part::Unprotected) * n(unprotected);
+    let known = base + w(Part::Unprotected) * n(unprotected);
     let Some(trumps) = strain else {
         return vec![Case { chance: 1.0, fit: None, mean: known, variance: theirs_var }];
     };
-    known += w(Part::TrumpHonours) * n(mine.hcp_in_suit[trumps]);
 
     // The lengths that partner may have, each way weighted by how many hands
     // have it.
@@ -155,32 +154,22 @@ fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PART
         (length as f64 / n(unseen[suit as usize]) * rich).min(1.0)
     };
 
-    let likeliest = (0..14).max_by(|&a, &b| total[a].total_cmp(&total[b])).unwrap();
     let mut cases = Vec::new();
     for k in 0..14usize {
-        if total[k] == 0.0 || (player.is_some() && k != likeliest) {
+        if total[k] == 0.0 {
             continue;
         }
         let fit = usize::from(mine.length[trumps]) + k;
         let (mut mean, mut variance) = (known, theirs_var);
         if ours {
-            mean += w(Part::PartnerTrumps) * k.saturating_sub(3) as f64;
-            mean += w(Part::PartnerTrumpHonours) * (0..4).map(|r| (4 - r) as f64 * holds(trumps, r, k)).sum::<f64>();
-            mean += player.unwrap_or(0.0);
             for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
                 let m = usize::from(mine.length[suit]);
-                // A player adds nothing for a suit that partner has not shown
-                // short, but for my honours where mine is short.
-                let unshown = player.is_some() && max.length[suit] > 2;
                 mean += w(Part::Short) * n(short_halves(mine.length[trumps].into(), m));
                 let (mut first, mut second) = (0.0, 0.0);
                 for (j, &ways) in joint[k][suit as usize].iter().enumerate() {
                     let p = ways / total[k];
                     if p == 0.0 {
                         continue;
-                    }
-                    if unshown {
-                        break;
                     }
                     let mut value = w(Part::PartnerShort) * n(short_halves(k, j));
                     // Partner's honours that are not protected.
@@ -194,14 +183,14 @@ fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PART
                     let (ace, king_or_queen) = (holds(suit, 0, j), holds(suit, 1, j) + holds(suit, 2, j));
                     match m {
                         0 => value += w(Part::Unneeded) * (ace + king_or_queen),
-                        1 => value += w(Part::Unneeded) * king_or_queen + w(Part::AceBySingleton) * ace,
+                        1 => value += w(Part::Unneeded) * king_or_queen,
                         _ => {}
                     }
                     // Mine opposite partner's.
                     let (my_ace, mine_below) = (n(mine.ace_in_suit[suit]), n(mine.king_in_suit[suit] + mine.queen_in_suit[suit]));
                     match j {
                         0 => value += w(Part::Unneeded) * (my_ace + mine_below),
-                        1 => value += w(Part::Unneeded) * mine_below + w(Part::AceBySingleton) * my_ace,
+                        1 => value += w(Part::Unneeded) * mine_below,
                         _ => {}
                     }
                     first += p * value;
@@ -213,33 +202,27 @@ fn expected(seen: &Seen, strain: Option<Suit>, ours: bool, weights: &[[f64; PART
         } else {
             mean += w(Part::Stack) * stack(mine.length[trumps].into(), k);
         }
-        cases.push(Case { chance: if player.is_some() { 1.0 } else { total[k] / all }, fit: Some(if ours { fit } else { 13 - fit.min(13) }), mean, variance });
+        cases.push(Case { chance: total[k] / all, fit: Some(if ours { fit } else { 13 - fit.min(13) }), mean, variance });
     }
     cases
 }
 
-/// A count to weigh from limits: its weights, the line and width of each
-/// contract, and whether what is not known widens it.
+/// A count to weigh from limits: its weights, and the line and width of each
+/// contract.
 pub(super) struct Model<L> {
     pub(super) weights: [[f64; PARTS]; 4],
     pub(super) line: L,
-    pub(super) widen: bool,
-    /// Count as a player would: one trump length for partner, the likeliest,
-    /// and nothing of partner's other suits but this many points in all,
-    /// unless partner has shown a suit short.
-    pub(super) player: Option<f64>,
 }
 
 /// The chance of `tricks` or more by the [`expected`] count: for each trump
 /// length of partner's, how far its mean is past the contract's line, in
 /// widths that its variance has widened.  `line` gives the line and width.
 pub(super) fn expected_chance(seen: &Seen, strain: Option<Suit>, ours: bool, tricks: usize, model: &Model<impl Fn(bool, Option<usize>, usize) -> (f64, f64)>) -> f64 {
-    expected(seen, strain, ours, &model.weights, model.player)
+    expected(seen, strain, ours, &model.weights)
         .iter()
         .map(|case| {
             let (line, width) = (model.line)(ours, case.fit, tricks);
-            let variance = if model.widen { case.variance } else { 0.0 };
-            case.chance * normal((case.mean - line) / (width * width + variance).sqrt())
+            case.chance * normal((case.mean - line) / (width * width + case.variance).sqrt())
         })
         .sum()
 }
@@ -279,7 +262,8 @@ fn score_shown_count() {
     let records = records();
     let training: Vec<&Record> = records.iter().filter(|r| !r.is_test()).collect();
     let slam = slam_chances(&training);
-    let model = Model { weights: WEIGHTS, line: slam_lines(&training), widen: true, player: None };
+    let to_game = Model { weights: WEIGHTS, line: slam_lines(&training, WEIGHTS) };
+    let to_slam = Model { weights: SLAM_WEIGHTS, line: slam_lines(&training, SLAM_WEIGHTS) };
     const NAMES: [&str; 3] = ["sample hands", "from limits", "real hand"];
     let tallies = records
         .par_iter()
@@ -301,14 +285,14 @@ fn score_shown_count() {
                         if tricks <= game {
                             chance_of_making(Counting::Whole, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap()
                         } else {
-                            let count = whole_count(&partner.hand.values(), &partner.partner.0, strain, ours);
+                            let count = slam_count(&partner.hand.values(), &partner.partner.0, strain, ours);
                             slam(count, ours, partner.trumps(strain, declarer), tricks)
                         }
                     };
                     let chances: Vec<[f64; 3]> = (FIRST..=13)
                         .map(|tricks| {
                             let dealt = partners.iter().map(|p| formula(p, tricks)).sum::<f64>() / partners.len().max(1) as f64;
-                            [dealt, expected_chance(&seen, strain, ours, tricks, &model), formula(&real, tricks)]
+                            [dealt, if tricks <= game { expected_chance(&seen, strain, ours, tricks, &to_game) } else { expected_chance(&seen, strain, ours, tricks, &to_slam) }, formula(&real, tricks)]
                         })
                         .collect();
                     if partners.is_empty() {
@@ -395,9 +379,9 @@ fn the_expected_count_is_near_the_average_of_dealt_hands() {
         let mut cards: Vec<Card> = (Cards::ALL - hand).into_iter().collect();
         let partners = deal_three(&mut cards, [&(min, max), &any, &any], 4000, 400_000, &mut rng);
         assert!(partners.len() > 1000);
-        let dealt = partners.iter().map(|p| whole_count(&mine, p, Some(trumps), true)).sum::<f64>() / partners.len() as f64;
+        let dealt = partners.iter().map(|p| slam_count(&mine, p, Some(trumps), true)).sum::<f64>() / partners.len() as f64;
         let seen = Seen { mine, partner: (min, max), left: any, right: any };
-        let direct: f64 = expected(&seen, Some(trumps), true, &WEIGHTS, None).iter().map(|c| c.chance * c.mean).sum();
+        let direct: f64 = expected(&seen, Some(trumps), true, &SLAM_WEIGHTS).iter().map(|c| c.chance * c.mean).sum();
         worst = worst.max((direct - dealt).abs());
     }
     assert!(worst < 1.0, "the counts differ by {worst:.2}");

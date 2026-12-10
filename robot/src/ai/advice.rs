@@ -1157,15 +1157,11 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
     };
     let what = match part {
         compete::Part::Short => "your short suits",
-        compete::Part::PartnerTrumps => "partner's trumps beyond three",
-        compete::Part::Unprotected => "your unprotected honours",
-        compete::Part::Stack => "your side's stack of their trumps",
-        compete::Part::TrumpHonours => "your high cards in trumps",
         compete::Part::PartnerShort => "partner's short suits",
+        compete::Part::Stack => "your side's stack of their trumps",
+        compete::Part::Unprotected => "your unprotected honours",
         compete::Part::PartnerUnprotected => "partner's unprotected honours",
-        compete::Part::PartnerTrumpHonours => "partner's high cards in trumps",
         compete::Part::Unneeded => "honours opposite a short suit",
-        compete::Part::AceBySingleton => "aces opposite a singleton",
     };
     Text::from(format!("{what} ({amount})"))
 }
@@ -1460,14 +1456,14 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 28 for 2♥, whose threshold is 22: it makes about 96%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
+            Suggested: 2♥ Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 25 for 2♥, whose threshold is 21: it makes about 90%, about 5 IMPs better than passing, where their 1♠ would make about 90%.
             ♥ 3♥ part-score: needs 9+ hearts between you; you have that between you.
-            ♥ 3♥ Competitive judgement: makes about 81%, about 5 IMPs better than passing.
-            ♥ 4♥ Competitive judgement: makes about 49%, about 3 IMPs better than passing.
+            ♥ 3♥ Competitive judgement: makes about 72%, about 4 IMPs better than passing.
+            ♥ 4♥ Competitive judgement: makes about 40%, about 2 IMPs better than passing.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 19+ high card points (they have shown 13–21).
-            NT 1NT Competitive judgement: makes about 43%, about 2 IMPs better than passing.
-            NT 2NT Competitive judgement: makes about 32%, about as good as passing.
-            NT 3NT Competitive judgement: makes about 15%, about 6 IMPs worse than passing."#]],
+            NT 1NT Competitive judgement: makes about 43%, about 1 IMP better than passing.
+            NT 2NT Competitive judgement: makes about 23%, about as good as passing.
+            NT 3NT Competitive judgement: makes about 15%, about 7 IMPs worse than passing."#]],
     );
 }
 
@@ -1603,7 +1599,6 @@ fn a_part_says_what_it_does_to_their_count() {
     assert_eq!("your short suits (+2)", text(compete::Part::Short, 2.0, 0.0));
     assert_eq!("your side's stack of their trumps (their count −1)", text(compete::Part::Stack, 0.0, -1.0));
     assert_eq!("your unprotected honours (−½, their count +½)", text(compete::Part::Unprotected, -0.5, 0.5));
-    assert_eq!("your high cards in trumps (+⅛, their count −⅜)", text(compete::Part::TrumpHonours, 0.125, -0.375));
 }
 
 #[test]
@@ -1620,8 +1615,8 @@ fn advice_on_a_judged_raise() {
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 18–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 94%.
-            Suggested: 4♥ Competitive judgement. Partner probably holds about 8 high card points. Opposite the hands that partner bids that with, yours count about 30 for 4♥: it makes about 70%, about 2 IMPs better than passing, where partner's 3♥ would make about 94%.
+            You should bid: if you passed, partner's 3♥ would make about 96%.
+            Suggested: 4♥ Competitive judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 30 for 4♥: it makes about 83%, about 4 IMPs better than passing, where partner's 3♥ would make about 96%.
             NT 3NT game: needs 26+ high card points between you; that works if partner has 12+ high card points (they have shown 4–14)."#]],
     );
 }
@@ -1639,12 +1634,12 @@ fn advice_on_a_judged_notrump() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
-            You should bid: if you passed, their 1♠ would make about 4%.
-            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 26 for 3NT, whose threshold is 24: it makes about 72%, about 1 IMP better than passing, where their 1♠ would make about 4%.
+            You should bid: if you passed, their 1♠ would make about 5%.
+            Suggested: 3NT Competitive judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 2 IMPs better than passing, where their 1♠ would make about 5%.
             ♠ 2♠ part-score: needs 8+ spades between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21).
-            NT 1NT Competitive judgement: makes about 93%, about 1 IMP worse than passing.
-            NT 2NT Competitive judgement: makes about 88%, about 2 IMPs worse than passing."#]],
+            NT 1NT Competitive judgement: makes about 95%, about 1 IMP worse than passing.
+            NT 2NT Competitive judgement: makes about 85%, about 1 IMP worse than passing."#]],
     );
 }
 

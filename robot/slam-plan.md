@@ -283,8 +283,8 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
 ### The count straight from partner's limits
 
 Asked for because averaging over hands dealt for partner is not how a player
-counts.  `points_formula/shown.rs` (tests only) works the sheet's own count
-from a seat's hand and what has been shown, with nothing new fitted:
+counts.  `points_formula/shown.rs` (tests only) works the count then on the
+sheet from a seat's hand and what has been shown, with nothing new fitted:
 
 - partner's points are what a hand within the shown range holds on average,
   moved up when the opponents have shown few, so that the three hidden hands
@@ -304,10 +304,11 @@ limits was tried first and did worse (2.44 with the splinter).
 
 ### Fewer rules
 
-For a player to learn it.  Each line is the count from limits with the sheet's
-weights and the lines fitted again (`score_count_rules`): IMPs per 1000 game
-decisions, IMPs a slam deal over game with a splinter and with key cards and voids (quick
-losers counted), and the log loss with both hands known.
+For a player to learn it.  Each line is the count from limits, by the weights
+the sheet had, with the lines fitted again (`score_count_rules`, as of commit
+9416be4, removed since): IMPs per 1000 game decisions, IMPs a slam deal over
+game with a splinter and with key cards and voids (quick losers counted), and
+the log loss with both hands known.
 
 | counted besides high-card points | game | splinter | key cards, voids | both known |
 | --- | --- | --- | --- | --- |
@@ -322,20 +323,33 @@ losers counted), and the log loss with both hands known.
   with both hands known and nothing to the decisions.
 - Honours opposite shortness matter for splinters, which is to say at slams.
 - The stack counts only when they declare.
-- So: up to game, points and short suits; at a slam, look suit by suit, taking
-  off for honours opposite shortness and unguarded honours, and count quick
-  losers.
 - Counted by hand (one trump length, nothing for partner's unshown suits but a
   flat point or two) it gives up about 5% of the game IMPs and 0.3 IMPs a slam
   deal against the computer's working of the same rules.
+- How much of the differences under about 10 IMPs per 1000, or 0.1 IMPs a
+  deal, is chance has not been measured.
 
-How much of the differences under about 10 IMPs per 1000, or 0.1 IMPs a deal,
-is chance has not been measured, and the sheet's count is unchanged.
+**Done:** up to game the count is points, both hands' short suits, and the
+stack when they declare (`WEIGHTS`, on the sheet and in the judgement); the
+other parts of the last paragraph are gone.  For slams it also takes off
+unguarded honours and honours opposite shortness (`SLAM_WEIGHTS`, tests only
+until phase 5), and then counts quick losers.
+
+With the judgement as it is (dealt hands), against the longer count: log loss
+to game on the published test deals 0.4030 against 0.4017
+(`score_two_stage_formula`), and the judgement's gain over the table without it
++0.556 IMPs a deal against +0.528 undoubled, +0.124 against +0.119 doubled
+(`score_judged_entries`, which also ran in less than half the time, 149 s
+against 334 s).  17% of 2000 SAYC auctions change.  On the slam signals the
+slam count loses about 0.1 IMPs a deal to the longer one with dealt hands, and
+from the limits now comes within 0.1 of the dealt hands on every signal.
 
 ### 5. The judgement weighs slams
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`
   already has.
+- Count slams by `SLAM_WEIGHTS`, on lines of their own, and give the sheet a
+  section for them.
 - At 12 and 13 tricks, no chance with more quick losers than can be spared
   (`losers::fewest_quick_losers` over what partner has shown, fit by fit), and
   otherwise the count's, by slam lines fitted to every contract.
