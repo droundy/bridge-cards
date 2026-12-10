@@ -280,6 +280,33 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
   split between them, so partner's response counts each of the bidder's
   hands with its own, on the formula's own lines.
 
+### A trial: the count straight from partner's limits
+
+Asked for because averaging over hands dealt for partner is not how a player
+counts.  `points_formula/shown.rs` (tests only) is a probit for each kind of
+contract over a seat's own cards and what has been shown of the others:
+partner's points (the average of a hand within the shown range), known aces
+and controls, trump length (a third of the missing cards, within the bounds),
+shown short suits, and a few suit lengths.  It is fitted to a moment of each
+of 80,000 training auctions, and to as many seats told facts of partner's hand
+at random, so that facts the auctions seldom show get a weight.
+
+- **To game, at moments of 20,000 test auctions** (`score_shown_count`): log
+  loss 0.408 against 0.403 for dealt hands at our suits, 0.469 against 0.456
+  at our notrump, and much the same for their contracts.  Deciding on game
+  gains as much (243 against 244 IMPs per 1000 decisions), and on small slams
+  too (26 against 25), which these auctions seldom reach.
+- **On strong hands told a slam signal** (`score_slam_signals`): it uses each
+  signal, but gains 0.2 to 0.65 IMPs a deal less than the dealt hands (2.54
+  against 2.75 with nothing more shown, 2.73 against 2.97 with key cards,
+  2.44 against 3.09 with a splinter).
+- It is no use told partner's whole hand, which is unlike anything it was
+  fitted to.
+
+So it holds for games and not yet for slams.  Not tried: a width that narrows
+as more is known, fitting on slam-range deals, and terms for a fit together
+with a short suit.
+
 ### 5. The judgement weighs slams
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`

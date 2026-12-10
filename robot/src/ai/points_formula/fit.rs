@@ -350,7 +350,7 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; PARTS]; 4]) -> Fitted {
 /// Gaussian elimination with partial pivoting.  `a` is positive but for the
 /// parameters that no question has (the pair count's for their side), whose
 /// rows are 0 and whose steps are 0.
-fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
+pub(super) fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
     for i in 0..n {
         if a[i * n + i] == 0.0 {
             a[i * n + i] = 1.0;
@@ -415,6 +415,17 @@ fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), leve
                 }
             }
         }
+    }
+}
+
+/// The chance of `tricks` that the whole count gives by lines to 13 tricks
+/// fitted to `records`: of a count, for our side or theirs and its trumps.
+pub(super) fn slam_chances(records: &[&Record]) -> impl Fn(f64, bool, Option<usize>, usize) -> f64 + Sync {
+    let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
+    let fitted = fit(&grouped(records, &slam_questions), start, FIXED);
+    move |count, ours, trumps, tricks| {
+        let (lines, width) = fitted.table.column(ours, trumps);
+        normal((count - lines[tricks - FEWEST_TRICKS]) / width)
     }
 }
 
@@ -689,7 +700,9 @@ struct SlamScore {
 /// count with none for a slam that has more quick losers than it can spare,
 /// counted as a player does, the fewest that what partner has shown allows
 /// ([`fewest_quick_losers`]).  Both by the lines fitted to every contract.
-const RULES: [&str; 2] = ["count alone", "shown losers"];
+/// Then the same two with the count straight from partner's limits
+/// ([`super::shown`]) in place of the one averaged over dealt hands.
+const RULES: [&str; 4] = ["count alone", "shown losers", "limits count", "limits and losers"];
 
 /// What a slam signal of partner's would tell, in [`score_slam_signals`].
 const SIGNALS: [&str; 7] = ["nothing more", "Blackwood", "cue bids", "Blackwood and cue bids", "splinter deals, nothing more", "splinter deals, the splinter", "Blackwood with voids"];
@@ -723,6 +736,7 @@ fn score_slam_signals() {
     let unbiased: Vec<&Record> = unbiased.iter().collect();
     let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
     let alone = fit(&grouped(&unbiased, &slam_questions), start, FIXED);
+    let direct = super::shown::train(&crate::ai::datagen::records(), 80_000);
     // For each signal: each rule over partner's dealt hands, then each with
     // partner's real hand.
     let sums = held
@@ -793,8 +807,14 @@ fn score_slam_signals() {
                 let dealt = dealt.map(|p| p / partners.len() as f64);
                 for (model, sums) in sums.iter_mut().enumerate() {
                     let (rule, seen) = (model % RULES.len(), model >= RULES.len());
-                    let mut p = if seen { chances(&real) } else { dealt };
-                    if rule == 1 {
+                    let mut p = if rule < 2 {
+                        if seen { chances(&real) } else { dealt }
+                    } else {
+                        let partner = if seen { (real, real) } else { (min, max) };
+                        let known = super::shown::Seen { mine, partner, left: any, right: any };
+                        [12, 13].map(|tricks| direct.chance(&known, Some(trumps), true, tricks))
+                    };
+                    if rule % 2 == 1 {
                         let (min, max) = if seen { (&real, &real) } else { (&min, &max) };
                         let spare = 13 - fewest_quick_losers(&mine, min, max, Some(trumps)).expect("partner's hand is within what it shows");
                         for (i, tricks) in [12, 13].into_iter().enumerate() {

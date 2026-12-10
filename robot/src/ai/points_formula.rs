@@ -37,6 +37,8 @@ mod fit;
 /// Only the tests use it, until the judgement weighs it.
 #[cfg(test)]
 mod losers;
+#[cfg(test)]
+mod shown;
 mod sheet;
 
 pub use sheet::{Sheet, SheetBody};
