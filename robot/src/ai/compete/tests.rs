@@ -144,6 +144,23 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
 }
 
+/// A bid invites only when there was a cheaper way to play in its strain.
+#[test]
+fn a_bid_invites_only_when_a_cheaper_one_would_have_done() {
+    let table = BiddingSystem::Sayc.convention();
+    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().is_invitation(parse_call(call).unwrap());
+    // Over their 2H, 2S is the cheapest way to play in spades, and 3S is not.
+    assert!(!invites("1D P 1S 2H", "2S"));
+    assert!(invites("1D P 1S 2H", "3S"));
+    // Raising partner's spades, which we could have passed.
+    assert!(invites("1D 1H 1S P", "2S"));
+    // The same in notrump.
+    assert!(!invites("1H 1S", "1N"));
+    assert!(invites("1H 1S", "2N"));
+    // A game leaves nothing to invite.
+    assert!(!invites("1D P 1S 2H", "4S"));
+}
+
 /// Partner reads a judged bid as the bidder's hands in the auction's deals
 /// with which the judgement makes it, and the bid shows their points.
 #[test]

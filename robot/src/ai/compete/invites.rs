@@ -11,8 +11,10 @@
 //! - **Median**: partner raises to game with a hand whose own part of the
 //!   count in the strain is above that of the median of the hands that
 //!   partner's calls have shown (or another quantile of them).  Nothing about
-//!   the bid itself is needed, so the answer is as simple as the one that
-//!   partner gives.
+//!   the hands that make the bid is needed, so partner can work it out at the
+//!   table.  Only an invitation is answered so
+//!   ([`Situation::is_invitation`]), which the auction alone tells; the other
+//!   bids are weighed and answered as without invitations.
 //! - **Fixed**: partner answers with the judgement, weighing passing against
 //!   raising, by IMPs, for the hands with which the bid is made
 //!   ([`Situation::weigh_raises`]).  Which hands make the bid depends on how
@@ -164,13 +166,30 @@ impl Situation {
         Responses(responses)
     }
 
-    /// Partner raises to game with a hand above the `quantile` of the hands
-    /// that partner's calls have shown, by their own parts in the strain.
+    /// Whether our bid `call`, below game, invites partner: there was a
+    /// cheaper way to play in its strain, either passing a contract that is
+    /// ours in that strain already, or bidding the strain a level lower.  A
+    /// bid with neither is the only way to compete there, and says nothing of
+    /// game.
+    pub(super) fn is_invitation(&self, call: Bid) -> bool {
+        let (Some(_), Some(level)) = (game_after(call), call.level()) else { return false };
+        let raises = self.ours && self.passable && trump(self.standing) == trump(call);
+        let jumps = level > 1
+            && match call {
+                Bid::Suit(_, suit) => Bid::Suit(level - 1, suit) > self.standing,
+                _ => Bid::NT(level - 1) > self.standing,
+            };
+        raises || jumps
+    }
+
+    /// Partner answers each invitation by raising to game with a hand above
+    /// the `quantile` of the hands that partner's calls have shown, by their
+    /// own parts in the strain.
     pub(super) fn median_responses(&self, quantile: f64) -> Responses {
         let partners = &self.public().partners;
         let mut thresholds: [Option<Option<f64>>; 5] = Default::default();
         let mut responses = HashMap::new();
-        for &call in &self.calls {
+        for &call in self.calls.iter().filter(|&&call| self.is_invitation(call)) {
             let Some(game) = game_after(call) else { continue };
             let strain = trump(call);
             let threshold = *thresholds[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| {
