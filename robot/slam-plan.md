@@ -191,6 +191,14 @@ code for it), and quick losers add about 0.1 to 0.2 IMPs a deal.  The signals
 here are free and true: no auction is played, and what asking costs or
 reveals is not weighed.
 
+For the decision, **the lesser does as well as the quarter** once the slam
+lines are fitted to the contracts left open (IMPs a deal, quarter / lesser:
+nothing more +2.94 / +2.92, key cards +3.05 / +3.02, cues +2.95 / +2.96, both
++3.15 / +3.11, splinter +3.28 / +3.30).  By the count's lines as they are it
+does worse than the quarter, counting the quick losers twice.  What it gets
+wrong is the chance it states: none, where the lead sometimes does not cash
+(log loss of 13 tricks about 0.9 against 0.35 when partner's hand is seen).
+
 ### 4. The count
 
 - **Lines to 13 tricks.** The formula's lines go up to 13 tricks.

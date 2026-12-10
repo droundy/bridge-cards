@@ -814,6 +814,13 @@ struct SlamScore {
     deals: f64,
 }
 
+/// How [`score_slam_signals`] judges the chances: the count alone; the count
+/// with its lines fitted to the contracts that the quick losers leave open,
+/// and [`CASHED`] of its chance when they are too many; and the lesser of the
+/// count's chance and the cap's, which is none when they are too many, by the
+/// count's lines as they are and by those fitted to the contracts left open.
+const RULES: [&str; 4] = ["count alone", "a quarter", "the lesser", "lesser, refit"];
+
 /// What a slam signal of partner's would tell, in [`score_slam_signals`].
 const SIGNALS: [&str; 6] = ["nothing more", "Blackwood", "cue bids", "Blackwood and cue bids", "splinter deals, nothing more", "splinter deals, the splinter"];
 
@@ -827,7 +834,7 @@ const SIGNALS: [&str; 6] = ["nothing more", "Blackwood", "cue bids", "Blackwood 
 /// card (a splinter, on the deals where partner has one).  It bids a grand
 /// slam when the mean chance of 13 tricks is 58% or more, else a small one
 /// when that of 12 is 50% or more, and scores that against game, not
-/// vulnerable.  By the count alone, and with the quick losers.
+/// vulnerable.  By each of the [`RULES`].
 #[test]
 #[ignore = "deals hands for thousands of slam deals"]
 fn score_slam_signals() {
@@ -845,13 +852,13 @@ fn score_slam_signals() {
     let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
     let alone = fit(&grouped(&unbiased, &slam_questions), start, FIXED);
     let gated = fit(&grouped(&unbiased, &loser_questions(0)), alone.clone(), FIXED);
-    // For each signal: the count alone, with quick losers, and both again
-    // with partner's real hand.
+    // For each signal: each rule over partner's dealt hands, then each with
+    // partner's real hand.
     let sums = held
         .par_iter()
         .step_by((held.len() / deals).max(1))
         .map(|record| {
-            let mut sums = [[SlamScore::default(); 4]; SIGNALS.len()];
+            let mut sums = [[SlamScore::default(); 2 * RULES.len()]; SIGNALS.len()];
             let strong: Vec<_> = SEATS.into_iter().filter(|&seat| record.solved(seat).is_some()).collect();
             let me = strong[record.seed as usize % strong.len()];
             let (mine, real) = (record.hands[me].values(), record.hands[me + 2].values());
@@ -890,21 +897,22 @@ fn score_slam_signals() {
                     continue;
                 }
                 // The chances of 12 and 13 tricks opposite `partner`.
-                let chances = |partner: &HandValuation, losers: bool| -> [f64; 2] {
-                    let fitted = if losers { &gated } else { &alone };
+                let chances = |partner: &HandValuation, rule: usize| -> [f64; 2] {
+                    let fitted = if rule == 1 || rule == 3 { &gated } else { &alone };
                     let count = whole_count(&mine, partner, Some(trumps), true);
                     let (lines, width) = fitted.table.column(true, Some(usize::from(mine.length[trumps] + partner.length[trumps])));
                     let spare = 13 - quick_losers(&mine, partner, Some(trumps));
-                    [12, 13].map(|tricks| normal((count - lines[tricks - FEWEST_TRICKS]) / width) * if losers && tricks > spare { CASHED } else { 1.0 })
+                    let kept = [1.0, CASHED, 0.0, 0.0][rule];
+                    [12, 13].map(|tricks| normal((count - lines[tricks - FEWEST_TRICKS]) / width) * if tricks > spare { kept } else { 1.0 })
                 };
                 for (model, sums) in sums.iter_mut().enumerate() {
-                    let (losers, seen) = (model % 2 == 1, model >= 2);
+                    let (rule, seen) = (model % RULES.len(), model >= RULES.len());
                     let p = if seen {
-                        chances(&real, losers)
+                        chances(&real, rule)
                     } else {
                         let mut p = [0.0; 2];
                         for partner in &partners {
-                            let q = chances(partner, losers);
+                            let q = chances(partner, rule);
                             p = [p[0] + q[0], p[1] + q[1]];
                         }
                         p.map(|p| p / partners.len() as f64)
@@ -921,7 +929,7 @@ fn score_slam_signals() {
             sums
         })
         .reduce(
-            || [[SlamScore::default(); 4]; SIGNALS.len()],
+            || [[SlamScore::default(); 2 * RULES.len()]; SIGNALS.len()],
             |mut a, b| {
                 for (a, b) in a.iter_mut().flatten().zip(b.iter().flatten()) {
                     a.loss = [a.loss[0] + b.loss[0], a.loss[1] + b.loss[1]];
@@ -931,10 +939,11 @@ fn score_slam_signals() {
                 a
             },
         );
-    println!("IMPs a deal over stopping in game, and the log loss of 12 and 13 tricks: by the count alone, then with quick losers");
+    println!("IMPs a deal over stopping in game (and the log loss of 12 and of 13 tricks), by each rule: {}", RULES.join(", "));
     for (name, sums) in SIGNALS.iter().zip(sums) {
-        let cell = |s: SlamScore| format!("{:+.2} IMPs, {:.3} {:.3}", s.imps / s.deals, s.loss[0] / s.deals, s.loss[1] / s.deals);
-        println!("{name:>30} ({:.0} deals): {}  |  {}", sums[0].deals, cell(sums[0]), cell(sums[1]));
-        println!("{:>43} {}  |  {}", "seeing partner's hand:", cell(sums[2]), cell(sums[3]));
+        for (who, sums) in [(*name, &sums[..RULES.len()]), ("seeing partner's hand", &sums[RULES.len()..])] {
+            let cells: Vec<String> = sums.iter().map(|s| format!("{:+.2} ({:.3} {:.3})", s.imps / s.deals, s.loss[0] / s.deals, s.loss[1] / s.deals)).collect();
+            println!("{who:>30} [{:.0}]: {}", sums[0].deals, cells.join("  "));
+        }
     }
 }
