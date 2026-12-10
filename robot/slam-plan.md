@@ -350,10 +350,9 @@ undoubled and +0.116 against +0.113 doubled, in 110 s against 184 s, with log
 loss to game 0.4025 against 0.4015 with dealt hands and 0.2385 against 0.2357
 with both hands seen.
 
-For slams the count is still both hands' short suits, less unguarded honours
-and honours opposite shortness (`SLAM_WEIGHTS`, tests only until phase 5), and
-then quick losers.  It is not the game count with more taken off, which phase 5
-has to settle: a player is better taught one count that grows.
+For slams the count was then still both hands' short suits, less unguarded
+honours and honours opposite shortness, which was not the game count with more
+taken off; see "Shown short suits" below.
 
 With the judgement as it is (dealt hands), the first of these against the
 longer count: log loss to
@@ -382,7 +381,11 @@ ruffable anyway (`SLAM_WEIGHTS`), so there is one count that grows.
   more shown +0.055 ± 0.035, key cards +0.106 ± 0.035, cue bids +0.009 ±
   0.036, both +0.037 ± 0.036, a splinter +0.12 ± 0.14, key cards and voids
   +0.188 ± 0.045, and on the splinter deals before the splinter -0.082 ±
-  0.051.
+  0.051.  (Both counts are scored side by side as of commit fa7dcf5.)
+- With partner's whole hand seen, the count alone bids too many slams (+2.06
+  IMPs a deal against the old count's +2.88; with quick losers +3.53 against
+  +3.65), since its lines are fitted with no short suit shown and each one
+  seen is added on top.  Phase 5 should check that where much is shown.
 - Quick losers gain 0.06 to 0.22 IMPs a deal with a signal shown, each more
   than three standard errors.
 - A signal is worth, over nothing more: key cards 0.27, cue bids 0.25, both
