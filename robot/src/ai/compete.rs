@@ -140,6 +140,8 @@ pub struct Situation {
     /// left, partner's, on the right and the seat's own.
     shown: [(HandValuation, HandValuation); 4],
     calls: Vec<Bid>,
+    /// EXPERIMENT: the suits that our side has bid.
+    bid_by_us: [bool; 4],
     /// A seed of the auction, for dealing it.
     seed: u64,
     /// The call that the judgement makes with each hand asked about so far.
@@ -314,7 +316,13 @@ impl Situation {
             .collect();
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, passable, forced, invites: Invites::current(), shown, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
+        let mut bid_by_us = [false; 4];
+        for call in history.iter().rev().skip(1).step_by(2) {
+            if let Bid::Suit(_, suit) = call {
+                bid_by_us[*suit as usize] = true;
+            }
+        }
+        Some(Situation { bid_by_us, standing, ours, passable, forced, invites: Invites::current(), shown, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -415,7 +423,7 @@ impl Situation {
                 // other.
                 (made(&passed, standing), passed.into_iter().filter(|&(q, _)| q > 0.0).collect())
             });
-            pass.add(share, *standing_made, 0.0, standing_count);
+            pass.add(share, *standing_made, if ours { -charge(standing, *standing_made) } else { 0.0 }, standing_count);
             // Each strain's count, once for all its levels, the suits by
             // their number and notrump after them.
             let mut by_strain: [Option<f64>; 5] = Default::default();
@@ -443,7 +451,7 @@ impl Situation {
                 // or another raise of it, or the bid itself.
                 let end = responses.and_then(|r| r.get(w.call)).map_or(w.call, |raise| raise.contract(w.call, partner));
                 let (chance, gain) = evaluate(end);
-                w.add(share, chance, gain, count);
+                w.add(share, chance, gain - charge(end, chance), count);
             }
         }
         std::iter::once(pass).chain(bids).collect()
@@ -830,14 +838,32 @@ fn weigh_response(standing: Bid, raises: &[Bid], doubling: bool, own: f64, lengt
         let fit = strain.map(|_| usize::from(length) + usize::from(sample.length));
         let chances = at_least(fit, |t| pair_chance(Play::Real, fit, t, count));
         let passed = competing_outcomes(standing, doubling, &chances);
-        pass.add(share, made(&passed, standing), 0.0, count);
+        let stands = made(&passed, standing);
+        pass.add(share, stands, -charge(standing, stands), count);
         for w in &mut bids {
             let raised = competing_outcomes(w.call, doubling, &chances);
             let gain: f64 = raised.iter().zip(&passed).map(|(&(p, raised), &(_, passed))| p * f64::from(imps(raised - passed))).sum();
-            w.add(share, made(&raised, w.call), gain, count);
+            let chance = made(&raised, w.call);
+            w.add(share, chance, gain - charge(w.call, chance), count);
         }
     }
     std::iter::once(pass).chain(bids).collect()
+}
+
+/// EXPERIMENT: what a call that leaves our `contract`, which makes with
+/// `chance`, is charged for the chance that it goes down: `JUDGED_KAPPA`
+/// IMPs a failure, only of games where `JUDGED_KAPPA_ON` is `games`.
+fn charge(contract: Bid, chance: f64) -> f64 {
+    static KAPPA: OnceLock<(f64, bool)> = OnceLock::new();
+    let &(kappa, games_only) = KAPPA.get_or_init(|| {
+        let kappa = std::env::var("JUDGED_KAPPA").map_or(0.0, |k| k.parse().expect("kappa"));
+        (kappa, std::env::var("JUDGED_KAPPA_ON").as_deref() == Ok("games"))
+    });
+    if games_only && !is_game(contract) {
+        0.0
+    } else {
+        kappa * (1.0 - chance)
+    }
 }
 
 /// A call's place among all, as a number, for [`Worked`].

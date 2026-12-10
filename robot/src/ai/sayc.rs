@@ -72,6 +72,14 @@ impl Convention {
     pub fn sayc() -> Self {
         standard_american("SAYC", false)
     }
+    /// EXPERIMENT: SAYC, or without the contract rules' game invitations.
+    pub(crate) fn sayc_experiment(invitations: bool) -> Self {
+        let mut table = standard_american("SAYC", false);
+        if !invitations {
+            table.explain(super::Explanation::new("NO GAME INVITES", Vec::<String>::new()));
+        }
+        table
+    }
     /// Two-over-one game force, built on the same openings as SAYC.
     pub fn two_over_one() -> Self {
         standard_american("2/1", true)

@@ -1062,6 +1062,10 @@ impl Convention {
             if strain.invitation(next) != Some(bid) {
                 return None;
             }
+            // EXPERIMENT: a table may leave inviting game to the judgement.
+            if Kind::of(next) == Kind::Game && self.explanations().iter().any(|e| e.title == "NO GAME INVITES") {
+                return None;
+            }
             (next, Rule::Invite)
         };
         let needs = contract_points(contract)?;

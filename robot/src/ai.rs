@@ -1986,6 +1986,17 @@ impl Convention {
         });
     }
 
+    /// EXPERIMENT: leaves the 1NT-2NT invitation only after a double.
+    fn narrow_one_notrump_invite(&mut self) {
+        let Convention::Ordered { conventions, .. } = self else { unreachable!() };
+        let entry = conventions
+            .iter_mut()
+            .find(|e| matches!(e, Convention::Simple { the_name: "Game invite", auctions, .. } if auctions.matches(&[Bid::NT(1), Bid::Pass, Bid::NT(2)])))
+            .expect("1NT-2NT");
+        let Convention::Simple { auctions, .. } = entry else { unreachable!() };
+        *auctions = Auctions::new([r"^(P )*1N X 2N$"]).unwrap();
+    }
+
     /// The strong artificial 2C opening and its responses, as `strong` sets
     /// them out.
     fn add_strong_two_clubs(&mut self, strong: StrongTwo) {
@@ -2543,7 +2554,14 @@ impl Convention {
     }
 
     pub fn sheets() -> Self {
+        Convention::sheets_experiment(true)
+    }
+
+    /// EXPERIMENT: `sheets`, or without the limit raises and 1NT-2NT where
+    /// the next opponent passes.
+    pub(crate) fn sheets_experiment(invitations: bool) -> Self {
         let mut sheets = Convention::new("Sheets");
+        let passed = if invitations { "[PX]" } else { "X" };
         use bridge_deck::Suit::*;
         let max = HandValuation::MAX;
         let max_no_5_major = HandValuation {
@@ -3022,7 +3040,7 @@ impl Convention {
             });
             sheets.add(Convention::Simple {
                 the_name: "Limit raise",
-                auctions: Auctions::new([&format!("^(P )*1{:?} [PX] 3{:?}$", opening, opening)])
+                auctions: Auctions::new([&format!("^(P )*1{:?} {passed} 3{:?}$", opening, opening)])
                     .unwrap(),
                 the_description: format_as!(HTML, ""),
                 max: max.with_hcp(12),
@@ -3049,7 +3067,7 @@ impl Convention {
             min_support.length[opening] = 4;
             sheets.add(Convention::Simple {
                 the_name: "Inverted minor limit raise",
-                auctions: Auctions::new([&format!("^(P )*1{:?} [PX] 2{:?}$", opening, opening)])
+                auctions: Auctions::new([&format!("^(P )*1{:?} {passed} 2{:?}$", opening, opening)])
                     .unwrap(),
                 the_description: format_as!(HTML, ""),
                 max: max.with_hcp(12),
@@ -3265,6 +3283,9 @@ impl Convention {
         });
 
         sheets.add_notrump((22, 23, 23), 0);
+        if !invitations {
+            sheets.narrow_one_notrump_invite();
+        }
 
         sheets.add_strong_two_clubs(StrongTwo {
             base: 23,

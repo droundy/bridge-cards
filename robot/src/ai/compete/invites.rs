@@ -179,7 +179,14 @@ impl Situation {
                 Bid::Suit(_, suit) => Bid::Suit(level - 1, suit) > self.standing,
                 _ => Bid::NT(level - 1) > self.standing,
             };
-        raises || jumps
+        // EXPERIMENT: which jumps count: all, none, or those in notrump or
+        // in a strain that our side has bid.
+        let counted = match std::env::var("JUDGED_JUMPS").as_deref() {
+            Ok("none") => false,
+            Ok("known") => trump(call).is_none_or(|suit| self.bid_by_us[suit as usize]),
+            _ => true,
+        };
+        raises || (jumps && counted)
     }
 
     /// Partner answers each invitation by raising to game with a hand above
