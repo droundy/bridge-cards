@@ -298,7 +298,7 @@ It does as well as the dealt hands: log loss to game 0.405 against 0.403 at our
 suits and 0.457 against 0.456 at notrump, and 250 against 244 IMPs per 1000
 game decisions (`score_shown_count`).  On the slam signals it matches them with
 a splinter or nothing more shown (3.14 against 3.11, 2.72 against 2.75 IMPs a
-deal) and trails by 0.1 to 0.2 with key cards or cue bids
+deal) and trails by 0.1 to 0.25 with key cards or cue bids
 (`score_slam_signals`).  A probit over some 30 features of the hand and the
 limits was tried first and did worse (2.44 with the splinter).
 
@@ -306,10 +306,10 @@ limits was tried first and did worse (2.44 with the splinter).
 
 For a player to learn it.  Each line is the count from limits with the sheet's
 weights and the lines fitted again (`score_count_rules`): IMPs per 1000 game
-decisions, IMPs a slam deal over game with a splinter and with key cards (quick
+decisions, IMPs a slam deal over game with a splinter and with key cards and voids (quick
 losers counted), and the log loss with both hands known.
 
-| counted besides high-card points | game | splinter | key cards | both known |
+| counted besides high-card points | game | splinter | key cards, voids | both known |
 | --- | --- | --- | --- | --- |
 | all seven rules | 250 | 3.15 | 3.03 | 0.187 |
 | short suits, wasted and unguarded honours, stack | 257 | 3.09 | 2.99 | 0.189 |
