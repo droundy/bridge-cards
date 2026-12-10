@@ -176,7 +176,7 @@ four trumps, then what a signal would show from partner's real hand, and bids
 by the mean chance over 200 dealt hands.  IMPs a deal over stopping in game,
 by the count alone / with quick losers:
 
-| Partner has shown | Count alone | With quick losers |
+| Partner has shown | Count alone | With quick losers (a quarter) |
 |---|---|---|
 | nothing more | +2.76 | +2.94 |
 | key cards | +2.96 | +3.05 |
@@ -198,6 +198,11 @@ nothing more +2.94 / +2.92, key cards +3.05 / +3.02, cues +2.95 / +2.96, both
 does worse than the quarter, counting the quick losers twice.  What it gets
 wrong is the chance it states: none, where the lead sometimes does not cash
 (log loss of 13 tricks about 0.9 against 0.35 when partner's hand is seen).
+
+**Decided: the lesser,** for being simpler and having no constant, with the
+slam lines fitted to the contracts left open.  It is also easy to explain: if
+the opponents have an ace they can cash, don't risk a made small slam by
+bidding the grand.  The sheet's slam section should say it that way.
 
 ### 4. The count
 
@@ -277,7 +282,9 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`
   already has.
-- Take the lesser of the count's chance and the cap's.
+- At 12 and 13 tricks, take the lesser: no chance with more quick losers than
+  can be spared, and otherwise the count's, by slam lines fitted to the
+  contracts left open (`fit::loser_questions(0)`).
 - Respond to any natural bid of partner's by its bounds, not only to judged
   ones. Dealing already works from `shown_bounds`.
 

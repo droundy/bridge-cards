@@ -1,4 +1,5 @@
-use super::losers::{quick_losers, CASHED};
+use super::fit::CASHED;
+use super::losers::quick_losers;
 use super::*;
 use bridge_deck::Cards;
 use display_as::{format_as, HTML};

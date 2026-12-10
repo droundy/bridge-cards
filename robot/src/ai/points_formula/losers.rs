@@ -3,13 +3,13 @@
 //! side cannot take more than the rest, however many points it has, which is
 //! what tells a slam that is missing two aces from one that is missing a
 //! queen.
+//!
+//! A slam with more quick losers than it can spare is given no chance: the
+//! lesser of the count's answer and this one.  The defence does not always
+//! cash them, so the count's slam lines are fitted to the contracts that they
+//! leave open, or they would be held against a slam twice.
 
 use bridge_deck::{HandValuation, Suit};
-
-/// The part of the count's chance that a contract keeps when the defenders
-/// can cash more tricks than it can spare, since their lead often does not
-/// cash them (`fit_quick_losers`).
-pub(super) const CASHED: f64 = 0.25;
 
 /// How many of the top cards of `suit`, from the ace down to the jack,
 /// neither hand holds, before the first that one does.

@@ -22,11 +22,16 @@
 //! log-likelihood is concave in the lines and the inverse width, so it has
 //! one best answer.
 
-use super::losers::{quick_losers, CASHED};
+use super::losers::quick_losers;
 use super::*;
 use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
+
+/// The part of the count's chance that a contract with too many quick losers
+/// keeps by the quarter rule, which states chances better than giving it none
+/// but decides slams no better.  Only the comparisons use it.
+pub(super) const CASHED: f64 = 0.25;
 
 /// A fit with every weight left as it is.
 const FIXED: [[bool; PARTS]; 4] = [[false; PARTS]; 4];
