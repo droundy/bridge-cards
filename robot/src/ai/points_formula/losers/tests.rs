@@ -46,6 +46,86 @@ fn a_hand_with_no_trumps_cannot_ruff() {
     assert_eq!(3, losers("S AKQJT98 H 432 D AK C A", "S - H - D QJT98765 C K5432", Some(Suit::Spades)));
 }
 
+fn values(hand: &str) -> HandValuation {
+    hand.parse::<Cards>().unwrap().values()
+}
+
+#[test]
+fn a_missing_ace_and_a_king_behind_our_ace_are_one_quick_loser() {
+    // The ace of clubs is missing, and the king of diamonds under our ace.
+    let (mine, partner) = ("S AKQ52 H AK4 D A53 C 72", "S J943 H QJ2 D Q42 C K43");
+    let spades = Some(Suit::Spades);
+    for strain in [spades, None] {
+        assert_eq!(1, losers(mine, partner, strain));
+        // Partner shows exactly that hand, or only no ace and no king of
+        // diamonds, with no void.
+        let shown = values(partner);
+        assert_eq!(Some(1), fewest_quick_losers(&values(mine), &shown, &shown, strain));
+        let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX.with_aces(0));
+        min.length = [1; 4].into();
+        max.king_in_suit[Suit::Diamonds] = 0;
+        assert_eq!(Some(1), fewest_quick_losers(&values(mine), &min, &max, strain));
+    }
+}
+
+#[test]
+fn an_ace_answer_rules_out_a_grand_only_if_it_denies_a_void() {
+    // Two aces are mine and partner answers one, so one of the minor aces is
+    // out.
+    let mine = values("S AKQJ5 H AKQ4 D K53 C 7");
+    let (min, max) = (HandValuation::MIN.with_aces(1), HandValuation::MAX.with_aces(1));
+    let spades = Some(Suit::Spades);
+    assert_eq!(Some(0), fewest_quick_losers(&mine, &min, &max, spades));
+    let mut solid = min;
+    solid.length = [1; 4].into();
+    assert_eq!(Some(1), fewest_quick_losers(&mine, &solid, &max, spades));
+    // At notrump there is nothing to ruff with.
+    assert!(fewest_quick_losers(&mine, &min, &max, None) >= Some(1));
+}
+
+#[test]
+fn bounds_that_no_hand_fits_are_none() {
+    // Partner cannot have all four aces when I have one.
+    let mine = values("S AKQJ5 H KQ4 D K53 C 72");
+    let all = (HandValuation::MIN.with_aces(4), HandValuation::MAX.with_aces(4));
+    assert_eq!(None, fewest_quick_losers(&mine, &all.0, &all.1, Some(Suit::Spades)));
+}
+
+/// Over random deals: a hand shown card for card counts as it does when it is
+/// seen, and showing less of it never counts more.
+#[test]
+fn what_partner_shows_never_counts_more_than_partners_hand() {
+    use rand::{seq::SliceRandom, Rng, SeedableRng};
+    let mut rng = rand::rngs::StdRng::seed_from_u64(84);
+    let mut deck: Vec<bridge_deck::Card> = Cards::ALL.into_iter().collect();
+    for _ in 0..2000 {
+        deck.shuffle(&mut rng);
+        let hand = |cards: &[bridge_deck::Card]| cards.iter().fold(Cards::EMPTY, |hand, &card| hand + Cards::singleton(card)).values();
+        let (mine, partner) = (hand(&deck[..13]), hand(&deck[13..26]));
+        for strain in Suit::ALL.map(Some).into_iter().chain([None]) {
+            let seen = quick_losers(&mine, &partner, strain);
+            assert_eq!(Some(seen), fewest_quick_losers(&mine, &partner, &partner, strain));
+            let (mut min, mut max) = (partner, partner);
+            for suit in Suit::ALL {
+                if rng.gen_bool(0.5) {
+                    (min.length[suit], max.length[suit]) = (0, 13);
+                    (min.hcp_in_suit[suit], max.hcp_in_suit[suit]) = (0, 10);
+                    (min.ace_in_suit[suit], max.ace_in_suit[suit]) = (0, 1);
+                    (min.king_in_suit[suit], max.king_in_suit[suit]) = (0, 1);
+                    (min.queen_in_suit[suit], max.queen_in_suit[suit]) = (0, 1);
+                    (min.first_round_control[suit], max.first_round_control[suit]) = (0, 1);
+                    (min.second_round_control[suit], max.second_round_control[suit]) = (0, 1);
+                }
+            }
+            if rng.gen_bool(0.5) {
+                (min.aces, max.aces, min.kings, max.kings) = (0, 4, 0, 4);
+                (min.keycards, max.keycards) = (HandValuation::MIN.keycards, HandValuation::MAX.keycards);
+            }
+            assert!(fewest_quick_losers(&mine, &min, &max, strain).unwrap() <= seen);
+        }
+    }
+}
+
 /// Checks that the quick losers bound the tricks of the data: for every
 /// declarer and strain of the deals that `TRICKS_DATA` names (or the
 /// published data), how often more tricks were taken than 13 less the quick

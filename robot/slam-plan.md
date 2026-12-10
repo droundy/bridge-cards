@@ -25,9 +25,9 @@ that by itself, from what the splinter shows.
   - a splinter that may hold the singleton king;
   - a splinter that requires a void;
   - a splinter that needs only an 8-card fit.
-- **Two answers, take the lesser.** The chance of k tricks is the smaller of
-  two answers: the count (the points formula, extended) and a fast-loser cap
-  (below). The cap is exact, from both hands, and has no fitted constants.
+- **Slams are also gated by quick losers.** The chance of 12 or 13 tricks is
+  the count's, or none when the quick losers that partner's shown limits cannot
+  rule out are more than the contract can spare. Nothing in the gate is fitted.
 - **The whole formula is refitted.** The new parts go in beside the old ones,
   and everything is fitted again together, by maximum likelihood on double-dummy
   data. The standard formula is expected to change. Each part is kept only if it
@@ -135,8 +135,9 @@ The tricks can't exceed 13 less the tricks the defenders can cash at once.
 Check it as an upper bound on the data. No deal should take more tricks than
 the cap allows. Each deal that does shows a case the definition misses.
 
-At the table, the cap is averaged over the dealt hands like everything else.
-Key-card and cue-bid answers narrow those hands, and the cap tightens with them.
+At the table it is for slams only, and counted as a player counts: the fewest
+quick losers of any hand within partner's shown bounds, not an average over
+dealt hands.
 
 Built: `losers::quick_losers` (compiled for tests only until the judgement
 weighs it), from the values of the two hands.  A suit's winners are the top
@@ -151,58 +152,52 @@ those still do with the best lead, so about 0.01% of contracts; at notrump
 2.08% and 8.6% of those, about 0.18%.  What is left is the defenders being
 unable to reach each other's winners, or blocking them.
 
-For the chances (`fit_quick_losers`), the lesser of the two does worse than
-the count alone at 12 and 13 tricks, since the robot's lead often does not
-cash: a contract with more quick losers than it can spare keeps about a
-quarter of the count's chance, much the same at a suit or notrump and
-however many too many.  A flat quarter, with the count's lines fitted again
-to the contracts left open, does best: log loss over our contracts of every
-level falls from 0.1797 to 0.1761 on 120,000 unselected deals and from
-0.2079 to 0.2008 on the held-out slam deals, with gains from the nine tricks
-of 3NT up.  13 tricks is still a little overpredicted (62% where 54% make,
-against 61% and 49% before).
+**The rule** (`losers::fewest_quick_losers`): each suit is taken at its best
+for us among partner's holdings within the bounds on that suit, and one pass
+over the suits holds them to partner's aces, kings and key cards.  Bounds
+across suits on points and shape are let go, which only makes the count
+smaller.  A slam with more of them than it can spare has no chance, and
+otherwise the count's, by lines fitted to every contract.  It is easy to
+explain: if the opponents surely have an ace they can cash, don't risk a made
+small slam by bidding the grand.  The sheet's slam section should say it that
+way.
 
-**Those gains need partner's hand, which no bidder sees.**  Averaged over 200
-hands dealt for partner to fit the auction (`score_two_stage_formula`, at a
-random moment of 10,000 auctions, up to game), little is left: our suits
-0.3953 to 0.3947 and notrump 0.4501 to 0.4494, where partner's real hand
-gives 0.2053 to 0.2027 and 0.3104 to 0.2941.  So it is not worth weighing for
-games.  Whether it is for slams, once key cards and controls have narrowed
-partner's hand, is not measured.
-
-**With slam signals** (`score_slam_signals`, 5,589 held-out slam deals with an
+**Scored** (`score_slam_signals`, 5,589 held-out slam deals with an
 eight-card fit): a seat knows partner's high-card points within 2 and up to
 four trumps, then what a signal would show from partner's real hand, and bids
-by the mean chance over 200 dealt hands.  IMPs a deal over stopping in game,
-by the count alone / with quick losers:
+by the count's mean chance over 200 dealt hands.  IMPs a deal over stopping in
+game:
 
-| Partner has shown | Count alone | With quick losers (a quarter) |
+| Partner has shown | Count alone | With the rule |
 |---|---|---|
-| nothing more | +2.76 | +2.94 |
-| key cards | +2.96 | +3.05 |
-| side suits with first-round control | +2.90 | +2.95 |
-| both | +3.02 | +3.15 |
-| (seeing partner's hand) | +3.05 | +3.65 |
-| a splinter, on the 2,553 deals with one | +3.04 (from +2.71) | +3.28 (from +2.78) |
-| (seeing partner's hand, those deals) | +3.48 | +4.27 |
+| nothing more | +2.76 | +2.76 |
+| key cards | +2.96 | +2.96 |
+| key cards, and a void or none | +3.16 | +3.22 |
+| side suits with first-round control, and which lack it | +2.90 | +2.99 |
+| key cards and controls | +3.02 | +3.15 |
+| (seeing partner's hand) | +3.05 | +3.71 |
+| a splinter, on the 2,553 deals with one | +3.04 (from +2.71) | +3.04 (from +2.71) |
 
-So the signals help, the count by itself uses them (a splinter gains with no
-code for it), and quick losers add about 0.1 to 0.2 IMPs a deal.  The signals
-here are free and true: no auction is played, and what asking costs or
-reveals is not weighed.
+The rule gains only where the signals rule a card out.  Key cards that say
+nothing of voids never rule out a side ace, since partner may ruff the suit.
+The signals here are free and true: no auction is played, what asking costs or
+reveals is not weighed, and there are no error bars.
 
-For the decision, **the lesser does as well as the quarter** once the slam
-lines are fitted to the contracts left open (IMPs a deal, quarter / lesser:
-nothing more +2.94 / +2.92, key cards +3.05 / +3.02, cues +2.95 / +2.96, both
-+3.15 / +3.11, splinter +3.28 / +3.30).  By the count's lines as they are it
-does worse than the quarter, counting the quick losers twice.  What it gets
-wrong is the chance it states: none, where the lead sometimes does not cash
-(log loss of 13 tricks about 0.9 against 0.35 when partner's hand is seen).
+Counting them over the dealt hands instead, which weighs losers that are only
+likely, was tried and set aside as no way a player counts: with a quarter of
+the count's chance, or none and the lines refitted, it gave +2.94 or +2.92
+with nothing more shown, and +3.28 or +3.30 with a splinter (commit c94383a).
 
-**Decided: the lesser,** for being simpler and having no constant, with the
-slam lines fitted to the contracts left open.  It is also easy to explain: if
-the opponents have an ace they can cash, don't risk a made small slam by
-bidding the grand.  The sheet's slam section should say it that way.
+**What the tables show today** is not yet enough:
+
+- The ace and king answers (`rules/slam.rs`) give exact counts but deny no
+  void, so in a suit they never rule out a side ace.  Denying one takes a rule
+  for what a hand with a void answers.
+- "No aces or four" is two fits, and `shown_bounds` is their hull, 0 to 4.
+  The count has to be asked of each fit and the least taken.
+- No table has control cue bids, so there are none to skip.
+- Sheets' splinters bound the short suit's length and honours above, which
+  denies its ace.
 
 ### 4. The count
 
@@ -282,9 +277,9 @@ f03e483 (`points_formula/fit/parts.rs`), removed since:
 
 - Weigh small and grand slams, with the slam bonuses that `knowledge::score`
   already has.
-- At 12 and 13 tricks, take the lesser: no chance with more quick losers than
-  can be spared, and otherwise the count's, by slam lines fitted to the
-  contracts left open (`fit::loser_questions(0)`).
+- At 12 and 13 tricks, no chance with more quick losers than can be spared
+  (`losers::fewest_quick_losers` over what partner has shown, fit by fit), and
+  otherwise the count's, by slam lines fitted to every contract.
 - Respond to any natural bid of partner's by its bounds, not only to judged
   ones. Dealing already works from `shown_bounds`.
 
