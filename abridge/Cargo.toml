@@ -26,6 +26,10 @@ display-as = { version = "0.8.0", features = ["axum"] }
 rustls-acme = { version = "0.15.4", default-features = false, features = ["ring", "axum", "webpki-roots", "tls12"] }
 axum-server = "0.8"
 axum-extra = { version = "0.12.6", features = ["cookie"] }
+turn = "0.17"
+util = { version = "0.17", package = "webrtc-util", default-features = false, features = ["conn", "vnet"] }
+async-trait = "0.1"
+ring = "0.17"
 
 [dev-dependencies]
 tokio-tungstenite = "0.21.0"

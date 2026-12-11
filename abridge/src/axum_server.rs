@@ -1,6 +1,7 @@
 //! The routes of the site, and serving them, with the certificate for
 //! `--domain` obtained and renewed by `rustls-acme`.
 
+use super::relay::{self, Relay, RelayConfig};
 use super::{
     clean_tables, random_name, ws_connected, Index, Player, PlayerPage, RobotPage, Room, TableMap,
     TableToJoin,
@@ -47,6 +48,60 @@ pub struct Config {
     /// The address to listen on
     #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::UNSPECIFIED))]
     bind: IpAddr,
+    /// The address that the relay for video is reached at.  With `--domain`
+    /// it is the domain's address; without either there is no relay, and
+    /// video works only between browsers that can reach each other.  Giving
+    /// a private address lets the relay send to private addresses, which is
+    /// for trying it out.
+    #[arg(long)]
+    relay_ip: Option<Ipv4Addr>,
+}
+
+/// Starts the STUN and TURN server for video, if we know where we are.  The
+/// game goes on without it.
+async fn start_relay(config: &Config) -> Option<Arc<Relay>> {
+    let (public_ip, allow_private) = match (config.relay_ip, &config.domain) {
+        (Some(ip), _) => (ip, !relay::is_public(ip)),
+        (None, Some(domain)) => {
+            let found = tokio::net::lookup_host((domain.as_str(), 0))
+                .await
+                .ok()
+                .and_then(|mut found| {
+                    found.find_map(|address| match address.ip() {
+                        IpAddr::V4(ip) if relay::is_public(ip) => Some(ip),
+                        _ => None,
+                    })
+                });
+            let Some(ip) = found else {
+                eprintln!("No video relay: {domain} has no public address here; use --relay-ip.");
+                return None;
+            };
+            (ip, false)
+        }
+        (None, None) => return None,
+    };
+    let url_host = config
+        .domain
+        .clone()
+        .unwrap_or_else(|| public_ip.to_string());
+    let started = Relay::start(RelayConfig {
+        bind: config.bind,
+        public_ip,
+        url_host,
+        port: relay::PORT,
+        allow_private,
+    })
+    .await;
+    match started {
+        Ok(relay) => {
+            println!("Relaying video at {public_ip}, UDP port {}", relay::PORT);
+            Some(Arc::new(relay))
+        }
+        Err(e) => {
+            eprintln!("No video relay: {e}");
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -56,6 +111,7 @@ mod tests;
 struct AppState {
     tables: TableMap,
     table_updates: Sender<()>,
+    relay: Option<Arc<Relay>>,
 }
 
 /// A page that is rendered as html when it is returned from a handler.
@@ -136,6 +192,7 @@ fn router(app: AppState) -> Router {
         .route("/robot.js", get(robot_js))
         .route("/robot_bg.wasm", get(robot_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
+        .route("/video.js", get(video_js))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
@@ -231,6 +288,12 @@ async fn compare_worker_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
+async fn video_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("video.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
 /// The tables that are open right now.
 async fn room(tables: &TableMap) -> Room {
     // Don't hold the map's lock while waiting for the tables'.
@@ -320,11 +383,9 @@ async fn table_sock(
     let seat = parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
     let name = jar.get("name").map(|c| c.value().to_string());
-    Ok(
-        ws.on_upgrade(move |socket| {
-            ws_connected(Some(seat), name, socket, game, app.table_updates)
-        }),
-    )
+    Ok(ws.on_upgrade(move |socket| {
+        ws_connected(Some(seat), name, socket, game, app.table_updates, app.relay)
+    }))
 }
 
 async fn table_robot_sock(
@@ -334,7 +395,9 @@ async fn table_robot_sock(
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
-    Ok(ws.on_upgrade(move |socket| ws_connected(None, None, socket, game, app.table_updates)))
+    Ok(ws.on_upgrade(move |socket| {
+        ws_connected(None, None, socket, game, app.table_updates, app.relay)
+    }))
 }
 
 /// Sends everything on port 80 to the same path on `domain` over https.
@@ -360,6 +423,7 @@ pub async fn serve_abridge(config: Config) {
     let app = router(AppState {
         tables,
         table_updates,
+        relay: start_relay(&config).await,
     });
 
     let Some(domain) = config.domain else {

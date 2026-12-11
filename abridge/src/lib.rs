@@ -3,6 +3,7 @@ use bridge_deck::Suit;
 use dashmap::DashMap;
 use display_as::{format_as, with_template, DisplayAs, HTML};
 use futures::{SinkExt, StreamExt};
+use relay::Relay;
 use robot::{Action, Bid, GameState, PlayerName, Seat, Seated};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,6 +11,8 @@ use tokio::sync::broadcast::Sender;
 use tokio::sync::{mpsc, RwLock};
 
 mod axum_server;
+mod relay;
+mod video;
 pub use axum_server::{serve_abridge, Config};
 
 #[derive(Debug, Clone, Default)]
@@ -148,7 +151,20 @@ enum IsMe<T> {
 #[with_template("[%" "%]" "player-name.html")]
 impl<'a> DisplayAs<HTML> for IsMe<PlayerName> {}
 
-type WsSender = mpsc::UnboundedSender<Message>;
+/// How the server reaches a connected tab, and what goes with that connection.
+#[derive(Debug, Clone)]
+struct WsSender {
+    tx: mpsc::UnboundedSender<Message>,
+    /// Set while a player's tab is in the video call.
+    video: Option<video::Session>,
+}
+
+impl std::ops::Deref for WsSender {
+    type Target = mpsc::UnboundedSender<Message>;
+    fn deref(&self) -> &Self::Target {
+        &self.tx
+    }
+}
 
 /// What a robot tab sends: its action, and the number of the question it
 /// answers (see `GameState::robot_asked`).
@@ -189,7 +205,9 @@ async fn ws_connected(
     ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
     table_updates: Sender<()>,
+    relay: Option<Arc<Relay>>,
 ) {
+    let relay = relay.as_deref();
     // Split the socket into a sender and receive of messages.
     let (mut user_ws_tx, mut user_ws_rx) = ws.split();
 
@@ -199,8 +217,17 @@ async fn ws_connected(
     {
         // Save the sender in our list of connected users.
         let mut g = game.write().await;
+        let connection = WsSender {
+            tx: tx.clone(),
+            video: None,
+        };
+        // Whether taking the seat drops whoever was there from the call.
+        let mut ended_call = false;
         if let Some(seat) = myseat {
-            g.connections[seat] = Some(tx.clone());
+            ended_call = g.connections[seat]
+                .as_ref()
+                .is_some_and(|c| c.video.is_some());
+            g.connections[seat] = Some(connection);
             // The seat is taken now, under the name from the cookie, or else
             // the one its page showed.
             g.names[seat] = PlayerName::Human(match (name, &g.names[seat]) {
@@ -209,11 +236,16 @@ async fn ws_connected(
                 (None, _) => random_name(),
             });
         } else {
-            g.ai = Some(tx.clone());
+            g.ai = Some(connection);
         }
         g.touch();
         name_robot_seats(&mut g);
         send_player_updates(&mut g);
+        if ended_call {
+            video::send_peers_to_all(&g, relay);
+        } else if let Some(seat) = myseat.filter(|_| video::in_use(&g)) {
+            video::send_peers(&g, seat, relay);
+        }
         println!("sending table update: {:?}", table_updates.send(()).is_ok());
     }
     tokio::task::spawn(async move {
@@ -243,6 +275,18 @@ async fn ws_connected(
             // Pings, which axum answers itself, and whatever else.
             _ => continue,
         };
+        // Video is set up over the same socket, and is none of the game's
+        // business: nothing is redrawn, and the robot is asked nothing.
+        if let (Some(seat), Some(request)) = (myseat, video::parse(text.as_str())) {
+            let mut g = game.write().await;
+            if g.connections[seat]
+                .as_ref()
+                .is_some_and(|c| c.same_channel(&tx))
+            {
+                video::handle(&mut g, seat, request, relay);
+            }
+            continue;
+        }
         match read_action(myseat, text.as_str()) {
             Err(e) => {
                 eprintln!("Bad JSON: {:?}", e);
@@ -306,6 +350,9 @@ async fn ws_connected(
                     Action::Name(name) => {
                         if let Some(myseat) = myseat {
                             g.names[myseat] = PlayerName::Human(name);
+                            if video::in_use(&g) {
+                                video::send_peers_to_all(&g, relay);
+                            }
                             println!("sending table update: {:?}", table_updates.send(()).is_ok());
                         }
                     }
@@ -324,12 +371,15 @@ async fn ws_connected(
     let mut g = game.write().await;
     g.touch();
     let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
+    let mut ended_call = false;
     if let Some(seat) = myseat {
         if !ours(&g.connections[seat]) {
             return;
         }
         println!("A human closed!");
-        g.connections[seat] = None;
+        ended_call = g.connections[seat]
+            .take()
+            .is_some_and(|c| c.video.is_some());
         if g.ai.is_some() {
             g.names[seat] = PlayerName::Robot(random_name());
         } else {
@@ -349,6 +399,9 @@ async fn ws_connected(
     }
     println!("sending table update: {:?}", table_updates.send(()).is_ok());
     send_player_updates(&mut g);
+    if ended_call {
+        video::send_peers_to_all(&g, relay);
+    }
 }
 
 /// Whether the connection for `myseat` (`None` for the robot) may act for

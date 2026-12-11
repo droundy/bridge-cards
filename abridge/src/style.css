@@ -461,6 +461,85 @@ table {
     left: 3em;
 }
 
+/* The video call, which is outside #main so that updates leave it playing.
+   While the window is narrow it is a row above the table. */
+#video {
+    font-size: small;
+    text-align: center;
+}
+
+#video button {
+    width: auto;
+}
+
+/* With people to see, take a whole row, below the buttons in the corner. */
+#video:has(figure) {
+    clear: both;
+}
+
+#video-tiles {
+    display: flex;
+    justify-content: center;
+    gap: 0.25rem;
+}
+
+#video figure {
+    margin: 0;
+    width: min(22vw, 7rem);
+}
+
+#video video {
+    width: 100%;
+    aspect-ratio: 1;
+    object-fit: cover;
+    border-radius: 0.4rem;
+    background-color: var(--dummy-background);
+}
+
+#video .mine video {
+    transform: scaleX(-1);
+}
+
+/* In a wide window the players are seen to the right of the table, each where
+   their hand is. */
+@media (min-width: 70em) {
+    #video {
+        position: absolute;
+        top: 2.5rem;
+        right: 0.5rem;
+        max-width: 22rem;
+    }
+
+    #video-tiles {
+        display: grid;
+        grid-template-columns: repeat(3, 7rem);
+        grid-template-areas:
+            ". north ."
+            "west . east"
+            ". south .";
+    }
+
+    #video figure {
+        width: 7rem;
+    }
+
+    #video figure[data-seat="north"] {
+        grid-area: north;
+    }
+
+    #video figure[data-seat="south"] {
+        grid-area: south;
+    }
+
+    #video figure[data-seat="east"] {
+        grid-area: east;
+    }
+
+    #video figure[data-seat="west"] {
+        grid-area: west;
+    }
+}
+
 /* What the robots made of the last hand, under the board. */
 #compare {
     clear: both;

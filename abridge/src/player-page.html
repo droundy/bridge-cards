@@ -8,17 +8,15 @@
     <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
+<script src="/video.js"></script>
 <script type="text/javascript">
     var ws_protocol = 'ws://';
     if (location.protocol == 'https:') {
         ws_protocol = 'wss://';
     }
-    var ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
-    console.log('did websocket');
-
-    ws.onopen = function () {
-        console.log('connected');
-    };
+    var ws;
+    // Whether the socket is a replacement for one that was lost during a call.
+    var reconnecting = false;
     // Which sections the player last left open, by id, so that they stay
     // that way when the page is replaced.
     var open_sections = {};
@@ -27,27 +25,56 @@
             open_sections[event.target.id] = event.target.open;
         }
     }, true);
-    ws.onmessage = function (event) {
+    function got_message(event) {
+        // The server sends the page as HTML, and what it has to say about
+        // video as JSON.
+        if (event.data.startsWith('{')) {
+            video.receive(JSON.parse(event.data));
+            return;
+        }
         console.log('got html data');
         document.getElementById('main').innerHTML = event.data;
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
         note_finished_hand();
-    };
-    ws.onclose = function (event) {
+    }
+    function lost_connection(event) {
         console.log('disconnected');
         if (event.code == 4000) {
             // The table closed for inactivity, so wait for the player to come back.
+            video.stop();
             document.getElementById('main').innerHTML =
                 '<p>' + event.reason + ' <a href="">Sit down again</a></p>';
+        } else if (video.active()) {
+            // Reloading would end the call, so only replace the socket.
+            video.disconnected();
+            reconnecting = true;
+            setTimeout(connect, 2000);
         } else {
             location.reload();
         }
-    };
-    function send_message(action) {
-        ws.send(action);
     }
+    function connect() {
+        ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
+        ws.onopen = function () {
+            console.log('connected');
+            if (reconnecting) {
+                reconnecting = false;
+                video.reconnected();
+            }
+        };
+        ws.onmessage = got_message;
+        ws.onclose = lost_connection;
+    }
+    function send_message(action) {
+        // While the socket is being replaced there is nobody to tell.
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(action);
+        }
+    }
+    video.attach(send_message);
+    connect();
     // The last hand that was finished here, which the robots can be asked
     // about even after the table has redealt.  Their answer is shown outside
     // of #main, which the server replaces, and is worked out here in the
@@ -105,7 +132,7 @@
             let value = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
             document.cookie = value;
             console.log('setting cookie to', document.cookie, value);
-            ws.send(JSON.stringify({ "Name": name }));
+            send_message(JSON.stringify({ "Name": name }));
         }, 1000);
     }
 </script>
@@ -113,6 +140,10 @@
 <body>
     <button class="robots" onclick="window.open(window.location.origin + window.location.pathname + '/robot','newwindow', 'width=300,height=250')">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
+    <section id="video" hidden>
+        <div id="video-tiles"></div>
+        <div id="video-bar"></div>
+    </section>
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
     <script>
