@@ -12,13 +12,16 @@
 // and they are matched up again when it is back.
 //
 // Each player's picture goes by their hand, which the server redraws, so the
-// pictures are moved into each new drawing.  Sound is played apart from them,
-// by elements that stay where they are, so that nothing done to the page or to
-// the pictures interrupts it.
+// pictures are moved into each new drawing.  So do the controls: whoever is
+// asking to be let in, and my own, are by their seats, and so is the button for
+// muting someone.  Sound is played apart from the pictures, by elements that
+// stay where they are, so that nothing done to the page or to the pictures
+// interrupts it.
 var video = (function () {
     'use strict';
-    // Sound goes ahead of the picture, which is small and square.  Everything is sent once to each of the
-    // others: at a full table, under a megabit a second from each browser.
+    // Sound goes ahead of the picture, which is small and square.  Everything
+    // is sent once to each of the others: at a full table, under a megabit a
+    // second from each browser.
     const SIDE = 200, FRAMES = 15, PICTURE_BITS = 100000, SOUND_BITS = 32000;
     // How long, in milliseconds, to wait for a break in a connection to heal
     // by itself, and for someone the server has lost to come back.
@@ -50,7 +53,10 @@ var video = (function () {
     const early = new Map();
     // The calls whose owners have said goodbye.
     const ended = new Set();
+    // My own tile, which is by my seat whether or not I am in the call.
     let mine = null;
+    // The tiles of those asking to join, by their calls.
+    const asking = new Map();
     // Whether I have asked not to be shown anyone, and so not to be sent
     // their pictures.
     let hidden = localStorage.getItem('video hidden') === 'yes';
@@ -138,8 +144,6 @@ var video = (function () {
         early.clear();
         if (stream) { stream.getTracks().forEach(track => track.stop()); }
         stream = null;
-        if (mine) { mine.figure.remove(); }
-        mine = null;
         render();
     }
 
@@ -161,18 +165,29 @@ var video = (function () {
         c.tile.figure.remove();
     }
 
+    // The seat this page is for, which is the end of its address.
+    function my_seat() {
+        const seat = location.pathname.split('/').filter(Boolean).pop() || '';
+        return ['north', 'east', 'south', 'west'].find(s => s === seat.toLowerCase());
+    }
+
     function make_tile() {
         const figure = document.createElement('figure');
         const picture = document.createElement('video');
         const caption = document.createElement('figcaption');
+        const controls = document.createElement('div');
         figure.className = 'seattile';
+        controls.className = 'controls';
         picture.autoplay = true;
         picture.playsInline = true;
         picture.muted = true;
         // Until there is a picture to show.
         picture.hidden = true;
-        figure.append(picture, caption);
-        return { figure: figure, picture: picture, caption: caption, quiet: HOLD };
+        figure.append(picture, caption, controls);
+        return {
+            figure: figure, picture: picture, caption: caption, controls: controls,
+            quiet: HOLD,
+        };
     }
 
     // My own microphone is measured here, so that I can see that it is picked
@@ -246,18 +261,17 @@ var video = (function () {
     // A button on someone's picture to mute them, for when their microphone
     // is noisy.  It is remembered whenever they come back.
     function add_mute(c, person) {
-        const mute = button('', () => {
+        const mute = button('🔊', () => {
             if (silenced.has(person)) { silenced.delete(person); } else { silenced.add(person); }
             show();
         });
         function show() {
             const off = silenced.has(person);
             c.sound.muted = off;
-            mute.textContent = off ? '🔇' : '🔊';
+            mute.classList.toggle('off', off);
             mute.title = (off ? 'Unmute ' : 'Mute ') + c.name;
-            c.tile.figure.classList.toggle('silenced', off);
         }
-        mute.className = 'quiet';
+        mute.classList.add('quiet');
         show();
         c.tile.figure.append(mute);
     }
@@ -520,10 +534,18 @@ var video = (function () {
         return peer.name || peer.seat;
     }
 
-    function button(text, onclick) {
+    function button(text, onclick, title) {
         const b = document.createElement('button');
         b.textContent = text;
         b.onclick = onclick;
+        b.title = title || '';
+        return b;
+    }
+
+    // A button for something I can turn on and off, crossed out while it is off.
+    function switch_button(symbol, on, title, onclick) {
+        const b = button(symbol, onclick, title);
+        b.classList.toggle('off', !on);
         return b;
     }
 
@@ -558,57 +580,98 @@ var video = (function () {
         }
     }
 
-    function render() {
-        const section = document.getElementById('video');
-        if (!section || !supported()) { return; }
-        section.hidden = false;
-        document.body.classList.toggle('pictures-hidden', hidden);
-        const bar = document.getElementById('video-bar');
-        bar.replaceChildren();
-        if (trouble) { bar.append(trouble + ' '); }
+    // My own controls, which are by my own seat.
+    function show_my_controls() {
+        const controls = mine.controls;
+        controls.replaceChildren();
         if (!stream) {
-            const join_button = button(peers.length
-                ? 'Join video with ' + peers.map(name_of).join(', ')
-                : 'Video', join);
+            const names = peers.map(name_of);
+            const join_button = button(joining ? 'Starting…'
+                : names.length ? 'Join video with ' + names.join(', ') : 'Join video', join);
             join_button.disabled = joining;
-            bar.append(join_button);
+            controls.append(join_button);
             return;
         }
-        const self = peers.find(p => p.id === me);
-        if (self) {
+        if (enabled('audio') !== null) {
+            controls.append(switch_button('🎤', enabled('audio'),
+                enabled('audio') ? 'Mute my microphone' : 'Unmute my microphone',
+                () => toggle('audio')));
+        }
+        if (enabled('video') !== null) {
+            controls.append(switch_button('📷', enabled('video'),
+                enabled('video') ? 'Turn my camera off' : 'Turn my camera on',
+                () => toggle('video')));
+        }
+        controls.append(switch_button('👁', !hidden, hidden ? 'Show video' : 'Hide video',
+            () => hide_pictures(!hidden)));
+        controls.append(button('✖', leave, 'Leave video'));
+    }
+
+    // Asks, by someone's seat, whether to let them in.
+    function ask_about(peer) {
+        let tile = asking.get(peer.call);
+        if (!tile) {
+            tile = make_tile();
+            tile.figure.className = 'seattile asking';
+            asking.set(peer.call, tile);
+        }
+        const declined = refused.has(peer.person);
+        tile.controls.replaceChildren();
+        tile.controls.append(button('Allow', () => {
+            allowed.add(peer.person);
+            refused.delete(peer.person);
+            reconcile();
+        }, 'Connect to ' + name_of(peer)));
+        if (!declined) {
+            tile.controls.append(button('No', () => {
+                refused.add(peer.person);
+                render();
+            }, 'Do not connect to ' + name_of(peer)));
+        }
+        show_tile(tile, peer.seat, name_of(peer) + (declined ? ' (no)' : ''));
+    }
+
+    function render() {
+        if (!document.getElementById('video') || !supported()) { return; }
+        document.body.classList.toggle('pictures-hidden', hidden);
+        const seat = my_seat();
+        if (seat) {
             if (!mine) {
                 mine = make_tile();
                 mine.figure.className = 'seattile mine';
-                const camera = stream.getTracks().find(t => t.kind === 'video');
-                if (camera) { show_picture(mine, camera); }
             }
-            mine.seat = self.seat;
+            const camera = stream && stream.getTracks().find(t => t.kind === 'video');
+            if (camera && !mine.shown) {
+                show_picture(mine, camera);
+                mine.shown = true;
+            } else if (!stream && mine.shown) {
+                mine.picture.srcObject = null;
+                mine.picture.hidden = true;
+                mine.shown = false;
+            }
+            show_my_controls();
+            show_tile(mine, seat, trouble);
         }
-        // My own, even while the server has lost me.
-        if (mine) { show_tile(mine, mine.seat, ''); }
         for (const c of connections.values()) {
             const connected = c.pc.connectionState === 'connected';
             show_tile(c.tile, c.seat, connected ? '' : 'connecting…');
         }
-        for (const peer of peers) {
-            if (me !== null && peer.id !== me &&
-                !allowed.has(peer.person) && !refused.has(peer.person)) {
-                const ask = document.createElement('div');
-                ask.append(name_of(peer) + ' (' + peer.seat + ') joined the video. ',
-                    button('Allow', () => { allowed.add(peer.person); reconcile(); }),
-                    button('No', () => { refused.add(peer.person); render(); }));
-                bar.append(ask);
+        const wanted = new Set();
+        if (me !== null && stream) {
+            for (const peer of peers) {
+                if (peer.id !== me && !allowed.has(peer.person) &&
+                    !connections.has(peer.call) && !ended.has(peer.call)) {
+                    wanted.add(peer.call);
+                    ask_about(peer);
+                }
             }
         }
-        const sound = enabled('audio'), picture = enabled('video');
-        if (sound !== null) {
-            bar.append(button(sound ? 'Mute' : 'Unmute', () => toggle('audio')));
+        for (const [call, tile] of Array.from(asking)) {
+            if (!wanted.has(call)) {
+                tile.figure.remove();
+                asking.delete(call);
+            }
         }
-        if (picture !== null) {
-            bar.append(button(picture ? 'Camera off' : 'Camera on', () => toggle('video')));
-        }
-        bar.append(button(hidden ? 'Show video' : 'Hide video', () => hide_pictures(!hidden)));
-        bar.append(button('Leave video', leave));
     }
 
     document.addEventListener('DOMContentLoaded', render);

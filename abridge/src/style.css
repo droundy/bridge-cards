@@ -461,25 +461,10 @@ table {
     left: 3em;
 }
 
-/* The controls of the video call.  While the window is narrow they are a row
-   above the table, and in a wide one they are in the corner. */
+/* The sound of the video call is played by elements in here, which are never
+   shown. */
 #video {
-    font-size: small;
-    text-align: center;
-}
-
-#video button,
-.seattile button {
-    width: auto;
-}
-
-@media (min-width: 70em) {
-    #video {
-        position: absolute;
-        top: 2.5rem;
-        right: 0.5rem;
-        max-width: 22rem;
-    }
+    display: none;
 }
 
 /* Each player in the call is by their hand: beside North's and South's, which
@@ -542,20 +527,33 @@ table {
     transform: scaleX(-1);
 }
 
-/* The button to mute someone, on their picture, or by itself where there is
-   none to show. */
+/* The controls of each player in the call are with their picture: for the
+   others a button to mute them, on their picture or by itself where there is
+   none to show, and for the player their own, which are switches that are
+   crossed out while they are off. */
 .seattile {
     position: relative;
+}
+
+.seattile .controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.1rem;
+}
+
+.seattile button {
+    width: auto;
+    margin: 0;
+    padding: 0 0.2rem;
+    font-size: 14px;
+    line-height: 1.4;
 }
 
 .seattile button.quiet {
     position: absolute;
     top: 0.15rem;
     right: 0.15rem;
-    margin: 0;
-    padding: 0 0.2rem;
-    font-size: 14px;
-    line-height: 1.3;
     opacity: 0.75;
 }
 
@@ -565,11 +563,31 @@ table {
 
 .pictures-hidden .seattile button.quiet,
 .seattile video[hidden] ~ button.quiet {
-    position: static;
+    position: relative;
+    top: auto;
+    right: auto;
 }
 
-.seattile.silenced video {
-    filter: grayscale(1) opacity(0.5);
+.seattile button.off {
+    opacity: 0.6;
+}
+
+.seattile button.off:not(.quiet) {
+    position: relative;
+}
+
+.seattile button.off::after {
+    content: '';
+    position: absolute;
+    left: 10%;
+    right: 10%;
+    top: 50%;
+    border-top: 2px solid red;
+    transform: rotate(-35deg);
+}
+
+.seattile.asking figcaption {
+    font-weight: bold;
 }
 
 /* Whoever is speaking, by their picture and, in case it is hidden, their
