@@ -179,6 +179,16 @@ impl Convention {
             .collect();
         situation.push(hand_summary(&hand));
         situation.extend(contracts::together(&hand, &partner));
+        // A hand that does not fit what its own earlier bids showed: a person
+        // may bid so, though the robot does not.
+        let me = self.shown_calls(history, 0, false);
+        // Only by points and lengths: the robot's 1NT, say, may have a five-card
+        // suit, so a shape that the bids call balanced is not held against it.
+        let off_the_bids: Vec<Miss> = misses(&me.min, &me.max, &hand).0.into_iter().filter(|m| !matches!(m.feature, Feature::Shape(_))).collect();
+        let outside = !off_the_bids.is_empty();
+        if outside {
+            situation.push(Text::from("Your hand does not fit what you have shown, which needs") + and(off_the_bids.into_iter().map(Miss::text)) + ".");
+        }
 
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
@@ -202,7 +212,27 @@ impl Convention {
         // The bid the robot would make, so that the advice never disagrees
         // with it.
         let robot = self.choose(history, &hand).map(|(bid, _)| bid);
-        let chosen = candidates.iter().find(|c| Some(c.bid) == robot);
+        let mut chosen = candidates.iter().find(|c| Some(c.bid) == robot);
+        // With a hand outside what its bids showed, the robot makes no bid that
+        // shows more, so it may pass or bid less than the judgement's best.
+        // A person is told the best, and that the robot would not make it.
+        let mut not_by_the_robot = false;
+        if outside {
+            let best = candidates
+                .iter()
+                .filter(|c| c.bid != Bid::Pass && c.merit.is_some())
+                .max_by(|a, b| a.merit.partial_cmp(&b.merit).unwrap_or(std::cmp::Ordering::Equal));
+            let robot_merit = match chosen {
+                Some(c) => c.merit,
+                None => Some(0.0),
+            };
+            if let (Some(best), Some(robot_merit)) = (best, robot_merit) {
+                if best.merit.is_some_and(|m| m >= robot_merit + WORTH_A_LOOK) {
+                    chosen = Some(best);
+                    not_by_the_robot = true;
+                }
+            }
+        }
 
         // Partner's bid forces us only if the opponent after them passed.
         let partner_forcing = if n >= 2 && history[n - 1] == Bid::Pass {
@@ -223,9 +253,19 @@ impl Convention {
             _ => None,
         });
 
-        let suggestion = chosen.map(|c| match c.named() {
-            true => (c.bid, "", c.title() + "." + c.reason(&hand)),
-            false => (c.bid, ".", c.reason(&hand)),
+        let suggestion = chosen.map(|c| {
+            let mut reason = c.reason(&hand);
+            if not_by_the_robot {
+                if let Convention::Judging { call, situation, .. } = &c.meaning {
+                    let weighed = situation.weigh(&hand);
+                    reason = judged_text(*call, situation, &hand, true, &weighed).map_or(reason, |full| full.capitalized() + ".")
+                        + "The robot would not bid it, since your hand does not fit what you have shown.";
+                }
+            }
+            match c.named() {
+                true => (c.bid, "", c.title() + "." + reason),
+                false => (c.bid, ".", reason),
+            }
         });
 
         let chosen_bid = chosen.map(|c| c.bid);
@@ -349,6 +389,13 @@ impl Convention {
     /// The bids made by the player `offset` seats before the next bidder,
     /// with the bounds that their table entries state outright.
     fn shown(&self, history: &[Bid], offset: usize) -> Shown {
+        self.shown_calls(history, offset, true)
+    }
+
+    /// [`Convention::shown`], with the bounds of passes left out where
+    /// `passes` is false: a pass shows little, and what a judged pass shows is
+    /// only the hull of the hands that it was made with in sampled deals.
+    fn shown_calls(&self, history: &[Bid], offset: usize, passes: bool) -> Shown {
         let n = history.len();
         let mut shown = Shown {
             bids: Vec::new(),
@@ -357,6 +404,9 @@ impl Convention {
         };
         for i in (0..n).filter(|i| (n - i) % 4 == offset) {
             shown.bids.push((i, history[i]));
+            if !passes && history[i] == Bid::Pass {
+                continue;
+            }
             if let Some((min, max)) = self.refine(&history[..=i]).and_then(|c| c.stated()) {
                 shown.min = shown.min.max(min);
                 shown.max = shown.max.min(max);
@@ -402,6 +452,15 @@ impl Convention {
         (shown.min, shown.max)
     }
 
+    /// The invitation that the last bid of `bids` makes, where the judgement
+    /// reads it as one.
+    fn invitation_by(&self, bids: &[Bid]) -> Option<compete::Invitation> {
+        match self.refine(bids)? {
+            Convention::Judging { call, situation, .. } => situation.invitation_by(call),
+            _ => None,
+        }
+    }
+
     /// A sentence on what `who` has shown with their bids, if they have bid
     /// anything but pass, or are partner.
     fn what_was_shown(&self, history: &[Bid], who: &str, offset: usize) -> Option<Text> {
@@ -422,7 +481,10 @@ impl Convention {
                 Bid::Double => Text::from("doubled"),
                 Bid::Redouble => Text::from("redoubled"),
                 _ if Some(i) == opening => Text::from("opened") + bid,
-                _ => Text::from("bid") + bid,
+                _ => match self.invitation_by(&history[..=i]) {
+                    Some(invitation) => Text::from("bid") + bid + "to invite" + invitation.game,
+                    None => Text::from("bid") + bid,
+                },
             })
             .collect();
         let several = said.len() > 1;
@@ -598,7 +660,7 @@ impl Candidate {
     /// Why the robot makes this bid, which fits the hand.
     fn reason(&self, hand: &super::Hand) -> Text {
         if let Some(judged) = &self.judged {
-            return judged.clone() + ".";
+            return judged.clone().capitalized() + ".";
         }
         if let Some(needs) = &self.needs {
             return needs.clone().capitalized() + ", and you have that.";
@@ -1097,7 +1159,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     // An invitation of partner's is answered by its rule, not by the IMPs.
     if let Some(invitation) = situation.invited() {
         let what = if call == Bid::Pass {
-            theirs
+            theirs.capitalized()
         } else {
             let w = weighed.iter().find(|w| w.call == call)?;
             Text::from(call) + "makes about" + percent(w.chance)
@@ -1122,8 +1184,12 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     } else {
         "worse than passing"
     };
+    let invitation = situation.invitation_by(call);
     if !full {
-        return Some(Text::from("makes about") + percent(w.chance) + "," + verdict);
+        return Some(match invitation {
+            Some(invitation) => Text::from("invites") + invitation.game + "and makes about" + percent(w.chance) + "," + verdict,
+            None => Text::from("makes about") + percent(w.chance) + "," + verdict,
+        });
     }
     let threshold = situation.likely_threshold(hand, call)?;
     let partner = partner_holds(situation, hand, call);
@@ -1151,8 +1217,8 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         }
     }
     let (standing, ours) = (pass.contract, situation.standing_is_ours());
-    if situation.invites(call) {
-        text = text + "." + Text::from("It invites partner to game, and counts as what partner will then do");
+    if let Some(invitation) = invitation {
+        text = text + "." + invites_text(&invitation);
     }
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
@@ -1169,6 +1235,11 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
     }
     Some(text)
+}
+
+/// What an invitation asks of partner, as a player can follow it.
+fn invites_text(invitation: &compete::Invitation) -> Text {
+    Text::from("It invites") + invitation.game + "." + Text::from(invitation.asks())
 }
 
 /// How many IMPs a call must lose to another, with partner held to what was
@@ -1512,6 +1583,8 @@ fn advice_follows_every_seeded_auction() {
                 // The suggestion is the bid the robot made.
                 let made =
                     format_as!(HTML, "Suggested: <strong>" bids[i] "</strong>").into_string();
+                // The robot's hands fit what they have shown.
+                assert!(!text.contains("does not fit what you have shown"), "{}", text);
                 assert!(
                     text.contains(&made)
                         || (bids[i] == Bid::Pass && text.contains("robot would pass")),
@@ -1817,4 +1890,40 @@ fn bounds_on_controls_and_key_cards_have_words() {
     let (misses, _) = misses(&ace, &HandValuation::MAX, &"S AKQ H 5432 D 5432 C 432".parse::<Cards>().unwrap().values());
     assert_eq!(1, misses.len());
     assert_eq!("the ace of hearts", format_as!(UTF8, misses.into_iter().next().unwrap().text()).into_string());
+}
+
+#[test]
+fn advice_names_an_invitation_and_what_it_asks() {
+    use crate::Bid::*;
+    // Sheets leaves 1NT-2NT to the judgement.  The one who invites is told
+    // that the bid invites, and the one who is invited, what to answer by.
+    let table = Convention::sheets();
+    let inviting = advice_text(table.clone(), &[NT(1), Pass], "S AK2 H K432 D QJ4 C K54");
+    assert!(inviting.contains("2NT invites 3NT and makes about"), "{inviting}");
+    let invited = advice_text(table.clone(), &[NT(1), Pass, NT(2), Pass], "S AQ2 H KJ3 D KJ32 C Q32");
+    assert!(invited.contains("Partner bid 2NT to invite 3NT."), "{invited}");
+    assert!(invited.contains("bid it if your own count is at least 16"), "{invited}");
+    // The hover over the bid says the same, with no name of a convention.
+    let hover = table.refine(&[NT(1), Pass, NT(2)]).unwrap().description().into_string();
+    assert!(hover.contains("Invites 3NT"), "{hover}");
+    assert!(hover.contains("count of at least 16 (high card points)"), "{hover}");
+    assert!(!hover.contains("Judgement"), "{hover}");
+}
+
+#[test]
+fn advice_says_when_a_hand_does_not_fit_what_it_has_shown() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    // The 2♥ showed at most 11 points, and this hand has 13.  The robot would
+    // not bid 4♥ with it, but it is the best bid, and a person is told so.
+    let bids = [Suit(1, Hearts), Suit(1, Spades), Suit(2, Hearts), Pass, Suit(3, Hearts), Pass];
+    let text = advice_text(Convention::sheets(), &bids, "S 32 H AQ432 D A43 C K43");
+    assert!(text.contains("Your hand does not fit what you have shown, which needs at most 11 high card points (you have 13)."), "{text}");
+    assert!(text.contains("Suggested: 4♥."), "{text}");
+    assert!(text.contains("The robot would not bid it"), "{text}");
+    // With a hand that fits, the suggestion is the robot's, with no remark.
+    let text = advice_text(Convention::sheets(), &bids, "S 32 H AQ432 D A43 C 432");
+    assert!(text.contains("Suggested: 4♥."), "{text}");
+    assert!(!text.contains("does not fit"), "{text}");
+    assert!(!text.contains("The robot would not bid it"), "{text}");
 }

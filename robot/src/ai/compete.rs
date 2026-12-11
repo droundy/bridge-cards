@@ -1281,6 +1281,7 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
 }
 
 mod invites;
+pub(crate) use invites::Invitation;
 
 #[cfg(test)]
 mod tests;

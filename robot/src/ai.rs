@@ -1602,20 +1602,23 @@ impl Convention {
             Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, situation } => {
+            Convention::Judging { call, situation, .. } => {
+                // The judgement is how the robot chooses, not a convention a
+                // player knows by name, so only an invitation has a heading.
                 let (min, max) = self.bounds();
+                if let Some(invitation) = situation.invitation_by(*call) {
+                    return format_as!(HTML,
+                        "<strong>Invites " invitation.game "</strong><br/>"
+                        suit_ranges(&min, &max) ""
+                        invitation.asks()
+                    );
+                }
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
-                } else if situation.invites(*call) {
-                    "It invites game: partner goes on with the better half of the hands partner might hold."
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
-                format_as!(HTML,
-                    "<strong>" the_name "</strong><br/>"
-                    suit_ranges(&min, &max) ""
-                    what
-                )
+                format_as!(HTML, suit_ranges(&min, &max) "" what)
             }
             Convention::Contracted {
                 the_name, reason, ..
