@@ -470,15 +470,21 @@ table {
 /* Each player in the call is in their hand: to the left of North's and
    South's cards, and above West's and East's, which have no room to spare on
    a phone. */
-.hand > .seattile {
-    float: left;
-    margin: 0 0.4rem 0.2rem 0;
+.hand:has(> .seattile) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
 }
 
-#west > .seattile,
-#east > .seattile {
-    float: none;
-    margin: 0 auto 0.2rem;
+.hand > .seattile {
+    flex: none;
+    margin: 0;
+}
+
+#west:has(> .seattile),
+#east:has(> .seattile) {
+    flex-direction: column;
+    align-items: center;
 }
 
 .seattile {
@@ -511,7 +517,7 @@ table {
 
 .seattile .avatar {
     position: absolute;
-    inset: 0;
+    inset: 0 0 1.2rem;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -535,10 +541,15 @@ table {
     right: 0;
     bottom: 0;
     padding: 0.5rem 0.3rem 0.1rem;
+    max-height: 100%;
     overflow: hidden;
+    overflow-wrap: break-word;
+    line-height: 1.15;
+    /* A very long name is cut off after three lines. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
     text-align: left;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     color: white;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
 }

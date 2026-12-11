@@ -626,6 +626,19 @@ var video = (function () {
         }
     }
 
+    // Puts everything else in a hand in one box, which the tile can sit beside.
+    function gather_cards(hand) {
+        if (Array.from(hand.children).some(c => c.classList.contains('cards'))) { return; }
+        const cards = document.createElement('div');
+        cards.className = 'cards';
+        cards.append(...Array.from(hand.childNodes).filter(c => c !== tile_of(hand)));
+        hand.append(cards);
+    }
+
+    function tile_of(hand) {
+        return Array.from(hand.children).find(c => c.classList.contains('seattile'));
+    }
+
     // Puts a tile in the hand at `seat`, as the table is now drawn.  The
     // caption says what is wrong, or for a tile of words, what they are.
     function show_tile(tile, seat, caption) {
@@ -635,6 +648,7 @@ var video = (function () {
         if (!hand) { return; }
         if (tile.home && tile.home !== hand) { return_name(tile); }
         take_name(tile, hand);
+        gather_cards(hand);
         if (tile.figure.parentNode !== hand) {
             hand.prepend(tile.figure);
             if (!tile.picture.hidden) {
