@@ -65,19 +65,13 @@ impl Generator {
             }
             game.bids.push(bid);
         }
-        let declarer = game.find_declarer()?;
+        // A passed out deal has nothing to play.
+        game.find_declarer()?;
         let wanted = (index % 4, (index + index / 4) % 4);
         let mut found = None;
         // Play from the start of the play as many times as it takes.
         for _ in 0..PLAYS {
-            game.hands = game.original_hands;
-            game.lead = Some(declarer.next());
-            game.played.clear();
-            game.ns_tricks = 0;
-            game.ew_tricks = 0;
-            game.hand_done = false;
-            game.shown_out = Seated::new([Cards::EMPTY; 4]);
-            game.tricks.clear();
+            game.rewind_play();
             let cards_before = 4 * (13 - tricks_left) + wanted.1;
             for _ in 0..cards_before {
                 let mut legal: Vec<Card> = game.could_be_played().collect();

@@ -286,11 +286,7 @@ async fn ws_connected(
                                 && g.bids[g.bids.len() - 3..] == [Bid::Pass, Bid::Pass, Bid::Pass]
                             {
                                 println!("Bidding is complete");
-                                if let Some(declarer) = g.find_declarer() {
-                                    g.lead = Some(declarer.next());
-                                } else {
-                                    g.hand_done = true;
-                                }
+                                g.start_play();
                             }
                             println!("sending table update: {:?}", table_updates.send(()).is_ok());
                         } else {

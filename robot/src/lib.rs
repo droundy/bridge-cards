@@ -718,6 +718,39 @@ impl<C> GameState<C> {
         }
     }
 
+    /// Starts the play once the auction is over: the player after the
+    /// declarer leads, or the hand is done if it was passed out.
+    pub fn start_play(&mut self) {
+        self.lead = self.find_declarer().map(Seat::next);
+        self.hand_done = self.lead.is_none();
+    }
+
+    /// Takes back every card, to where [`GameState::start_play`] left the
+    /// deal.
+    pub fn rewind_play(&mut self) {
+        self.hands = self.original_hands;
+        self.played.clear();
+        self.tricks.clear();
+        (self.ns_tricks, self.ew_tricks) = (0, 0);
+        self.shown_out = no_cards();
+        self.start_play();
+    }
+
+    /// The card of the current trick that lies in front of `seat`.
+    fn card_in_front_of(&self, seat: Seat) -> Option<Card> {
+        self.played.get(seat - self.lead?).copied()
+    }
+
+    /// The tricks that the declarer's side has taken, or `None` without a
+    /// contract.
+    pub fn declarer_tricks(&self) -> Option<usize> {
+        Some(if self.find_declarer()?.is_north_south() {
+            self.ns_tricks
+        } else {
+            self.ew_tricks
+        })
+    }
+
     /// Play `card` from the hand whose turn it is.  The caller checks that
     /// the play is legal.
     pub fn play(&mut self, card: Card) {
@@ -750,7 +783,7 @@ impl<C> GameState<C> {
             let shift = winning_seat as i32 - self.lead.unwrap() as i32;
             let shift = (shift + 4) % 4;
             self.lead = Some(winning_seat);
-            if winning_seat == Seat::North || winning_seat == Seat::South {
+            if winning_seat.is_north_south() {
                 self.ns_tricks += 1;
             } else {
                 self.ew_tricks += 1;
@@ -777,6 +810,19 @@ impl<C> GameState<C> {
         my_bid
     }
 }
+
+/// The auction of a game as a table, with what each call means.
+pub struct AuctionTable<'a, C>(pub &'a GameState<C>);
+
+#[with_template("[%" "%]" "auction.html")]
+impl<'a, C> DisplayAs<HTML> for AuctionTable<'a, C> {}
+
+/// The cards of a game's current trick, each in front of its player, to go
+/// in an element of class `table`.
+pub struct TrickCards<'a, C>(pub &'a GameState<C>);
+
+#[with_template("[%" "%]" "trick-cards.html")]
+impl<'a, C> DisplayAs<HTML> for TrickCards<'a, C> {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlayableHand {
@@ -844,6 +890,10 @@ impl Seat {
     pub fn name(self) -> &'static str {
         const NAMES: Seated<&'static str> = Seated::new(["S", "W", "N", "E"]);
         NAMES[self]
+    }
+    /// Whether this seat is North or South.
+    pub fn is_north_south(self) -> bool {
+        matches!(self, Seat::North | Seat::South)
     }
     pub fn long_name(self) -> &'static str {
         const NAMES: Seated<&'static str> = Seated::new(["south", "west", "north", "east"]);

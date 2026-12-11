@@ -676,6 +676,17 @@ async fn a_finished_hand_is_in_the_page() {
         unescape(rest.split_once('"').unwrap().0)
     };
     assert!(body.contains("class=\"finished-hand\""));
-    let comparison = robot::Comparison::of(&attribute("data-game"), &attribute("data-seat"));
+    let sent = attribute("data-game");
+    let comparison = robot::Comparison::of(&sent, &attribute("data-seat"));
     assert!(comparison.is_some());
+    // The page's script tells one hand from another by this text, so what
+    // changes at the table after the hand must not change it.
+    {
+        let mut g = game.write().await;
+        g.names[Seat::East] = robot::PlayerName::Human("Eve".into());
+        g.count_for_me[Seat::South] = true;
+    }
+    let (_, body) = get(addr, "/t/south").await;
+    let again = body.split_once("data-game=\"").expect("data-game").1;
+    assert_eq!(sent, unescape(again.split_once('"').unwrap().0));
 }

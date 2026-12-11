@@ -201,12 +201,11 @@ fn built_in(
         (header::CACHE_CONTROL, "no-cache"),
         (header::ETAG, tag.as_str()),
     ];
+    // The tag is quoted, so it can be looked for in a list of tags.
     let kept = request
-        .get_all(header::IF_NONE_MATCH)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .any(|kept| kept.trim().trim_start_matches("W/") == tag);
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains(tag.as_str()));
     if kept {
         (StatusCode::NOT_MODIFIED, headers).into_response()
     } else {

@@ -157,16 +157,6 @@ pub fn scramble(game: &GameState<()>, rng: &mut StdRng) -> GameState<()> {
     seen
 }
 
-/// The tricks that the declarer took in `game`, a game that has been played.
-pub fn declarer_tricks(game: &GameState<()>) -> usize {
-    let declarer = game.find_declarer().unwrap();
-    if matches!(declarer, Seat::North | Seat::South) {
-        game.ns_tricks
-    } else {
-        game.ew_tricks
-    }
-}
-
 impl GameState<()> {
     /// A copy of this game.  `GameState` is not `Clone`, since its
     /// connections are not.

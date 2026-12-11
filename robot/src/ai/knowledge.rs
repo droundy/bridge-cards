@@ -99,25 +99,31 @@ impl Declarer {
 /// The score of the declaring side, not vulnerable, of a contract of `level`
 /// in `strain`, `doubled` or not, that takes `tricks` tricks.
 pub fn score(level: usize, strain: Option<Suit>, doubled: bool, tricks: usize) -> i32 {
+    score_times(level, strain, if doubled { 2 } else { 1 }, tricks)
+}
+
+/// [`score`] for a contract that counts `times` over: 1, 2 when doubled or 4
+/// when redoubled.
+pub fn score_times(level: usize, strain: Option<Suit>, times: i32, tricks: usize) -> i32 {
+    let doubled = times > 1;
     let need = level + 6;
     if tricks < need {
         let down = (need - tricks) as i32;
-        return if doubled { -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) } else { -50 * down };
+        return if doubled { -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) * times / 2 } else { -50 * down };
     }
     let per = match strain {
         None | Some(Suit::Hearts | Suit::Spades) => 30,
         Some(_) => 20,
     };
-    let factor = if doubled { 2 } else { 1 };
-    let contracted = factor * (per * level as i32 + if strain.is_none() { 10 } else { 0 });
-    let over = (tricks - need) as i32 * if doubled { 100 } else { per };
+    let contracted = times * (per * level as i32 + if strain.is_none() { 10 } else { 0 });
+    let over = (tricks - need) as i32 * if doubled { 50 * times } else { per };
     let bonus = if contracted >= 100 { 300 } else { 50 };
     let slam = match level {
         6 => 500,
         7 => 1000,
         _ => 0,
     };
-    contracted + over + bonus + slam + if doubled { 50 } else { 0 }
+    contracted + over + bonus + slam + if doubled { 25 * times } else { 0 }
 }
 
 /// International match points for a difference of `points`.
