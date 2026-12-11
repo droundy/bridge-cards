@@ -288,7 +288,7 @@ pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: 
 }
 
 /// [`whole_parts`] by `weights`.
-fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+pub(crate) fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = weights[kind(strain.is_none(), ours)];

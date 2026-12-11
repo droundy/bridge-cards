@@ -25,7 +25,7 @@ use display_as::{with_template, DisplayAs, Format, FormattedString, LaTeX, HTML,
 use expect_test::{expect, Expect};
 use std::fmt::{self, Formatter};
 use wording::{
-    and, at_least, between, count, numbered, or, then, Amount, Form, Markup, Number, Text, Word,
+    and, at_least, between, count, has_only, numbered, or, then, Amount, Form, Markup, Number, Text, Word,
 };
 
 mod contracts;
@@ -1107,23 +1107,27 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
     }
     let strain = trump(call);
-    let partner = format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand));
+    // A slam is counted for slams, on lines of its own.
+    let (level, slam) = (call.level()?, compete::is_slam(call));
+    let threshold_with = |partners: usize| {
+        let fit = strain.map(|suit| usize::from(hand.length[suit]) + partners);
+        let of = if slam { slam_threshold } else { threshold };
+        of(Play::Real, true, fit, level + 6)
+    };
+    let trumps = strain.map(|suit| (suit, situation.fewest(suit), situation.likely(hand, suit)));
+    // The threshold is that of the trumps that partner probably has.
+    let line = threshold_with(trumps.map_or(0, |(_, _, likely)| likely))?;
+    let promised_line = threshold_with(trumps.map_or(0, |(_, promised, _)| promised))?;
+    let partner = partner_holds(situation, hand, w.count, trumps, (promised_line, line));
     // In response, the count is the mean over partner's hands, whose fits
     // differ, so it has no one threshold to give.
     let (counted, line) = if situation.responding_to().is_some() {
         (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
     } else {
-        let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
-        // A slam is counted for slams, on lines of its own.
-        let level = call.level()?;
-        let (line, counts) = if compete::is_slam(call) {
-            (slam_threshold(Play::Real, true, fit, level + 6)?, "counts for slams")
-        } else {
-            (threshold(Play::Real, true, fit, level + 6)?, "counts")
-        };
+        let counts = if slam { "counts for slams" } else { "counts" };
         (format!("With your hand that {counts} {} for", half_points(w.count)), format!(", whose threshold is {line}"))
     };
-    let mut text = Text::from(partner)
+    let mut text = partner
         + counted
         + call
         + format!("{line}: it makes about {},", percent(w.chance))
@@ -1145,12 +1149,65 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
-            part_text(part, situation.part(hand, part, strain, true), situation.part(hand, part, trump(standing), ours), ours.then_some(standing))
+            // A part that only the count for slams weighs adds nothing to a
+            // lower call, so it is told by what it adds to the slam that it
+            // keeps the hand from.
+            let mut adds = situation.part(hand, part, call, true);
+            if adds == 0.0 && compete::is_slam(otherwise) {
+                adds = situation.part(hand, part, otherwise, true);
+            }
+            part_text(part, adds, situation.part(hand, part, standing, ours), ours.then_some(standing))
         });
         let call = if otherwise == Bid::Pass { Text::from("pass") } else { Text::from("bid") + otherwise };
         text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
     }
     Some(text)
+}
+
+/// How much the chance of a call must differ, counting only what partner has
+/// promised, for the advice to say what partner probably holds beyond it.
+const WORTH_EXPLAINING: f64 = 0.1;
+
+/// What partner probably holds, for a call that counts `count` with it: the
+/// high card points, and where they matter to the chance, the trumps, with
+/// what partner has promised of each.  `trumps` are the strain, the cards
+/// promised in it and those likely, and `lines` the call's threshold with
+/// each.
+fn partner_holds(situation: &compete::Situation, hand: &super::Hand, count: f64, trumps: Option<(Suit, usize, usize)>, lines: (i32, i32)) -> Text {
+    use super::points_formula::{chance_by_offset, Part, WEIGHTS};
+    let likely_hcp = situation.partner_hcp(hand);
+    // The points promised, in whichever count promises the most; plain high
+    // card points where two promise the same.
+    let shown = situation.promised();
+    let (promised_hcp, unit) = [(shown.shcp, SHCP), (shown.lhcp, LHCP), (shown.hcp, HCP)].into_iter().max_by_key(|&(points, _)| points).unwrap();
+    let more_hcp = likely_hcp - f64::from(promised_hcp);
+    // What partner's likely trumps beyond those promised take off the
+    // threshold and add to the count.
+    let (more_lower, more_count) = trumps.map_or((0.0, 0.0), |(_, promised, likely)| {
+        let beyond_three = |n: usize| n.saturating_sub(3) as f64;
+        (f64::from(lines.0 - lines.1), WEIGHTS[0][Part::PartnerTrumps as usize] * (beyond_three(likely) - beyond_three(promised)))
+    });
+    let as_likely = chance_by_offset(count - f64::from(lines.1));
+    let as_promised = chance_by_offset(count - more_hcp - more_count - f64::from(lines.0));
+    let matters = (as_likely - as_promised).abs() >= WORTH_EXPLAINING;
+    // What partner probably has, and where it matters, what partner has
+    // promised of it.
+    let mut likely_items = vec![Text::from(format!("about {likely_hcp:.0} high card points"))];
+    let mut promised_items = Vec::new();
+    if matters && more_hcp >= 1.0 {
+        promised_items.push((Amount::from(promised_hcp), Text::from(if promised_hcp == 0 { HCP } else { unit })));
+    }
+    if let Some((suit, promised, likely)) = trumps {
+        if matters && likely > promised && more_lower + more_count >= 1.0 {
+            likely_items.push(likely as u8 * suit);
+            promised_items.push((Amount::from(promised), Text::from(suit)));
+        }
+    }
+    let mut text = Text::from("Partner probably holds") + and(likely_items);
+    if !promised_items.is_empty() {
+        text = text + ", though" + (numbered("they", Number::Plural) + has_only("promised", promised_items));
+    }
+    text + "."
 }
 
 /// A count to the nearest half point, as "25" or "25½".
@@ -1641,7 +1698,7 @@ fn advice_on_a_judged_raise() {
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 21–28 high card points and 10+ hearts.
             You should bid: if you passed, partner's 3♥ would make about 99%.
-            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
+            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points, though they have promised only 7 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
     );
 }
@@ -1656,6 +1713,43 @@ fn advice_on_an_invitation_says_the_rule() {
     let text = format_as!(UTF8, advice).into_string();
     assert!(text.contains("Suggested: 3NT"), "{text}");
     assert!(text.contains("Partner's raise invites game: bid it if your own count is at least 16"), "{text}");
+}
+
+#[test]
+fn advice_names_what_the_count_for_slams_takes_off() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    use std::str::FromStr;
+    let text = |table: Convention, history: &[Bid], hand: &str| {
+        let advice = table.advice(history, Cards::from_str(hand).unwrap());
+        format_as!(UTF8, advice).into_string()
+    };
+    // A game, where a slam would be bid but for the honours opposite our void.
+    let game = text(Convention::sheets(), &[Suit(1, Hearts), Pass, Suit(2, Hearts), Pass], "S AQJ653 H AQ542 D - C A3");
+    assert!(game.contains("Suggested: 4♥"), "{game}");
+    assert!(game.contains("Without honours opposite a short suit (−⅞) you would bid 6♥ instead."), "{game}");
+    // A small slam, where our unprotected honours stop short of the grand.
+    let slam = text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S AK H J9 D AJT73 C AKT5");
+    assert!(slam.contains("Suggested: 6NT"), "{slam}");
+    assert!(slam.contains("Without your unprotected honours (−1) you would bid 7NT instead."), "{slam}");
+}
+
+#[test]
+fn advice_says_what_partner_has_not_promised_where_it_matters() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    use std::str::FromStr;
+    let text = |history: &[Bid], hand: &str| {
+        let advice = Convention::sayc().advice(history, Cards::from_str(hand).unwrap());
+        format_as!(UTF8, advice).into_string()
+    };
+    // Counting no clubs of partner's, the slam's threshold would be far higher.
+    let slam = text(&[Suit(1, Hearts), Suit(2, Spades)], "S A H 95 D AJ86 C AKQJ94");
+    assert!(slam.contains("Partner probably holds about 12 high card points and 2 clubs, though they haven't promised any clubs."), "{slam}");
+    assert!(slam.contains("for 6♣, whose threshold is 31:"), "{slam}");
+    // Neither points nor trumps promised.
+    let game = text(&[Suit(3, Diamonds)], "S AKQJ32 H AJ D 8 C AQ74");
+    assert!(game.contains("about 6 high card points and 3 spades, though they haven't promised any high card points or spades."), "{game}");
 }
 
 #[test]

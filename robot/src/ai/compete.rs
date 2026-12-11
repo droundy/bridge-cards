@@ -54,7 +54,7 @@ pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
 use super::datagen::STRAINS;
-use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, short_halves, slam_chance_at, whole_count, whole_parts, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
+use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, whole_count, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::trump;
 use super::{Convention, Forcing, Hand};
 use crate::{bid_follows, Bid};
@@ -419,11 +419,29 @@ impl Situation {
         usize::from(self.shown[1].0.length[suit])
     }
 
-    /// What `part` adds to the declaring side's count of a contract in
-    /// `strain`, ours if `ours`, for `hand`: the mean over partner's hands.
-    pub(crate) fn part(&self, hand: &Hand, part: Part, strain: Option<Suit>, ours: bool) -> f64 {
+    /// The least that partner's calls have shown.
+    pub(crate) fn promised(&self) -> &HandValuation {
+        &self.shown[1].0
+    }
+
+    /// The cards that partner probably holds in `suit` when the seat holds
+    /// `hand`: the median of partner's hands, and no fewer than partner's
+    /// calls show.
+    pub(crate) fn likely(&self, hand: &Hand, suit: Suit) -> usize {
+        let mut lengths: Vec<u8> = self.partners(hand.cards).iter().map(|p| p.length[suit]).collect();
+        lengths.sort_unstable();
+        lengths.get(lengths.len() / 2).map_or(0, |&length| usize::from(length)).max(self.fewest(suit))
+    }
+
+    /// What `part` adds to the declaring side's count of `contract`, ours if
+    /// `ours`, for `hand`: the mean over partner's hands.  A contract above
+    /// game ([`beyond_count`]) is told by the count for slams, which weighs
+    /// parts that the count up to game does not.
+    pub(crate) fn part(&self, hand: &Hand, part: Part, contract: Bid, ours: bool) -> f64 {
+        let weights = if beyond_count(contract) { &SLAM_WEIGHTS } else { &WEIGHTS };
         let partners = self.partners(hand.cards);
-        partners.iter().map(|p| whole_parts(hand, p, &self.shown[1].1, strain, ours).1[part as usize]).sum::<f64>() / partners.len() as f64
+        let adds = |p: &HandValuation| parts_by(weights, hand, p, &self.shown[1].1, trump(contract), ours).1[part as usize];
+        partners.iter().map(adds).sum::<f64>() / partners.len() as f64
     }
 
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
@@ -983,10 +1001,9 @@ impl Situation {
             return Vec::new();
         }
         let (partners, mut worked) = (self.partners(hand.cards), Worked::default());
+        // Every part is weighed by the count up to game or by that for slams.
         Part::ALL
             .into_iter()
-            // Leaving out a part that no count weighs changes nothing.
-            .filter(|&part| WEIGHTS.iter().any(|weights| weights[part as usize] != 0.0))
             .filter_map(|part| {
                 let instead = self.choose(&self.weigh_over(hand, &partners, Some(part), &mut worked), hand.hcp);
                 (instead != chosen).then_some((part, instead))
