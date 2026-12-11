@@ -7,7 +7,7 @@ use super::{
 };
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, RawQuery, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -17,6 +17,7 @@ use futures::StreamExt;
 use robot::{PlayerName, Seat};
 use rustls_acme::caches::DirCache;
 use rustls_acme::AcmeConfig;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -134,6 +135,7 @@ fn router(app: AppState) -> Router {
         .route("/your-play.mp3", get(audio))
         .route("/robot.js", get(robot_js))
         .route("/robot_bg.wasm", get(robot_bg_wasm))
+        .route("/compare-worker.js", get(compare_worker_js))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
@@ -180,18 +182,53 @@ async fn audio() -> impl IntoResponse {
     )
 }
 
-async fn robot_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript")],
-        include_bytes!("../../robot/pkg/robot.js").as_slice(),
-    )
+/// A file built into the server that a browser keeps, and asks each time only
+/// whether it has changed, so that it is sent once to a player and again only
+/// after a new server is deployed.  `tag` is where its entity tag is kept.
+fn built_in(
+    request: &HeaderMap,
+    content_type: &'static str,
+    file: &'static [u8],
+    tag: &'static OnceLock<String>,
+) -> Response {
+    let tag = tag.get_or_init(|| {
+        let mut hasher = DefaultHasher::new();
+        file.hash(&mut hasher);
+        format!("\"{:016x}\"", hasher.finish())
+    });
+    let headers = [
+        (header::CONTENT_TYPE, content_type),
+        (header::CACHE_CONTROL, "no-cache"),
+        (header::ETAG, tag.as_str()),
+    ];
+    // The tag is quoted, so it can be looked for in a list of tags.
+    let kept = request
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains(tag.as_str()));
+    if kept {
+        (StatusCode::NOT_MODIFIED, headers).into_response()
+    } else {
+        (headers, file).into_response()
+    }
 }
 
-async fn robot_bg_wasm() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "application/wasm")],
-        include_bytes!("../../robot/pkg/robot_bg.wasm").as_slice(),
-    )
+async fn robot_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("../../robot/pkg/robot.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
+async fn robot_bg_wasm(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("../../robot/pkg/robot_bg.wasm");
+    built_in(&request, "application/wasm", file, &TAG)
+}
+
+async fn compare_worker_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("compare-worker.js");
+    built_in(&request, "text/javascript", file, &TAG)
 }
 
 /// The tables that are open right now.

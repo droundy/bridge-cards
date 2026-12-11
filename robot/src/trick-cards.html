@@ -1,0 +1,7 @@
+[% for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+    if let Some(card) = self.0.card_in_front_of(seat) {
+        card
+    } else {
+        %]<span></span>[%
+    }
+} %]
