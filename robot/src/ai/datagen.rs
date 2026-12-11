@@ -616,22 +616,45 @@ const PUBLISHED: &str = "https://github.com/droundy/bridge-cards/releases/downlo
 #[cfg(test)]
 const PUBLISHED_SHA256: &str = "f9e6f25a24e8a70ea0304184cd757f91876c306dfb94893644d3865670f4c0ab";
 
-/// The deals of the published data ([`PUBLISHED`]), downloaded the first
-/// time into `tricks-data` in the target directory (`CARGO_TARGET_DIR`, or
-/// `target`) and read from there after, checked by their SHA-256 either
-/// way, so that a file written halfway is downloaded again.
+/// Where 5,000 of the deals of [`PUBLISHED`] (seeds 0 to 99,999 but those 1
+/// mod 5, the first 5,000 of them) are with their tricks solved again from
+/// before the opening lead, as `bid-data --resolve` writes them: best play by
+/// everyone, with no lead chosen.  The count for slams is fitted to them.
+#[cfg(test)]
+const PUBLISHED_BEST_LEAD: &str = "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-best-lead-5k.jsonl.gz";
+
+/// The SHA-256 of the file at [`PUBLISHED_BEST_LEAD`].
+#[cfg(test)]
+const PUBLISHED_BEST_LEAD_SHA256: &str = "14bfe2e5d8691e66ac6decf64c99743becc20f1fb9193ad743b59ee32be13c3e";
+
+/// The deals of the published data ([`PUBLISHED`]).
 #[cfg(test)]
 pub(crate) fn published_records() -> Vec<Record> {
+    downloaded_records(PUBLISHED, PUBLISHED_SHA256)
+}
+
+/// The deals of [`PUBLISHED_BEST_LEAD`].
+#[cfg(test)]
+pub(crate) fn best_lead_records() -> Vec<Record> {
+    downloaded_records(PUBLISHED_BEST_LEAD, PUBLISHED_BEST_LEAD_SHA256)
+}
+
+/// The deals of the gzipped file at `url`, downloaded the first time into
+/// `tricks-data` in the target directory (`CARGO_TARGET_DIR`, or `target`)
+/// and read from there after, checked by their `sha256` either way, so that
+/// a file written halfway is downloaded again.
+#[cfg(test)]
+fn downloaded_records(url: &str, sha256: &str) -> Vec<Record> {
     use sha2::{Digest, Sha256};
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"), Into::into);
     let dir = target.join("tricks-data");
-    let path = dir.join(PUBLISHED.rsplit('/').next().unwrap());
-    let checked = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == PUBLISHED_SHA256;
+    let path = dir.join(url.rsplit('/').next().unwrap());
+    let checked = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == sha256;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) if checked(&bytes) => bytes,
         _ => {
-            let bytes = download(PUBLISHED);
-            assert!(checked(&bytes), "{PUBLISHED} is not the data that was published");
+            let bytes = download(url);
+            assert!(checked(&bytes), "{url} is not the data that was published");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             bytes

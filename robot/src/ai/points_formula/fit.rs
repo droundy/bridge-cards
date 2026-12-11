@@ -26,7 +26,7 @@ use super::losers::fewest_quick_losers;
 use super::*;
 use bridge_deck::HandValuation;
 use crate::ai::fitting::mean_and_error;
-use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, STRAINS};
+use crate::ai::datagen::{best_lead_records, published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -579,14 +579,13 @@ fn the_formula_is_the_fit_of_the_published_data() {
 }
 
 /// The lines and widths of the count for slams ([`SLAM`]) are those fitted
-/// to the training deals of the files that `SLAM_FIT_DATA` names, solved from
-/// before the opening lead (`bid-data --resolve`), as
+/// to the training deals of the published data solved from before the opening
+/// lead ([`best_lead_records`]), as
 /// [`the_formula_is_the_fit_of_the_published_data`] checks the count up to
-/// game.  Those deals are not published yet, so this is not run by itself.
+/// game.
 #[test]
-#[ignore = "its data, solved from before the opening lead, is not published yet"]
-fn the_slam_lines_are_the_fit_of_the_double_dummy_data() {
-    let records = records_in(&std::env::var("SLAM_FIT_DATA").expect("SLAM_FIT_DATA names the deals solved from before the lead"));
+fn the_slam_lines_are_the_fit_of_the_published_best_lead_data() {
+    let records = best_lead_records();
     let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
     let (line, width) = most_different(&slam_lines(&training), &SLAM);
     assert!(line <= 0.05 && width <= 0.005, "the slam count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");
