@@ -246,7 +246,7 @@ fn score_judged_entries() {
 
 /// How the judged bids of the test deals read, at most `COMPETE_DEALS` of
 /// them, bid by their systems' tables: how often the band of each bid
-/// ([`Situation::samples`]) holds the points of the hand that made it, how
+/// ([`Situation::making`]) holds the points of the hand that made it, how
 /// long reading a bid and responding to it take, how often the response
 /// raises, and how many judged bids make less than half the time, by level,
 /// with what they would cost if doubled when down, double dummy.

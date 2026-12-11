@@ -161,7 +161,7 @@ const GROUPS: usize = 4 + 5 + 3;
 
 /// Scores the points formula, by each counting and by the sheet's thresholds
 /// and row of chances (double dummy), on the test deals (seed 0 mod 5) of the
-/// data (`datagen::records`): every seat with partner's points and trumps
+/// data (`datagen::records`): every seat with partner's hand
 /// known exactly, every declarer and strain, and every contract from the one
 /// level to game, by the log loss and the squared error of the chance of
 /// making it, double dummy as the data are; and, for each level, where a
@@ -332,15 +332,21 @@ fn score_two_stage_formula() {
                 let calls = [1, 2, 3].map(|k| (0..history.len()).filter(|&i| record.dealer + i == moment.seat + k).collect::<Vec<_>>());
                 let replay = Replay::new(record.system.table(), history, &calls, [Cards::EMPTY; 3]);
                 let deals = closest(knowledge.deals(&mut rng, dealt * OVERSAMPLE), dealt, |d| replay.calls_missed(&[d[1], d[2], d[3]]));
-                let partners: Vec<Knowledge> = deals.iter().map(|d| knowledge.dealt(d[2])).collect();
-                let real = knowledge.dealt(record.hands[moment.seat + 2]);
+                let partners: Vec<Knowledge> = deals.iter().map(|d| Knowledge::exact(knowledge.hand, d[2])).collect();
+                let real = Knowledge::exact(knowledge.hand, record.hands[moment.seat + 2]);
+                let mine = knowledge.hand.values();
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
                         let taken = usize::from(record.tricks(declarer.seat(moment.seat))[s]);
                         for tricks in 7..=game_tricks(strain) {
-                            let formula = |counting, partner: &Knowledge| chance_of_making(counting, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap();
-                            let mean = |counting| partners.iter().map(|p| formula(counting, p)).sum::<f64>() / partners.len() as f64;
-                            let chances = [mean(Counting::Hcp), mean(Counting::Whole), formula(Counting::Whole, &real)];
+                            let hcp = |p: &Knowledge| chance_of_making(Counting::Hcp, Play::DoubleDummy, p, strain, declarer, tricks).unwrap();
+                            // The whole count, told what the calls have shown of partner.
+                            let whole = |p: &Knowledge| {
+                                let count = whole_count(&mine, &p.partner.0, &knowledge.partner.1, strain, declarer.ours());
+                                chance_at(Counting::Whole, Play::DoubleDummy, declarer.ours(), p.trumps(strain, declarer), tricks, count).unwrap()
+                            };
+                            let mean = |of: &dyn Fn(&Knowledge) -> f64| partners.iter().map(of).sum::<f64>() / partners.len() as f64;
+                            let chances = [mean(&hcp), mean(&whole), whole(&real)];
                             for (by_kind, p) in sums.iter_mut().zip(chances) {
                                 by_kind[kind(strain.is_none(), declarer.ours())].chance(p, taken >= tricks);
                             }

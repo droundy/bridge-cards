@@ -130,7 +130,7 @@ impl Example {
 }
 
 /// A count or a chance as the sheet writes it: a whole number and any
-/// eighths of one, as 26⅞.
+/// eighths of one, as 26½.
 fn number(x: f64) -> String {
     super::in_eighths(x)
 }

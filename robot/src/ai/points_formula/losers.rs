@@ -44,9 +44,8 @@ fn cashed(a: Holding, b: Holding, trumped: [bool; 2], strain: Option<Suit>, suit
             let ruffs = [a, b].into_iter().zip(trumped).filter(|&(_, trumped)| trumped).map(|(hand, _)| hand.length).min();
             run.min(half).min(ruffs.unwrap_or(a.length.max(b.length)))
         }
-        Some(_) => run.min(half),
         None if run > 0 && run >= a.length.max(b.length) => half,
-        None => run.min(half),
+        _ => run.min(half),
     }
 }
 

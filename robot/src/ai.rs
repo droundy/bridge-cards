@@ -913,72 +913,42 @@ impl ValueRange {
 /// The length, hcp in suit, hcp outside suit, control and key card ranges for
 /// every suit.
 fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
-    format_as!(HTML,
-        for suit in Suit::ALL.iter().cloned() {
-            ValueRange::new(
-                min.length[suit],
-                max.length[suit],
-                13,
-                &format_as!(HTML, suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.hcp_in_suit[suit],
-                max.hcp_in_suit[suit],
-                10,
-                &format_as!(HTML, "hcp in " suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.hcp_outside_suit[suit],
-                max.hcp_outside_suit[suit],
-                30,
-                &format_as!(HTML, "hcp outside" suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.first_round_control[suit],
-                max.first_round_control[suit],
-                1,
-                &format_as!(HTML, "first-round control of " suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.second_round_control[suit],
-                max.second_round_control[suit],
-                1,
-                &format_as!(HTML, "second-round control of " suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.ace_in_suit[suit],
-                max.ace_in_suit[suit],
-                1,
-                &format_as!(HTML, "ace of " suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.king_in_suit[suit],
-                max.king_in_suit[suit],
-                1,
-                &format_as!(HTML, "king of " suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.queen_in_suit[suit],
-                max.queen_in_suit[suit],
-                1,
-                &format_as!(HTML, "queen of " suit).into_string(),
-            )
-            ""
-            ValueRange::new(
-                min.keycards[suit],
-                max.keycards[suit],
-                5,
-                &format_as!(HTML, "key cards with " suit " as trumps").into_string(),
-            )
+    // The counts of a suit, in the order that they are written.
+    let counts = |v: &HandValuation, s: Suit| {
+        [
+            v.length[s],
+            v.hcp_in_suit[s],
+            v.hcp_outside_suit[s],
+            v.first_round_control[s],
+            v.second_round_control[s],
+            v.ace_in_suit[s],
+            v.king_in_suit[s],
+            v.queen_in_suit[s],
+            v.keycards[s],
+        ]
+    };
+    // The most of each, and what its name says before and after the suit.
+    const NAMES: [(u8, &str, &str); 9] = [
+        (13, "", ""),
+        (10, "hcp in ", ""),
+        (30, "hcp outside", ""),
+        (1, "first-round control of ", ""),
+        (1, "second-round control of ", ""),
+        (1, "ace of ", ""),
+        (1, "king of ", ""),
+        (1, "queen of ", ""),
+        (5, "key cards with ", " as trumps"),
+    ];
+    let mut ranges = Vec::new();
+    for suit in Suit::ALL {
+        for ((min, max), (most, before, after)) in counts(min, suit).into_iter().zip(counts(max, suit)).zip(NAMES) {
+            // A range that says nothing is not written, so its name is not made.
+            if min > 0 || max < most {
+                ranges.push(ValueRange::new(min, max, most, &format_as!(HTML, before "" suit "" after).into_string()));
+            }
         }
-    )
+    }
+    format_as!(HTML, for range in ranges.iter() { range })
 }
 
 /// What the auctions a table has been asked about mean, remembered.  A copy

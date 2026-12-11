@@ -38,7 +38,7 @@
 pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score};
-use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play};
+use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play, WEIGHTS};
 use super::rules::trump;
 use super::{Convention, Hand};
 use crate::Bid;
@@ -459,10 +459,10 @@ impl Situation {
             }
         }
         if let Kind::Respond { bidder } = &self.kind {
-            let (public, mut worked) = (bidder.public(), Worked::default());
+            let mut worked = Worked::default();
             let making: Vec<HandValuation> = partners
                 .iter()
-                .filter(|hand| best_of(&bidder.weigh_over(hand, &public.partners, None, &mut worked)) == self.theirs)
+                .filter(|hand| bidder.call_with(hand, &mut worked) == self.theirs)
                 .copied()
                 .collect();
             if !making.is_empty() {
@@ -479,6 +479,13 @@ impl Situation {
     }
 
     /// The call that the judgement, weighing against partner's hands in the
+    /// auction's deals ([`Situation::public`]), makes with a hand of
+    /// `values`.
+    fn call_with(&self, values: &HandValuation, worked: &mut Worked) -> Bid {
+        best_of(&self.weigh_over(values, &self.public().partners, None, worked))
+    }
+
+    /// The call that the judgement, weighing against partner's hands in the
     /// auction's deals, makes with each of the seat's hands in them
     /// ([`Situation::public`]), worked out for them all the first time it is
     /// asked for.
@@ -486,8 +493,7 @@ impl Situation {
         let Kind::Compete { chosen, .. } = &self.kind else { unreachable!("only a bid against the opponents is read by the hands that make it") };
         chosen.get_or_init(|| {
             let mut worked = Worked::default();
-            let public = self.public();
-            public.seats.iter().map(|seat| best_of(&self.weigh_over(seat, &public.partners, None, &mut worked))).collect()
+            self.public().seats.iter().map(|seat| self.call_with(seat, &mut worked)).collect()
         })
     }
 
@@ -544,6 +550,8 @@ impl Situation {
         let (partners, mut worked) = (self.partners(hand.cards), Worked::default());
         Part::ALL
             .into_iter()
+            // Leaving out a part that no count weighs changes nothing.
+            .filter(|&part| WEIGHTS.iter().any(|weights| weights[part as usize] != 0.0))
             .filter_map(|part| {
                 let instead = self.choose(&self.weigh_over(hand, &partners, Some(part), &mut worked), hand.hcp);
                 (instead != chosen).then_some((part, instead))
@@ -588,9 +596,9 @@ impl Situation {
     }
 }
 
-/// A contract's fit, none at notrump, and its count, which is in eighths of
-/// a point (by [`WEIGHTS`](super::points_formula::WEIGHTS)), as one number
-/// of 16 bits for [`Worked`].
+/// A contract's fit, none at notrump, and its count, as one number of 16
+/// bits for [`Worked`].  The count is kept in eighths of a point, which holds
+/// the halves that [`WEIGHTS`] counts in.
 fn key(fit: Option<usize>, count: f64) -> u64 {
     let eighths = 8.0 * count;
     debug_assert_eq!(eighths, eighths.round(), "a count of {count} is not in eighths of a point");

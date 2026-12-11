@@ -808,14 +808,7 @@ impl Measure {
     /// Is this measure a yes or no, 0 or 1, about a suit, such as whether the
     /// hand has its ace?
     fn is_flag(self) -> bool {
-        matches!(
-            self,
-            Measure::AceIn(_)
-                | Measure::KingIn(_)
-                | Measure::QueenIn(_)
-                | Measure::FirstRound(_)
-                | Measure::SecondRound(_)
-        )
+        self.limit() == 1
     }
     /// Is this the card of a suit, which a bound names with "the"?
     fn is_card(self) -> bool {

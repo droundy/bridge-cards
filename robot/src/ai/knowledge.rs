@@ -25,9 +25,6 @@ pub struct Knowledge {
     pub partner: (HandValuation, HandValuation),
     pub left: (HandValuation, HandValuation),
     pub right: (HandValuation, HandValuation),
-    /// The most that the calls have shown of partner's hand, which stays when
-    /// a hand is dealt for partner ([`Knowledge::dealt`]).
-    pub partner_shows: HandValuation,
 }
 
 impl Knowledge {
@@ -38,8 +35,7 @@ impl Knowledge {
             let first = (who as usize + 4 - dealer as usize) % 4;
             table.shown_bounds(history, (history.len() + 4 - first) % 4)
         };
-        let partner = shown(seat + 2);
-        Knowledge { hand, partner, left: shown(seat + 1), right: shown(seat + 3), partner_shows: partner.1 }
+        Knowledge { hand, partner: shown(seat + 2), left: shown(seat + 1), right: shown(seat + 3) }
     }
 
     /// The seat's `hand`, and partner's hand counted exactly (`partner`'s
@@ -47,13 +43,7 @@ impl Knowledge {
     /// printed; nothing of the opponents.
     pub fn exact(hand: Cards, partner: Cards) -> Knowledge {
         let partner = partner.values();
-        Knowledge { hand, partner: (partner, partner), left: (HandValuation::MIN, HandValuation::MAX), right: (HandValuation::MIN, HandValuation::MAX), partner_shows: HandValuation::MAX }
-    }
-
-    /// [`Knowledge::exact`] of a hand dealt or found for partner, with what
-    /// the calls have shown of partner kept.
-    pub fn dealt(&self, partner: Cards) -> Knowledge {
-        Knowledge { partner_shows: self.partner_shows, ..Knowledge::exact(self.hand, partner) }
+        Knowledge { hand, partner: (partner, partner), left: (HandValuation::MIN, HandValuation::MAX), right: (HandValuation::MIN, HandValuation::MAX) }
     }
 
     /// The declaring side's trumps in `strain` (`None` at notrump) when

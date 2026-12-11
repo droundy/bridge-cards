@@ -2,7 +2,6 @@ use super::*;
 use bridge_deck::Cards;
 
 fn losers(a: &str, b: &str, strain: Option<Suit>) -> usize {
-    let values = |hand: &str| hand.parse::<Cards>().unwrap().values();
     quick_losers(&values(a), &values(b), strain)
 }
 

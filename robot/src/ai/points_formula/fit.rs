@@ -25,6 +25,7 @@
 use super::losers::fewest_quick_losers;
 use super::*;
 use bridge_deck::HandValuation;
+use crate::ai::fitting::mean_and_error;
 use crate::ai::datagen::{published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -35,7 +36,11 @@ const FIXED: [[bool; PARTS]; 4] = [[false; PARTS]; 4];
 /// The weights of the count that the sheet gives a player who does not know
 /// partner's trumps: [`WEIGHTS`] without them, with [`UNSHOWN_TRUMPS`] points
 /// in their place.
-const UNSHOWN: [[f64; PARTS]; 4] = [[0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], WEIGHTS[1], WEIGHTS[2], WEIGHTS[3]];
+const UNSHOWN: [[f64; PARTS]; 4] = {
+    let mut weights = WEIGHTS;
+    (weights[0][Part::PartnerTrumps as usize], weights[0][Part::PartnerShort as usize]) = (0.0, 0.0);
+    weights
+};
 
 /// The columns of a [`Table`], in the order of [`Table::columns_mut`]: our
 /// side's suits by its trumps (6 or fewer to 10 or more), theirs by theirs,
@@ -69,11 +74,7 @@ fn column(ours: bool, fit: Option<usize>) -> usize {
 const LEVELS: usize = 14 - FEWEST_TRICKS;
 
 /// A [`Table`] with a line for every number of tricks to 13.
-#[derive(Clone, Debug)]
-struct FitTable {
-    suit: [[([f64; LEVELS], f64); 5]; 2],
-    notrump: [([f64; LEVELS], f64); 2],
-}
+type FitTable = Table<LEVELS, LEVELS>;
 
 impl FitTable {
     /// The lines and the width of `table`, each column's lines carried on
@@ -87,31 +88,9 @@ impl FitTable {
             }
             (out, width)
         };
-        let [ours, theirs] = [0, 1].map(|side| {
-            ([0, 1, 2, 3, 4].map(|fit| {
-                let (lines, width) = &table.suit[side][fit];
-                extended(lines, *width)
-            }), {
-                let (lines, width) = &table.notrump[side];
-                extended(lines, *width)
-            })
-        });
-        FitTable { suit: [ours.0, theirs.0], notrump: [ours.1, theirs.1] }
-    }
-
-    /// The lines and the width of the column for `fit` trumps (`None` at
-    /// notrump), our side declaring if `ours`.
-    fn column(&self, ours: bool, fit: Option<usize>) -> (&[f64], f64) {
-        let side = usize::from(!ours);
-        match fit {
-            Some(fit) => {
-                let (lines, width) = &self.suit[side][fit.clamp(6, 10) - 6];
-                (lines, *width)
-            }
-            None => {
-                let (lines, width) = &self.notrump[side];
-                (lines, *width)
-            }
+        Table {
+            suit: table.suit.map(|side| side.map(|(lines, width)| extended(&lines, width))),
+            notrump: table.notrump.map(|(lines, width)| extended(&lines, width)),
         }
     }
 
@@ -382,16 +361,16 @@ fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
 /// [`WHOLE`].  A column's width is shared by all its levels, so the lines
 /// that it is fitted with are not the same as when more levels are fitted.
 fn whole_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
-    whole_questions_to(record, question, &HandValuation::MAX, |ours, fit| WHOLE.column(ours, fit).0.len());
+    whole_questions_to(record, question, |ours, fit| WHOLE.column(ours, fit).0.len());
 }
 
 /// [`whole_questions`] to 13 tricks, for the lines of slams.
 fn slam_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
-    whole_questions_to(record, question, &HandValuation::MAX, |_, _| LEVELS);
+    whole_questions_to(record, question, |_, _| LEVELS);
 }
 
 /// [`whole_questions`] at each column's levels up to `levels`.
-fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), shown: &HandValuation, levels: impl Fn(bool, Option<usize>) -> usize) {
+fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), levels: impl Fn(bool, Option<usize>) -> usize) {
     for me in SEATS {
         let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
         let (mine, partner) = (knowledge.hand.values(), knowledge.partner.0);
@@ -399,7 +378,7 @@ fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), show
             let base = (8.0 * points(&mine, &partner, ours)) as i16;
             for (s, strain) in STRAINS.into_iter().enumerate() {
                 let fit = knowledge.trumps(strain, declarer);
-                let amounts = amounts(&mine, &partner, shown, strain, ours);
+                let amounts = amounts(&mine, &partner, &HandValuation::MAX, strain, ours);
                 let Some(taken) = record.solved(declarer.seat(me)).map(|tricks| usize::from(tricks[s])) else { continue };
                 for level in 0..levels(ours, fit) {
                     question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
@@ -611,22 +590,16 @@ fn the_formula_is_the_fit_of_the_published_data() {
 #[ignore = "prints the fit"]
 fn fit_slam_levels() {
     let started = std::time::Instant::now();
-    let unbiased = match std::env::var("UNBIASED_DATA") {
-        Ok(paths) => records_in(&paths),
-        Err(_) => published_records(),
-    };
-    let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in target/slam-data/slam-*.jsonl"));
+    let (unbiased, held) = (unbiased_records(), slam_records());
     let (unbiased, held): (Vec<&Record>, Vec<&Record>) = (unbiased.iter().collect(), held.iter().collect());
     println!("{} unbiased deals, {} slam deals (weights up to {:.1})", unbiased.len(), held.len(), held.iter().map(|r| r.weight()).fold(0.0, f64::max));
-    let none = FIXED;
-    let start = Fitted::new(&FitTable::from(&WHOLE), SLAM_WEIGHTS);
-    let from_unbiased = fit(&grouped(&unbiased, &slam_questions), start.clone(), none);
+    let from_unbiased = slam_lines(&unbiased);
     print_lines("fitted to the unbiased deals", &from_unbiased, &WHOLE, |_, _| LEVELS);
 
     let plain = grouped(&held, &slam_questions);
     let weighed = grouped_by(&held, &slam_questions, Record::weight);
-    let on_plain = fit(&plain, from_unbiased.clone(), none);
-    let on_weighed = fit(&weighed, from_unbiased.clone(), none);
+    let on_plain = fit(&plain, from_unbiased.clone(), FIXED);
+    let on_weighed = fit(&weighed, from_unbiased.clone(), FIXED);
     let level_loss = |fitted: &Fitted, groups: &[Group], level: usize| {
         let at: Vec<Group> = groups.iter().filter(|g| usize::from(g.key.level) == level).copied().collect();
         let questions: f64 = at.iter().map(|g| g.count).sum();
@@ -680,8 +653,54 @@ fn fit_slam_levels() {
 /// contract.
 const RULES: [&str; 2] = ["count alone", "shown losers"];
 
+/// The deals that nothing chose: those that `UNBIASED_DATA` names, or the
+/// published data.
+fn unbiased_records() -> Vec<Record> {
+    match std::env::var("UNBIASED_DATA") {
+        Ok(paths) => records_in(&paths),
+        Err(_) => published_records(),
+    }
+}
+
+/// The slam data that `SLAM_DATA` names.
+fn slam_records() -> Vec<Record> {
+    records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in ../target/slam-data/slam-*.jsonl"))
+}
+
+/// The lines to 13 tricks of the count of [`SLAM_WEIGHTS`], fitted to the
+/// `unbiased` deals.
+fn slam_lines(unbiased: &[&Record]) -> Fitted {
+    fit(&grouped(unbiased, &slam_questions), Fitted::new(&FitTable::from(&WHOLE), SLAM_WEIGHTS), FIXED)
+}
+
 /// What a slam signal of partner's would tell, in [`score_slam_signals`].
-const SIGNALS: [&str; 7] = ["nothing more", "Blackwood", "cue bids", "Blackwood and cue bids", "splinter deals, nothing more", "splinter deals, the splinter", "Blackwood with voids"];
+struct Signal {
+    name: &'static str,
+    /// The key cards, as a reply to Blackwood does.
+    keycards: bool,
+    /// The side suits controlled on the first round, as cue bids do.
+    controls: bool,
+    /// A void, or that there is none.
+    voids: bool,
+    /// Whether only the deals where partner could splinter are scored.
+    splinter_deals: bool,
+    /// The splinter.
+    splinter: bool,
+    /// The signal that this one's worth is measured from, on the same deals.
+    base: Option<usize>,
+}
+
+const NOTHING: Signal = Signal { name: "nothing more", keycards: false, controls: false, voids: false, splinter_deals: false, splinter: false, base: None };
+
+const SIGNALS: [Signal; 7] = [
+    NOTHING,
+    Signal { name: "Blackwood", keycards: true, base: Some(0), ..NOTHING },
+    Signal { name: "cue bids", controls: true, base: Some(0), ..NOTHING },
+    Signal { name: "Blackwood and cue bids", keycards: true, controls: true, base: Some(0), ..NOTHING },
+    Signal { name: "splinter deals, nothing more", splinter_deals: true, ..NOTHING },
+    Signal { name: "splinter deals, the splinter", splinter_deals: true, splinter: true, base: Some(4), ..NOTHING },
+    Signal { name: "Blackwood with voids", keycards: true, voids: true, base: Some(0), ..NOTHING },
+];
 
 /// A deal of a slam test: the strong seat that decides, its hand and
 /// partner's, the trump suit of its fit, the tricks taken there, game's level,
@@ -713,22 +732,22 @@ fn slam_deal(record: &Record) -> Option<SlamDeal> {
     min.length[trumps] = real.length[trumps].min(4);
     let side = || Suit::ALL.into_iter().filter(|&s| s != trumps);
     let short = side().filter(|&s| real.length[s] <= 1 && real.hcp_in_suit[s] <= 1).min_by_key(|&s| real.length[s]);
-    let shown = std::array::from_fn(|signal| {
-        if (signal == 4 || signal == 5) && short.is_none() {
+    let shown = SIGNALS.map(|signal| {
+        if signal.splinter_deals && short.is_none() {
             return None;
         }
         let (mut min, mut max) = (min, max);
-        if signal == 1 || signal == 3 || signal == 6 {
+        if signal.keycards {
             (min.keycards[trumps], max.keycards[trumps]) = (real.keycards[trumps], real.keycards[trumps]);
         }
-        if signal == 2 || signal == 3 {
+        if signal.controls {
             for s in side() {
                 (min.first_round_control[s], max.first_round_control[s]) = (real.first_round_control[s], real.first_round_control[s]);
             }
         }
         // The reply shows a void where partner has one, and otherwise denies
         // it.
-        if signal == 6 {
+        if signal.voids {
             for s in Suit::ALL {
                 if real.length[s] == 0 {
                     max.length[s] = 0;
@@ -737,7 +756,7 @@ fn slam_deal(record: &Record) -> Option<SlamDeal> {
                 }
             }
         }
-        if let (5, Some(short)) = (signal, short) {
+        if let (true, Some(short)) = (signal.splinter, short) {
             max.length[short] = 1;
             max.hcp_in_suit[short] = 1;
         }
@@ -765,14 +784,10 @@ fn score_slam_signals() {
     use crate::ai::knowledge::{imps, score};
     use bridge_deck::{Card, Cards};
     use rand::SeedableRng;
-    let unbiased = match std::env::var("UNBIASED_DATA") {
-        Ok(paths) => records_in(&paths),
-        Err(_) => published_records(),
-    };
+    let unbiased = unbiased_records();
     let deals: usize = std::env::var("SLAM_DEALS").map_or(6000, |n| n.parse().unwrap());
-    let held = records_in(&std::env::var("SLAM_DATA").expect("SLAM_DATA names the slam data, as in target/slam-data/slam-*.jsonl"));
-    let unbiased: Vec<&Record> = unbiased.iter().collect();
-    let lines = fit(&grouped(&unbiased, &slam_questions), Fitted::new(&FitTable::from(&WHOLE), SLAM_WEIGHTS), FIXED);
+    let held = slam_records();
+    let lines = slam_lines(&unbiased.iter().collect::<Vec<_>>());
     // For each deal and signal: by each rule over partner's dealt hands, then
     // by each with partner's real hand, the log loss of 12 and of 13 tricks
     // and the IMPs gained over game.
@@ -831,21 +846,20 @@ fn score_slam_signals() {
         .collect();
     // The mean, and its standard error, of what `of` gives of each deal.
     let mean = |of: &dyn Fn(&Results) -> Option<f64>| {
-        let mut paired = Paired::default();
-        results.iter().filter_map(of).for_each(|x| paired.add(x));
-        let (mean, error) = paired.mean();
-        (mean, error, paired.n)
+        let values: Vec<f64> = results.iter().filter_map(of).collect();
+        let (mean, error) = mean_and_error(&values);
+        (mean, error, values.len())
     };
     println!("IMPs a deal over stopping in game (and the log loss of 12 and of 13 tricks), by each rule: {}", RULES.join(", "));
-    for (signal, name) in SIGNALS.iter().enumerate() {
-        for (who, first) in [(*name, 0), ("seeing partner's hand", RULES.len())] {
+    for (signal, &Signal { name, base, .. }) in SIGNALS.iter().enumerate() {
+        for (who, first) in [(name, 0), ("seeing partner's hand", RULES.len())] {
             let cells: Vec<String> = (first..first + RULES.len())
                 .map(|m| {
                     let of = |k: usize| mean(&|r| r[signal].map(|s| s[m][k])).0;
                     format!("{:+.2} ({:.3} {:.3})", of(2), of(0), of(1))
                 })
                 .collect();
-            println!("{who:>30} [{:.0}]: {}", mean(&|r| r[signal].map(|_| 0.0)).2, cells.join("  "));
+            println!("{who:>30} [{}]: {}", mean(&|r| r[signal].map(|_| 0.0)).2, cells.join("  "));
         }
         let change = |from: usize, to: usize| {
             let (mean, error, _) = mean(&|r| r[signal].map(|s| s[to][2] - s[from][2]));
@@ -853,30 +867,9 @@ fn score_slam_signals() {
         };
         println!("{:>30} {}", "quick losers add", change(0, 1));
         // What the signal is worth, on the same deals as nothing more.
-        let (base, signals) = if signal == 5 { (4, true) } else { (0, signal != 0 && signal != 4) };
-        if signals {
+        if let Some(base) = base {
             let (mean, error, _) = mean(&|r| Some(r[signal]?[1][2] - r[base]?[1][2]));
             println!("{:>30} {mean:+.3} ± {error:.3}", "worth of the signal");
         }
-    }
-}
-
-/// A mean and its standard error, from values one at a time.
-#[derive(Clone, Copy, Default)]
-struct Paired {
-    sum: f64,
-    squares: f64,
-    n: f64,
-}
-
-impl Paired {
-    fn add(&mut self, x: f64) {
-        (self.sum, self.squares, self.n) = (self.sum + x, self.squares + x * x, self.n + 1.0);
-    }
-
-    /// The mean and its standard error.
-    fn mean(&self) -> (f64, f64) {
-        let mean = self.sum / self.n;
-        (mean, ((self.squares / self.n - mean * mean).max(0.0) / (self.n - 1.0)).sqrt())
     }
 }

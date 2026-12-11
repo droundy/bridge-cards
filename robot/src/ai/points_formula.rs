@@ -98,7 +98,8 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// a void 4½, each less 1 for each trump it holds fewer than 4), 1 for
 /// each of partner's trumps beyond three, and, counted as the seat's own are,
 /// by partner's trumps, each side suit that the calls have shown partner to
-/// have at most one card of.  So the two partners count the same contract
+/// have at most one card of (which this takes to be none: [`whole_count`] is
+/// told what has been shown).  So the two partners count the same contract
 /// differently, each from its own seat.  At notrump the high-card
 /// points are the count.  When the opponents declare, their points are 40
 /// less ours, less 1 at a suit for each trump of a stack of ours (more than
@@ -110,7 +111,7 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
     let partner = &knowledge.partner.0;
     match counting {
         Counting::Hcp => points(&values, partner, declarer.ours()),
-        Counting::Whole => whole_count(&values, partner, &knowledge.partner_shows, strain, declarer.ours()),
+        Counting::Whole => whole_count(&values, partner, &HandValuation::MAX, strain, declarer.ours()),
     }
 }
 
@@ -189,19 +190,23 @@ pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
 /// honours that are not protected and those that could have been ruffed
 /// anyway.  Only the tests use it, until the judgement weighs slams.
 #[cfg(test)]
-pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 1.0, 0.0, 0.5, -0.5, -0.5, -1.0],
-    [0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 0.0],
-    [0.0, 0.0, -1.0, 0.0, 0.5, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0],
-];
+pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = {
+    let mut weights = WEIGHTS;
+    // The seat's unprotected honours count against its side's contract, and
+    // so for the opponents'.
+    let unprotected = Part::Unprotected as usize;
+    (weights[0][unprotected], weights[1][unprotected]) = (-0.5, -0.5);
+    (weights[2][unprotected], weights[3][unprotected]) = (0.5, 0.5);
+    weights[0][Part::PartnerUnprotected as usize] = -0.5;
+    weights[0][Part::Unneeded as usize] = -1.0;
+    weights
+};
 
 /// The count for slams: [`whole_count`] by [`SLAM_WEIGHTS`].
 #[cfg(test)]
 pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
-    let amounts = amounts(mine, partner, shown, strain, ours);
-    let weights = SLAM_WEIGHTS[kind(strain.is_none(), ours)];
-    points(mine, partner, ours) + amounts.iter().zip(weights).map(|(&amount, weight)| weight * f64::from(amount)).sum::<f64>()
+    let (points, parts) = parts_by(&SLAM_WEIGHTS, mine, partner, shown, strain, ours);
+    points + parts.iter().sum::<f64>()
 }
 
 /// The amounts of the [`Part`]s, in whole numbers, from the values of the
@@ -259,9 +264,14 @@ pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) 
 /// [`whole_count`] in its parts: the declaring side's high-card points, and
 /// what each [`Part`] adds, in the order of [`Part::ALL`].
 pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+    parts_by(&WEIGHTS, mine, partner, shown, strain, ours)
+}
+
+/// [`whole_parts`] by `weights`.
+fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, shown, strain, ours);
-    let weights = WEIGHTS[kind(strain.is_none(), ours)];
+    let weights = weights[kind(strain.is_none(), ours)];
     (points, std::array::from_fn(|p| weights[p] * f64::from(amounts[p])))
 }
 
@@ -305,12 +315,12 @@ pub const FEWEST_TRICKS: usize = 4;
 /// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (4 to 9
 /// tricks), for our side declaring and for theirs, of one count.
 #[derive(Clone, Debug)]
-struct Table {
-    suit: [[([f64; 8], f64); 5]; 2],
-    notrump: [([f64; 6], f64); 2],
+struct Table<const SUIT: usize = 8, const NOTRUMP: usize = 6> {
+    suit: [[([f64; SUIT], f64); 5]; 2],
+    notrump: [([f64; NOTRUMP], f64); 2],
 }
 
-impl Table {
+impl<const SUIT: usize, const NOTRUMP: usize> Table<SUIT, NOTRUMP> {
     /// The lines and the width when the declaring side has `fit` trumps
     /// (`None` at notrump) and is ours if `ours`.
     fn column(&self, ours: bool, fit: Option<usize>) -> (&[f64], f64) {
