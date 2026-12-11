@@ -613,7 +613,7 @@ var video = (function () {
         tile.home = hand;
     }
 
-    // Puts it back, for a tile that is going away or has only words.
+    // Puts it back, for a tile that is going away or moving to another hand.
     function return_name(tile) {
         const name = tile.name;
         tile.name = null;
@@ -634,11 +634,7 @@ var video = (function () {
         const hand = document.getElementById(seat);
         if (!hand) { return; }
         if (tile.home && tile.home !== hand) { return_name(tile); }
-        if (tile.figure.classList.contains('panel')) {
-            return_name(tile);
-        } else {
-            take_name(tile, hand);
-        }
+        take_name(tile, hand);
         if (tile.figure.parentNode !== hand) {
             hand.prepend(tile.figure);
             if (!tile.picture.hidden) {

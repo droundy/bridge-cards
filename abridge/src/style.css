@@ -599,6 +599,16 @@ table {
     display: none;
 }
 
+/* Above the words, since there is no picture for it to be on. */
+.seattile.panel .shot .name {
+    position: static;
+    padding: 0 0 0.2rem;
+    color: inherit;
+    background: none;
+    font-weight: bold;
+    text-align: center;
+}
+
 .seattile.panel .caption {
     position: static;
     padding: 0 0 0.2rem;
