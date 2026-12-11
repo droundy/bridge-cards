@@ -20,7 +20,9 @@
 //! and a third at notrump ([`SUIT_EXPERT_LOSS`] and [`NOTRUMP_EXPERT_LOSS`]),
 //! which costs the points of [`REAL_PLAY_SUIT`] and [`REAL_PLAY_NOTRUMP`];
 //! [`Play::Real`] adds them to the lines, and the tests leave them out, as
-//! the data are double dummy.  Slams are left to other means.
+//! the data are double dummy.
+//!
+//! Slams have a count and lines of their own, below.
 //!
 //! A player counts in whole points ([`Counting::Whole`]) from a sheet
 //! ([`Sheet`]) of two small tables: each contract's threshold, the whole
@@ -34,10 +36,10 @@ use bridge_deck::{HandValuation, Suit};
 
 #[cfg(test)]
 mod fit;
-/// Only the tests use it, until the judgement weighs it.
-#[cfg(test)]
 mod losers;
 mod sheet;
+
+pub(crate) use losers::fewest_quick_losers;
 
 pub use sheet::{Sheet, SheetBody};
 
@@ -200,8 +202,7 @@ pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
 
 /// The [`WEIGHTS`] of the count for slams: those up to game, less the
 /// honours that are not protected and those that could have been ruffed
-/// anyway.  Only the tests use it, until the judgement weighs slams.
-#[cfg(test)]
+/// anyway.
 pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = {
     let mut weights = WEIGHTS;
     // The seat's unprotected honours count against its side's contract, and
@@ -280,7 +281,7 @@ pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: 
 }
 
 /// [`whole_parts`] by `weights`.
-fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+pub(crate) fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = weights[kind(strain.is_none(), ours)];
@@ -399,6 +400,31 @@ const WHOLE: Table = Table {
     notrump: [([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60), ([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60)],
 };
 
+/// The lines (4 to 13 tricks) and widths of the count for slams
+/// ([`slam_count`]), fitted as [`WHOLE`]'s are, but to every number of
+/// tricks, and with nothing shown of partner's short suits
+/// (`fit_points_formula`).  The chance of 12 tricks is true to the data;
+/// that of 13 is hopeful, since one width serves all the numbers of tricks.
+const SLAM: Table<10, 10> = Table {
+    suit: [
+        [
+            ([17.1, 19.6, 22.0, 24.3, 26.7, 29.0, 31.3, 33.5, 35.9, 38.6], 3.07),
+            ([13.0, 15.2, 17.6, 19.9, 22.2, 24.5, 26.8, 29.2, 31.6, 34.4], 2.40),
+            ([10.0, 12.5, 15.1, 17.7, 20.1, 22.6, 25.1, 27.7, 30.5, 33.5], 2.56),
+            ([6.7, 9.6, 12.8, 15.6, 18.5, 21.3, 24.0, 26.8, 29.7, 32.9], 2.86),
+            ([3.2, 7.0, 10.6, 14.2, 17.3, 20.3, 23.5, 26.5, 29.7, 33.1], 3.17),
+        ],
+        [
+            ([16.1, 18.6, 21.1, 23.5, 25.9, 28.3, 30.7, 33.0, 35.4, 38.2], 3.37),
+            ([10.7, 13.0, 15.3, 17.7, 20.0, 22.3, 24.6, 27.0, 29.5, 32.3], 2.42),
+            ([7.1, 9.7, 12.4, 15.0, 17.5, 20.0, 22.6, 25.3, 28.2, 31.3], 2.77),
+            ([2.2, 5.3, 8.6, 11.6, 14.6, 17.5, 20.4, 23.3, 26.4, 29.8], 3.27),
+            ([-2.5, 1.4, 5.3, 9.1, 12.5, 15.8, 19.2, 22.4, 25.8, 29.6], 3.83),
+        ],
+    ],
+    notrump: [([14.5, 16.3, 18.0, 19.9, 21.7, 23.5, 25.3, 27.1, 29.1, 31.7], 2.56), ([15.0, 16.8, 18.5, 20.4, 22.2, 24.1, 25.8, 27.6, 29.6, 32.2], 2.55)],
+};
+
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
 /// 10 in a major, 9 at notrump.
 pub fn game_tricks(strain: Option<Suit>) -> usize {
@@ -434,6 +460,16 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
         return Some(chance_by_offset(points - f64::from(threshold)));
     }
     curve(counting.table(), play, ours, fit, tricks, points)
+}
+
+/// The whole count for slams ([`slam_count`]) at which a contract of
+/// `tricks` tricks makes half the time, as [`threshold`] is of the count up
+/// to game, for any number of tricks to thirteen.  It says what a slam
+/// makes, and how many tricks short of one a contract above game does.
+pub fn slam_threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
+    let (line, _, real) = line(&SLAM, ours, fit, tricks)?;
+    let line = if play == Play::Real { line + real } else { line };
+    Some(line.round() as i32)
 }
 
 /// The width, in points, of the sheet's one row of chances: about the width
@@ -494,7 +530,7 @@ fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usiz
 /// or `None` for no tricks or a contract above the five (at notrump, above
 /// game).  Below [`FEWEST_TRICKS`] the lines go on by the spacing of the
 /// lowest two.
-fn line(table: &Table, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
+fn line<const S: usize, const N: usize>(table: &Table<S, N>, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
     let (lines, width) = table.column(ours, fit);
     let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
     let line = match tricks.checked_sub(FEWEST_TRICKS) {

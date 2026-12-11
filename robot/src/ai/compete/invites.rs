@@ -1,6 +1,6 @@
 //! Invitations: a raise of partner's contract below game.
 //!
-//! Passing partner's contract was open, so raising it short of game asks
+//! Passing partner's contract, not doubled, was open, so raising it short of game asks
 //! partner to go on (unless partner's bid was the judgement's own, whose
 //! raises are weighed by the IMPs they gain): partner bids game with a hand
 //! whose own count in that strain ([`own_count`]: its high-card points, and
@@ -48,7 +48,7 @@ impl Situation {
     /// The invitation that a raise makes here: where the contract that
     /// passing leaves is partner's, below game, and the seat may pass it.
     pub(super) fn invitation(&self) -> Option<Invitation> {
-        if !(matches!(self.kind, Kind::Compete { .. }) && self.ours && self.passable) {
+        if !(matches!(self.kind, Kind::Compete { .. }) && self.ours && self.passable && !self.doubled) {
             return None;
         }
         let game = game_after(self.standing)?;
@@ -61,7 +61,7 @@ impl Situation {
 
     /// Whether bidding `call` here invites partner to game.
     pub(crate) fn invites(&self, call: Bid) -> bool {
-        self.ours && self.passable && matches!(self.kind, Kind::Compete { .. }) && call.is_contract() && trump(call) == trump(self.standing) && game_after(call).is_some()
+        self.ours && self.passable && !self.doubled && matches!(self.kind, Kind::Compete { .. }) && call.is_contract() && trump(call) == trump(self.standing) && game_after(call).is_some()
     }
 
     /// In response to partner's judged bid, the invitation that it made, if

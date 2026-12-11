@@ -300,21 +300,21 @@ mod tests {
         let rules = "<h3>When the opponents have only passed</h3>";
         let sheets = html(BiddingSystem::Sheets);
         assert!(!sheets.contains(rules));
-        assert!(sheets.contains("<h3>Natural slams</h3>"));
+        assert!(sheets.contains("<h3>Judgement</h3>"));
         let html = html(BiddingSystem::Sayc);
         let explained = words(&html[html.find(rules).expect("no contract rules")..]);
         assert!(
             explained.contains("a game in notrump or a major needs 25 points"),
             "{explained}"
         );
-        assert!(explained.contains("Natural slams\n"), "{explained}");
+        assert!(explained.contains("Judgement\n"), "{explained}");
     }
 
     #[test]
     fn natural_bids_say_what_the_side_needs() {
-        let html = html(BiddingSystem::Sheets);
+        let html = html(BiddingSystem::Sayc);
         let natural = &html[html.find("<h2 id=\"natural\">").unwrap()..];
-        assert!(natural.contains("33+ high card points"), "{natural}");
+        assert!(natural.contains("26+ high card points"), "{natural}");
     }
 
     /// Writes each system's booklet to `{BOOKLET_DIR}/{slug}.html`, to look at.

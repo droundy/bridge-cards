@@ -1,7 +1,7 @@
-<p>The chance that a contract from the one level up to game makes, in real play, from the
+<p>The chance that a contract from the one level to slam makes, in real play, from the
 points that your side counts, and the chances of going down. Look up the contract's threshold,
 the count at which it makes half the time, then how far your count is above or below it. When
-the last contract stands and nothing else in the system describes a call, the robots weigh their
+nothing else in the system describes a call, the robots weigh their
 calls by exactly these numbers, counting each hand that partner might hold and averaging the
 chances.</p>
 
@@ -80,6 +80,34 @@ four tricks, each column goes on down by its step from four tricks to five.</p>[
 </section>
 [% } %]
 <section>
+<h[% self.level %]>Slams</h[% self.level %]>
+<p>There is time to go through a slam suit by suit. First, the opponents must not be able to
+cash two tricks at once against a small slam, or one against a grand: count those that partner
+cannot stop with anything partner's calls allow, taking partner to have no void that has not
+been shown. Then count as above for a suit or notrump, and:</p>
+<ul>
+<li>−½ for each point of an honour that is not protected, in either hand outside trumps: 2 for a
+singleton king or queen, 1 for a singleton jack or a king, queen or jack in a doubleton (at
+notrump, only your own),</li>
+<li>at a suit, −1 for each king or queen of either hand opposite the other's singleton or void,
+and for each ace opposite a void.</li>
+</ul>
+<p>Take off partner's honours opposite your own short suits only where partner has shown them,
+and count partner's short suit only where it has been shown. Then take the slam's threshold:</p>
+<table class="thresholds">
+<thead>
+<tr><th></th><th colspan="5">Our trumps in the suit</th><th></th></tr>
+<tr><th>Level</th><th>6 or fewer</th><th>7</th><th>8</th><th>9</th><th>10 or more</th><th>Notrump</th></tr>
+</thead>
+<tbody>[% for (level, suit, notrump) in self.sheet.slams.iter() { %]
+<tr><th>[% *level %]</th>[% for t in suit.iter() { %]<td>[% *t %]</td>[% } %]<td>[% *notrump %] <span class="note">[% *level %]NT</span></td></tr>[% } %]
+</tbody>
+</table>
+<p>A small slam is worth bidding over game when it makes more than half the time, and a grand
+over a small slam only when it is surer still: the chance of a grand is read hopefully.</p>
+</section>
+
+<section>
 <h[% self.level %]>The chance by the count</h[% self.level %]>
 <p>Take the declaring side's count less the contract's threshold:</p>
 <div class="table-scroll"><table class="offsets">
@@ -102,5 +130,7 @@ chances are the normal curve of one width, [% format!("{SHEET_WIDTH}") %]
 points, for every contract. They were fitted to 100,000 deals played double dummy after a
 robot's opening lead, four fifths of them: for each number of trumps, the count at which each
 contract makes half the time, as the data make most likely, and then the one width that fits
-every contract best. Slams are left out.</p>
+every contract best. The slam thresholds are fitted to the same deals by their own count. At
+twelve tricks they say what the deals do; at thirteen a count that says 60% makes about half
+the time.</p>
 </section>

@@ -1071,7 +1071,7 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// parts of the count without which the hand would call otherwise.  For a
 /// pass, how often the contract that passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
-    use super::points_formula::{threshold, Play};
+    use super::points_formula::{slam_threshold, threshold, Play};
     use super::rules::trump;
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
@@ -1114,8 +1114,14 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
     } else {
         let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
-        let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
-        (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
+        // A slam is counted for slams, on lines of its own.
+        let level = call.level()?;
+        let (line, counts) = if level >= 6 {
+            (slam_threshold(Play::Real, true, fit, level + 6)?, "counts for slams")
+        } else {
+            (threshold(Play::Real, true, fit, level + 6)?, "counts")
+        };
+        (format!("With your hand that {counts} {} for", half_points(w.count)), format!(", whose threshold is {line}"))
     };
     let mut text = Text::from(partner)
         + counted

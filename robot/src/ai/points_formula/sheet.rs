@@ -3,7 +3,7 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::{chance_by_offset, count, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -36,9 +36,12 @@ struct Example {
 }
 
 /// The sheet: a page for a player to count by and to look up the chance of
-/// making a contract, from the one level up to game, in real play.
+/// making a contract, from the one level to slam, in real play.
 pub struct Sheet {
     sides: [Side; 2],
+    /// The thresholds of our small and grand slams, by the count for slams:
+    /// the level, those at a suit as for [`Side::levels`], and at notrump.
+    slams: [(usize, [i32; 5], i32); 2],
     /// The offsets from the threshold that the row prints, with the chance
     /// of making at each, in whole percent.
     offsets: Vec<(i32, u8)>,
@@ -92,6 +95,10 @@ impl Sheet {
         };
         Sheet {
             sides: [side(true), side(false)],
+            slams: [6, 7].map(|level| {
+                let suit = [6, 7, 8, 9, 10].map(|fit| slam_threshold(Play::Real, true, Some(fit), level + 6).unwrap());
+                (level, suit, slam_threshold(Play::Real, true, None, level + 6).unwrap())
+            }),
             offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
             half_below: 100.0 * chance_by_offset(-0.5),
             unshown: f64::from(super::UNSHOWN_TRUMPS),

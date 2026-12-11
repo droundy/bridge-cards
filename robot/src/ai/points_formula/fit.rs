@@ -390,7 +390,7 @@ fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), leve
 
 /// The most that a line and a width of `fitted` differ from those of
 /// `table`.
-fn most_different(fitted: &Fitted, table: &Table) -> (f64, f64) {
+fn most_different<const S: usize, const N: usize>(fitted: &Fitted, table: &Table<S, N>) -> (f64, f64) {
     let (mut line, mut width) = (0.0f64, 0.0f64);
     for (ours, fit) in COLUMNS {
         let ((lines, fitted_width), (now, now_width)) = (fitted.table.column(ours, fit), table.column(ours, fit));
@@ -404,7 +404,7 @@ fn most_different(fitted: &Fitted, table: &Table) -> (f64, f64) {
 
 /// Prints the lines and widths of `fitted` as Rust, each column's up to its
 /// `levels`, with the largest difference from those of `table`.
-fn print_lines(name: &str, fitted: &Fitted, table: &Table, levels: impl Fn(bool, Option<usize>) -> usize) {
+fn print_lines<const S: usize, const N: usize>(name: &str, fitted: &Fitted, table: &Table<S, N>, levels: impl Fn(bool, Option<usize>) -> usize) {
     println!("{name}: log loss {:.5} a question, over {} questions", fitted.loss(), fitted.questions);
     for (ours, fit) in COLUMNS {
         let (lines, width) = fitted.table.column(ours, fit);
@@ -534,6 +534,8 @@ fn fit_points_formula() {
             println!("{:>22}: {:>7.3} ({:>4}) {:+.5}", format!("{part:?}"), freed.weights[k][p], in_eighths(WEIGHTS[k][p]), without.loss() - freed.loss());
         }
     }
+    let slams = slam_lines(&training);
+    print_lines("the count for slams, to 13 tricks", &slams, &SLAM, |_, _| LEVELS);
     let suit = real_play_shift(&whole, &groups, false, SUIT_EXPERT_LOSS);
     let notrump = real_play_shift(&whole, &groups, true, NOTRUMP_EXPERT_LOSS);
     println!("real play costs {suit:.2} points at a suit (REAL_PLAY_SUIT is {REAL_PLAY_SUIT}) and {notrump:.2} at notrump (REAL_PLAY_NOTRUMP is {REAL_PLAY_NOTRUMP})");
@@ -572,6 +574,17 @@ fn the_formula_is_the_fit_of_the_published_data() {
     let whole = fit(&grouped(&training, &whole_questions), Fitted::new(&FitTable::from(&WHOLE), WEIGHTS), FIXED);
     let (line, width) = most_different(&whole, &WHOLE);
     assert!(line <= 0.05 && width <= 0.005, "the whole count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");
+}
+
+/// The lines and widths of the count for slams ([`SLAM`]) are those fitted
+/// to the same deals, as [`the_formula_is_the_fit_of_the_published_data`]
+/// checks the count up to game.
+#[test]
+fn the_slam_lines_are_the_fit_of_the_published_data() {
+    let records = published_records();
+    let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
+    let (line, width) = most_different(&slam_lines(&training), &SLAM);
+    assert!(line <= 0.05 && width <= 0.005, "the slam count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");
 }
 
 /// How the whole count's lines to 13 tricks do on deals that they were not

@@ -54,6 +54,7 @@ fn cashed(a: Holding, b: Holding, trumped: [bool; 2], strain: Option<Suit>, suit
 ///
 /// It takes it that the defenders can get the lead from one to the other as
 /// they need, which they cannot always.
+#[cfg(test)]
 pub(crate) fn quick_losers(a: &HandValuation, b: &HandValuation, strain: Option<Suit>) -> usize {
     let trumped = [a, b].map(|hand| strain.is_some_and(|trumps| hand.length[trumps] > 0));
     let losers: usize = Suit::ALL

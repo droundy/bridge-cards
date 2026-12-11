@@ -250,8 +250,8 @@ fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
     s.0.append(explore);
     s.add_block(|t| {
         t.add_judged_bids();
-        t.add_natural_bids();
-        t.add_natural_bids_after_doubles();
+        t.add_forced_notrump();
+        t.add_natural_bids_after_redoubles();
     });
     // These come after everything, even the natural bids, because they are
     // last resorts: the robot bids the first entry that fits, and these fit

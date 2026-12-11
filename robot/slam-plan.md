@@ -410,6 +410,15 @@ ruffable anyway (`SLAM_WEIGHTS`), so there is one count that grows.
 - Respond to any natural bid of partner's by its bounds, not only to judged
   ones. Dealing already works from `shown_bounds`.
 
+Done, but for dealing partner's hands fit by fit (the quick losers take the
+hull too), and but for the contract rules: SAYC and 2/1 still bid the game
+that the rules know before the judgement is asked, so the judgement's slams are
+those in auctions where the rules place nothing.  A slam is weighed only when
+it makes 40% of the time (`SLAM_HOPE`), against the game below it in its strain
+on the same tricks, since weighing it against passing made the IMPs scale
+undervalue it.  The lines to 13 tricks are `points_formula::SLAM`; 13 tricks is
+still read hopefully (62% where 49% make), with 240,000 deals as with 60,000.
+
 ### 6. Scoring
 
 Score on slam-range test deals, double dummy, against a baseline:
