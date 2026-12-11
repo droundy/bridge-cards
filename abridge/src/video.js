@@ -222,6 +222,35 @@ var video = (function () {
         tile.figure.classList.toggle('speaking', tile.quiet < HOLD);
     }
 
+    // A slider under someone's picture, to turn them down.  Some devices,
+    // iPhones among them, give pages no say in the volume, and get none.
+    function add_volume(tile, name) {
+        tile.picture.volume = 0.5;
+        const adjustable = tile.picture.volume === 0.5;
+        tile.picture.volume = 1;
+        if (!adjustable) { return; }
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = 0;
+        slider.max = 1;
+        slider.step = 0.05;
+        slider.value = 1;
+        slider.title = 'Volume of ' + name;
+        slider.oninput = () => { tile.picture.volume = Number(slider.value); };
+        tile.figure.append(slider);
+    }
+
+    // For a browser that will not start someone's sound until asked to.
+    function offer_sound(tile) {
+        if (tile.ask) { return; }
+        tile.ask = button('Play sound', () => {
+            tile.picture.play().catch(e => console.log('video:', e));
+            tile.ask.remove();
+            tile.ask = null;
+        });
+        tile.figure.append(tile.ask);
+    }
+
     function send_my_tracks(pc) {
         for (const track of stream.getTracks()) {
             if (!pc.getSenders().some(s => s.track === track)) { pc.addTrack(track, stream); }
@@ -284,6 +313,7 @@ var video = (function () {
             remote: new MediaStream(), tile: make_tile(),
         };
         connections.set(c.call, c);
+        add_volume(c.tile, c.name);
         pc.onicecandidate = e => {
             if (e.candidate && connections.get(c.call) === c) {
                 signal(c.id, { candidate: e.candidate });
@@ -292,8 +322,12 @@ var video = (function () {
         pc.ontrack = e => {
             c.remote.addTrack(e.track);
             c.tile.picture.srcObject = c.remote;
-            // A browser may refuse to start sound on its own.
-            c.tile.picture.play().catch(() => { c.tile.picture.controls = true; });
+            // A browser may refuse to start sound on its own.  The second
+            // track to arrive also interrupts starting the first, which is
+            // no refusal.
+            c.tile.picture.play().catch(e => {
+                if (e.name === 'NotAllowedError') { offer_sound(c.tile); }
+            });
         };
         pc.onconnectionstatechange = () => {
             clearTimeout(c.retry);

@@ -500,6 +500,12 @@ table {
     transform: scaleX(-1);
 }
 
+/* The volume of each of the others. */
+#video input {
+    width: 100%;
+    margin: 0;
+}
+
 /* Whoever is speaking. */
 #video .speaking video {
     box-shadow: 0 0 0 0.2rem var(--alert);
