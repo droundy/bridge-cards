@@ -530,7 +530,8 @@ table {
 /* The controls of each player in the call are with their picture, as in a
    video call: round buttons, red while a switch is off, and a red one to
    leave.  The others get a button to mute them, on their picture or by itself
-   where there is none to show. */
+   where there is none to show.  Mine, once I am in, are in a bar along the
+   bottom of the window, with room left under the page to read what it covers. */
 .seattile {
     position: relative;
 }
@@ -543,7 +544,30 @@ table {
     margin-top: 0.15rem;
 }
 
-.seattile button {
+#video-bar {
+    position: fixed;
+    bottom: 0.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    gap: 0.6rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 2rem;
+    background: rgba(32, 33, 36, 0.92);
+    box-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.4);
+}
+
+#video-bar:empty {
+    display: none;
+}
+
+body:has(#video-bar button) {
+    padding-bottom: 4.5rem;
+}
+
+.seattile button,
+#video-bar button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -559,32 +583,65 @@ table {
     cursor: pointer;
 }
 
-.seattile button:hover {
+#video-bar button {
+    width: 2.6rem;
+    height: 2.6rem;
+}
+
+#video-bar svg {
+    width: 24px;
+    height: 24px;
+}
+
+.seattile button:hover,
+#video-bar button:hover {
     background: #5f6368;
 }
 
-.seattile button.off {
+.seattile button.off,
+#video-bar button.off {
     background: #ea4335;
 }
 
-.seattile button.leave {
-    width: 2.8rem;
-    border-radius: 1rem;
+.seattile button.leave,
+#video-bar button.leave {
+    width: 3.6rem;
+    border-radius: 1.3rem;
     background: #ea4335;
 }
 
 .seattile button.leave:hover,
-.seattile button.off:hover {
+.seattile button.off:hover,
+#video-bar button.leave:hover,
+#video-bar button.off:hover {
     background: #c5221f;
 }
 
-/* The prompts, the join button and the one to start sound are words, not
-   icons. */
+/* Where there is no picture yet, a rounded square the size of one holds the
+   words and buttons, which are not icons. */
+.seattile.panel {
+    box-sizing: border-box;
+    aspect-ratio: 1;
+    padding: 0.25rem;
+    border-radius: 0.4rem;
+    background: #3c4043;
+    color: white;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
 .seattile button:not(:has(svg)) {
     width: auto;
-    padding: 0 0.6rem;
-    border-radius: 1rem;
+    height: auto;
+    min-height: 1.6rem;
+    padding: 0.2rem 0.5rem;
+    border-radius: 0.6rem;
     background: #1a73e8;
+    white-space: normal;
+    line-height: 1.2;
+    font-size: 11px;
 }
 
 .seattile button.quiet {

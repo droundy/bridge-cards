@@ -13,8 +13,9 @@
 //
 // Each player's picture goes by their hand, which the server redraws, so the
 // pictures are moved into each new drawing.  So do the controls: whoever is
-// asking to be let in, and my own, are by their seats, and so is the button for
-// muting someone.  Sound is played apart from the pictures, by elements that
+// asking to be let in, and the way in for me, are by their seats, and so is
+// the button for muting someone.  Once I am in, my own controls are in a bar
+// along the bottom.  Sound is played apart from the pictures, by elements that
 // stay where they are, so that nothing done to the page or to the pictures
 // interrupts it.
 var video = (function () {
@@ -603,10 +604,14 @@ var video = (function () {
         }
     }
 
-    // My own controls, which are by my own seat.
+    // My own controls: the way in, by my seat, and once I am in, along the
+    // bottom of the page, where they stay put as it scrolls.
     function show_my_controls() {
-        const controls = mine.controls;
-        controls.replaceChildren();
+        const bar = document.getElementById('video-bar');
+        bar.replaceChildren();
+        mine.controls.replaceChildren();
+        mine.figure.classList.toggle('panel', !stream);
+        const controls = stream ? bar : mine.controls;
         if (!stream) {
             const names = peers.map(name_of);
             const join_button = button(joining ? 'Starting…'
@@ -638,7 +643,7 @@ var video = (function () {
         let tile = asking.get(peer.call);
         if (!tile) {
             tile = make_tile();
-            tile.figure.className = 'seattile asking';
+            tile.figure.className = 'seattile asking panel';
             asking.set(peer.call, tile);
         }
         const declined = refused.has(peer.person);
