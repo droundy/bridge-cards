@@ -232,6 +232,15 @@ fn score_judged_entries() {
             })
         })
         .collect();
+    // Each deal's gains, to pair them with another version's.
+    if let Ok(path) = std::env::var("SCORE_OUT") {
+        let lines: Vec<String> = records
+            .iter()
+            .zip(&gains)
+            .flat_map(|(record, sides)| sides.iter().enumerate().map(move |(side, g)| format!("{} {side} {}", record.seed, g.map_or("- -".to_string(), |g| format!("{} {}", g[0], g[1])))))
+            .collect();
+        std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    }
     for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
         let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
         let n = (gains.len() * 2) as f64;

@@ -503,6 +503,16 @@ impl Situation {
     /// auction's deals, makes with each of the seat's hands in them
     /// ([`Situation::public`]), worked out for them all the first time it is
     /// asked for.
+    ///
+    /// Those partner's hands come from other deals, so they may hold cards of
+    /// the hand weighed against them, as those that the seat's own hand is
+    /// weighed against cannot ([`Situation::partners`]).  Dealing partner's
+    /// hands for each from the cards that it does not hold is not worth its
+    /// cost.  About 12% of the hands make another call than against 200 dealt
+    /// so (3% differ between two such samples), but weighing against 20 of
+    /// them gained +0.002 IMPs a deal (standard error 0.004) over 10,000 test
+    /// deals, and readings took six times as long.  Commit e774785 has the
+    /// code that measured it.
     fn chosen(&self) -> &[Bid] {
         let Kind::Compete { chosen, .. } = &self.kind else { unreachable!("only a bid against the opponents is read by the hands that make it") };
         chosen.get_or_init(|| {
