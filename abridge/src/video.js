@@ -18,6 +18,10 @@ var video = (function () {
     // How long, in milliseconds, to wait for a break in a connection to heal
     // by itself, and for someone the server has lost to come back.
     const RETRY = 4000, GIVE_UP = 30000;
+    // Who is speaking is looked at this often, in milliseconds.  Sound louder
+    // than LOUD, as a part of full scale, is taken for speech, and its tile
+    // stays highlighted for HOLD looks so as not to flicker between words.
+    const LOOK = 150, LOUD = 0.01, HOLD = 4;
     let send_message = null;
     // Who is in the call, as the server last said.
     let peers = [];
@@ -29,6 +33,8 @@ var video = (function () {
     // What this call of mine is known by, kept until I leave it.
     let call_secret = null;
     let joining = false;
+    // For measuring my own microphone, and the timer that looks.
+    let ears = null, microphone = null, looking = null;
     let trouble = '';
     const allowed = new Set(), refused = new Set();
     // The connections to others, by what their calls are known by.
@@ -91,6 +97,8 @@ var video = (function () {
         trouble = '';
         // Those the player can see are there when asking to join.
         const there = peers.map(p => p.person);
+        // Made now, since some browsers allow it only in answer to a click.
+        open_ears();
         render();
         try {
             stream = await camera();
@@ -98,6 +106,7 @@ var video = (function () {
             console.log('video: no camera or microphone', e);
             trouble = 'No camera or microphone: ' + e.message;
             joining = false;
+            close_ears();
             render();
             return;
         }
@@ -106,12 +115,15 @@ var video = (function () {
         refused.clear();
         there.forEach(person => allowed.add(person));
         call_secret = random();
+        listen();
         ask_to_join();
         render();
     }
 
     function stop() {
         me = null;
+        clearInterval(looking);
+        close_ears();
         for (const call of Array.from(connections.keys())) { close(call); }
         early.clear();
         if (stream) { stream.getTracks().forEach(track => track.stop()); }
@@ -145,7 +157,69 @@ var video = (function () {
         picture.autoplay = true;
         picture.playsInline = true;
         figure.append(picture, caption);
-        return { figure: figure, picture: picture, caption: caption };
+        return { figure: figure, picture: picture, caption: caption, quiet: HOLD };
+    }
+
+    // My own microphone is measured here, so that I can see that it is picked
+    // up even before anyone else is in the call.  It is not connected to the
+    // speakers.  The others' sound is played by their videos and not through
+    // here, which would stop the browser cancelling its echo.
+    function open_ears() {
+        try {
+            ears = new AudioContext();
+            ears.resume().catch(e => console.log('video:', e));
+        } catch (e) {
+            console.log('video:', e);
+        }
+    }
+
+    function close_ears() {
+        if (ears) { ears.close().catch(e => console.log('video:', e)); }
+        ears = null;
+        microphone = null;
+    }
+
+    // Highlights whoever is speaking, from now until I leave.
+    function listen() {
+        try {
+            const analyser = ears.createAnalyser();
+            ears.createMediaStreamSource(stream).connect(analyser);
+            microphone = { analyser: analyser, samples: new Float32Array(analyser.fftSize) };
+        } catch (e) {
+            console.log('video:', e);
+        }
+        looking = setInterval(() => {
+            if (mine) { show_speaking(mine, my_level()); }
+            for (const c of connections.values()) { show_speaking(c.tile, their_level(c)); }
+        }, LOOK);
+    }
+
+    function my_level() {
+        if (!microphone) { return 0; }
+        const samples = microphone.samples;
+        microphone.analyser.getFloatTimeDomainData(samples);
+        return Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+    }
+
+    // How loud the sound arriving from someone is, which comes with it.
+    function their_level(c) {
+        // A broken connection would go on showing the last thing it heard.
+        if (c.pc.connectionState !== 'connected') { return 0; }
+        let level = 0;
+        for (const receiver of c.pc.getReceivers()) {
+            if (receiver.track.kind !== 'audio' || !receiver.getSynchronizationSources) {
+                continue;
+            }
+            for (const source of receiver.getSynchronizationSources()) {
+                level = Math.max(level, source.audioLevel || 0);
+            }
+        }
+        return level;
+    }
+
+    function show_speaking(tile, level) {
+        tile.quiet = level > LOUD ? 0 : tile.quiet + 1;
+        tile.figure.classList.toggle('speaking', tile.quiet < HOLD);
     }
 
     function send_my_tracks(pc) {

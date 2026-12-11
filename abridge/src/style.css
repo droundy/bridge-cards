@@ -500,6 +500,11 @@ table {
     transform: scaleX(-1);
 }
 
+/* Whoever is speaking. */
+#video .speaking video {
+    box-shadow: 0 0 0 0.2rem var(--alert);
+}
+
 /* In a wide window the players are seen to the right of the table, each where
    their hand is. */
 @media (min-width: 70em) {
