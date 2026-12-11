@@ -38,7 +38,6 @@ const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
 const KEY_CARD: Word = Word::noun("key card", "key cards");
 const CARD: Word = Word::noun("card", "cards");
-const IMP: Word = Word::noun("IMP", "IMPs");
 const KNOW: Word = Word::verb("knows", "know");
 
 fn partner_text() -> Text {
@@ -1095,14 +1094,17 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(theirs);
     }
     let w = weighed.iter().find(|w| w.call == call)?;
-    let imps = w.score.abs().round() as u32;
-    let gain = if imps == 0 {
-        Text::from("about as good as passing")
+    // Only whether it beats passing is said, not by how many IMPs: the
+    // numbers are not something a player can use.
+    let verdict = if w.score.abs() < 0.5 {
+        "about as good as passing"
+    } else if w.score > 0.0 {
+        "better than passing"
     } else {
-        "about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
+        "worse than passing"
     };
     if !full {
-        return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
+        return Some(Text::from("makes about") + percent(w.chance) + "," + verdict);
     }
     let threshold = situation.likely_threshold(hand, call)?;
     let partner = partner_holds(situation, hand, call);
@@ -1118,9 +1120,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let mut text = partner
         + counted
         + call
-        + format!("{whose_threshold}: it makes about {},", percent(w.chance))
-        + gain
-        + format!(", counting {} IMPs against going down, where", compete::CAUTION)
+        + format!("{whose_threshold}: it makes about {}, where", percent(w.chance))
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
@@ -1547,14 +1547,14 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
+            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, where their 1♠ would make about 90%.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
-            ♥ 3♥ Judgement: makes about 67%, about 3 IMPs better than passing.
+            ♥ 3♥ Judgement: makes about 67%, better than passing.
             ♥ 4♥ Judgement: makes about 41%, about as good as passing.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
             NT 1NT Judgement: makes about 43%, about as good as passing.
-            NT 2NT Judgement: makes about 23%, about 2 IMPs worse than passing.
-            NT 3NT Judgement: makes about 15%, about 9 IMPs worse than passing."#]],
+            NT 2NT Judgement: makes about 23%, worse than passing.
+            NT 3NT Judgement: makes about 15%, worse than passing."#]],
     );
 }
 
@@ -1712,7 +1712,7 @@ fn advice_on_a_judged_raise() {
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 21–28 high card points and 10+ hearts.
             You should bid: if you passed, partner's 3♥ would make about 99%.
-            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
+            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, where partner's 3♥ would make about 99%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
     );
 }
@@ -1773,11 +1773,11 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%.
+            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, where their 1♠ would make about 5%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
-            NT 1NT Judgement: makes about 95%, about 1 IMP worse than passing.
-            NT 2NT Judgement: makes about 85%, about 2 IMPs worse than passing."#]],
+            NT 1NT Judgement: makes about 95%, worse than passing.
+            NT 2NT Judgement: makes about 85%, worse than passing."#]],
     );
 }
 
