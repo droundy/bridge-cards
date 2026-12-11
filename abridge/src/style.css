@@ -568,7 +568,7 @@ table {
     right: auto;
 }
 
-.seattile button.off {
+.seattile button.off:not(.quiet) {
     opacity: 0.6;
 }
 
@@ -576,7 +576,7 @@ table {
     position: relative;
 }
 
-.seattile button.off::after {
+.seattile button.off:not(.quiet)::after {
     content: '';
     position: absolute;
     left: 10%;

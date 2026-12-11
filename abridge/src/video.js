@@ -269,6 +269,7 @@ var video = (function () {
             const off = silenced.has(person);
             c.sound.muted = off;
             mute.classList.toggle('off', off);
+            mute.textContent = off ? '🔇' : '🔊';
             mute.title = (off ? 'Unmute ' : 'Mute ') + c.name;
         }
         mute.classList.add('quiet');
@@ -598,13 +599,13 @@ var video = (function () {
                 () => toggle('audio')));
         }
         if (enabled('video') !== null) {
-            controls.append(switch_button('📷', enabled('video'),
+            controls.append(switch_button('📹', enabled('video'),
                 enabled('video') ? 'Turn my camera off' : 'Turn my camera on',
                 () => toggle('video')));
         }
-        controls.append(switch_button('👁', !hidden, hidden ? 'Show video' : 'Hide video',
+        controls.append(switch_button('👀', !hidden, hidden ? 'Show video' : 'Hide video',
             () => hide_pictures(!hidden)));
-        controls.append(button('✖', leave, 'Leave video'));
+        controls.append(button('🚪', leave, 'Leave video'));
     }
 
     // Asks, by someone's seat, whether to let them in.
