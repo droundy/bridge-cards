@@ -12,9 +12,22 @@ fn whole_counts(values: &HandValuation) -> [u8; 6] {
 }
 
 /// The counts of `values` in `suit`, which go with its cards to whichever
-/// suit they are moved to.
-fn suit_counts(values: &HandValuation, suit: Suit) -> [u8; 4] {
-    [values.length[suit], values.hcp_in_suit[suit], values.hcp_outside_suit[suit], values.unprotected_in_suit[suit]]
+/// suit they are moved to.  Key cards are one of them although they count
+/// the hand's aces too, since the hand's aces stay the same and the suit's
+/// king goes with the suit.
+fn suit_counts(values: &HandValuation, suit: Suit) -> [u8; 10] {
+    [
+        values.length[suit],
+        values.hcp_in_suit[suit],
+        values.hcp_outside_suit[suit],
+        values.unprotected_in_suit[suit],
+        values.ace_in_suit[suit],
+        values.king_in_suit[suit],
+        values.queen_in_suit[suit],
+        values.first_round_control[suit],
+        values.second_round_control[suit],
+        values.keycards[suit],
+    ]
 }
 
 /// Whether each of `counts` lies between those of `min` and `max`.
@@ -48,6 +61,12 @@ fn moved(values: &HandValuation, to: &[usize; 4]) -> HandValuation {
         moved.hcp_in_suit[to] = values.hcp_in_suit[from];
         moved.hcp_outside_suit[to] = values.hcp_outside_suit[from];
         moved.unprotected_in_suit[to] = values.unprotected_in_suit[from];
+        moved.ace_in_suit[to] = values.ace_in_suit[from];
+        moved.king_in_suit[to] = values.king_in_suit[from];
+        moved.queen_in_suit[to] = values.queen_in_suit[from];
+        moved.first_round_control[to] = values.first_round_control[from];
+        moved.second_round_control[to] = values.second_round_control[from];
+        moved.keycards[to] = values.keycards[from];
     }
     moved
 }
@@ -175,6 +194,24 @@ fn draw(cards: &mut [Card], from: usize, rng: &mut impl Rng) -> Cards {
 mod tests {
     use super::*;
     use rand::SeedableRng;
+
+    #[test]
+    fn moving_the_suits_moves_every_count() {
+        // The counts of a hand with its suits moved are those of the hand
+        // with its cards in the other suits.
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        let mut cards: Vec<Card> = Cards::ALL.into_iter().collect();
+        for _ in 0..200 {
+            let hand = draw(&mut cards, 0, &mut rng);
+            for to in &orders(|_, _| false) {
+                let mut permuted = Cards::EMPTY;
+                for card in hand {
+                    permuted = permuted.insert(Card::new(Suit::ALL[to[card.suit() as usize]], card.rank()));
+                }
+                assert_eq!(permuted.values(), moved(&hand.values(), to), "{hand:?} to {to:?}");
+            }
+        }
+    }
 
     #[test]
     fn fitting_tells_which_orders_of_the_suits_fit() {

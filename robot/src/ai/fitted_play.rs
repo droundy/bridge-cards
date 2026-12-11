@@ -3125,7 +3125,7 @@ pub(crate) fn random_model(seed: u64) -> Model {
 mod tests {
     use super::*;
     use crate::ai::ensemble::{plays_for_the_leaders, values_over, Hidden};
-    use crate::ai::fitting;
+    use crate::ai::fitting::{self, mean_and_error};
     use crate::situations::Generator;
     use rand::rngs::StdRng;
     use rayon::prelude::*;
@@ -6607,13 +6607,6 @@ mod tests {
                     .collect()
             })
             .collect()
-    }
-
-    /// The mean of `values` and its standard error.
-    fn mean_and_error(values: &[f64]) -> (f64, f64) {
-        let n = values.len() as f64;
-        let mean = values.iter().sum::<f64>() / n;
-        (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
     }
 
     /// For each contestant of `gains` (see [`endgame_gains`]), the tricks a

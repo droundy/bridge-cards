@@ -55,10 +55,14 @@
 //! `after_takeout_double`), with a weak jump shift, 2NT as a limit raise or
 //! better, a preemptive jump raise and a redouble that shows 10+ points.
 //!
+//! Splinters are not part of SAYC, but both play them as Sheets does (see
+//! `Convention::add_splinters`), and leave opener's answer to the contract
+//! rules.
+//!
 //! Not covered, though the booklet has them: negative doubles, the feature
 //! that opener shows over a weak two's 2NT with a maximum, and Michaels over
-//! a major.  (Splinters are not part of SAYC.)  Auctions the tables do not
-//! mention fall back on the natural bids shared with the other conventions.
+//! a major.  Auctions the tables do not mention fall back on the natural
+//! bids shared with the other conventions.
 use super::{Auctions, Convention, Fit, Forcing, ShapeRule, StrongTwo};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -226,6 +230,9 @@ fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
     s.add_block(|t| t.add_preempts());
     weak_two_rebids(&mut s);
     openings(&mut s);
+    // Splinters come before the other raises, such as Jacoby 2NT, which
+    // would take their hands too.  Five trumps raise 1C, as in `responses`.
+    s.add_block(|t| t.add_splinters(5));
     responses(&mut s, two_over_one);
     after_takeout_double(&mut s);
     opener_rebids(&mut s, two_over_one);

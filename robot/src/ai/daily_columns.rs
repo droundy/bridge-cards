@@ -147,7 +147,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AT54 H AQ D J73 C 6532",
         auction: "1H P 1S P 2D P 2N P 3H P",
         answers: &["4H"],
-        solved_by: &[BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
+        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
     },
     Puzzle {
         // Count your tricks: a balanced 12 with two and a half defensive tricks opens 1D.
@@ -211,7 +211,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AKQ6 H Q743 D A2 C A92",
         auction: "1D X P 1H P",
         answers: &["2H"],
-        solved_by: &[BiddingSystem::Sheets],
+        solved_by: &[],
     },
     Puzzle {
         // Jump shift: strong enough for slam, so bid 2S and enlist partner's cooperation.

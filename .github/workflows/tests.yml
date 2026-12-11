@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  # The tests deal and solve many hands, which an unoptimised build takes far
+  # too long over.  Debug assertions and overflow checks stay on.
+  CARGO_PROFILE_TEST_OPT_LEVEL: 2
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # The same version as in warnings.yml.
+      - uses: jetli/wasm-pack-action@v0.4.0
+        with:
+          version: v0.15.1
+      # So that the tests play as the deployed robot does.
+      - name: Fetch the play model
+        run: ./fetch-play-model.sh --exact
+      # abridge embeds robot/pkg, so the wasm build has to come first.
+      - name: Build robot for wasm
+        run: wasm-pack build --target web --no-typescript --release
+        working-directory: robot
+      - name: Test
+        run: cargo test --workspace

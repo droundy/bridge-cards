@@ -2,23 +2,26 @@
 //!
 //! Passing partner's contract was open, so raising it short of game asks
 //! partner to go on (unless partner's bid was the judgement's own, whose
-//! raises are weighed by the IMPs they gain): partner bids game with a hand whose own part of the
-//! count in that strain ([`own_part`]) is more than the median of the hands
-//! that partner's calls have shown, and otherwise passes.  Nothing about the
+//! raises are weighed by the IMPs they gain): partner bids game with a hand
+//! whose own count in that strain ([`own_count`]: its high-card points, and
+//! at a suit its short suits) is at least the median of the hands that
+//! partner's calls have shown, and otherwise passes.  Nothing about the
 //! hands that make the raise is needed, so a player can do the same at the
 //! table.  The judgement weighs such a raise, for each of partner's hands,
 //! as the contract that partner would leave.  No other bid invites: a jump
 //! into a new strain is as likely meant to keep the opponents out.
 
 use super::*;
+use crate::ai::points_formula::own_count;
 
 /// What an invitation in a situation asks of partner.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Invitation {
     /// The suit raised, or notrump.
     pub(crate) strain: Option<Suit>,
-    /// Partner goes on with a hand whose own part of the count in `strain`
-    /// is more than this.
+    /// Partner goes on with a hand whose [`own_count`] in `strain` is at
+    /// least this: whole and half points often tie with the middle hand, and
+    /// leaving the ties out would leave far more than half behind.
     pub(crate) threshold: f64,
     /// The game that partner goes on to.
     pub(crate) game: Bid,
@@ -27,7 +30,7 @@ pub(crate) struct Invitation {
 impl Invitation {
     /// Whether partner goes on to game with `hand`.
     pub(super) fn accepts(&self, hand: &HandValuation) -> bool {
-        own_part(hand, self.strain) > self.threshold
+        own_count(hand, self.strain) >= self.threshold
     }
 }
 
@@ -50,7 +53,7 @@ impl Situation {
         }
         let game = game_after(self.standing)?;
         let strain = trump(self.standing);
-        let mut own: Vec<f64> = self.public().partners.iter().map(|p| own_part(p, strain)).collect();
+        let mut own: Vec<f64> = self.public().partners.iter().map(|p| own_count(p, strain)).collect();
         own.sort_by(f64::total_cmp);
         let threshold = *own.get(own.len() / 2)?;
         Some(Invitation { strain, threshold, game })

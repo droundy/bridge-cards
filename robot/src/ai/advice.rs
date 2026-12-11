@@ -36,6 +36,7 @@ const SHCP: Word = Word::noun("short high card point", "short high card points")
 const LOSER: Word = Word::noun("loser", "losers");
 const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
+const KEY_CARD: Word = Word::noun("key card", "key cards");
 const CARD: Word = Word::noun("card", "cards");
 const IMP: Word = Word::noun("IMP", "IMPs");
 const KNOW: Word = Word::verb("knows", "know");
@@ -696,6 +697,15 @@ pub(super) enum Measure {
     Kings,
     HcpIn(Suit),
     HcpOutside(Suit),
+    AceIn(Suit),
+    KingIn(Suit),
+    QueenIn(Suit),
+    /// The ace of the suit or a void in it.
+    FirstRound(Suit),
+    /// The king of the suit or a singleton in it, or first-round control.
+    SecondRound(Suit),
+    /// The key cards with the suit as trumps: the four aces and its king.
+    Keycards(Suit),
 }
 
 impl Measure {
@@ -718,6 +728,12 @@ impl Measure {
             )
             .chain(suits().map(Measure::HcpIn))
             .chain(suits().map(Measure::HcpOutside))
+            .chain(suits().map(Measure::FirstRound))
+            .chain(suits().map(Measure::SecondRound))
+            .chain(suits().map(Measure::AceIn))
+            .chain(suits().map(Measure::KingIn))
+            .chain(suits().map(Measure::QueenIn))
+            .chain(suits().map(Measure::Keycards))
     }
     fn of(self, v: &HandValuation) -> u8 {
         match self {
@@ -730,6 +746,12 @@ impl Measure {
             Measure::Kings => v.kings,
             Measure::HcpIn(suit) => v.hcp_in_suit[suit],
             Measure::HcpOutside(suit) => v.hcp_outside_suit[suit],
+            Measure::AceIn(suit) => v.ace_in_suit[suit],
+            Measure::KingIn(suit) => v.king_in_suit[suit],
+            Measure::QueenIn(suit) => v.queen_in_suit[suit],
+            Measure::FirstRound(suit) => v.first_round_control[suit],
+            Measure::SecondRound(suit) => v.second_round_control[suit],
+            Measure::Keycards(suit) => v.keycards[suit],
         }
     }
     /// The value that means no upper bound.
@@ -770,7 +792,22 @@ impl Measure {
             Measure::Kings => KING.into(),
             Measure::HcpIn(s) => Text::from(HCP) + "in" + suit(s),
             Measure::HcpOutside(s) => Text::from(HCP) + "outside" + suit(s),
+            Measure::AceIn(s) => Text::from(ACE) + "of" + suit(s),
+            Measure::KingIn(s) => Text::from(KING) + "of" + suit(s),
+            Measure::QueenIn(s) => Text::from(Word::noun("queen", "queens")) + "of" + suit(s),
+            Measure::FirstRound(s) => Text::from("first-round control of") + suit(s),
+            Measure::SecondRound(s) => Text::from("second-round control of") + suit(s),
+            Measure::Keycards(s) => Text::from(KEY_CARD) + "with" + suit(s) + "as trumps",
         }
+    }
+    /// Is this measure a yes or no, 0 or 1, about a suit, such as whether the
+    /// hand has its ace?
+    fn is_flag(self) -> bool {
+        self.limit() == 1
+    }
+    /// Is this the card of a suit, which a bound names with "the"?
+    fn is_card(self) -> bool {
+        matches!(self, Measure::AceIn(_) | Measure::KingIn(_) | Measure::QueenIn(_))
     }
     /// Is this one of the ways of counting the strength of the whole hand?
     fn is_points(self) -> bool {
@@ -815,6 +852,14 @@ impl Bound {
     fn text_calling(self, called: Called) -> Text {
         let Bound { m, min, max } = self;
         let noun = || m.noun_calling(called);
+        // A yes or no says what the hand has, or that it has none of it.
+        if m.is_flag() {
+            return match (min, m.is_card()) {
+                (0, _) => Text::from("no") + noun(),
+                (_, true) => Text::from("the") + noun(),
+                (_, false) => noun(),
+            };
+        }
         // Every hand has exactly 13 cards, but there are more points than the
         // most that a bound can ask for.
         if max >= m.limit() && (min != max || m.is_points()) {
@@ -965,7 +1010,8 @@ fn misses(min: &HandValuation, max: &HandValuation, hand: &HandValuation) -> (Ve
                     min: lo,
                     max: hi,
                 }),
-                have: Some((m, have)),
+                // "You have 0" says nothing of a yes or no.
+                have: (!m.is_flag()).then_some((m, have)),
             });
         }
     }
@@ -1020,8 +1066,8 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// chance that its contract makes and the IMPs that it is expected to gain
 /// over passing; with `full`, for the bid that the hand makes, also partner's
 /// likely high-card points, the count and the threshold that the chance
-/// comes from (in response to partner's judged bid, what partner took the
-/// hand for and the pair count), the contract that passing leaves, and the
+/// comes from (in response to partner's judged bid, the count alone, over
+/// the hands that partner bids it with), the contract that passing leaves, and the
 /// parts of the count without which the hand would call otherwise.  For a
 /// pass, how often the contract that passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
@@ -1041,9 +1087,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             Text::from(call) + "makes about" + percent(w.chance)
         };
         let rule = format!(
-            "Partner's raise invites game: bid it if your own count is more than {}, the middle of what you might hold, and you have {}.",
+            "Partner's raise invites game: bid it if your own count is at least {}, the middle of what you might hold, and you have {}.",
             super::points_formula::in_eighths(invitation.threshold),
-            super::points_formula::in_eighths(super::points_formula::pair::own_part(hand, invitation.strain))
+            super::points_formula::in_eighths(super::points_formula::own_count(hand, invitation.strain))
         );
         return Some(if full { Text::from(rule) + what } else { what });
     }
@@ -1062,26 +1108,14 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     let strain = trump(call);
     let partner = format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand));
-    // The pair count, of both hands' own parts, has lines of its own, which
-    // the sheet does not print.
-    let (counted, line) = match situation.assumed(hand) {
-        Some((assumed, has)) => (
-            format!(
-                // At notrump, a hand's part of partner's count is its high
-                // card points alone.
-                "Partner's bid took you for about {} in {}, and you have {}. Together your hands count about {} for",
-                half_points(assumed),
-                if strain.is_some() { "points and trumps beyond three" } else { "high card points" },
-                half_points(has),
-                half_points(w.count)
-            ),
-            String::new(),
-        ),
-        None => {
-            let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
-            let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
-            (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
-        }
+    // In response, the count is the mean over partner's hands, whose fits
+    // differ, so it has no one threshold to give.
+    let (counted, line) = if situation.responding_to().is_some() {
+        (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
+    } else {
+        let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
+        let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
+        (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
     };
     let mut text = Text::from(partner)
         + counted
@@ -1127,9 +1161,11 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>)
     let what = match part {
         compete::Part::Short => "your short suits",
         compete::Part::PartnerTrumps => "partner's trumps beyond three",
-        compete::Part::Unprotected => "your unprotected honours",
+        compete::Part::PartnerShort => "partner's shown short suit",
         compete::Part::Stack => "your side's stack of their trumps",
-        compete::Part::TrumpHonours => "your high cards in trumps",
+        compete::Part::Unprotected => "your unprotected honours",
+        compete::Part::PartnerUnprotected => "partner's unprotected honours",
+        compete::Part::Unneeded => "honours opposite a short suit",
     };
     // Partner's contract is counted as ours is, so a part that adds the
     // same to both is said once.
@@ -1434,13 +1470,13 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24 for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
+            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
-            ♥ 3♥ Judgement: makes about 76%, about 4 IMPs better than passing.
-            ♥ 4♥ Judgement: makes about 43%, about 1 IMP better than passing.
+            ♥ 3♥ Judgement: makes about 67%, about 3 IMPs better than passing.
+            ♥ 4♥ Judgement: makes about 41%, about as good as passing.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
             NT 1NT Judgement: makes about 43%, about as good as passing.
-            NT 2NT Judgement: makes about 32%, about 2 IMPs worse than passing.
+            NT 2NT Judgement: makes about 23%, about 2 IMPs worse than passing.
             NT 3NT Judgement: makes about 15%, about 9 IMPs worse than passing."#]],
     );
 }
@@ -1577,13 +1613,11 @@ fn a_part_says_what_it_does_to_their_count() {
     assert_eq!("your short suits (+2)", text(compete::Part::Short, 2.0, 0.0));
     assert_eq!("your side's stack of their trumps (their count −1)", text(compete::Part::Stack, 0.0, -1.0));
     assert_eq!("your unprotected honours (−½, their count +½)", text(compete::Part::Unprotected, -0.5, 0.5));
-    assert_eq!("your high cards in trumps (+⅛, their count −⅜)", text(compete::Part::TrumpHonours, 0.125, -0.375));
     // Against partner's contract, a part says what it adds to its count,
     // once when it adds the same as to the bid's.
     let partners = |part, ours, theirs| format_as!(UTF8, part_text(part, ours, theirs, Some(crate::Bid::Suit(2, bridge_deck::Suit::Hearts)))).into_string();
     assert_eq!("your short suits (+2)", partners(compete::Part::Short, 2.0, 2.0));
     assert_eq!("your short suits (+2, +1 for 2♥)", partners(compete::Part::Short, 2.0, 1.0));
-    assert_eq!("your high cards in trumps (+¼ for 2♥)", partners(compete::Part::TrumpHonours, 0.0, 0.25));
 }
 
 #[test]
@@ -1601,7 +1635,7 @@ fn advice_on_a_judged_raise() {
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 21–28 high card points and 10+ hearts.
             You should bid: if you passed, partner's 3♥ would make about 99%.
-            Suggested: 4♥ Judgement. Partner probably holds about 10 high card points. Partner's bid took you for about 9½ in points and trumps beyond three, and you have 15. Together your hands count about 29 for 4♥: it makes about 94%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
+            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
     );
 }
@@ -1615,7 +1649,7 @@ fn advice_on_an_invitation_says_the_rule() {
     let advice = Convention::sheets().advice(&[NT(1), Pass, NT(2), Pass], hand);
     let text = format_as!(UTF8, advice).into_string();
     assert!(text.contains("Suggested: 3NT"), "{text}");
-    assert!(text.contains("Partner's raise invites game: bid it if your own count is more than 15½"), "{text}");
+    assert!(text.contains("Partner's raise invites game: bid it if your own count is at least 16"), "{text}");
 }
 
 #[test]
@@ -1631,11 +1665,36 @@ fn advice_on_a_judged_notrump() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
-            You should bid: if you passed, their 1♠ would make about 4%.
-            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26 for 3NT, whose threshold is 24: it makes about 72%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 4%.
+            You should bid: if you passed, their 1♠ would make about 5%.
+            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
-            NT 1NT Judgement: makes about 93%, about 2 IMPs worse than passing.
-            NT 2NT Judgement: makes about 88%, about 2 IMPs worse than passing."#]],
+            NT 1NT Judgement: makes about 95%, about 1 IMP worse than passing.
+            NT 2NT Judgement: makes about 85%, about 2 IMPs worse than passing."#]],
     );
+}
+
+#[test]
+fn bounds_on_controls_and_key_cards_have_words() {
+    use bridge_deck::Suit::{Hearts, Spades};
+    let said = |min: HandValuation, max: HandValuation| format_as!(UTF8, phrases(describe(&min, &max))).into_string();
+    let mut cue = HandValuation::MIN;
+    cue.first_round_control[Spades] = 1;
+    assert_eq!("first-round control of spades", said(cue, HandValuation::MAX));
+    let mut second = HandValuation::MIN;
+    second.second_round_control[Hearts] = 1;
+    assert_eq!("second-round control of hearts", said(second, HandValuation::MAX));
+    let mut ace = HandValuation::MIN;
+    ace.ace_in_suit[Hearts] = 1;
+    assert_eq!("the ace of hearts", said(ace, HandValuation::MAX));
+    let mut no_king = HandValuation::MAX;
+    no_king.king_in_suit[Spades] = 0;
+    assert_eq!("no king of spades", said(HandValuation::MIN, no_king));
+    let mut keys = HandValuation::MIN;
+    keys.keycards[Spades] = 2;
+    assert_eq!("2+ key cards with spades as trumps", said(keys, HandValuation::MAX));
+    // A hand that has no ace is not told that it has 0 of one.
+    let (misses, _) = misses(&ace, &HandValuation::MAX, &"S AKQ H 5432 D 5432 C 432".parse::<Cards>().unwrap().values());
+    assert_eq!(1, misses.len());
+    assert_eq!("the ace of hearts", format_as!(UTF8, misses.into_iter().next().unwrap().text()).into_string());
 }
