@@ -240,6 +240,42 @@ fn after_the_lead(hands: Seated<Cards>, declarer: Seat, lead: Card, solver: &mut
     13 - solver.tricks_after(std::array::from_fn(|n| hands[leader + n]), &[lead])
 }
 
+/// `record`, a deal of the data, with its tricks solved again by best play of
+/// everyone from before the opening lead, which defence that is meant to be
+/// good, as against a slam, needs: no opening lead is chosen.  The seats
+/// solved are those that the record has tricks for.
+pub fn resolve_record(mut record: serde_json::Value) -> serde_json::Value {
+    let hands: [Cards; 4] = SEATS.map(|seat| {
+        let hand = record["hands"][seat.name()].as_str().expect("a hand for each seat");
+        hand.parse().unwrap_or_else(|_| panic!("no hand {hand}"))
+    });
+    let hands = Seated::new(hands);
+    let declarers: Vec<Seat> = SEATS.into_iter().filter(|seat| record["tricks"].get(seat.name()).is_some()).collect();
+    let mut taken = vec![[0; STRAINS.len()]; declarers.len()];
+    // One strain at a time, as in `record`, for the solver's memory's sake.
+    for (s, &strain) in STRAINS.iter().enumerate() {
+        let mut solver = bridge_solver::DoubleDummy::new(strain);
+        for (d, &declarer) in declarers.iter().enumerate() {
+            // The tricks that the record has are usually close.
+            let guess = record["tricks"][declarer.name()][s].as_u64().expect("tricks in each strain") as usize;
+            taken[d][s] = before_the_lead(hands, declarer, guess, &mut solver);
+        }
+    }
+    for (declarer, taken) in declarers.iter().zip(taken) {
+        record["tricks"][declarer.name()] = serde_json::json!(taken);
+    }
+    record["scored"] = serde_json::json!("double dummy");
+    record
+}
+
+/// The tricks that `declarer`'s side takes with best play by everyone, the
+/// opening lead too, by a `solver` of the contract's strain, which is quicker
+/// the closer `guess` is to them.
+fn before_the_lead(hands: Seated<Cards>, declarer: Seat, guess: usize, solver: &mut bridge_solver::DoubleDummy) -> usize {
+    let leader = declarer.next();
+    13 - solver.tricks_near(std::array::from_fn(|n| hands[leader + n]), 13 - guess.min(13))
+}
+
 /// A hand written as "S AKQ H 32 D J1098 C -", with a letter for each suit
 /// and "10" as "T".
 pub fn hand_text(hand: Cards) -> String {
@@ -674,6 +710,24 @@ mod tests {
     fn hands_are_written_with_a_letter_for_each_suit() {
         let hand: Cards = "S AJ82 H - D K C T9".parse().unwrap();
         assert_eq!("S AJ82 H - D K C T9", hand_text(hand));
+    }
+
+    #[test]
+    fn a_record_is_solved_again_from_before_the_lead() {
+        // Each hand holds a suit, so whoever's suit is trumps takes every
+        // trick, and at notrump the leader does.
+        let record = serde_json::json!({
+            "hands": {"S": "S AKQJT98765432 H - D - C -", "W": "S - H AKQJT98765432 D - C -",
+                      "N": "S - H - D AKQJT98765432 C -", "E": "S - H - D - C AKQJT98765432"},
+            "tricks": {"S": [1, 1, 1, 1, 1], "N": [1, 1, 1, 1, 1]},
+            "scored": "double dummy after the lead",
+        });
+        let solved = resolve_record(record);
+        // Clubs, diamonds, hearts, spades and notrump.
+        assert_eq!(serde_json::json!([0, 13, 0, 13, 0]), solved["tricks"]["S"]);
+        assert_eq!(serde_json::json!([0, 13, 0, 13, 0]), solved["tricks"]["N"]);
+        assert_eq!(None, solved["tricks"].get("W"));
+        assert_eq!("double dummy", solved["scored"]);
     }
 
     #[test]

@@ -1733,14 +1733,15 @@ fn advice_on_an_invitation_says_the_rule() {
 fn advice_names_what_the_count_for_slams_takes_off() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
-    // A game, where a slam would be bid but for the honours opposite our void.
-    let game = advice_text(Convention::sheets(), &[Suit(1, Hearts), Pass, Suit(2, Hearts), Pass], "S AQJ653 H AQ542 D - C A3");
-    assert!(game.contains("Suggested: 4♥"), "{game}");
-    assert!(game.contains("Without honours opposite a short suit (−⅞) you would bid 6♥ instead."), "{game}");
+    // A game, where a slam would be bid but for our honours that are not
+    // protected or are opposite a short suit.
+    let game = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S KJT3 H K8 D AQJ987 C A");
+    assert!(game.contains("Suggested: 3NT"), "{game}");
+    assert!(game.contains("Without your unprotected honours (−½) or honours opposite a short suit (−1) you would bid 6♦ instead."), "{game}");
     // A small slam, where our unprotected honours stop short of the grand.
-    let slam = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S AK H J9 D AJT73 C AKT5");
+    let slam = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S AK52 H A4 D Q6 C AKJ98");
     assert!(slam.contains("Suggested: 6NT"), "{slam}");
-    assert!(slam.contains("Without your unprotected honours (−1) you would bid 7NT instead."), "{slam}");
+    assert!(slam.contains("Without your unprotected honours (−½) you would bid 7NT instead."), "{slam}");
 }
 
 #[test]
@@ -1751,7 +1752,7 @@ fn advice_says_what_a_call_relies_on_partner_for() {
     // With no clubs opposite, there would be no slam.
     let slam = text(&[Suit(1, Hearts), Suit(2, Spades)], "S A H 95 D AJ86 C AKQJ94");
     assert!(slam.contains("Partner probably holds about 12 high card points and 2 clubs, though they haven't promised any clubs."), "{slam}");
-    assert!(slam.contains("for 6♣, whose threshold is 31:"), "{slam}");
+    assert!(slam.contains("for 6♣, whose threshold is 32:"), "{slam}");
     // Neither points nor spades promised, and only without both would the
     // game be a clear loss.
     let game = text(&[Suit(3, Diamonds)], "S AKQJ32 H AJ D 8 C AQ74");

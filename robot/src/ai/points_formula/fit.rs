@@ -499,7 +499,9 @@ fn real_play_shift(fitted: &Fitted, groups: &[Group], notrump: bool, loss: f64) 
 /// real play costs; the width of the sheet's one row of chances; and how far
 /// the count that a player makes who does not know partner's trumps
 /// ([`UNSHOWN`]) is from the whole count's lines, for each number of points
-/// that it might add for them.
+/// that it might add for them.  The lines for slams that it prints are those
+/// to copy into [`SLAM`] only when `TRICKS_DATA` names deals solved from
+/// before the opening lead; the published data are solved after the robot's.
 #[test]
 #[ignore = "prints the fit"]
 fn fit_points_formula() {
@@ -577,11 +579,14 @@ fn the_formula_is_the_fit_of_the_published_data() {
 }
 
 /// The lines and widths of the count for slams ([`SLAM`]) are those fitted
-/// to the same deals, as [`the_formula_is_the_fit_of_the_published_data`]
-/// checks the count up to game.
+/// to the training deals of the files that `SLAM_FIT_DATA` names, solved from
+/// before the opening lead (`bid-data --resolve`), as
+/// [`the_formula_is_the_fit_of_the_published_data`] checks the count up to
+/// game.  Those deals are not published yet, so this is not run by itself.
 #[test]
-fn the_slam_lines_are_the_fit_of_the_published_data() {
-    let records = published_records();
+#[ignore = "its data, solved from before the opening lead, is not published yet"]
+fn the_slam_lines_are_the_fit_of_the_double_dummy_data() {
+    let records = records_in(&std::env::var("SLAM_FIT_DATA").expect("SLAM_FIT_DATA names the deals solved from before the lead"));
     let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
     let (line, width) = most_different(&slam_lines(&training), &SLAM);
     assert!(line <= 0.05 && width <= 0.005, "the slam count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");

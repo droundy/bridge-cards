@@ -409,27 +409,33 @@ const WHOLE: Table = Table {
 
 /// The lines (4 to 13 tricks) and widths of the count for slams
 /// ([`SLAM_WEIGHTS`]), fitted as [`WHOLE`]'s are, but to every number of
-/// tricks, and with nothing shown of partner's short suits
-/// (`fit_points_formula`).  The chance of 12 tricks is true to the data;
-/// that of 13 is hopeful, since one width serves all the numbers of tricks.
+/// tricks, with nothing shown of partner's short suits, and to deals solved
+/// double dummy from before the opening lead (`bid-data --resolve`), since a
+/// slam should count on good defence: after the robot's lead, a quarter to
+/// two fifths of the slams that make would fail against the best one.  These
+/// are fitted to 3,751 of 5,000 deals; on the rest, 12 tricks that they give
+/// 40% or more make as often as they say (64%), and 13 nearly so (65% said,
+/// 63% made).  The bidder reads only 12 and 13 tricks at a suit and 10 to 13
+/// at notrump; the lines far below, with 10 trumps, are poorly placed by so
+/// few deals.
 const SLAM: Table<10, 10> = Table {
     suit: [
         [
-            ([17.1, 19.6, 22.0, 24.3, 26.7, 29.0, 31.3, 33.5, 35.9, 38.6], 3.07),
-            ([13.0, 15.2, 17.6, 19.9, 22.2, 24.5, 26.8, 29.2, 31.6, 34.4], 2.40),
-            ([10.0, 12.5, 15.1, 17.7, 20.1, 22.6, 25.1, 27.7, 30.5, 33.5], 2.56),
-            ([6.7, 9.6, 12.8, 15.6, 18.5, 21.3, 24.0, 26.8, 29.7, 32.9], 2.86),
-            ([3.2, 7.0, 10.6, 14.2, 17.3, 20.3, 23.5, 26.5, 29.7, 33.1], 3.17),
+            ([17.8, 20.2, 22.6, 24.9, 27.3, 29.7, 32.0, 34.1, 36.4, 39.1], 3.00),
+            ([13.3, 15.6, 18.0, 20.4, 22.7, 25.0, 27.4, 29.9, 32.6, 35.2], 2.36),
+            ([10.2, 12.9, 15.6, 18.1, 20.6, 23.1, 25.7, 28.4, 31.3, 34.4], 2.49),
+            ([5.8, 9.5, 13.0, 15.9, 19.0, 21.8, 24.7, 27.5, 30.6, 34.7], 2.78),
+            ([-2.0, 0.2, 11.6, 14.4, 17.7, 20.7, 23.7, 27.2, 30.8, 34.0], 3.06),
         ],
         [
-            ([16.1, 18.6, 21.1, 23.5, 25.9, 28.3, 30.7, 33.0, 35.4, 38.2], 3.37),
-            ([10.7, 13.0, 15.3, 17.7, 20.0, 22.3, 24.6, 27.0, 29.5, 32.3], 2.42),
-            ([7.1, 9.7, 12.4, 15.0, 17.5, 20.0, 22.6, 25.3, 28.2, 31.3], 2.77),
-            ([2.2, 5.3, 8.6, 11.6, 14.6, 17.5, 20.4, 23.3, 26.4, 29.8], 3.27),
-            ([-2.5, 1.4, 5.3, 9.1, 12.5, 15.8, 19.2, 22.4, 25.8, 29.6], 3.83),
+            ([16.7, 19.2, 21.6, 24.1, 26.5, 29.0, 31.3, 33.6, 35.9, 38.5], 3.27),
+            ([11.1, 13.4, 15.8, 18.2, 20.5, 22.8, 25.2, 27.6, 30.3, 32.9], 2.31),
+            ([7.3, 10.2, 12.9, 15.4, 17.9, 20.5, 23.2, 26.0, 28.9, 32.0], 2.65),
+            ([0.6, 4.9, 8.7, 11.9, 15.1, 18.1, 21.1, 24.1, 27.4, 31.7], 3.22),
+            ([-9.9, -7.3, 6.3, 9.4, 13.0, 16.2, 19.5, 23.2, 27.1, 30.6], 3.80),
         ],
     ],
-    notrump: [([14.5, 16.3, 18.0, 19.9, 21.7, 23.5, 25.3, 27.1, 29.1, 31.7], 2.56), ([15.0, 16.8, 18.5, 20.4, 22.2, 24.1, 25.8, 27.6, 29.6, 32.2], 2.55)],
+    notrump: [([15.1, 16.9, 18.8, 20.7, 22.7, 24.7, 26.4, 28.2, 30.3, 32.7], 2.47), ([15.6, 17.5, 19.3, 21.2, 23.3, 25.2, 26.9, 28.7, 30.8, 33.2], 2.49)],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
