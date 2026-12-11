@@ -345,8 +345,8 @@ our suits: log loss with dealt hands 0.396 against 0.397 and 0.402; both hands
 seen 0.219 against 0.214 and 0.234; and as a player would count it (partner's
 points estimated, only shown trumps, and a flat extra), 173 IMPs per 1000 game
 decisions against 167 and 161.  A trump weighs about 1½ left free.  In the judgement, against `main`'s longer
-count: it gains +0.577 IMPs a deal over the table without it against +0.539
-undoubled and +0.116 against +0.113 doubled, in 110 s against 184 s, with log
+count: it gains +0.575 IMPs a deal over the table without it against +0.539
+undoubled and +0.119 against +0.113 doubled, in 107 s against 184 s, with log
 loss to game 0.4025 against 0.4015 with dealt hands and 0.2385 against 0.2357
 with both hands seen.
 
