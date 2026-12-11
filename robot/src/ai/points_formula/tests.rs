@@ -379,7 +379,7 @@ fn a_hands_own_count_is_its_part_of_the_count_from_its_seat() {
     let hand: HandValuation = "S K8765 H A5432 D 76 C 2".parse::<Cards>().unwrap().values();
     let partner = "S AQJ H KQ6 D 5432 C 543".parse::<Cards>().unwrap().values();
     for strain in Suit::ALL.into_iter().map(Some).chain([None]) {
-        let (_, parts) = whole_parts(&hand, &partner, &HandValuation::MAX, strain, true);
+        let (_, parts) = parts_by(&WEIGHTS, &hand, &partner, &HandValuation::MAX, strain, true);
         assert_eq!(f64::from(hand.hcp) + parts[Part::Short as usize], own_count(&hand, strain), "{strain:?}");
     }
     // A singleton and a doubleton with five spades to ruff with: 3 and 1½.

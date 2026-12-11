@@ -54,7 +54,7 @@ pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
 use super::datagen::STRAINS;
-use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, whole_count, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
+use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, trumps_beyond_three, whole_count, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::trump;
 use super::{Convention, Forcing, Hand};
 use crate::{bid_follows, Bid};
@@ -189,6 +189,17 @@ pub struct Situation {
     /// far does not hold ([`Situation::partners`]).
     dealt: Mutex<HashMap<Cards, Arc<Vec<HandValuation>>>>,
     kind: Kind,
+}
+
+/// Something of partner's that may be held to no more than the calls have
+/// promised of it ([`Situation::if_partner_held`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Held {
+    /// Partner's points, in each count that the calls have promised any in,
+    /// or if in none, the high-card points.
+    Points,
+    /// Partner's cards in a suit.
+    Length(Suit),
 }
 
 /// Which judgement a situation weighs.
@@ -414,11 +425,6 @@ impl Situation {
         self.weigh_without(hand, None)
     }
 
-    /// The fewest cards that partner's calls show in `suit`.
-    pub(crate) fn fewest(&self, suit: Suit) -> usize {
-        usize::from(self.shown[1].0.length[suit])
-    }
-
     /// The least that partner's calls have shown.
     pub(crate) fn promised(&self) -> &HandValuation {
         &self.shown[1].0
@@ -427,10 +433,67 @@ impl Situation {
     /// The cards that partner probably holds in `suit` when the seat holds
     /// `hand`: the median of partner's hands, and no fewer than partner's
     /// calls show.
-    pub(crate) fn likely(&self, hand: &Hand, suit: Suit) -> usize {
+    pub(crate) fn likely(&self, hand: &Hand, suit: Suit) -> u8 {
         let mut lengths: Vec<u8> = self.partners(hand.cards).iter().map(|p| p.length[suit]).collect();
         lengths.sort_unstable();
-        lengths.get(lengths.len() / 2).map_or(0, |&length| usize::from(length)).max(self.fewest(suit))
+        lengths.get(lengths.len() / 2).copied().unwrap_or(0).max(self.promised().length[suit])
+    }
+
+    /// The threshold of our `contract` with the trumps that partner probably
+    /// has.
+    pub(crate) fn likely_threshold(&self, hand: &Hand, contract: Bid) -> Option<i32> {
+        let fit = trump(contract).map(|suit| usize::from(hand.length[suit] + self.likely(hand, suit)));
+        let of = if is_slam(contract) { slam_threshold } else { threshold };
+        of(Play::Real, true, fit, contract.level()? + 6)
+    }
+
+    /// The call that the judgement would make with `hand` instead of `call`
+    /// if partner held no more than the calls have promised of each of
+    /// `held`, and by how many IMPs it would then count it better than
+    /// `call`: it weighs as it does, against partner's hands dealt so.  A
+    /// slam that is no longer worth weighing is worse without bound.  `None`
+    /// if it would still make `call`, or no such hand is dealt.
+    pub(crate) fn if_partner_held(&self, hand: &Hand, held: &[Held], call: Bid) -> Option<(Bid, f64)> {
+        let (min, mut max) = self.shown[1];
+        for &what in held {
+            match what {
+                Held::Points => {
+                    let counts = [(min.hcp, &mut max.hcp), (min.lhcp, &mut max.lhcp), (min.shcp, &mut max.shcp)];
+                    let none = min.hcp == 0 && min.lhcp == 0 && min.shcp == 0;
+                    for (promised, most) in counts {
+                        if promised > 0 {
+                            *most = promised;
+                        }
+                    }
+                    if none {
+                        max.hcp = 0;
+                    }
+                }
+                Held::Length(suit) => max.length[suit] = min.length[suit],
+            }
+        }
+        let partner = (min, max);
+        let [left, _, right, _] = &self.shown;
+        let any = (HandValuation::MIN, HandValuation::MAX);
+        let mut hasher = std::hash::DefaultHasher::new();
+        (self.seed, hand.cards).hash(&mut hasher);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+        let mut cards: Vec<Card> = (Cards::ALL - hand.cards).into_iter().collect();
+        let mut partners = deal_three(&mut cards, [&partner, right, left], DEALT, DEALT * ATTEMPTS, &mut rng);
+        if partners.is_empty() {
+            partners = deal_three(&mut cards, [&partner, &any, &any], DEALT, DEALT * ATTEMPTS, &mut rng);
+        }
+        if partners.is_empty() {
+            return None;
+        }
+        let weighed = match &self.kind {
+            Kind::Compete { .. } => self.weigh_over(hand, &partners, None, &mut Worked::default()),
+            Kind::Respond { .. } => self.weigh_raises(hand, &partners),
+        };
+        let instead = self.choose(&weighed, hand.hcp);
+        let score = |call: Bid| weighed.iter().find(|w| w.call == call).map(|w| w.score);
+        let loss = score(call).map_or(f64::INFINITY, |made| score(instead).unwrap_or(0.0) - made);
+        (instead != call).then_some((instead, loss))
     }
 
     /// What `part` adds to the declaring side's count of `contract`, ours if
@@ -638,7 +701,7 @@ impl Situation {
             if slams.is_empty() {
                 continue;
             }
-            let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| f64::from(p.length[suit].saturating_sub(3))).sum::<f64>());
+            let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| f64::from(trumps_beyond_three(p.length[suit]))).sum::<f64>());
             if own_count(mine, strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
                 continue;
             }
@@ -1001,7 +1064,6 @@ impl Situation {
             return Vec::new();
         }
         let (partners, mut worked) = (self.partners(hand.cards), Worked::default());
-        // Every part is weighed by the count up to game or by that for slams.
         Part::ALL
             .into_iter()
             .filter_map(|part| {

@@ -123,8 +123,7 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
 /// hand ([`HandValuation::MAX`] when nothing), which says which of partner's
 /// short suits the seat knows of.
 pub fn whole_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
-    let (points, parts) = whole_parts(mine, partner, shown, strain, ours);
-    points + parts.iter().sum::<f64>()
+    count_by(&WEIGHTS, mine, partner, shown, strain, ours, None)
 }
 
 /// What a hand brings of its own to our side's count up to game in `strain`
@@ -167,7 +166,7 @@ pub(crate) enum Part {
 pub(crate) const PARTS: usize = 7;
 
 impl Part {
-    /// Every part, in the order of [`whole_parts`].
+    /// Every part, in the order of [`amounts`].
     pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Unneeded];
 }
 
@@ -255,7 +254,7 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &Han
     // Honours in trumps are never wasted, whatever their length.
     amounts[Part::Unprotected as usize] -= mine.unprotected_in_suit[trumps];
     amounts[Part::PartnerUnprotected as usize] = unprotected(partner) - partner.unprotected_in_suit[trumps];
-    amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
+    amounts[Part::PartnerTrumps as usize] = trumps_beyond_three(partner.length[trumps]);
     for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
         for (hand, other, short) in [(mine, partner, Part::Short), (partner, mine, Part::PartnerShort)] {
             if short == Part::PartnerShort && shown.length[suit] > 1 {
@@ -281,13 +280,8 @@ pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) 
     if ours { our_points } else { 40.0 - our_points }
 }
 
-/// [`whole_count`] in its parts: the declaring side's high-card points, and
-/// what each [`Part`] adds, in the order of [`Part::ALL`].
-pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
-    parts_by(&WEIGHTS, mine, partner, shown, strain, ours)
-}
-
-/// [`whole_parts`] by `weights`.
+/// [`count_by`] in its parts: the declaring side's high-card points, and
+/// what each [`Part`] adds by `weights`, in the order of [`Part::ALL`].
 pub(crate) fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, shown, strain, ours);
@@ -303,6 +297,12 @@ pub fn in_eighths(x: f64) -> String {
     let (whole, part) = (eighths / 8, EIGHTHS[(eighths % 8) as usize]);
     let sign = if x < 0.0 && eighths > 0 { "−" } else { "" };
     if whole == 0 && !part.is_empty() { format!("{sign}{part}") } else { format!("{sign}{whole}{part}") }
+}
+
+/// Partner's trumps beyond three, with `length` cards in the trump suit
+/// ([`Part::PartnerTrumps`]).
+pub(crate) fn trumps_beyond_three(length: u8) -> u8 {
+    length.saturating_sub(3)
 }
 
 /// The trumps of a stack, against the opponents' suit: how many more than

@@ -155,7 +155,7 @@ fn a_judged_call_shows_its_bounds() {
         // So the overcaller's partner, judging after 1S 3H 4S, weighs a heart
         // raise with as few as two.
         let situation = table.situation(&calls("1S 3H 4S")).unwrap();
-        assert_eq!(6, situation.fewest(Suit::Hearts), "{system:?}");
+        assert_eq!(6, situation.promised().length[Suit::Hearts], "{system:?}");
         assert_eq!(2, situation.shortest(Suit::Hearts), "{system:?}");
     }
 }
