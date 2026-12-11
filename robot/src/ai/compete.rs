@@ -23,21 +23,22 @@
 //! of all four hands, each fitting what the calls have shown of each.  The
 //! seat's hands in those deals, each weighed against partner's hands in the
 //! first [`DEALT`] of them, say what each bid means
-//! ([`Situation::samples`]): the hands with which the judgement makes it.
+//! ([`Situation::making`]): the hands with which the judgement makes it.
 //! A bid shows its length and the fewest to the most high-card points of
 //! those hands, and the judgement makes it only with a hand whose points are
 //! among theirs ([`Situation::choose`]).  After our judged bid and a pass,
-//! partner weighs passing against raising it up to game: for each of those
-//! hands, partner's own part of the count and the bidder's make the pair
-//! count of [`super::points_formula::pair`], and the two hands' lengths the
-//! fit.  Those deals, and so what a bid means, depend on the auction alone,
-//! so the robot, partner and the advice all read a bid the same way.
+//! partner weighs passing against raising it up to game.  Those deals, and so
+//! what a bid means, depend on the auction alone, so the robot, partner and
+//! the advice all read a bid the same way.  The responder knows its own
+//! cards, so it weighs against hands dealt for the bidder from the others,
+//! those with which the judgement makes the bid ([`Situation::partners`]):
+//! each is counted with the responder's, and the two hands' lengths give the
+//! fit.
 
 pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score};
-use super::points_formula::pair::{own_part, pair_chance, partner_part};
-use super::points_formula::{chance_at, game_tricks, whole_parts, Counting, Play};
+use super::points_formula::{chance_at, game_tricks, whole_count, whole_parts, Counting, Play};
 use super::rules::trump;
 use super::{Convention, Hand};
 use crate::Bid;
@@ -155,18 +156,6 @@ struct Public {
     fraction: f64,
 }
 
-/// One of the seat's hands in the auction's deals, as partner reads it from
-/// a judged bid ([`Situation::samples`]): its high-card points, its own part
-/// of the count in the bid's strain
-/// ([`pair::own_points`](super::points_formula::pair::own_points)) and its
-/// length in the bid's suit (0 at notrump).
-#[derive(Clone, Copy, Debug)]
-struct Sample {
-    hcp: u8,
-    own: f64,
-    length: u8,
-}
-
 /// Whether the competitive judgement weighs the calls after `history`: the
 /// last contract was the opponents', no higher than game, nobody has doubled
 /// it, and our side has not redoubled, after which the table's doubles for
@@ -261,14 +250,10 @@ impl Situation {
 
     /// Partner's likely high-card points when the seat holds `hand`: the
     /// mean of partner's hands dealt from the cards it does not hold
-    /// ([`Situation::partners`]), or in response, of the bidder's hands with
-    /// which it makes its bid.
+    /// ([`Situation::partners`]).
     pub(crate) fn partner_hcp(&self, hand: &Hand) -> f64 {
-        let hcp: Vec<u8> = match &self.kind {
-            Kind::Compete { .. } => self.partners(hand.cards).iter().map(|p| p.hcp).collect(),
-            Kind::Respond { bidder } => bidder.samples(self.theirs).iter().map(|s| s.hcp).collect(),
-        };
-        hcp.iter().map(|&h| f64::from(h)).sum::<f64>() / hcp.len().max(1) as f64
+        let partners = self.partners(hand.cards);
+        partners.iter().map(|p| f64::from(p.hcp)).sum::<f64>() / partners.len().max(1) as f64
     }
 
     /// Each call that the judgement weighs for `hand`, passing first, with
@@ -296,7 +281,7 @@ impl Situation {
     /// `strain`, ours if `ours`, for `hand`: the mean over partner's hands.
     pub(crate) fn part(&self, hand: &Hand, part: Part, strain: Option<Suit>, ours: bool) -> f64 {
         let partners = self.partners(hand.cards);
-        partners.iter().map(|p| whole_parts(hand, p, strain, ours).1[part as usize]).sum::<f64>() / partners.len() as f64
+        partners.iter().map(|p| whole_parts(hand, p, &self.shown[1].1, strain, ours).1[part as usize]).sum::<f64>() / partners.len() as f64
     }
 
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
@@ -304,7 +289,7 @@ impl Situation {
     pub(crate) fn weigh_without(&self, hand: &Hand, without: Option<Part>) -> Vec<Weighed> {
         match &self.kind {
             Kind::Compete { .. } => self.weigh_over(hand, &self.partners(hand.cards), without, &mut Worked::default()),
-            Kind::Respond { bidder } => self.weigh_raises(hand, &bidder.samples(self.theirs)),
+            Kind::Respond { .. } => self.weigh_raises(hand, &self.partners(hand.cards)),
         }
     }
 
@@ -333,7 +318,7 @@ impl Situation {
         for partner in partners.iter() {
             // The declaring side's count of a contract in `strain`.
             let count = |ours: bool, strain: Option<Suit>| {
-                let (points, parts) = whole_parts(mine, partner, strain, ours);
+                let (points, parts) = whole_parts(mine, partner, &self.shown[1].1, strain, ours);
                 let left_out = without.map_or(0.0, |part| parts[part as usize]);
                 points + parts.iter().sum::<f64>() - left_out
             };
@@ -374,14 +359,13 @@ impl Situation {
     }
 
     /// [`Situation::weigh`] in response to partner's judged bid, the
-    /// contract that passing leaves, as partner's `samples` read it
-    /// ([`Situation::samples`]): for each of the
-    /// bidder's hands with which the judgement makes the bid, our side's
-    /// tricks in its strain are spread as the pair count, both hands' own
-    /// parts, and the fit give them, and each raise is scored against
+    /// contract that passing leaves: for each of `partners`, the bidder's
+    /// hands that the seat may face ([`Situation::partners`]), our side's
+    /// tricks in its strain are spread as the seat's own count with that
+    /// hand opposite, and the fit, give them, and each raise is scored against
     /// passing on the same tricks, with a game that fails doubled once the
     /// opponents have shown strength, as against them.
-    fn weigh_raises(&self, mine: &HandValuation, samples: &[Sample]) -> Vec<Weighed> {
+    fn weigh_raises(&self, mine: &HandValuation, partners: &[HandValuation]) -> Vec<Weighed> {
         let standing = self.theirs;
         let strain = trump(standing);
         let mut pass = Weighed::new(Bid::Pass, standing);
@@ -391,13 +375,12 @@ impl Situation {
             .filter(|&&call| call != Bid::Pass && trump(call) == strain)
             .map(|&call| Weighed::new(call, call))
             .collect();
-        let own = own_part(mine, strain);
-        let share = 1.0 / samples.len() as f64;
+        let share = 1.0 / partners.len() as f64;
         let doubling = self.opponents_have_shown_strength();
-        for sample in samples {
-            let count = own + sample.own;
-            let fit = strain.map(|suit| usize::from(mine.length[suit]) + usize::from(sample.length));
-            let chances = at_least(fit, |t| pair_chance(Play::Real, fit, t, count));
+        for bidder in partners {
+            let count = whole_count(mine, bidder, &self.shown[1].1, strain, true);
+            let fit = strain.map(|suit| usize::from(mine.length[suit]) + usize::from(bidder.length[suit]));
+            let chances = at_least(fit, |t| chance_at(Counting::Whole, Play::Real, true, fit, t, count));
             let passed = competing_outcomes(standing, doubling, &chances);
             pass.add(share, made(&passed, standing), 0.0, count);
             for w in &mut bids {
@@ -412,17 +395,6 @@ impl Situation {
     /// Partner's bid that the seat responds to, if it does.
     pub(crate) fn responding_to(&self) -> Option<Bid> {
         matches!(self.kind, Kind::Respond { .. }).then_some(self.theirs)
-    }
-
-    /// When the seat responds to partner's judged bid, what partner assumed
-    /// of the seat's part of the count in the bid's strain, and what `hand`
-    /// has ([`pair::partner_points`](super::points_formula::pair::partner_points)).
-    pub(crate) fn assumed(&self, hand: &HandValuation) -> Option<(f64, f64)> {
-        let Kind::Respond { bidder } = &self.kind else { return None };
-        let strain = trump(self.theirs);
-        let partners = &bidder.public().partners;
-        let assumed = partners.iter().map(|p| partner_part(p, strain)).sum::<f64>() / partners.len() as f64;
-        Some((assumed, partner_part(hand, strain)))
     }
 
     /// The auction as anybody can deal it, knowing only what the calls have
@@ -466,6 +438,10 @@ impl Situation {
     /// do, the calls are as good as impossible with the seat's hand, and
     /// partner's hands are dealt to fit partner's calls alone, or if that
     /// cannot be done either, at random.
+    ///
+    /// In response to partner's judged bid, only those of these hands with
+    /// which the judgement makes that bid are kept, as the bid means them
+    /// ([`Situation::making`]), or all of them if it makes it with none.
     fn partners(&self, held: Cards) -> Arc<Vec<HandValuation>> {
         if let Some(partners) = self.dealt.lock().unwrap().get(&held) {
             return partners.clone();
@@ -480,6 +456,17 @@ impl Situation {
         for bounds in [[partner, right, left], [partner, &any, &any], [&any; 3]] {
             if partners.is_empty() {
                 partners = deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+            }
+        }
+        if let Kind::Respond { bidder } = &self.kind {
+            let (public, mut worked) = (bidder.public(), Worked::default());
+            let making: Vec<HandValuation> = partners
+                .iter()
+                .filter(|hand| best_of(&bidder.weigh_over(hand, &public.partners, None, &mut worked)) == self.theirs)
+                .copied()
+                .collect();
+            if !making.is_empty() {
+                partners = making;
             }
         }
         let partners = Arc::new(partners);
@@ -508,21 +495,6 @@ impl Situation {
     /// makes `call` ([`Situation::chosen`]).
     fn making(&self, call: Bid) -> impl Iterator<Item = &HandValuation> {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
-    }
-
-    /// How `call`, a bid of the judgement's against the opponents, reads to
-    /// partner: the seat's hands in the auction's deals with which the
-    /// judgement makes it; or if it makes it with none of them, all those
-    /// with the bid's length, which show nothing more.
-    fn samples(&self, call: Bid) -> Vec<Sample> {
-        let strain = trump(call);
-        let sample = |seat: &HandValuation| Sample { hcp: seat.hcp, own: own_part(seat, strain), length: strain.map_or(0, |suit| seat.length[suit]) };
-        let samples: Vec<Sample> = self.making(call).map(sample).collect();
-        if !samples.is_empty() {
-            return samples;
-        }
-        let (least, _) = self.length_bounds(call);
-        self.public().seats.iter().filter(|seat| !least.exceeds(**seat)).map(sample).collect()
     }
 
     /// The fewest and the most high-card points of the hands with which the
