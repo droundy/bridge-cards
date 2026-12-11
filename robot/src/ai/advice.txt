@@ -1,7 +1,5 @@
 [% for line in self.situation.iter() { %][% line %]
-[% } if let Some((bid, text)) = &self.suggestion { %]Suggested: [% bid %] [% text %]
+[% } if let Some((bid, sep, text)) = &self.suggestion { %]Suggested: [% bid %][% sep %] [% text %]
 [% } else { %]No bid fits your hand, so the robot would pass.
-[% } for (strain, lines) in self.strains.iter() { for line in lines.iter() { %][% strain %] [% line.bid %] [% line.text %]
-[% } } %]Every bid:
-[% for (strain, line) in self.every_bid.iter() { %][% strain %] [% line.bid %] [% line.text %]
-[% } %]
+[% } for (strain, lines) in self.strains.iter() { for line in lines.iter() { %][% if line.bid == crate::Bid::Pass { %]Pass: [% } else { %][% strain %] [% line.bid %] [% } %][% line.text %]
+[% } } %]
