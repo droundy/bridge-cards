@@ -38,6 +38,7 @@
             section.open = open_sections[section.id] || false;
         }
         note_finished_hand();
+        video.updated();
     }
     function lost_connection(event) {
         console.log('disconnected');
@@ -141,7 +142,6 @@
     <button class="robots" onclick="window.open(window.location.origin + window.location.pathname + '/robot','newwindow', 'width=300,height=250')">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
     <section id="video" hidden>
-        <div id="video-tiles"></div>
         <div id="video-bar"></div>
     </section>
     <main id="main">[% self.0 %]</main>

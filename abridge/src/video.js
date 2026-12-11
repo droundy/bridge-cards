@@ -10,6 +10,11 @@
 // Hearing each other matters most, so a connection does not depend on the
 // socket to the server.  Losing the socket leaves the connections as they are,
 // and they are matched up again when it is back.
+//
+// Each player's picture goes by their hand, which the server redraws, so the
+// pictures are moved into each new drawing.  Sound is played apart from them,
+// by elements that stay where they are, so that nothing done to the page or to
+// the pictures interrupts it.
 var video = (function () {
     'use strict';
     // Sound goes ahead of the picture, which is small and square.  Everything is sent once to each of the
@@ -37,6 +42,8 @@ var video = (function () {
     let ears = null, microphone = null, looking = null;
     let trouble = '';
     const allowed = new Set(), refused = new Set();
+    // The people I have muted.
+    const silenced = new Set();
     // The connections to others, by what their calls are known by.
     const connections = new Map();
     // What others have sent before there is a connection to give it to.
@@ -44,6 +51,9 @@ var video = (function () {
     // The calls whose owners have said goodbye.
     const ended = new Set();
     let mine = null;
+    // Whether I have asked not to be shown anyone, and so not to be sent
+    // their pictures.
+    let hidden = localStorage.getItem('video hidden') === 'yes';
 
     function supported() {
         return !!(window.RTCPeerConnection && navigator.mediaDevices &&
@@ -147,6 +157,7 @@ var video = (function () {
         clearTimeout(c.retry);
         clearTimeout(c.gone);
         c.pc.close();
+        c.sound.remove();
         c.tile.figure.remove();
     }
 
@@ -154,8 +165,12 @@ var video = (function () {
         const figure = document.createElement('figure');
         const picture = document.createElement('video');
         const caption = document.createElement('figcaption');
+        figure.className = 'seattile';
         picture.autoplay = true;
         picture.playsInline = true;
+        picture.muted = true;
+        // Until there is a picture to show.
+        picture.hidden = true;
         figure.append(picture, caption);
         return { figure: figure, picture: picture, caption: caption, quiet: HOLD };
     }
@@ -222,29 +237,36 @@ var video = (function () {
         tile.figure.classList.toggle('speaking', tile.quiet < HOLD);
     }
 
-    // A slider under someone's picture, to turn them down.  Some devices,
-    // iPhones among them, give pages no say in the volume, and get none.
-    function add_volume(tile, name) {
-        tile.picture.volume = 0.5;
-        const adjustable = tile.picture.volume === 0.5;
-        tile.picture.volume = 1;
-        if (!adjustable) { return; }
-        const slider = document.createElement('input');
-        slider.type = 'range';
-        slider.min = 0;
-        slider.max = 1;
-        slider.step = 0.05;
-        slider.value = 1;
-        slider.title = 'Volume of ' + name;
-        slider.oninput = () => { tile.picture.volume = Number(slider.value); };
-        tile.figure.append(slider);
+    function show_picture(tile, track) {
+        tile.picture.srcObject = new MediaStream([track]);
+        tile.picture.hidden = false;
+        tile.picture.play().catch(e => console.log('video:', e));
+    }
+
+    // A button on someone's picture to mute them, for when their microphone
+    // is noisy.  It is remembered whenever they come back.
+    function add_mute(c, person) {
+        const mute = button('', () => {
+            if (silenced.has(person)) { silenced.delete(person); } else { silenced.add(person); }
+            show();
+        });
+        function show() {
+            const off = silenced.has(person);
+            c.sound.muted = off;
+            mute.textContent = off ? '🔇' : '🔊';
+            mute.title = (off ? 'Unmute ' : 'Mute ') + c.name;
+            c.tile.figure.classList.toggle('silenced', off);
+        }
+        mute.className = 'quiet';
+        show();
+        c.tile.figure.append(mute);
     }
 
     // For a browser that will not start someone's sound until asked to.
-    function offer_sound(tile) {
+    function offer_sound(tile, sound) {
         if (tile.ask) { return; }
         tile.ask = button('Play sound', () => {
-            tile.picture.play().catch(e => console.log('video:', e));
+            sound.play().catch(e => console.log('video:', e));
             tile.ask.remove();
             tile.ask = null;
         });
@@ -275,9 +297,10 @@ var video = (function () {
         }
     }
 
-    // Puts sound first, and keeps the picture small whatever the camera gives.
-    function tune(pc) {
-        for (const sender of pc.getSenders()) {
+    // Puts sound first, keeps the picture small whatever the camera gives, and
+    // sends none to someone who is not looking.
+    async function tune(c) {
+        for (const sender of c.pc.getSenders()) {
             if (!sender.track) { continue; }
             const parameters = sender.getParameters();
             if (!parameters.encodings || !parameters.encodings.length) { continue; }
@@ -293,8 +316,9 @@ var video = (function () {
                 encoding.scaleResolutionDownBy = Math.max(1, shorter / SIDE);
                 encoding.maxFramerate = FRAMES;
                 encoding.maxBitrate = PICTURE_BITS;
+                encoding.active = c.watching;
             }
-            sender.setParameters(parameters).catch(e => console.log('video:', e));
+            await sender.setParameters(parameters);
         }
     }
 
@@ -309,29 +333,35 @@ var video = (function () {
             pc: pc, calls: me < peer.id, queue: Promise.resolve(),
             call: peer.call, id: peer.id, session: me + ':' + peer.id,
             seat: peer.seat, name: name_of(peer),
-            retry: null, gone: null,
-            remote: new MediaStream(), tile: make_tile(),
+            retry: null, gone: null, watching: true,
+            tile: make_tile(), sound: document.createElement('audio'),
         };
+        c.sound.autoplay = true;
+        document.getElementById('video').append(c.sound);
         connections.set(c.call, c);
-        add_volume(c.tile, c.name);
+        add_mute(c, peer.person);
         pc.onicecandidate = e => {
             if (e.candidate && connections.get(c.call) === c) {
                 signal(c.id, { candidate: e.candidate });
             }
         };
         pc.ontrack = e => {
-            c.remote.addTrack(e.track);
-            c.tile.picture.srcObject = c.remote;
-            // A browser may refuse to start sound on its own.  The second
-            // track to arrive also interrupts starting the first, which is
-            // no refusal.
-            c.tile.picture.play().catch(e => {
-                if (e.name === 'NotAllowedError') { offer_sound(c.tile); }
+            if (e.track.kind === 'video') {
+                show_picture(c.tile, e.track);
+                return;
+            }
+            c.sound.srcObject = new MediaStream([e.track]);
+            // A browser may refuse to start sound on its own.
+            c.sound.play().catch(e => {
+                if (e.name === 'NotAllowedError') { offer_sound(c.tile, c.sound); }
             });
         };
         pc.onconnectionstatechange = () => {
             clearTimeout(c.retry);
-            if (pc.connectionState === 'connected') { tune(pc); }
+            if (pc.connectionState === 'connected') {
+                next(c, () => tune(c));
+                say_whether_watching(c);
+            }
             // Look for another way through, as after changing networks.
             if (pc.connectionState === 'failed' && c.calls) { pc.restartIce(); }
             if (pc.connectionState === 'disconnected' && c.calls) {
@@ -367,6 +397,7 @@ var video = (function () {
         } catch (e) {
             console.log('video:', e);
         }
+        say_whether_watching(c);
         if (!c.calls) { return; }
         if (c.pc.signalingState === 'have-local-offer') {
             // No answer came, so say it again.
@@ -388,6 +419,9 @@ var video = (function () {
                 }
             } else if (data.candidate) {
                 await c.pc.addIceCandidate(data.candidate);
+            } else if (data.watching !== undefined) {
+                c.watching = data.watching;
+                await tune(c);
             }
         });
     }
@@ -470,6 +504,18 @@ var video = (function () {
         }
     }
 
+    function say_whether_watching(c) {
+        signal(c.id, { watching: !hidden });
+    }
+
+    // Hides the pictures, or shows them again.  The sound goes on.
+    function hide_pictures(hide) {
+        hidden = hide;
+        localStorage.setItem('video hidden', hide ? 'yes' : 'no');
+        for (const c of connections.values()) { say_whether_watching(c); }
+        render();
+    }
+
     function name_of(peer) {
         return peer.name || peer.seat;
     }
@@ -491,18 +537,32 @@ var video = (function () {
         render();
     }
 
-    function show_tile(tiles, tile, seat, caption) {
+    // Puts a tile by the hand at `seat`, as the table is now drawn.
+    function show_tile(tile, seat, caption) {
         tile.figure.dataset.seat = seat;
         tile.caption.textContent = caption;
-        // Moving a video stops it, so only put in one that is not there.
-        if (tile.figure.parentNode !== tiles) { tiles.append(tile.figure); }
+        const hand = document.getElementById(seat);
+        if (!hand) { return; }
+        let around = hand.parentNode;
+        if (!around.classList.contains('seatrow')) {
+            around = document.createElement('div');
+            around.className = 'seatrow ' + seat;
+            hand.before(around);
+            around.append(hand);
+        }
+        if (tile.figure.parentNode !== around) {
+            around.prepend(tile.figure);
+            if (!tile.picture.hidden) {
+                tile.picture.play().catch(e => console.log('video:', e));
+            }
+        }
     }
 
     function render() {
         const section = document.getElementById('video');
         if (!section || !supported()) { return; }
         section.hidden = false;
-        const tiles = document.getElementById('video-tiles');
+        document.body.classList.toggle('pictures-hidden', hidden);
         const bar = document.getElementById('video-bar');
         bar.replaceChildren();
         if (trouble) { bar.append(trouble + ' '); }
@@ -518,15 +578,17 @@ var video = (function () {
         if (self) {
             if (!mine) {
                 mine = make_tile();
-                mine.picture.muted = true;
-                mine.figure.className = 'mine';
-                mine.picture.srcObject = stream;
+                mine.figure.className = 'seattile mine';
+                const camera = stream.getTracks().find(t => t.kind === 'video');
+                if (camera) { show_picture(mine, camera); }
             }
-            show_tile(tiles, mine, self.seat, 'You');
+            mine.seat = self.seat;
         }
+        // My own, even while the server has lost me.
+        if (mine) { show_tile(mine, mine.seat, ''); }
         for (const c of connections.values()) {
             const connected = c.pc.connectionState === 'connected';
-            show_tile(tiles, c.tile, c.seat, c.name + (connected ? '' : ' …'));
+            show_tile(c.tile, c.seat, connected ? '' : 'connecting…');
         }
         for (const peer of peers) {
             if (me !== null && peer.id !== me &&
@@ -545,6 +607,7 @@ var video = (function () {
         if (picture !== null) {
             bar.append(button(picture ? 'Camera off' : 'Camera on', () => toggle('video')));
         }
+        bar.append(button(hidden ? 'Show video' : 'Hide video', () => hide_pictures(!hidden)));
         bar.append(button('Leave video', leave));
     }
 
@@ -556,6 +619,8 @@ var video = (function () {
         // How to send to the server.
         attach: send => { send_message = send; },
         receive: receive,
+        // The table has been drawn anew.
+        updated: render,
         // Whether the page is in a call, which reloading it would end.
         active: () => !!stream,
         // The socket has come back after being lost.
