@@ -2,9 +2,10 @@
 //! video to each other, and all the server does is say who is in the call and
 //! pass along what the browsers tell each other to connect.  It does that over
 //! the socket of each player's seat, so that only whoever holds a seat can
-//! take part in the call as that seat.  A call lasts only as long as its
-//! connection: a socket that closes, or that another takes the seat from, is
-//! no longer in the call.
+//! take part in the call as that seat.  A place in the call lasts only as long
+//! as its connection: a socket that closes, or that another takes the seat
+//! from, is no longer in the call.  The browsers keep sending to each other for
+//! a while, though, so that a player whose socket was replaced is still heard.
 
 use crate::relay::Relay;
 use crate::WsSender;
@@ -26,14 +27,19 @@ pub(crate) struct Session {
     /// The same each time the same browser tab joins, so that a player has to
     /// agree only once to be seen by it.  Nobody else can claim it.
     person: String,
+    /// The same when the tab joins again after losing its socket, but not
+    /// once it has left the call, so that the others know whether what they
+    /// are connected to is still there.  Nobody else can claim it either.
+    call: String,
 }
 
 /// What a player's page says about video.
 #[derive(Debug, Deserialize)]
 pub(crate) enum Request {
-    /// Join the call.  `secret` is what the tab alone knows, kept for as long
-    /// as the tab lasts.
-    Join { secret: String },
+    /// Join the call.  `secret` and `call` are what the tab alone knows:
+    /// `secret` is kept for as long as the tab lasts, and `call` for as long
+    /// as the call does.
+    Join { secret: String, call: String },
     /// Leave the call.
     Leave,
     /// Pass `data` along to the session `to`.
@@ -54,8 +60,8 @@ pub(crate) fn parse(text: &str) -> Option<Request> {
     serde_json::from_str::<Envelope>(text).ok().map(|e| e.video)
 }
 
-/// What others know a tab by, which does not give away its secret.
-fn person(secret: &str) -> String {
+/// What others know a secret by, which does not give it away.
+fn public(secret: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, secret.as_bytes());
     digest.as_ref()[..8]
         .iter()
@@ -92,6 +98,7 @@ fn peers(g: &GameState<WsSender>, to: &WsSender, relay: Option<&Relay>) -> Value
                 "name": name,
                 "id": session.id,
                 "person": session.person,
+                "call": session.call,
             }))
         })
         .collect::<Vec<_>>();
@@ -125,14 +132,15 @@ pub(crate) fn handle(
 ) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     match request {
-        Request::Join { secret } => {
+        Request::Join { secret, call } => {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let Some(connection) = &mut g.connections[seat] else {
                 return;
             };
             connection.video = Some(Session {
                 id,
-                person: person(&secret),
+                person: public(&secret),
+                call: public(&call),
             });
             send(connection, &json!({ "video": "joined", "id": id }));
             g.touch();

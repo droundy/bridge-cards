@@ -711,7 +711,12 @@ async fn ask(client: &mut Client, request: serde_json::Value) {
 
 /// Joins the call, and returns the number the server gives `client`.
 async fn join(client: &mut Client, secret: &str) -> u64 {
-    ask(client, serde_json::json!({ "Join": { "secret": secret } })).await;
+    let call = format!("{secret}'s call");
+    ask(
+        client,
+        serde_json::json!({ "Join": { "secret": secret, "call": call } }),
+    )
+    .await;
     let joined = video_message(client).await;
     assert_eq!("joined", joined["video"]);
     joined["id"].as_u64().unwrap()
@@ -774,19 +779,19 @@ async fn taking_a_seat_does_not_take_its_place_in_the_call() {
     join(&mut north, "north's secret").await;
     in_call(&mut south).await;
     let message = video_message(&mut north).await;
-    let person = |message: &serde_json::Value, seat: &str| {
-        message["peers"]
+    let known_by = |message: &serde_json::Value| {
+        let south = message["peers"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|p| p["seat"] == seat)
-            .map(|p| p["person"].as_str().unwrap().to_string())
+            .find(|p| p["seat"] == "south")
+            .expect("South is not in the call");
+        ["person", "call"].map(|key| south[key].as_str().unwrap().to_string())
     };
-    let first = person(&message, "south").unwrap();
-    assert!(
-        !first.contains("secret"),
-        "the secret was passed on: {first}"
-    );
+    let first = known_by(&message);
+    for known in &first {
+        assert!(!known.contains("secret"), "a secret was passed on: {known}");
+    }
 
     // Someone else takes South's seat, and is not in the call.
     let mut other = connect(addr, "t/south/ws").await;
@@ -801,7 +806,7 @@ async fn taking_a_seat_does_not_take_its_place_in_the_call() {
     .await;
     ask(
         &mut south,
-        serde_json::json!({ "Join": { "secret": "south's secret" } }),
+        serde_json::json!({ "Join": { "secret": "south's secret", "call": "x" } }),
     )
     .await;
 
@@ -809,12 +814,22 @@ async fn taking_a_seat_does_not_take_its_place_in_the_call() {
     join(&mut other, "another secret").await;
     let message = video_message(&mut north).await;
     assert_eq!("peers", message["video"], "{message}");
-    assert_ne!(first, person(&message, "south").unwrap());
+    let theirs = known_by(&message);
+    assert_ne!(first[0], theirs[0]);
+    assert_ne!(first[1], theirs[1]);
 
     // Hanging up leaves the call.
     drop(other);
     recv(&mut north).await;
     assert_eq!(vec!["north"], in_call(&mut north).await);
+
+    // The tab that was there at first, back on a new socket, is known as the
+    // same person in the same call, so that North keeps its connection.
+    let mut back = connect(addr, "t/south/ws").await;
+    recv(&mut north).await;
+    in_call(&mut back).await;
+    join(&mut back, "south's secret").await;
+    assert_eq!(first, known_by(&video_message(&mut north).await));
 }
 
 #[tokio::test]

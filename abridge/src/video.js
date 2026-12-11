@@ -6,12 +6,18 @@
 // answers them, so the two never offer at once.  A browser connects only to
 // people its player has agreed to: those who were in the call when the player
 // joined it, and those the player has since allowed.
+//
+// Hearing each other matters most, so a connection does not depend on the
+// socket to the server.  Losing the socket leaves the connections as they are,
+// and they are matched up again when it is back.
 var video = (function () {
     'use strict';
-    // Hearing each other matters most, so sound goes ahead of the picture,
-    // which is small and square.  Everything is sent once to each of the
+    // Sound goes ahead of the picture, which is small and square.  Everything is sent once to each of the
     // others: at a full table, under a megabit a second from each browser.
-    const SIDE = 200, FRAMES = 15, PICTURE_BITS = 100000, SOUND_BITS = 40000;
+    const SIDE = 200, FRAMES = 15, PICTURE_BITS = 100000, SOUND_BITS = 32000;
+    // How long, in milliseconds, to wait for a break in a connection to heal
+    // by itself, and for someone the server has lost to come back.
+    const RETRY = 4000, GIVE_UP = 30000;
     let send_message = null;
     // Who is in the call, as the server last said.
     let peers = [];
@@ -20,13 +26,17 @@ var video = (function () {
     let me = null;
     // My camera and microphone, while I am in the call or trying to be.
     let stream = null;
+    // What this call of mine is known by, kept until I leave it.
+    let call_secret = null;
     let joining = false;
     let trouble = '';
     const allowed = new Set(), refused = new Set();
-    // The connections to others, by their number in the call.
+    // The connections to others, by what their calls are known by.
     const connections = new Map();
     // What others have sent before there is a connection to give it to.
     const early = new Map();
+    // The calls whose owners have said goodbye.
+    const ended = new Set();
     let mine = null;
 
     function supported() {
@@ -34,12 +44,16 @@ var video = (function () {
             navigator.mediaDevices.getUserMedia);
     }
 
+    function random() {
+        return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            b => b.toString(16).padStart(2, '0')).join('');
+    }
+
     // What others know this tab by.  Only the server sees it.
     function secret() {
         let kept = sessionStorage.getItem('video secret');
         if (!kept) {
-            kept = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-                b => b.toString(16).padStart(2, '0')).join('');
+            kept = random();
             sessionStorage.setItem('video secret', kept);
         }
         return kept;
@@ -51,6 +65,10 @@ var video = (function () {
 
     function signal(to, data) {
         tell({ Signal: { to: to, data: data } });
+    }
+
+    function ask_to_join() {
+        tell({ Join: { secret: secret(), call: call_secret } });
     }
 
     async function camera() {
@@ -87,19 +105,15 @@ var video = (function () {
         allowed.clear();
         refused.clear();
         there.forEach(person => allowed.add(person));
-        tell({ Join: { secret: secret() } });
+        call_secret = random();
+        ask_to_join();
         render();
     }
 
-    // Forgets everything about the call but my camera.
-    function hang_up() {
-        me = null;
-        for (const id of Array.from(connections.keys())) { close(id); }
-        early.clear();
-    }
-
     function stop() {
-        hang_up();
+        me = null;
+        for (const call of Array.from(connections.keys())) { close(call); }
+        early.clear();
         if (stream) { stream.getTracks().forEach(track => track.stop()); }
         stream = null;
         if (mine) { mine.figure.remove(); }
@@ -108,14 +122,18 @@ var video = (function () {
     }
 
     function leave() {
+        // So that the others need not wait to see whether I come back.
+        for (const c of connections.values()) { signal(c.id, { bye: true }); }
         tell('Leave');
         stop();
     }
 
-    function close(id) {
-        const c = connections.get(id);
+    function close(call) {
+        const c = connections.get(call);
         if (!c) { return; }
-        connections.delete(id);
+        connections.delete(call);
+        clearTimeout(c.retry);
+        clearTimeout(c.gone);
         c.pc.close();
         c.tile.figure.remove();
     }
@@ -185,12 +203,15 @@ var video = (function () {
     function connect(peer) {
         const pc = new RTCPeerConnection({ iceServers: ice_servers });
         const c = {
-            pc: pc, id: peer.id, calls: me < peer.id, queue: Promise.resolve(),
+            pc: pc, calls: me < peer.id, queue: Promise.resolve(),
+            call: peer.call, id: peer.id, session: me + ':' + peer.id,
+            seat: peer.seat, name: name_of(peer),
+            retry: null, gone: null,
             remote: new MediaStream(), tile: make_tile(),
         };
-        connections.set(peer.id, c);
+        connections.set(c.call, c);
         pc.onicecandidate = e => {
-            if (e.candidate && connections.get(c.id) === c) {
+            if (e.candidate && connections.get(c.call) === c) {
                 signal(c.id, { candidate: e.candidate });
             }
         };
@@ -201,8 +222,13 @@ var video = (function () {
             c.tile.picture.play().catch(() => { c.tile.picture.controls = true; });
         };
         pc.onconnectionstatechange = () => {
+            clearTimeout(c.retry);
             if (pc.connectionState === 'connected') { tune(pc); }
+            // Look for another way through, as after changing networks.
             if (pc.connectionState === 'failed' && c.calls) { pc.restartIce(); }
+            if (pc.connectionState === 'disconnected' && c.calls) {
+                c.retry = setTimeout(() => pc.restartIce(), RETRY);
+            }
             render();
         };
         if (c.calls) {
@@ -221,8 +247,25 @@ var video = (function () {
             }
             prefer_redundant_sound(pc);
         }
-        (early.get(peer.id) || []).forEach(data => apply(c, data));
-        early.delete(peer.id);
+        (early.get(c.call) || []).forEach(data => apply(c, data));
+        early.delete(c.call);
+    }
+
+    // The server lost one of us and has found us again, so something said
+    // between us may not have arrived, and the relay may be a new one.
+    function resume(c) {
+        try {
+            c.pc.setConfiguration({ iceServers: ice_servers });
+        } catch (e) {
+            console.log('video:', e);
+        }
+        if (!c.calls) { return; }
+        if (c.pc.signalingState === 'have-local-offer') {
+            // No answer came, so say it again.
+            signal(c.id, { description: c.pc.localDescription });
+        } else if (c.pc.connectionState !== 'connected') {
+            c.pc.restartIce();
+        }
     }
 
     function apply(c, data) {
@@ -243,21 +286,64 @@ var video = (function () {
 
     // Makes the connections match who is in the call.
     function reconcile() {
-        const there = new Set(peers.map(p => p.id));
-        for (const id of Array.from(connections.keys())) {
-            if (!there.has(id)) { close(id); }
+        // While I am not in it, as when my socket has just been replaced,
+        // there is nothing to go by.
+        if (me === null) {
+            render();
+            return;
         }
-        for (const id of Array.from(early.keys())) {
-            if (!there.has(id)) { early.delete(id); }
+        const there = new Map(peers.map(p => [p.call, p]));
+        for (const [call, c] of connections) {
+            const peer = there.get(call);
+            if (!peer) {
+                // They may only have lost their socket, and be heard still.
+                if (c.gone === null) {
+                    c.gone = setTimeout(() => { close(call); render(); }, GIVE_UP);
+                }
+                continue;
+            }
+            clearTimeout(c.gone);
+            c.gone = null;
+            c.seat = peer.seat;
+            c.name = name_of(peer);
+            const session = me + ':' + peer.id;
+            if (c.session !== session) {
+                c.session = session;
+                c.id = peer.id;
+                resume(c);
+            }
         }
-        if (me !== null && stream) {
+        for (const call of Array.from(early.keys())) {
+            if (!there.has(call)) { early.delete(call); }
+        }
+        if (stream) {
             for (const peer of peers) {
-                if (peer.id !== me && allowed.has(peer.person) && !connections.has(peer.id)) {
+                if (peer.id !== me && allowed.has(peer.person) &&
+                    !connections.has(peer.call) && !ended.has(peer.call)) {
                     connect(peer);
                 }
             }
         }
         render();
+    }
+
+    function receive_signal(from, data) {
+        const peer = peers.find(p => p.id === from);
+        if (me === null || !peer) { return; }
+        if (data.bye) {
+            ended.add(peer.call);
+            early.delete(peer.call);
+            close(peer.call);
+            render();
+            return;
+        }
+        const c = connections.get(peer.call);
+        if (c) {
+            apply(c, data);
+        } else {
+            if (!early.has(peer.call)) { early.set(peer.call, []); }
+            early.get(peer.call).push(data);
+        }
     }
 
     function receive(message) {
@@ -272,13 +358,7 @@ var video = (function () {
             ice_servers = message.ice_servers;
             reconcile();
         } else if (message.video === 'signal') {
-            const c = connections.get(message.from);
-            if (c) {
-                apply(c, message.data);
-            } else if (me !== null) {
-                if (!early.has(message.from)) { early.set(message.from, []); }
-                early.get(message.from).push(message.data);
-            }
+            receive_signal(message.from, message.data);
         }
     }
 
@@ -303,8 +383,8 @@ var video = (function () {
         render();
     }
 
-    function show_tile(tiles, tile, peer, caption) {
-        tile.figure.dataset.seat = peer.seat;
+    function show_tile(tiles, tile, seat, caption) {
+        tile.figure.dataset.seat = seat;
         tile.caption.textContent = caption;
         // Moving a video stops it, so only put in one that is not there.
         if (tile.figure.parentNode !== tiles) { tiles.append(tile.figure); }
@@ -334,15 +414,15 @@ var video = (function () {
                 mine.figure.className = 'mine';
                 mine.picture.srcObject = stream;
             }
-            show_tile(tiles, mine, self, 'You');
+            show_tile(tiles, mine, self.seat, 'You');
+        }
+        for (const c of connections.values()) {
+            const connected = c.pc.connectionState === 'connected';
+            show_tile(tiles, c.tile, c.seat, c.name + (connected ? '' : ' …'));
         }
         for (const peer of peers) {
-            if (peer.id === me) { continue; }
-            const c = connections.get(peer.id);
-            if (c) {
-                const connected = c.pc.connectionState === 'connected';
-                show_tile(tiles, c.tile, peer, name_of(peer) + (connected ? '' : ' …'));
-            } else if (me !== null && !allowed.has(peer.person) && !refused.has(peer.person)) {
+            if (me !== null && peer.id !== me &&
+                !allowed.has(peer.person) && !refused.has(peer.person)) {
                 const ask = document.createElement('div');
                 ask.append(name_of(peer) + ' (' + peer.seat + ') joined the video. ',
                     button('Allow', () => { allowed.add(peer.person); reconcile(); }),
@@ -361,6 +441,8 @@ var video = (function () {
     }
 
     document.addEventListener('DOMContentLoaded', render);
+    // Closing the tab leaves the call.
+    window.addEventListener('pagehide', () => { if (stream) { leave(); } });
 
     return {
         // How to send to the server.
@@ -369,9 +451,9 @@ var video = (function () {
         // Whether the page is in a call, which reloading it would end.
         active: () => !!stream,
         // The socket has come back after being lost.
-        reconnected: () => { if (stream) { tell({ Join: { secret: secret() } }); } },
-        // The socket is lost.
-        disconnected: () => { hang_up(); peers = []; render(); },
+        reconnected: () => { if (stream) { ask_to_join(); } },
+        // The socket is lost.  The connections carry on without it.
+        disconnected: () => { me = null; peers = []; render(); },
         stop: stop,
     };
 })();
