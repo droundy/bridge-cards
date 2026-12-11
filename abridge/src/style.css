@@ -509,18 +509,96 @@ table {
     text-align: center;
 }
 
+/* The square for a picture, an icon where there is none, and a name on it. */
+.seattile .shot {
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: 0.4rem;
+    background: #3c4043;
+}
+
 .seattile video {
     display: block;
     width: 100%;
-    aspect-ratio: 1;
+    height: 100%;
     object-fit: cover;
-    border-radius: 0.4rem;
-    background-color: var(--dummy-background);
 }
 
 .seattile video[hidden],
 .pictures-hidden .seattile video {
     display: none;
+}
+
+.seattile .avatar {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #9aa0a6;
+}
+
+.seattile .avatar svg {
+    width: 60%;
+    height: 60%;
+}
+
+.seattile video:not([hidden]) ~ .avatar {
+    display: none;
+}
+
+.seattile .caption {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.5rem 0.3rem 0.1rem;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: white;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+}
+
+/* With the pictures hidden, only the names are left, by the buttons that
+   mute. */
+.pictures-hidden .seattile:not(.panel) .shot {
+    aspect-ratio: auto;
+    overflow: visible;
+    background: none;
+}
+
+.pictures-hidden .seattile .avatar {
+    display: none;
+}
+
+.pictures-hidden .seattile:not(.panel) .caption {
+    position: static;
+    padding: 0;
+    color: inherit;
+    background: none;
+    text-align: center;
+}
+
+/* The prompts and the way in have no picture, only words. */
+.seattile.panel .shot {
+    aspect-ratio: auto;
+    overflow: visible;
+    background: none;
+}
+
+.seattile.panel .avatar {
+    display: none;
+}
+
+.seattile.panel .caption {
+    position: static;
+    padding: 0 0 0.2rem;
+    background: none;
+    text-align: center;
+    white-space: normal;
 }
 
 .seattile.mine video {
@@ -670,7 +748,7 @@ body:has(#video-bar button) {
 
 /* Whoever is speaking, by their picture and, in case it is hidden, their
    name. */
-.seattile.speaking video {
+.seattile.speaking .shot {
     box-shadow: 0 0 0 0.2rem var(--alert);
 }
 
