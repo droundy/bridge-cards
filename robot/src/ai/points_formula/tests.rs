@@ -305,10 +305,7 @@ impl Loss {
 /// the robot's system on the first `TRICKS_REPLAYED` (10,000) moments, double
 /// dummy as the data are; beside them, high-card points alone averaged the
 /// same way, and the whole count told partner's real hand, the best that a
-/// second stage could do.  The last two are those of the whole count with the
-/// quick losers of each pair of hands: our contract keeps [`CASHED`] of its
-/// chance when they are more than it can spare.  On `PLAY_THREADS` (6)
-/// threads.
+/// second stage could do.  On `PLAY_THREADS` (6) threads.
 #[test]
 #[ignore = "deals hands for every test moment for minutes"]
 fn score_two_stage_formula() {

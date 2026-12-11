@@ -340,8 +340,7 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; PARTS]; 4]) -> Fitted {
 
 /// The solution `x` of `a x = b` for the `n` by `n` symmetric `a`, by
 /// Gaussian elimination with partial pivoting.  `a` is positive but for the
-/// parameters that no question has (the pair count's for their side), whose
-/// rows are 0 and whose steps are 0.
+/// parameters that no question has, whose rows are 0 and whose steps are 0.
 fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
     for i in 0..n {
         if a[i * n + i] == 0.0 {

@@ -519,7 +519,9 @@ pub(crate) fn records() -> Vec<Record> {
 /// Every deal of the files that `paths` names, separated by commas, in order.
 /// A file name may have one `*` in its last part, standing for any text, as
 /// in `target/slam-data/full-*.jsonl`, for all the files of that directory
-/// that match, in the order of their names.
+/// that match, in the order of their names.  It panics if a name matches no
+/// file, or if there are no names, so that a mistyped one is not taken for
+/// data with no deals.
 #[cfg(test)]
 pub(crate) fn records_in(paths: &str) -> Vec<Record> {
     let mut files = Vec::new();
@@ -534,11 +536,13 @@ pub(crate) fn records_in(paths: &str) -> Vec<Record> {
                     .filter(|file| file.len() >= prefix.len() + suffix.len() && file.starts_with(prefix) && file.ends_with(suffix))
                     .map(|file| format!("{dir}/{file}"))
                     .collect();
+                assert!(!found.is_empty(), "no file matches {path}");
                 found.sort();
                 files.extend(found);
             }
         }
     }
+    assert!(!files.is_empty(), "no data files in {paths:?}");
     let texts: Vec<String> = files
         .iter()
         .map(|path| {

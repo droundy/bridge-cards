@@ -80,7 +80,7 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
 fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let table = BiddingSystem::Sayc.convention();
     let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
-    let samples = situation.samples(call);
+    let samples: Vec<_> = situation.making(call).collect();
     assert!(!samples.is_empty(), "{samples:?}");
     let Bid::Suit(_, suit) = call else { panic!("{call:?} is not in a suit") };
     assert!(samples.iter().all(|s| s.length[suit] >= 6), "{samples:?}");
@@ -90,6 +90,24 @@ fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let (min, max) = situation.bounds(call);
     assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));
     assert!(samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
+}
+
+/// Partner, responding to a judged bid, weighs against hands for the bidder
+/// that do not hold the responder's cards and that the bid shows.
+#[test]
+fn a_response_deals_the_bidder_none_of_the_responders_cards() {
+    let table = BiddingSystem::Sayc.convention();
+    let situation = table.situation(&calls("1S 3H P")).unwrap();
+    // The ace and king of hearts and the ace of spades, with four hearts.
+    let hand = Hand::from("S A752 H AK32 D K43 C 54".parse::<Cards>().unwrap());
+    let partners = situation.partners(hand.cards);
+    assert!(!partners.is_empty());
+    let (min, max) = table.shown_bounds(&calls("1S 3H P"), 2);
+    for partner in partners.iter() {
+        assert_eq!((0, 0, 0), (partner.ace_in_suit[Suit::Hearts], partner.king_in_suit[Suit::Hearts], partner.ace_in_suit[Suit::Spades]));
+        assert!(partner.length[Suit::Hearts] <= 9, "{partner:?}");
+        assert!(partner.within(min, max), "{partner:?}");
+    }
 }
 
 /// When the judgement weighs an auction, the robot makes the call that it
@@ -281,7 +299,9 @@ fn read_judged_bids() {
                 fresh.band(call);
                 count.reading += started.elapsed().as_secs_f64();
                 let (least, most) = situation.bounds(call);
-                count.read_as_made += usize::from(situation.samples(call).iter().any(|s| s.hcp == hand.hcp));
+                // A bid that none of the deals' hands makes reads as any hand
+                // with its length.
+                count.read_as_made += usize::from(situation.band(call).is_none() || situation.making(call).any(|s| s.hcp == hand.hcp));
                 count.within += usize::from((least.hcp..=most.hcp).contains(&hand.hcp));
                 let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
                 if w.chance < 0.5 {
@@ -326,7 +346,7 @@ fn read_judged_bids() {
     );
     let sayc = BiddingSystem::Sayc.convention();
     if let Some(Convention::Judging { situation, call, .. }) = sayc.refine(&calls("1S 3H")) {
-        println!("1S (3H) reads as {} hands of {:?} high-card points", situation.samples(call).len(), situation.band(call));
+        println!("1S (3H) reads as {} hands of {:?} high-card points", situation.making(call).count(), situation.band(call));
     } else {
         println!("1S (3H) is not judged");
     }

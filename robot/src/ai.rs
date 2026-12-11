@@ -2252,22 +2252,19 @@ impl Convention {
                 "It counts by the points sheet, for each of two hundred hands that it deals \
               partner from the cards you do not hold, each fitting what partner's calls and \
               the opponents' have shown; the chances and the scores are the means over them.  \
-              For a contract of ours in a suit: our two hands' high card points; one more for \
-              each of partner's trumps beyond three; your short suits, a doubleton 1, a \
-              singleton 2 and a void 3, each less one for each trump you hold fewer than four; \
-              half a point less for each of your high card points outside trumps that is not \
-              protected; and an eighth of a point more for each of your high card points in \
-              trumps.  At notrump: our two hands' high card points, and half a point less for \
-              each of yours that is not protected.  For theirs: 40 less our high card points, \
-              and half a point more for each of yours that is not protected; and in a suit, \
-              one less for each trump of a stack, more than half of our trumps in their suit \
-              in one hand, and an eighth of a point less for each of your high card points in \
-              their trumps.  Each count, set against the thresholds of each number of tricks, \
-              those of fewer than seven included, gives the chances of each number of tricks, \
-              and so the score of our contract and of letting theirs be played.  Their \
-              contract counts without its overtricks, since they would show the strength that \
-              takes them by bidding on.  A game of ours that fails counts as doubled, once the \
-              opponents have shown any strength.",
+              For a contract of ours in a suit: our two hands' high card points; your short \
+              suits, a doubleton 1½, a singleton 3 and a void 4½, each less one for each \
+              trump you hold fewer than four, and never below nothing; one more for each of \
+              partner's trumps beyond three; and each side suit that the calls have shown \
+              partner to have at most one card of, counted as your own are, by partner's \
+              trumps.  At notrump: our two hands' high card points.  For theirs: 40 less our \
+              high card points, and in a suit, one less for each trump of a stack, more than \
+              half of our trumps in their suit in one hand.  Each count, set against the \
+              thresholds of each number of tricks, those of fewer than seven included, gives \
+              the chances of each number of tricks, and so the score of our contract and of \
+              letting theirs be played.  Their contract counts without its overtricks, since \
+              they would show the strength that takes them by bidding on.  A game of ours that \
+              fails counts as doubled, once the opponents have shown any strength.",
                 "What a judged bid shows is read from a thousand deals of the auction, made \
               knowing none of the bidder's cards: the hands in them with which the judgement \
               would make it.  It shows their fewest to most high card points, and the \
@@ -2275,14 +2272,11 @@ impl Convention {
               it, it shows only its length.",
                 "When partner's judged bid is below game and the next opponent passes, you weigh \
               passing it against raising it in its strain up to game, by the IMPs that each \
-              raise is expected to gain, with a game that fails doubled as above, but counted \
-              another way: for each of the hands with which partner's bid is read, the two \
-              hands count together.  Each hand counts its own part: its high card points; in a \
-              suit, its short suits as above and an eighth of a point more for each of its \
-              high card points in trumps; and half a point less for each that is not \
-              protected, outside trumps in a suit.  The two hands' trumps are the fit.  That \
-              count has thresholds of its own, for the better declarer of the two hands, which \
-              the sheet does not print.  Your pass or raise shows nothing more.",
+              raise is expected to gain, with a game that fails doubled as above.  Of the \
+              hands dealt partner from the cards you do not hold, only those with which the \
+              judgement would make partner's bid are counted.  Each is counted with yours as \
+              above, from your seat, and the two hands' trumps are the fit.  Your pass or \
+              raise shows nothing more.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
               auction, where a double may be better, and auctions in which our side has \
               redoubled.",

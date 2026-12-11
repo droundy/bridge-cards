@@ -60,10 +60,12 @@ fn main() {
     let file = Mutex::new(std::io::BufWriter::new(std::fs::File::create(&out).expect("cannot create --out")));
     let next = AtomicU64::new(first);
     let written = AtomicU64::new(0);
+    // Not `next`, from which each thread takes one seed that it leaves.
+    let looked_at = AtomicU64::new(0);
     let started = std::time::Instant::now();
     std::thread::scope(|scope| {
         for thread in 0..threads {
-            let (model, file, next, written) = (&model, &file, &next, &written);
+            let (model, file, next, written, looked_at) = (&model, &file, &next, &written, &looked_at);
             scope.spawn(move || {
                 let mut player = Player::new(model, first ^ thread as u64);
                 if double_dummy {
@@ -74,6 +76,7 @@ fn main() {
                     if seed >= first + deals || seconds.is_some_and(|limit| started.elapsed().as_secs_f64() > limit) {
                         break;
                     }
+                    looked_at.fetch_add(1, Ordering::Relaxed);
                     let system = system.unwrap_or(systems[(seed % 3) as usize]);
                     let record = if slams {
                         match slam_record(seed, system, &mut player) {
@@ -95,6 +98,5 @@ fn main() {
         }
     });
     file.lock().unwrap().flush().unwrap();
-    let looked_at = next.load(Ordering::Relaxed).min(first + deals) - first;
-    eprintln!("{} deals of the {looked_at} seeds from {first} in {:.1?}", written.load(Ordering::Relaxed), started.elapsed());
+    eprintln!("{} deals of the {} seeds from {first} in {:.1?}", written.load(Ordering::Relaxed), looked_at.load(Ordering::Relaxed), started.elapsed());
 }
