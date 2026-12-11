@@ -11,11 +11,12 @@
 // socket to the server.  Losing the socket leaves the connections as they are,
 // and they are matched up again when it is back.
 //
-// Each player's picture goes by their hand, which the server redraws, so the
-// pictures are moved into each new drawing.  So do the controls: whoever is
-// asking to be let in, and the way in for me, are by their seats, and so is
-// the button for muting someone.  Once I am in, my own controls are in a bar
-// along the bottom.  Sound is played apart from the pictures, by elements that
+// Each player's picture is in their hand, which the server redraws, so the
+// pictures are moved into each new drawing.  The name that the server writes
+// in the hand is moved onto the picture, so that it is shown once.  So are the
+// controls: whoever is asking to be let in, and the way in for me, are in
+// their hands, and so is the button for muting someone.  Once I am in, my own
+// controls are in a bar along the bottom.  Sound is played apart from the pictures, by elements that
 // stay where they are, so that nothing done to the page or to the pictures
 // interrupts it.
 var video = (function () {
@@ -165,7 +166,12 @@ var video = (function () {
         clearTimeout(c.gone);
         c.pc.close();
         c.sound.remove();
-        c.tile.figure.remove();
+        remove_tile(c.tile);
+    }
+
+    function remove_tile(tile) {
+        return_name(tile);
+        tile.figure.remove();
     }
 
     // The seat this page is for, which is the end of its address.
@@ -597,21 +603,44 @@ var video = (function () {
         render();
     }
 
-    // Puts a tile by the hand at `seat`, as the table is now drawn.
+    // Puts the name the server wrote in a hand onto the tile of its player.
+    function take_name(tile, hand) {
+        const name = hand.querySelector('.name');
+        if (!name || name.parentNode === tile.shot) { return; }
+        if (tile.name) { tile.name.remove(); }
+        tile.shot.append(name);
+        tile.name = name;
+        tile.home = hand;
+    }
+
+    // Puts it back, for a tile that is going away or has only words.
+    function return_name(tile) {
+        const name = tile.name;
+        tile.name = null;
+        if (name && name.parentNode === tile.shot) {
+            if (tile.home && tile.home.isConnected) {
+                tile.home.prepend(name);
+            } else {
+                name.remove();
+            }
+        }
+    }
+
+    // Puts a tile in the hand at `seat`, as the table is now drawn.  The
+    // caption says what is wrong, or for a tile of words, what they are.
     function show_tile(tile, seat, caption) {
         tile.figure.dataset.seat = seat;
         tile.caption.textContent = caption;
         const hand = document.getElementById(seat);
         if (!hand) { return; }
-        let around = hand.parentNode;
-        if (!around.classList.contains('seatrow')) {
-            around = document.createElement('div');
-            around.className = 'seatrow ' + seat;
-            hand.before(around);
-            around.append(hand);
+        if (tile.home && tile.home !== hand) { return_name(tile); }
+        if (tile.figure.classList.contains('panel')) {
+            return_name(tile);
+        } else {
+            take_name(tile, hand);
         }
-        if (tile.figure.parentNode !== around) {
-            around.prepend(tile.figure);
+        if (tile.figure.parentNode !== hand) {
+            hand.prepend(tile.figure);
             if (!tile.picture.hidden) {
                 tile.picture.play().catch(e => console.log('video:', e));
             }
@@ -673,7 +702,7 @@ var video = (function () {
                 render();
             }, 'Do not connect to ' + name_of(peer)));
         }
-        show_tile(tile, peer.seat, name_of(peer) + (declined ? ' (no)' : ''));
+        show_tile(tile, peer.seat, declined ? 'Not let in' : 'Asking to join');
     }
 
     // The robots are at the table too, so each has a tile like the others'.
@@ -692,12 +721,12 @@ var video = (function () {
                     tile.avatar.innerHTML = icon('smart_toy');
                     robots.set(seat, tile);
                 }
-                show_tile(tile, seat, name.dataset.name);
+                show_tile(tile, seat, '');
             }
         }
         for (const [seat, tile] of Array.from(robots)) {
             if (!here.has(seat)) {
-                tile.figure.remove();
+                remove_tile(tile);
                 robots.delete(seat);
             }
         }
@@ -722,13 +751,11 @@ var video = (function () {
                 mine.shown = false;
             }
             show_my_controls();
-            const self = peers.find(p => p.id === me);
-            show_tile(mine, seat, stream ? (self ? name_of(self) : mine.name || '') : trouble);
-            if (self) { mine.name = name_of(self); }
+            show_tile(mine, seat, stream ? '' : trouble);
         }
         for (const c of connections.values()) {
             const connected = c.pc.connectionState === 'connected';
-            show_tile(c.tile, c.seat, c.name + (connected ? '' : ' …'));
+            show_tile(c.tile, c.seat, connected ? '' : 'connecting…');
         }
         show_robots();
         const wanted = new Set();
@@ -743,7 +770,7 @@ var video = (function () {
         }
         for (const [call, tile] of Array.from(asking)) {
             if (!wanted.has(call)) {
-                tile.figure.remove();
+                remove_tile(tile);
                 asking.delete(call);
             }
         }

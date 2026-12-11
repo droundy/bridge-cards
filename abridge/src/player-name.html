@@ -4,7 +4,7 @@ match self {
         %]<span class="name">None</span>[%
     }
     IsMe::Other(PlayerName::Robot(name), seat) => {
-        %]<span class="name robot" data-name="[% name %]">🤖 [% name %]</span>[%
+        %]<span class="name robot"><span class="emoji">🤖 </span>[% name %]</span>[%
     }
     IsMe::Other(PlayerName::Human(name), seat) => {
         %]<span class="name">[% name %]</span>[%

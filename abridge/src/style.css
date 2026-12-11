@@ -467,39 +467,18 @@ table {
     display: none;
 }
 
-/* Each player in the call is by their hand: beside North's and South's, which
-   stay in the middle, and above West's and East's, which have no room to
-   spare on a phone. */
-.seatrow.north,
-.seatrow.south {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    column-gap: 0.4rem;
+/* Each player in the call is in their hand: to the left of North's and
+   South's cards, and above West's and East's, which have no room to spare on
+   a phone. */
+.hand > .seattile {
+    float: left;
+    margin: 0 0.4rem 0.2rem 0;
 }
 
-.seatrow.north > .hand,
-.seatrow.south > .hand {
-    grid-column: 2;
-    grid-row: 1;
-}
-
-.seatrow.north > .seattile,
-.seatrow.south > .seattile {
-    grid-column: 1;
-    grid-row: 1;
-    justify-self: end;
-}
-
-.seatrow.south {
-    clear: both;
-}
-
-.seatrow.west,
-.seatrow.east {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
+#west > .seattile,
+#east > .seattile {
+    float: none;
+    margin: 0 auto 0.2rem;
 }
 
 .seattile {
@@ -548,7 +527,9 @@ table {
     display: none;
 }
 
-.seattile .caption {
+/* The name of the player, which the server wrote in their hand and the page
+   moves here, along the bottom. */
+.seattile .shot .name {
     position: absolute;
     left: 0;
     right: 0;
@@ -560,6 +541,27 @@ table {
     white-space: nowrap;
     color: white;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+}
+
+.seattile .shot .name .emoji {
+    display: none;
+}
+
+/* What is wrong, in the middle, or for a tile of words, what the words are. */
+.seattile .caption {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.3rem;
+    text-align: center;
+    color: white;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.seattile .caption:empty {
+    display: none;
 }
 
 /* With the pictures hidden, only the names are left, by the buttons that
@@ -575,6 +577,10 @@ table {
 }
 
 .pictures-hidden .seattile:not(.panel) .caption {
+    display: none;
+}
+
+.pictures-hidden .seattile .shot .name {
     position: static;
     padding: 0;
     color: inherit;
@@ -597,8 +603,6 @@ table {
     position: static;
     padding: 0 0 0.2rem;
     background: none;
-    text-align: center;
-    white-space: normal;
 }
 
 .seattile.mine video {
@@ -742,7 +746,7 @@ body:has(#video-bar button) {
     right: auto;
 }
 
-.seattile.asking figcaption {
+.seattile.asking .caption {
     font-weight: bold;
 }
 
@@ -752,7 +756,7 @@ body:has(#video-bar button) {
     box-shadow: 0 0 0 0.2rem var(--alert);
 }
 
-.seatrow:has(> .speaking) .name {
+.pictures-hidden .seattile.speaking .name {
     color: var(--alert);
     font-weight: bold;
 }
