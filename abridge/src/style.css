@@ -606,6 +606,15 @@ table {
     background: none;
 }
 
+/* A seat that nobody is in the call from is dimmer than one that is. */
+.seattile.absent .shot {
+    opacity: 0.6;
+}
+
+.seattile .shot .name.empty {
+    font-style: italic;
+}
+
 .seattile.panel .avatar {
     display: none;
 }
@@ -637,6 +646,11 @@ table {
    bottom of the window, with room left under the page to read what it covers. */
 .seattile {
     position: relative;
+}
+
+.seattile .controls:empty,
+.hand > .cards:not(:has(*)) {
+    display: none;
 }
 
 .seattile .controls {

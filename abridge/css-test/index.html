@@ -66,6 +66,10 @@ function tile(seat, t, mine) {
     classes.push('robot');
     name = `<span class="name robot"><span class="emoji">🤖 </span>${t.name}</span>`;
   }
+  if (t.kind === 'absent' || t.kind === 'empty') {
+    classes.push('absent');
+    if (t.kind === 'empty') { name = '<span class="name empty">None</span>'; }
+  }
   if (mine) { classes.push('mine'); }
   if (t.speaking) { classes.push('speaking'); }
   let picture = '<video hidden></video>';
@@ -82,7 +86,7 @@ function tile(seat, t, mine) {
     classes.push('asking', 'panel');
     caption = t.caption || 'Asking to join';
     controls = '<button title="Connect">Allow</button><button title="No">No</button>';
-  } else if (!mine && t.kind !== 'robot') {
+  } else if (!mine && t.kind !== 'robot' && t.kind !== 'absent' && t.kind !== 'empty') {
     extra = `<button class="quiet" title="Mute">${icon(t.muted ? 'volume_off' : 'volume_up')}</button>`;
   }
   return `<figure class="${classes.join(' ')}" data-seat="${seat}"><div class="shot">${picture}${avatar}<span class="caption">${caption}</span>${name}</div><div class="controls">${controls}</div>${extra}</figure>`;
@@ -134,6 +138,12 @@ const SCENARIOS = [
     tiles: { south: { kind: 'video', name: 'Football Rock' },
              north: { kind: 'video', name: 'Telephone Home', speaking: true },
              east: { kind: 'person', name: 'Mud Bag' }, west: { kind: 'robot', name: 'Edsger' } } },
+  { title: 'Waiting for North, a robot, to bid; East is not in the call and West is empty', me: 'south', bar: true, show: ['south'], turn: 'north',
+    tiles: { south: { kind: 'video', name: 'Football Rock' },
+             north: { kind: 'robot', name: 'Ada' }, east: { kind: 'absent', name: 'Mud Bag' }, west: { kind: 'empty' } } },
+  { title: 'Waiting for West, a person, to bid (the glow should hug the tile)', me: 'south', bar: true, show: ['south'], turn: 'west',
+    tiles: { south: { kind: 'video', name: 'Football Rock' },
+             north: { kind: 'robot', name: 'Ada' }, east: { kind: 'robot', name: 'Grace' }, west: { kind: 'video', name: 'Telephone Home' } } },
   { title: 'Long names', me: 'south', bar: true, show: ['south'],
     tiles: { south: { kind: 'video', name: 'Bartholomew Featherstonehaugh-Smythe' },
              north: { kind: 'video', name: 'Anne-Marie von Hohenzollern' },

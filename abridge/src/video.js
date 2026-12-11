@@ -53,8 +53,9 @@ var video = (function () {
     const connections = new Map();
     // What others have sent before there is a connection to give it to.
     const early = new Map();
-    // The robots' tiles, by seat, while I am in the call.
-    const robots = new Map();
+    // The tiles of the seats that nobody is in the call from, by seat, while
+    // I am in the call: for a robot, a person who is not in it, or nobody.
+    const fillers = new Map();
     // The calls whose owners have said goodbye.
     const ended = new Set();
     // My own tile, which is by my seat whether or not I am in the call.
@@ -715,30 +716,35 @@ var video = (function () {
         show_tile(tile, peer.seat, declined ? 'Not let in' : 'Asking to join');
     }
 
-    // The robots are at the table too, so each has a tile like the others'.
-    function show_robots() {
-        const here = new Set();
+    // Every seat is at the table, so each that has no tile of a player in the
+    // call has one of its own: a robot's, or the icon of someone who is not
+    // here.
+    function show_fillers(occupied) {
+        const wanted = new Map();
         if (stream) {
             for (const seat of ['north', 'west', 'east', 'south']) {
+                if (occupied.has(seat)) { continue; }
                 const hand = document.getElementById(seat);
-                const name = hand && hand.querySelector('.name.robot');
-                if (!name) { continue; }
-                here.add(seat);
-                let tile = robots.get(seat);
-                if (!tile) {
-                    tile = make_tile();
-                    tile.figure.className = 'seattile robot';
-                    tile.avatar.innerHTML = icon('smart_toy');
-                    robots.set(seat, tile);
-                }
-                show_tile(tile, seat, '');
+                const name = hand && hand.querySelector('.name');
+                if (name) { wanted.set(seat, name.classList.contains('robot') ? 'robot' : 'absent'); }
             }
         }
-        for (const [seat, tile] of Array.from(robots)) {
-            if (!here.has(seat)) {
+        for (const [seat, tile] of Array.from(fillers)) {
+            if (wanted.get(seat) !== tile.kind) {
                 remove_tile(tile);
-                robots.delete(seat);
+                fillers.delete(seat);
             }
+        }
+        for (const [seat, kind] of wanted) {
+            let tile = fillers.get(seat);
+            if (!tile) {
+                tile = make_tile();
+                tile.kind = kind;
+                tile.figure.className = 'seattile ' + kind;
+                if (kind === 'robot') { tile.avatar.innerHTML = icon('smart_toy'); }
+                fillers.set(seat, tile);
+            }
+            show_tile(tile, seat, '');
         }
     }
 
@@ -763,11 +769,12 @@ var video = (function () {
             show_my_controls();
             show_tile(mine, seat, stream ? '' : trouble);
         }
+        const occupied = new Set(seat ? [seat] : []);
         for (const c of connections.values()) {
             const connected = c.pc.connectionState === 'connected';
             show_tile(c.tile, c.seat, connected ? '' : 'connecting…');
+            occupied.add(c.seat);
         }
-        show_robots();
         const wanted = new Set();
         if (me !== null && stream) {
             for (const peer of peers) {
@@ -775,6 +782,7 @@ var video = (function () {
                     !connections.has(peer.call) && !ended.has(peer.call)) {
                     wanted.add(peer.call);
                     ask_about(peer);
+                    occupied.add(peer.seat);
                 }
             }
         }
@@ -784,6 +792,7 @@ var video = (function () {
                 asking.delete(call);
             }
         }
+        show_fillers(occupied);
     }
 
     document.addEventListener('DOMContentLoaded', render);
