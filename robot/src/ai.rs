@@ -2244,7 +2244,8 @@ impl Convention {
               passing it against raising it in its strain up to game, by the IMPs that each \
               raise is expected to gain, with a game that fails doubled as above.  Of the \
               hands dealt partner from the cards you do not hold, only those with which the \
-              judgement would make partner's bid are counted.  Each is counted with yours as \
+              judgement would make partner's bid are counted, with more dealt while they are \
+              few; where the bid shows only its length, all of them are counted.  Each is counted with yours as \
               above, from your seat, and the two hands' trumps are the fit.  Your pass or \
               raise shows nothing more.",
                 "It does not double.  It leaves to the other bids the pass that would end the \

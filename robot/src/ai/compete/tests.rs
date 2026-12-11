@@ -108,6 +108,13 @@ fn a_response_deals_the_bidder_none_of_the_responders_cards() {
         assert!(partner.length[Suit::Hearts] <= 9, "{partner:?}");
         assert!(partner.within(min, max), "{partner:?}");
     }
+    // Enough of them are found, and the judgement makes the bid with each.
+    assert!(partners.len() >= ENOUGH, "{}", partners.len());
+    let Kind::Respond { bidder } = &situation.kind else { panic!("partner bid last") };
+    let mut worked = Worked::default();
+    for partner in partners.iter() {
+        assert_eq!(situation.theirs, bidder.choose(&bidder.weigh_in_auction(partner, &mut worked), partner.hcp));
+    }
 }
 
 /// When the judgement weighs an auction, the robot makes the call that it

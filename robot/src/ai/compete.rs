@@ -70,6 +70,12 @@ const SHUFFLES: usize = 20_000;
 /// which finds a handful even when only one deal in a few thousand fits.
 const ATTEMPTS: usize = 100;
 
+/// The fewest of the bidder's hands that a response is weighed against, if
+/// dealing finds them: while fewer are found, it deals again, up to
+/// [`DEALINGS`] times in all.
+const ENOUGH: usize = 20;
+const DEALINGS: usize = 5;
+
 /// How many hands a situation remembers its call, and partner's hands, for
 /// before it forgets them all.
 const REMEMBERED: usize = 1000;
@@ -440,8 +446,11 @@ impl Situation {
     /// cannot be done either, at random.
     ///
     /// In response to partner's judged bid, only those of these hands with
-    /// which the judgement makes that bid are kept, as the bid means them
-    /// ([`Situation::making`]), or all of them if it makes it with none.
+    /// which the judgement makes that bid ([`Situation::choose`]) are kept,
+    /// dealing more while they are fewer than [`ENOUGH`], or all that were
+    /// dealt first if none is found.  A bid that the judgement makes with
+    /// none of the hands in the auction's deals ([`Situation::band`]) shows
+    /// only its length, so all the hands dealt stand for it.
     fn partners(&self, held: Cards) -> Arc<Vec<HandValuation>> {
         if let Some(partners) = self.dealt.lock().unwrap().get(&held) {
             return partners.clone();
@@ -452,21 +461,27 @@ impl Situation {
         (self.seed, held).hash(&mut hasher);
         let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
-        let mut partners = Vec::new();
-        for bounds in [[partner, right, left], [partner, &any, &any], [&any; 3]] {
+        let mut deal = |bounds| deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+        let (mut bounds, mut partners) = ([partner, right, left], Vec::new());
+        for looser in [bounds, [partner, &any, &any], [&any; 3]] {
             if partners.is_empty() {
-                partners = deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+                (bounds, partners) = (looser, deal(looser));
             }
         }
         if let Kind::Respond { bidder } = &self.kind {
-            let mut worked = Worked::default();
-            let making: Vec<HandValuation> = partners
-                .iter()
-                .filter(|hand| bidder.call_with(hand, &mut worked) == self.theirs)
-                .copied()
-                .collect();
-            if !making.is_empty() {
-                partners = making;
+            if bidder.band(self.theirs).is_some() {
+                let mut worked = Worked::default();
+                let mut makes = |hand: &HandValuation| bidder.choose(&bidder.weigh_in_auction(hand, &mut worked), hand.hcp) == self.theirs;
+                let mut making: Vec<HandValuation> = partners.iter().copied().filter(&mut makes).collect();
+                for _ in 1..DEALINGS {
+                    if making.len() >= ENOUGH {
+                        break;
+                    }
+                    making.extend(deal(bounds).into_iter().filter(&mut makes));
+                }
+                if !making.is_empty() {
+                    partners = making;
+                }
             }
         }
         let partners = Arc::new(partners);
@@ -478,11 +493,10 @@ impl Situation {
         partners
     }
 
-    /// The call that the judgement, weighing against partner's hands in the
-    /// auction's deals ([`Situation::public`]), makes with a hand of
-    /// `values`.
-    fn call_with(&self, values: &HandValuation, worked: &mut Worked) -> Bid {
-        best_of(&self.weigh_over(values, &self.public().partners, None, worked))
+    /// [`Situation::weigh_over`] partner's hands in the auction's deals
+    /// ([`Situation::public`]), for a hand of `values`.
+    fn weigh_in_auction(&self, values: &HandValuation, worked: &mut Worked) -> Vec<Weighed> {
+        self.weigh_over(values, &self.public().partners, None, worked)
     }
 
     /// The call that the judgement, weighing against partner's hands in the
@@ -493,7 +507,7 @@ impl Situation {
         let Kind::Compete { chosen, .. } = &self.kind else { unreachable!("only a bid against the opponents is read by the hands that make it") };
         chosen.get_or_init(|| {
             let mut worked = Worked::default();
-            self.public().seats.iter().map(|seat| self.call_with(seat, &mut worked)).collect()
+            self.public().seats.iter().map(|seat| best_of(&self.weigh_in_auction(seat, &mut worked))).collect()
         })
     }
 
