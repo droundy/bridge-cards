@@ -737,17 +737,28 @@ impl Cards {
             ])
         };
         let protected = self.suit_protected_high_card_points(lengths);
+        let (aces, kings, queens) = ((self.bits >> 14) & LANES, (self.bits >> 13) & LANES, (self.bits >> 12) & LANES);
+        // A void is a suit with no card, a singleton a suit with a card but not two.
+        let void = lanes_at_least(lengths, 1) ^ LANES;
+        let singleton = lanes_at_least(lengths, 1) & (lanes_at_least(lengths, 2) ^ LANES);
+        let first = aces | void;
         HandValuation {
             hcp,
             shcp: sum_lanes(protected + shortage_lanes(lengths, 3)) as u8,
             nltc2: self.new_losing_trick_count2(lengths) as u8,
-            aces: sum_lanes((self.bits >> 14) & LANES) as u8,
-            kings: sum_lanes((self.bits >> 13) & LANES) as u8,
+            aces: sum_lanes(aces) as u8,
+            kings: sum_lanes(kings) as u8,
             lhcp: hcp + sum_lanes(excess_lanes(lengths, 4)) as u8,
             length: per_suit(lengths),
             hcp_in_suit: per_suit(hcp_in_suit),
             hcp_outside_suit: per_suit(hcp_outside_suit),
             unprotected_in_suit: per_suit(hcp_in_suit - protected),
+            ace_in_suit: per_suit(aces),
+            king_in_suit: per_suit(kings),
+            queen_in_suit: per_suit(queens),
+            first_round_control: per_suit(first),
+            second_round_control: per_suit(first | kings | singleton),
+            keycards: per_suit(sum_lanes(aces) as u64 * LANES + kings),
         }
     }
 }
@@ -768,6 +779,11 @@ fn values_by_definition(cards: Cards) -> HandValuation {
         v.hcp += hcp;
         v.aces += has(14) as u8;
         v.kings += has(13) as u8;
+        v.ace_in_suit[suit] = has(14) as u8;
+        v.king_in_suit[suit] = has(13) as u8;
+        v.queen_in_suit[suit] = has(12) as u8;
+        v.first_round_control[suit] = (has(14) || len == 0) as u8;
+        v.second_round_control[suit] = (has(14) || has(13) || len <= 1) as u8;
         long += len.saturating_sub(4);
         short += 3u8.saturating_sub(len);
         let mut in_suit = 4 * has(14) as u8 + has(13) as u8;
@@ -791,6 +807,8 @@ fn values_by_definition(cards: Cards) -> HandValuation {
     }
     for suit in Suit::ALL {
         v.hcp_outside_suit[suit] = v.hcp - v.hcp_in_suit[suit];
+        // Roman Key Card Blackwood with this suit as trumps: the four aces and its king.
+        v.keycards[suit] = v.aces + v.king_in_suit[suit];
     }
     v.lhcp = v.hcp + long;
     v.shcp = protected + short;
@@ -1254,6 +1272,23 @@ pub struct HandValuation {
     /// 2 of a singleton king or queen, 1 of a singleton jack or of a
     /// doubleton king, queen or jack
     pub unprotected_in_suit: PerSuit<u8>,
+    /// Whether the hand has the ace of the suit (0 or 1)
+    pub ace_in_suit: PerSuit<u8>,
+    /// Whether the hand has the king of the suit (0 or 1)
+    pub king_in_suit: PerSuit<u8>,
+    /// Whether the hand has the queen of the suit (0 or 1)
+    pub queen_in_suit: PerSuit<u8>,
+    /// Whether the hand has first-round control of the suit: the ace, or a
+    /// void (0 or 1).  Several of these in one number let a bound say "ace
+    /// or void", as a cue bid does, with a minimum of 1.
+    pub first_round_control: PerSuit<u8>,
+    /// Whether the hand has second-round control of the suit: the king or a
+    /// singleton, or first-round control (0 or 1)
+    pub second_round_control: PerSuit<u8>,
+    /// The key cards for Roman Key Card Blackwood with the suit as trumps
+    /// (0 to 5): the four aces, and the king of the suit.  Unlike the other
+    /// counts of a suit, it counts the whole hand's aces.
+    pub keycards: PerSuit<u8>,
 }
 
 impl HandValuation {
@@ -1269,6 +1304,12 @@ impl HandValuation {
         hcp_in_suit: PerSuit { internal: [10; 4] },
         hcp_outside_suit: PerSuit { internal: [30; 4] },
         unprotected_in_suit: PerSuit { internal: [2; 4] },
+        ace_in_suit: PerSuit { internal: [1; 4] },
+        king_in_suit: PerSuit { internal: [1; 4] },
+        queen_in_suit: PerSuit { internal: [1; 4] },
+        first_round_control: PerSuit { internal: [1; 4] },
+        second_round_control: PerSuit { internal: [1; 4] },
+        keycards: PerSuit { internal: [5; 4] },
     };
     /// The lowest possible valuation
     pub const MIN: HandValuation = HandValuation {
@@ -1282,6 +1323,12 @@ impl HandValuation {
         hcp_in_suit: PerSuit { internal: [0; 4] },
         hcp_outside_suit: PerSuit { internal: [0; 4] },
         unprotected_in_suit: PerSuit { internal: [0; 4] },
+        ace_in_suit: PerSuit { internal: [0; 4] },
+        king_in_suit: PerSuit { internal: [0; 4] },
+        queen_in_suit: PerSuit { internal: [0; 4] },
+        first_round_control: PerSuit { internal: [0; 4] },
+        second_round_control: PerSuit { internal: [0; 4] },
+        keycards: PerSuit { internal: [0; 4] },
     };
     /// Am I between `min` and `max`, exceeding `max` on no parameter and
     /// exceeded by `min` on none?
@@ -1302,6 +1349,12 @@ impl HandValuation {
             || self.hcp_in_suit.exceeds(upper.hcp_in_suit)
             || self.hcp_outside_suit.exceeds(upper.hcp_outside_suit)
             || self.unprotected_in_suit.exceeds(upper.unprotected_in_suit)
+            || self.ace_in_suit.exceeds(upper.ace_in_suit)
+            || self.king_in_suit.exceeds(upper.king_in_suit)
+            || self.queen_in_suit.exceeds(upper.queen_in_suit)
+            || self.first_round_control.exceeds(upper.first_round_control)
+            || self.second_round_control.exceeds(upper.second_round_control)
+            || self.keycards.exceeds(upper.keycards)
     }
     /// Min of both
     #[inline]
@@ -1318,6 +1371,12 @@ impl HandValuation {
             hcp_in_suit: self.hcp_in_suit.min_with(other.hcp_in_suit),
             hcp_outside_suit: self.hcp_outside_suit.min_with(other.hcp_outside_suit),
             unprotected_in_suit: self.unprotected_in_suit.min_with(other.unprotected_in_suit),
+            ace_in_suit: self.ace_in_suit.min_with(other.ace_in_suit),
+            king_in_suit: self.king_in_suit.min_with(other.king_in_suit),
+            queen_in_suit: self.queen_in_suit.min_with(other.queen_in_suit),
+            first_round_control: self.first_round_control.min_with(other.first_round_control),
+            second_round_control: self.second_round_control.min_with(other.second_round_control),
+            keycards: self.keycards.min_with(other.keycards),
         }
     }
     /// Max of both
@@ -1335,6 +1394,12 @@ impl HandValuation {
             hcp_in_suit: self.hcp_in_suit.max_with(other.hcp_in_suit),
             hcp_outside_suit: self.hcp_outside_suit.max_with(other.hcp_outside_suit),
             unprotected_in_suit: self.unprotected_in_suit.max_with(other.unprotected_in_suit),
+            ace_in_suit: self.ace_in_suit.max_with(other.ace_in_suit),
+            king_in_suit: self.king_in_suit.max_with(other.king_in_suit),
+            queen_in_suit: self.queen_in_suit.max_with(other.queen_in_suit),
+            first_round_control: self.first_round_control.max_with(other.first_round_control),
+            second_round_control: self.second_round_control.max_with(other.second_round_control),
+            keycards: self.keycards.max_with(other.keycards),
         }
     }
     /// Modify self to have hcp
@@ -1491,4 +1556,26 @@ fn exceeds_compares_each_field_with_itself() {
     };
     assert!(!lower.exceeds(hand));
     assert!(HandValuation { shcp: 15, ..lower }.exceeds(hand));
+}
+
+#[test]
+fn controls_and_key_cards_are_counted_by_suit() {
+    // Spades: the king and queen, hearts: a singleton, diamonds: the ace, clubs: a void.
+    let hand: Cards = "S KQ432 H 5 D A9876 C -".parse().unwrap();
+    let v = hand.values();
+    assert_eq!(v.ace_in_suit, [0, 1, 0, 0].into());
+    assert_eq!(v.king_in_suit, [0, 0, 0, 1].into());
+    assert_eq!(v.queen_in_suit, [0, 0, 0, 1].into());
+    assert_eq!(v.first_round_control, [1, 1, 0, 0].into());
+    assert_eq!(v.second_round_control, [1, 1, 1, 1].into());
+    // One ace, and the king of spades only counts with spades as trumps.
+    assert_eq!(v.keycards, [1, 1, 1, 2].into());
+    // A hand with no controls in a suit it has length in.
+    let v = "S J432 H Q32 D 9876 C 5".parse::<Cards>().unwrap().values();
+    assert_eq!(v.first_round_control, [0, 0, 0, 0].into());
+    assert_eq!(v.second_round_control, [1, 0, 0, 0].into());
+    assert_eq!(v.keycards, [0, 0, 0, 0].into());
+    // The bounds hold them like any other count.
+    let cue = HandValuation { first_round_control: [0, 0, 0, 1].into(), ..HandValuation::MIN };
+    assert!(cue.exceeds(hand.values()) && !cue.exceeds("S A432 H 5 D K9876 C -".parse::<Cards>().unwrap().values()));
 }

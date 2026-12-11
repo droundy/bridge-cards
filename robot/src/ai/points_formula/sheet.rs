@@ -3,7 +3,7 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -16,13 +16,17 @@ struct Side {
     /// side's trumps (6 or fewer, 7, 8, 9, 10 or more), and at notrump (up to
     /// the three level).
     levels: Vec<([i32; 5], Option<i32>)>,
+    /// For each number of tricks from [`FEWEST_TRICKS`] to 6, below the one
+    /// level, for the chances of going down several: the number and its
+    /// thresholds at a suit, as for `levels`, and at notrump.
+    fewer: Vec<(usize, [i32; 5], i32)>,
 }
 
 /// A hand counted for an example: its count for four spades and for three
 /// notrump, and the chance of each.
 struct Example {
     hand: Cards,
-    partner_hcp: u8,
+    partner: Cards,
     spades: f64,
     spades_threshold: i32,
     spades_percent: f64,
@@ -41,6 +45,8 @@ pub struct Sheet {
     /// The chance of making, in percent, when a count at notrump is half a
     /// point below the threshold.
     half_below: f64,
+    /// What a player adds when partner may hold more trumps than shown.
+    unshown: f64,
     example: Example,
 }
 
@@ -77,11 +83,18 @@ impl Sheet {
                     (suit, threshold(Play::Real, ours, None, tricks))
                 })
                 .collect(),
+            fewer: (FEWEST_TRICKS..7)
+                .map(|tricks| {
+                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
+                    (tricks, suit, threshold(Play::Real, ours, None, tricks).unwrap())
+                })
+                .collect(),
         };
         Sheet {
             sides: [side(true), side(false)],
             offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
             half_below: 100.0 * chance_by_offset(-0.5),
+            unshown: f64::from(super::UNSHOWN_TRUMPS),
             example: Example::new(),
         }
     }
@@ -96,7 +109,7 @@ impl Default for Sheet {
 impl Example {
     fn new() -> Self {
         let hand: Cards = "S AK52 H QJ93 D K C 8652".parse().unwrap();
-        let partner: Cards = "S QJ43 H K2 D A752 C J43".parse().unwrap();
+        let partner: Cards = "S QJ43 H K2 D Q752 C A43".parse().unwrap();
         let knowledge = Knowledge::exact(hand, partner);
         let spades = count(Counting::Whole, &knowledge, Some(Suit::Spades), Declarer::Me);
         let notrump = count(Counting::Whole, &knowledge, None, Declarer::Me);
@@ -105,7 +118,7 @@ impl Example {
         let percent = |count: f64, threshold: i32| (100.0 * chance_by_offset(count - f64::from(threshold))).round();
         Example {
             hand,
-            partner_hcp: partner.values().hcp,
+            partner,
             spades,
             spades_threshold,
             spades_percent: percent(spades, spades_threshold),
@@ -117,7 +130,7 @@ impl Example {
 }
 
 /// A count or a chance as the sheet writes it: a whole number and any
-/// eighths of one, as 26⅞.
+/// eighths of one, as 26½.
 fn number(x: f64) -> String {
     super::in_eighths(x)
 }
@@ -145,13 +158,13 @@ mod tests {
     #[test]
     fn the_sheets_example_counts_as_it_says() {
         let example = &Sheet::new().example;
-        // 13 and 11 high-card points, partner's fourth spade, the singleton
-        // diamond, less the singleton king.
-        assert_eq!((13, 11), (example.hand.values().hcp, example.partner_hcp));
-        assert_eq!(13.0 + 11.0 + 1.0 + 2.0 - 1.0 + 0.875, example.spades);
-        assert_eq!(13.0 + 11.0 - 1.0, example.notrump);
-        assert_eq!((26, 62.0), (example.spades_threshold, example.spades_percent));
-        assert_eq!((24, 36.0), (example.notrump_threshold, example.notrump_percent));
+        // 13 and 12 high-card points; the singleton diamond and partner's
+        // fourth spade.
+        assert_eq!((13, 12), (example.hand.values().hcp, example.partner.values().hcp));
+        assert_eq!(13.0 + 12.0 + 3.0 + 1.0, example.spades);
+        assert_eq!(13.0 + 12.0, example.notrump);
+        assert_eq!((26, 85.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((24, 63.0), (example.notrump_threshold, example.notrump_percent));
         assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }
 }

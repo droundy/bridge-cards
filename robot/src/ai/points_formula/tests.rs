@@ -14,12 +14,41 @@ fn the_normal_curve_is_right() {
 #[test]
 fn honours_and_short_suits_count_as_the_tables_say() {
     let hand: Cards = "S K H Q2 D J9876 C A98765".parse().unwrap();
-    let unprotected = amounts(&hand.values(), &HandValuation::MIN, None, true)[Part::Unprotected as usize];
+    let unprotected = amounts(&hand.values(), &HandValuation::MIN, &HandValuation::MAX, None, true)[Part::Unprotected as usize];
     assert_eq!(3, unprotected, "2 of the singleton king and 1 of the doubleton queen");
-    // A void counts only with two trumps, a singleton from three, a doubleton from four.
-    assert_eq!([0, 1, 2, 3], [1, 2, 3, 4].map(|trumps| whole_short_points(trumps, 0)));
-    assert_eq!([0, 0, 1, 2], [1, 2, 3, 4].map(|trumps| whole_short_points(trumps, 1)));
-    assert_eq!([0, 0, 0, 1], [1, 2, 3, 4].map(|trumps| whole_short_points(trumps, 2)));
+    // With four trumps a doubleton is 1½, a singleton 3 and a void 4½, each
+    // less 1 for each trump fewer.
+    assert_eq!([3, 5, 7, 9], [1, 2, 3, 4].map(|trumps| short_halves(trumps, 0)));
+    assert_eq!([0, 2, 4, 6], [1, 2, 3, 4].map(|trumps| short_halves(trumps, 1)));
+    assert_eq!([0, 0, 1, 3], [1, 2, 3, 4].map(|trumps| short_halves(trumps, 2)));
+}
+
+#[test]
+fn each_part_counts_what_it_says() {
+    // Spades are trumps.  I hold the king and queen of hearts opposite a
+    // singleton, and partner the ace of diamonds opposite my void.
+    let mine: Cards = "S AK432 H KQ32 C 5432".parse().unwrap();
+    let partner: Cards = "S QJ65 H 4 D A5432 C A76".parse().unwrap();
+    let (mine, partner) = (mine.values(), partner.values());
+    let mut shown = HandValuation::MAX;
+    shown.length[Suit::Hearts] = 1;
+    let of = |shown: &HandValuation, part: Part| amounts(&mine, &partner, shown, Some(Suit::Spades), true)[part as usize];
+    // My void with five trumps, and partner's singleton with four once it has
+    // been shown.
+    assert_eq!((9, 6), (of(&shown, Part::Short), of(&shown, Part::PartnerShort)));
+    assert_eq!(0, of(&HandValuation::MAX, Part::PartnerShort));
+    // Partner's ace opposite my void, and once the singleton is shown, the
+    // king and queen opposite it.
+    assert_eq!((1, 3), (of(&HandValuation::MAX, Part::Unneeded), of(&shown, Part::Unneeded)));
+    assert_eq!(1, of(&shown, Part::PartnerTrumps));
+    assert_eq!((0, 0), (of(&shown, Part::Unprotected), of(&shown, Part::PartnerUnprotected)));
+    // 12 and 11 high-card points, 4½ for my void and 1 for partner's fourth
+    // trump, with 3 more for the singleton once shown; and for a slam, less
+    // what could have been ruffed.
+    let count = |shown| whole_count(&mine, &partner, shown, Some(Suit::Spades), true);
+    assert_eq!((23.0 + 4.5 + 1.0, 23.0 + 4.5 + 1.0 + 3.0), (count(&HandValuation::MAX), count(&shown)));
+    let slam = |shown| slam_count(&mine, &partner, shown, Some(Suit::Spades), true);
+    assert_eq!((23.0 + 5.5 - 1.0, 23.0 + 8.5 - 3.0), (slam(&HandValuation::MAX), slam(&shown)));
 }
 
 #[test]
@@ -44,37 +73,35 @@ fn chances_rise_with_the_tricks_lines_and_real_play_costs() {
     assert!(game(Counting::Hcp, Play::Real) < game(Counting::Hcp, Play::DoubleDummy));
     // In whole points real play raises the thresholds, but not always by
     // enough to round to another.
-    assert_eq!(Some(25), threshold(Play::DoubleDummy, true, Some(8), 10));
-    assert_eq!(Some(26), threshold(Play::Real, true, Some(8), 10));
+    assert_eq!(Some(24), threshold(Play::DoubleDummy, true, Some(10), 10));
+    assert_eq!(Some(25), threshold(Play::Real, true, Some(10), 10));
     assert_eq!(Some(24), threshold(Play::Real, true, None, 9));
     assert_eq!(Some(24), threshold(Play::DoubleDummy, true, None, 9));
-    // Partner's four trumps add 1, my doubleton diamond with four trumps 1,
-    // and my ace and king of trumps ⅞.
-    assert_eq!(25.875, count(Counting::Whole, &knowledge, spades, Declarer::Me));
-    // Against their hearts my four of our six are a stack of one, and my
-    // queen and jack of them take ⅜ more.
-    assert_eq!(17.0 - 1.0 - 0.375, count(Counting::Whole, &knowledge, Some(Suit::Hearts), Declarer::Left));
+    // My doubleton adds 1½ and partner's fourth trump 1.
+    assert_eq!(25.5, count(Counting::Whole, &knowledge, spades, Declarer::Me));
+    // Against their hearts my four of our six are a stack of one.
+    assert_eq!(17.0 - 1.0, count(Counting::Whole, &knowledge, Some(Suit::Hearts), Declarer::Left));
 }
 
 #[test]
 fn the_bidder_weighs_what_the_sheet_prints() {
     let row: Vec<u8> = (-SHEET_OFFSETS..=SHEET_OFFSETS).map(percent_by_offset).collect();
-    assert_eq!(vec![1, 2, 4, 8, 14, 24, 36, 50, 64, 76, 86, 92, 96, 98, 99], row);
-    assert_eq!((1, 99), (percent_by_offset(-20), percent_by_offset(20)));
+    assert_eq!(vec![0, 1, 2, 4, 8, 15, 25, 37, 50, 63, 75, 85, 92, 96, 98, 99, 100], row);
+    assert_eq!((0, 100), (percent_by_offset(-20), percent_by_offset(20)));
     // A count between whole points takes the chance as far between: a half
-    // between 36% and 50% is 43%.
-    assert!((chance_by_offset(-0.5) - 0.43).abs() < 1e-12);
-    // 4M on 8 trumps in real play: the line is 25.3 + 0.5, so the threshold is 26.
+    // between 37% and 50% is 43½%.
+    assert!((chance_by_offset(-0.5) - 0.435).abs() < 1e-12);
+    // 4M on 8 trumps in real play: the line is 25.9 + 0.5, so the threshold is 26.
     assert_eq!(Some(26), threshold(Play::Real, true, Some(8), 10));
     let chance = |points| chance_at(Counting::Whole, Play::Real, true, Some(8), 10, points).unwrap();
-    assert_eq!([0.08, 0.36, 0.64], [22.0, 25.0, 27.0].map(chance));
+    assert_eq!([0.08, 0.37, 0.63], [22.0, 25.0, 27.0].map(chance));
     let me: Cards = "S AK52 H QJ93 D 84 C 852".parse().unwrap();
     let partner: Cards = "S QJ43 H K2 D AK75 C 643".parse().unwrap();
     let knowledge = Knowledge::exact(me, partner);
     let spades = Some(Suit::Spades);
-    // 25⅞ is an eighth below the threshold of 26.
+    // 25½ is half a point below the threshold of 26.
     let made = chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 10).unwrap();
-    assert!((made - (0.5 - 0.14 / 8.0)).abs() < 1e-12, "{made}");
+    assert!((made - 0.435).abs() < 1e-12, "{made}");
     assert_eq!(None, chance_of_making(Counting::Whole, Play::Real, &knowledge, spades, Declarer::Me, 11));
     // The sheet prints the same thresholds and row.
     let html = format_as!(HTML, Sheet::new()).into_string();
@@ -134,7 +161,7 @@ const GROUPS: usize = 4 + 5 + 3;
 
 /// Scores the points formula, by each counting and by the sheet's thresholds
 /// and row of chances (double dummy), on the test deals (seed 0 mod 5) of the
-/// data (`datagen::records`): every seat with partner's points and trumps
+/// data (`datagen::records`): every seat with partner's hand
 /// known exactly, every declarer and strain, and every contract from the one
 /// level to game, by the log loss and the squared error of the chance of
 /// making it, double dummy as the data are; and, for each level, where a
@@ -153,7 +180,7 @@ fn score_points_formula() {
                 let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let taken = usize::from(record.tricks[declarer.seat(me)][s]);
+                        let taken = usize::from(record.tricks(declarer.seat(me))[s]);
                         for tricks in 7..=game_tricks(strain) {
                             let level = if strain.is_none() { 9 } else { 4 } + tricks - 7;
                             let groups = [kind(strain.is_none(), declarer.ours()), level];
@@ -307,13 +334,19 @@ fn score_two_stage_formula() {
                 let deals = closest(knowledge.deals(&mut rng, dealt * OVERSAMPLE), dealt, |d| replay.calls_missed(&[d[1], d[2], d[3]]));
                 let partners: Vec<Knowledge> = deals.iter().map(|d| Knowledge::exact(knowledge.hand, d[2])).collect();
                 let real = Knowledge::exact(knowledge.hand, record.hands[moment.seat + 2]);
+                let mine = knowledge.hand.values();
                 for declarer in Declarer::ALL {
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let taken = usize::from(record.tricks[declarer.seat(moment.seat)][s]);
+                        let taken = usize::from(record.tricks(declarer.seat(moment.seat))[s]);
                         for tricks in 7..=game_tricks(strain) {
-                            let formula = |counting, partner: &Knowledge| chance_of_making(counting, Play::DoubleDummy, partner, strain, declarer, tricks).unwrap();
-                            let mean = |counting| partners.iter().map(|p| formula(counting, p)).sum::<f64>() / partners.len() as f64;
-                            let chances = [mean(Counting::Hcp), mean(Counting::Whole), formula(Counting::Whole, &real)];
+                            let hcp = |p: &Knowledge| chance_of_making(Counting::Hcp, Play::DoubleDummy, p, strain, declarer, tricks).unwrap();
+                            // The whole count, told what the calls have shown of partner.
+                            let whole = |p: &Knowledge| {
+                                let count = whole_count(&mine, &p.partner.0, &knowledge.partner.1, strain, declarer.ours());
+                                chance_at(Counting::Whole, Play::DoubleDummy, declarer.ours(), p.trumps(strain, declarer), tricks, count).unwrap()
+                            };
+                            let mean = |of: &dyn Fn(&Knowledge) -> f64| partners.iter().map(of).sum::<f64>() / partners.len() as f64;
+                            let chances = [mean(&hcp), mean(&whole), whole(&real)];
                             for (by_kind, p) in sums.iter_mut().zip(chances) {
                                 by_kind[kind(strain.is_none(), declarer.ours())].chance(p, taken >= tricks);
                             }

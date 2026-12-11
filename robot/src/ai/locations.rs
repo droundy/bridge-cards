@@ -1121,15 +1121,9 @@ pub(crate) fn replayed<C>(
     (viewer as usize, game.dealer as usize, game.known_bids().len()).hash(&mut hasher);
     (std::ptr::from_ref(prior) as usize, std::ptr::from_ref(evidence) as usize).hash(&mut hasher);
     let key = hasher.finish();
+    game.dummy()?;
     let mut replay = game.without_connections();
-    replay.hands = game.original_hands;
-    replay.tricks.clear();
-    replay.played.clear();
-    replay.ns_tricks = 0;
-    replay.ew_tricks = 0;
-    replay.shown_out = crate::Seated::new([Cards::EMPTY; 4]);
-    replay.hand_done = false;
-    replay.lead = Some(game.dummy()? + 3);
+    replay.rewind_play();
     PATHS.with(|paths| {
         let mut paths = paths.borrow_mut();
         if paths.len() > 256 {

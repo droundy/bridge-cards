@@ -1,0 +1,17 @@
+[% let who = self.0.dealer; %]
+<table class="bidhistory">
+    <tr>
+        <th>[% who.name() %]</th>
+        <th>[% who.next().name() %]</th>
+        <th>[% who.next().next().name() %]</th>
+        <th>[% who.next().next().next().name() %]</th></tr>
+    [% for (round, calls) in self.0.bids.chunks(4).enumerate() {
+        %]<tr>[% for (i, &bid) in calls.iter().enumerate() {
+            if let Some(meaning) = self.0.bid_convention(&self.0.bids[..=4 * round + i]) {
+              %]<td><span class="hastooltip">[% bid %]<span class="tooltip">[% meaning %]</span></span></td>[%
+            } else {
+              %]<td>[% bid %]</td>[%
+            }
+        } %]</tr>[%
+    } %]
+</table>

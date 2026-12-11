@@ -229,7 +229,7 @@ impl Player {
             let card = Self::choose(model, rng, game, convention);
             game.play(card);
         }
-        fitted_play::contest::declarer_tricks(game)
+        game.declarer_tricks().expect("a contract to play")
     }
 }
 
@@ -272,6 +272,61 @@ pub fn deal(seed: u64) -> (Seated<Cards>, Seat) {
     (seated, dealer)
 }
 
+/// How strong two hands are for a slam, the yardstick by which slam data
+/// ([`slam_range`]) choose deals: their high-card points, and one more when
+/// they have a fit (eight cards or more in a suit), two more when one hand
+/// also has a singleton in another suit, or five more when it has a void.
+/// In the published data, the tricks of best play after the robot's opening
+/// lead make a small slam about half the time at a strength of 29, whatever
+/// the shape, and a grand slam at about 33.
+pub fn slam_strength(a: Cards, b: Cards) -> usize {
+    let fits = Suit::ALL.into_iter().filter(|&trumps| (a + b).in_suit(trumps).len() >= 8);
+    let shortest = fits
+        .flat_map(|trumps| Suit::ALL.into_iter().filter(move |&s| s != trumps))
+        .map(|s| a.in_suit(s).len().min(b.in_suit(s).len()))
+        .min();
+    let shape = match shortest {
+        None => 0,
+        Some(0) => 5,
+        Some(1) => 2,
+        Some(_) => 1,
+    };
+    a.high_card_points() + b.high_card_points() + shape
+}
+
+/// The weakest side ([`slam_strength`]) that slam data choose.
+pub const SLAM_WEAKEST: usize = 26;
+
+/// The weakest side ([`slam_strength`]) that slam data always choose.
+pub const SLAM_ALWAYS: usize = 33;
+
+/// The chance that slam data choose a deal whose strong side has `strength`
+/// ([`slam_strength`]): none below [`SLAM_WEAKEST`], always from
+/// [`SLAM_ALWAYS`], and in between 1.45 to the power of the strength less
+/// [`SLAM_ALWAYS`].  Each point of strength is about 1.45 times as common as
+/// the next, so this chooses about as many deals of each strength from 26
+/// to 33, where the published data have most of the weaker ones and few of
+/// the stronger, and about one seed in ten.
+pub fn slam_chance(strength: usize) -> f64 {
+    if strength < SLAM_WEAKEST {
+        0.0
+    } else {
+        1.45f64.powi(strength.min(SLAM_ALWAYS) as i32 - SLAM_ALWAYS as i32)
+    }
+}
+
+/// The side of `hands` that is in slam range, as its two seats, with the
+/// chance that slam data choose it ([`slam_chance`]): the stronger side by
+/// [`slam_strength`], if it is at least [`SLAM_WEAKEST`].  It looks at the
+/// hands alone, never at the tricks they take, so that data chosen by it give
+/// the chance of the tricks given the hands without bias.
+pub fn slam_range(hands: Seated<Cards>) -> Option<([Seat; 2], f64)> {
+    let strength = |[a, b]: [Seat; 2]| slam_strength(hands[a], hands[b]);
+    let side = [[Seat::South, Seat::North], [Seat::West, Seat::East]].into_iter().max_by_key(|&side| strength(side))?;
+    let chance = slam_chance(strength(side));
+    (chance > 0.0).then_some((side, chance))
+}
+
 /// The auction that `table` bids with `hands` from `dealer`, cut short with
 /// passes after 60 calls.
 pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> Vec<Bid> {
@@ -289,6 +344,31 @@ pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> 
 /// each of [`STRAINS`], and how they were scored: `"played"` out by the
 /// play model, or `"double dummy after the lead"`.
 pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> serde_json::Value {
+    record(seed, system, player, &SEATS)
+}
+
+/// The record of the deal of `seed` as [`deal_record`] writes it, if slam
+/// data choose the deal ([`slam_range`], by a number drawn from the seed),
+/// with the tricks of only the strong side's two declarers, `"selected":
+/// "slam range"` to say that the deal was chosen, and the `"chance"` that it
+/// was.  Such data are not a sample of all deals, but the tricks that each
+/// deal's hands take are as unbiased as in any other, and weighing each deal
+/// by one over its chance gives back the mix of all deals.
+pub fn slam_record(seed: u64, system: BiddingSystem, player: &mut Player) -> Option<serde_json::Value> {
+    use rand::Rng;
+    let (side, chance) = slam_range(deal(seed).0)?;
+    // A stream of its own, so that the draw is not the deal's.
+    if rand::rngs::StdRng::seed_from_u64(seed ^ 0x51a3_c0de_51a3_c0de).gen::<f64>() >= chance {
+        return None;
+    }
+    let mut record = record(seed, system, player, &side);
+    record["selected"] = serde_json::json!("slam range");
+    record["chance"] = serde_json::json!(chance);
+    Some(record)
+}
+
+/// The record of [`deal_record`], with the tricks of `declarers` only.
+fn record(seed: u64, system: BiddingSystem, player: &mut Player, declarers: &[Seat]) -> serde_json::Value {
     // The same seed gives the same record, whichever thread makes it.
     player.rng = rand::rngs::StdRng::seed_from_u64(seed);
     let (hands, dealer) = deal(seed);
@@ -300,22 +380,22 @@ pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> ser
         // there.  Then one strain is solved at a time, for all four of its
         // declarers, so that only one solver's table of the deal's positions
         // is kept at once.  Some deals' tables take hundreds of megabytes.
-        let leads: Vec<Vec<Card>> = SEATS
+        let leads: Vec<Vec<Card>> = declarers
             .iter()
             .map(|&declarer| STRAINS.iter().map(|&strain| player.opening_lead(hands, system, dealer, &bids, declarer, strain)).collect())
             .collect();
-        let mut taken = vec![vec![0; STRAINS.len()]; SEATS.len()];
+        let mut taken = vec![vec![0; STRAINS.len()]; declarers.len()];
         for (s, &strain) in STRAINS.iter().enumerate() {
             let mut solver = bridge_solver::DoubleDummy::new(strain);
-            for (d, &declarer) in SEATS.iter().enumerate() {
+            for (d, &declarer) in declarers.iter().enumerate() {
                 taken[d][s] = after_the_lead(hands, declarer, leads[d][s], &mut solver);
             }
         }
-        for (declarer, taken) in SEATS.iter().zip(taken) {
+        for (declarer, taken) in declarers.iter().zip(taken) {
             tricks.insert(declarer.name().to_string(), serde_json::json!(taken));
         }
     } else {
-        for declarer in SEATS {
+        for &declarer in declarers {
             let taken: Vec<usize> =
                 STRAINS.iter().map(|&strain| player.tricks(hands, system, dealer, &bids, declarer, strain)).collect();
             tricks.insert(declarer.name().to_string(), serde_json::json!(taken));
@@ -381,12 +461,36 @@ pub(crate) struct Record {
     pub auction: Vec<Bid>,
     #[serde(deserialize_with = "read::hands")]
     pub hands: Seated<Cards>,
-    #[serde(deserialize_with = "read::by_seat")]
-    pub tricks: Seated<[u8; 5]>,
+    /// The tricks that each seat takes as declarer, by [`STRAINS`], for the
+    /// seats that were solved: all four, or the strong side's two in a deal
+    /// of slam data.
+    #[serde(rename = "tricks", deserialize_with = "read::solved")]
+    pub declared: Seated<Option<[u8; 5]>>,
+    /// The chance that slam data chose the deal ([`slam_record`]), if it
+    /// was chosen so.
+    #[serde(default)]
+    pub chance: Option<f64>,
 }
 
 #[cfg(test)]
 impl Record {
+    /// The tricks that `seat` takes as declarer in each of [`STRAINS`], if
+    /// it was solved.
+    pub fn solved(&self, seat: Seat) -> Option<&[u8; 5]> {
+        self.declared[seat].as_ref()
+    }
+
+    /// [`Record::solved`], for the code that reads data of all four seats.
+    pub fn tricks(&self, seat: Seat) -> &[u8; 5] {
+        self.solved(seat).expect("this deal has only some seats' tricks (slam data)")
+    }
+
+    /// How much the deal counts for the mix of all deals: one over the
+    /// chance that slam data chose it, or 1 for a deal that was not chosen.
+    pub fn weight(&self) -> f64 {
+        self.chance.map_or(1.0, |chance| 1.0 / chance)
+    }
+
     /// Whether the deal is one of the test deals, those that nothing is
     /// fitted to: seed 0 mod 5.
     pub fn is_test(&self) -> bool {
@@ -409,10 +513,39 @@ pub(crate) fn records() -> Vec<Record> {
         println!("TRICKS_DATA is not set, so reading the published data");
         return published_records();
     };
-    let texts: Vec<String> = paths
-        .split(',')
+    records_in(&paths)
+}
+
+/// Every deal of the files that `paths` names, separated by commas, in order.
+/// A file name may have one `*` in its last part, standing for any text, as
+/// in `target/slam-data/full-*.jsonl`, for all the files of that directory
+/// that match, in the order of their names.  It panics if a name matches no
+/// file, or if there are no names, so that a mistyped one is not taken for
+/// data with no deals.
+#[cfg(test)]
+pub(crate) fn records_in(paths: &str) -> Vec<Record> {
+    let mut files = Vec::new();
+    for path in paths.split(',').map(str::trim).filter(|path| !path.is_empty()) {
+        let (dir, name) = path.rsplit_once('/').unwrap_or((".", path));
+        match name.split_once('*') {
+            None => files.push(path.to_string()),
+            Some((prefix, suffix)) => {
+                let mut found: Vec<String> = std::fs::read_dir(dir)
+                    .unwrap_or_else(|e| panic!("{dir}: {e}"))
+                    .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                    .filter(|file| file.len() >= prefix.len() + suffix.len() && file.starts_with(prefix) && file.ends_with(suffix))
+                    .map(|file| format!("{dir}/{file}"))
+                    .collect();
+                assert!(!found.is_empty(), "no file matches {path}");
+                found.sort();
+                files.extend(found);
+            }
+        }
+    }
+    assert!(!files.is_empty(), "no data files in {paths:?}");
+    let texts: Vec<String> = files
+        .iter()
         .map(|path| {
-            let path = path.trim();
             let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
             if path.ends_with(".gz") { gunzip(&bytes) } else { String::from_utf8(bytes).unwrap() }
         })
@@ -424,7 +557,7 @@ pub(crate) fn records() -> Vec<Record> {
 #[cfg(test)]
 fn records_of(text: &str) -> Vec<Record> {
     use rayon::prelude::*;
-    let lines: Vec<&str> = text.lines().collect();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     lines.par_iter().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
@@ -506,6 +639,13 @@ mod read {
         parse_seat(text).ok_or_else(|| D::Error::custom(format!("no seat {text}")))
     }
 
+    /// The tricks of the seats that have them, by the seats' letters.
+    pub fn solved<'de, D: Deserializer<'de>>(d: D) -> Result<Seated<Option<[u8; 5]>>, D::Error> {
+        let mut by_letter = HashMap::<&str, [u8; 5]>::deserialize(d)?;
+        let mut take = |seat: Seat| by_letter.remove(seat.name());
+        Ok(Seated::new([take(SEATS[0]), take(SEATS[1]), take(SEATS[2]), take(SEATS[3])]))
+    }
+
     /// Calls separated by spaces.
     pub fn calls<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Bid>, D::Error> {
         <&str>::deserialize(d)?.split(' ').map(|c| parse_call(c).ok_or_else(|| D::Error::custom(format!("no call {c}")))).collect()
@@ -584,6 +724,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn slam_strength_counts_points_and_shortness_beside_a_fit() {
+        let hand = |text: &str| -> Cards { text.parse().unwrap() };
+        // 29 points, no fit.
+        let (a, b) = (hand("S AK2 H KQ2 D A32 C 5432"), hand("S QJ3 H A43 D KQ4 C J76"));
+        assert_eq!(29, slam_strength(a, b));
+        // 24 points and eight spades: one more.
+        let (a, b) = (hand("S AK432 H KQ2 D A3 C 543"), hand("S Q65 H A43 D Q54 C 8762"));
+        assert_eq!(25, slam_strength(a, b));
+        // A singleton beside the fit: two more.
+        let (a, b) = (hand("S AK432 H KQ2 D A32 C 5"), hand("S Q65 H A43 D Q54 C 8762"));
+        assert_eq!(26, slam_strength(a, b));
+        // A void beside the fit: five more.
+        let (a, b) = (hand("S AK432 H KQ32 D A532 C -"), hand("S Q65 H A43 D Q54 C 8762"));
+        assert_eq!(29, slam_strength(a, b));
+        // A singleton in the trump suit itself counts only as the fit.
+        let (a, b) = (hand("S 2 H KQ32 D A532 C AK32"), hand("S AKQ6543 H A4 D Q4 C 87"));
+        assert_eq!(32, slam_strength(a, b));
+        assert_eq!(0.0, slam_chance(SLAM_WEAKEST - 1));
+        assert_eq!(1.0, slam_chance(SLAM_ALWAYS));
+        assert_eq!(1.0, slam_chance(37));
+        assert!(slam_chance(SLAM_WEAKEST) > 0.07 && slam_chance(SLAM_WEAKEST) < 0.08);
+    }
+
+    #[test]
+    fn slam_data_choose_about_one_seed_in_ten() {
+        let chosen: f64 = (0..20_000).filter_map(|seed| slam_range(deal(seed).0)).map(|(_, chance)| chance).sum();
+        let fraction = chosen / 20_000.0;
+        assert!(fraction > 0.09 && fraction < 0.12, "{fraction}");
     }
 
     #[test]

@@ -12,6 +12,14 @@ use rand::rngs::StdRng;
 #[cfg(test)]
 use rand::{Rng, SeedableRng};
 
+/// The mean of `values` and its standard error.
+#[cfg(test)]
+pub(crate) fn mean_and_error(values: &[f64]) -> (f64, f64) {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt())
+}
+
 /// For each choice, each candidate's entries and its value to the one who
 /// chooses, the more the better.
 #[cfg(test)]
