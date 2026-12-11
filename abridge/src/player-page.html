@@ -33,6 +33,7 @@
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
+        note_finished_hand();
     };
     ws.onclose = function (event) {
         console.log('disconnected');
@@ -46,6 +47,54 @@
     };
     function send_message(action) {
         ws.send(action);
+    }
+    // The last hand that was finished here, which the robots can be asked
+    // about even after the table has redealt.  Their answer is shown outside
+    // of #main, which the server replaces, and is worked out here in the
+    // browser by a worker, so that the server does none of it.  The hand is
+    // kept for the tab, since a lost connection reloads the page.
+    const kept = 'finished ' + location.pathname;
+    var finished = JSON.parse(sessionStorage.getItem(kept));
+    var robots = null;
+    function note_finished_hand() {
+        const done = document.querySelector('#main template.finished-hand');
+        if (!done) { return; }
+        // A finished hand is sent as the same text however often it is sent.
+        if (finished && finished.game === done.dataset.game) { return; }
+        finished = { game: done.dataset.game, seat: done.dataset.seat };
+        sessionStorage.setItem(kept, JSON.stringify(finished));
+        offer_robots();
+    }
+    function show_comparison(html) {
+        document.getElementById('compare').innerHTML = html;
+    }
+    function offer_robots(trouble) {
+        show_comparison((trouble ? '<p>' + trouble + '</p>' : '') +
+            '<p><button onclick="ask_robots()">How did the robots do?</button></p>');
+    }
+    function robots_failed(error) {
+        console.log('the robots failed:', error);
+        if (robots) { robots.terminate(); }
+        robots = null;
+        offer_robots('The robots could not play that hand.');
+    }
+    function ask_robots() {
+        show_comparison('<p>The robots are playing it&hellip;</p>');
+        if (!robots) {
+            robots = new Worker('/compare-worker.js', { type: 'module' });
+            robots.onerror = robots_failed;
+            robots.onmessage = function (event) {
+                // An answer about an older hand is of no interest now.
+                if (event.data.game !== finished.game) { return; }
+                if (event.data.error) { return robots_failed(event.data.error); }
+                show_comparison('<p><strong>Last hand, as the robots had it</strong> ' +
+                    '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
+            };
+        }
+        show_robots();
+    }
+    function show_robots(row, step) {
+        robots.postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
     var timer;
     function sendname() {
@@ -65,6 +114,11 @@
     <button class="robots" onclick="window.open(window.location.origin + window.location.pathname + '/robot','newwindow', 'width=300,height=250')">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
     <main id="main">[% self.0 %]</main>
+    <section id="compare"></section>
+    <script>
+        if (finished) { offer_robots(); }
+        note_finished_hand();
+    </script>
 </body>
 
 </html>

@@ -638,3 +638,55 @@ async fn a_websocket_takes_its_seat_with_its_name() {
     let _east = connect(addr, "t/east/ws").await;
     assert_eq!(shown, game.read().await.names[Seat::East]);
 }
+
+#[tokio::test]
+async fn the_robots_files_are_sent_only_when_they_change() {
+    let (addr, _) = serve().await;
+    for path in ["/robot.js", "/compare-worker.js"] {
+        let (head, body) = get(addr, path).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+        assert!(!body.is_empty(), "{path}");
+        let tag = header(&head, "etag").expect("no etag").to_string();
+        for kept in [tag.clone(), format!("\"old\", W/{tag}")] {
+            let (head, body) = get_with(addr, path, &format!("If-None-Match: {kept}\r\n")).await;
+            assert!(head.starts_with("HTTP/1.1 304"), "{path}: {head}");
+            assert!(body.is_empty(), "{path}");
+        }
+        let (head, _) = get_with(addr, path, "If-None-Match: \"old\"\r\n").await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+    }
+}
+
+/// The page of a finished hand holds what the browser needs to compare it
+/// with what the robots would do, whatever the players are called.
+#[tokio::test]
+async fn a_finished_hand_is_in_the_page() {
+    let (addr, app) = serve().await;
+    let game = app.tables.entry("t".into()).clone();
+    let (_, body) = get(addr, "/t/south").await;
+    assert!(!body.contains("class=\"finished-hand\""), "{body}");
+    {
+        let mut g = game.write().await;
+        g.hand_done = true;
+        g.names[Seat::North] = robot::PlayerName::Human("\"><b>'".into());
+    }
+    let (_, body) = get(addr, "/t/south").await;
+    let attribute = |name: &str| {
+        let (_, rest) = body.split_once(&format!("{name}=\"")).expect(name);
+        unescape(rest.split_once('"').unwrap().0)
+    };
+    assert!(body.contains("class=\"finished-hand\""));
+    let sent = attribute("data-game");
+    let comparison = robot::Comparison::of(&sent, &attribute("data-seat"));
+    assert!(comparison.is_some());
+    // The page's script tells one hand from another by this text, so what
+    // changes at the table after the hand must not change it.
+    {
+        let mut g = game.write().await;
+        g.names[Seat::East] = robot::PlayerName::Human("Eve".into());
+        g.count_for_me[Seat::South] = true;
+    }
+    let (_, body) = get(addr, "/t/south").await;
+    let again = body.split_once("data-game=\"").expect("data-game").1;
+    assert_eq!(sent, unescape(again.split_once('"').unwrap().0));
+}

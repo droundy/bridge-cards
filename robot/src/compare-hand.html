@@ -1,0 +1,5 @@
+[% let turn = !self.position.hand_done && Some(self.seat) == self.position.hand_playing(); %]
+<div class="hand [% self.seat.long_name() %][% if Some(self.seat) == self.position.dummy() { %] dummy[% } %][% if turn { %] turn[% } %]">
+    <span class="name">[% format!("{:?}", self.seat) %]</span>
+    [% self.cards() %]
+</div>

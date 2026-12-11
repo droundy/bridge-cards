@@ -66,3 +66,14 @@ fn dealt_hands_fit_the_calls_and_come_again_from_a_seed() {
     }
     assert_eq!(deals, north.deals(&mut StdRng::seed_from_u64(3), 50));
 }
+
+#[test]
+fn redoubled_scores() {
+    let redoubled = |level, strain, tricks| score_times(level, strain, 4, tricks);
+    assert_eq!(230, redoubled(1, Some(Suit::Clubs), 7));
+    assert_eq!(560, redoubled(1, None, 7));
+    assert_eq!(760, redoubled(1, None, 8));
+    assert_eq!(-200, redoubled(1, None, 6));
+    assert_eq!(-600, redoubled(1, None, 5));
+    assert_eq!(1380, redoubled(6, Some(Suit::Clubs), 12));
+}

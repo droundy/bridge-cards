@@ -10,25 +10,11 @@
 } %]
 <a href="/booklet/[% self.game.system.slug() %]" target="booklet">booklet</a>
 </div>
-<table class="bidhistory">
-    <tr>[% let who = self.game.dealer; %]
-        <th>[% who.name() %]</th>
-        <th>[% who.next().name() %]</th>
-        <th>[% who.next().next().name() %]</th>
-        <th>[% who.next().next().next().name() %]</th></tr>
-    [% for row in (0..self.game.bids.len()).collect::<Vec<_>>().chunks(4) {
-        %]<tr>[% for &i in row.iter() {
-            if let Some(c) = self.game.bid_convention(&self.game.bids[0..i+1]) {
-              %]<td><span class="hastooltip">[% self.game.bids[i] %]<span class="tooltip">[% c %]</span></span></td>[%
-            } else {
-              %]<td>[% self.game.bids[i] %]</td>[%
-            }
-        } %]</tr>[%
-    } %]
-</table>
+[% robot::AuctionTable(self.game) %]
 </div><div class="play">
 [% if Some(self.seat) == self.game.turn() { %]<audio autoplay><source src="/your-play.mp3" type="audio/mpeg"></audio>[% } %]
 [% if self.game.hand_done { %]
+<template class="finished-hand" data-seat="[% serde_json::to_string(&self.seat).unwrap() %]" data-game="[% serde_json::to_string(&self.game.without_connections()).unwrap() %]"></template>
 <div class="hand[% if Some(North) == self.game.dummy() { %] dummy[% } %]" id="north">
     [% self.get_name(North) %]
     [% let h = self.game.original_hands[North]; h %]
@@ -73,15 +59,8 @@
 </div></td>
 <td>
 <div class="table">
-    [% if let Some(lead) = self.game.lead {
-        for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
-            let s = (4 + seat as usize - self.game.lead.unwrap() as usize) % 4;
-            if s < self.game.played.len() {
-                self.game.played[s]
-            } else {
-                %] <span></span> [%
-            }
-        }
+    [% if self.game.lead.is_some() {
+        robot::TrickCards(self.game)
      } else {
         for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
             if let Some(bid) = self.game.most_recent_bid(seat) {

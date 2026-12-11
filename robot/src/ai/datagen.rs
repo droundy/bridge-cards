@@ -229,7 +229,7 @@ impl Player {
             let card = Self::choose(model, rng, game, convention);
             game.play(card);
         }
-        fitted_play::contest::declarer_tricks(game)
+        game.declarer_tricks().expect("a contract to play")
     }
 }
 

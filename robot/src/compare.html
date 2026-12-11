@@ -1,0 +1,49 @@
+[% let comparison = self.comparison;
+   let ns = comparison.seat.is_north_south(); %]
+<table class="results">
+<tr><th></th><th>Contract</th><th>Tricks</th><th>[% if ns { %]N–S[% } else { %]E–W[% } %]</th><th>You, IMPs</th></tr>
+[% for (i, row) in comparison.rows.iter().enumerate() { %]
+<tr class="pick[% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
+    <th>[% row.who.label() %]</th>
+    [% if let Some(contract) = row.contract() { %]
+    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %]</td>
+    <td>[% contract.tricks %]</td>
+    [% } else { %]
+    <td>Passed out</td>
+    <td></td>
+    [% } %]
+    <td>[% comparison.my_score(row) %]</td>
+    <td>[% if i > 0 {
+        let won = comparison.my_imps(row);
+        if won > 0 { %]+[% }
+        won
+    } %]</td>
+</tr>
+[% } %]
+</table>
+[% let row = self.row();
+   let cards = row.plays().len(); %]
+[% AuctionTable(&row.end) %]
+[% if let Some(step) = self.step {
+    let selected = self.selected;
+    let position = row.position(step);
+    let hand = |seat| ReplayHand { position: &position, seat }; %]
+<div class="replay">
+    [% hand(Seat::North) %]
+    <table><tr>
+        <td>[% hand(Seat::West) %]</td>
+        <td><div class="table">[% TrickCards(&position) %]</div></td>
+        <td>[% hand(Seat::East) %]</td>
+    </tr></table>
+    [% hand(Seat::South) %]
+    <p class="count">NS: [% position.ns_tricks %] &nbsp; EW: [% position.ew_tricks %]</p>
+    <p>
+        <button onclick="show_robots([% selected %], [% step.saturating_sub(1) %])"[% if step == 0 { %] disabled[% } %]>Back</button>
+        <button onclick="show_robots([% selected %], [% step + 1 %])"[% if step >= cards { %] disabled[% } %]>Next card</button>
+        <button onclick="show_robots([% selected %], [% (step / 4 + 1) * 4 %])"[% if step >= cards { %] disabled[% } %]>Next trick</button>
+        <button onclick="show_robots([% selected %])">Done</button>
+    </p>
+</div>
+[% } else if cards > 0 { %]
+<p><button onclick="show_robots([% self.selected %], 0)">Step through the play</button></p>
+[% } %]
