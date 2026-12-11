@@ -2395,7 +2395,7 @@ impl Convention {
             )]),
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
-            .chain([1, 2, 3, 4, 5, 6, 7].into_iter().flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+            .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
             .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
             .collect();
         self.add(Convention::Judged {

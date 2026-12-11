@@ -12,6 +12,14 @@ fn calls(text: &str) -> Vec<Bid> {
 }
 
 #[test]
+fn no_small_slam_is_likely_below_the_count_that_looks_for_one() {
+    for fit in [Some(6), Some(7), Some(8), Some(9), Some(10), None] {
+        let chance = slam_chance_at(Play::Real, true, fit, 12, SLAM_COUNT).unwrap();
+        assert!(chance < SLAM_HOPE, "{fit:?}: {chance}");
+    }
+}
+
+#[test]
 fn it_weighs_passing_against_our_suits_up_to_game() {
     let table = BiddingSystem::Sayc.convention();
     // Partner opened 1H and the opponent on the right overcalled 2S; we hold
@@ -302,9 +310,8 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
-/// `table` without its `Judged` entry: the table as it bid before it, with
-/// the natural bids up to game that it keeps for the auctions that the
-/// judgement does not weigh describing them all.
+/// `table` without its `Judged` entry, which leaves its natural bids, if it
+/// has any, only after a redouble.
 fn without_judgement(table: &Convention) -> Convention {
     let mut old = Convention::new("without judgement");
     for entry in table.entries().iter().filter(|e| !matches!(e, Convention::Judged { .. })) {

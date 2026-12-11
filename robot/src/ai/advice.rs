@@ -1116,7 +1116,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
         // A slam is counted for slams, on lines of its own.
         let level = call.level()?;
-        let (line, counts) = if level >= 6 {
+        let (line, counts) = if compete::is_slam(call) {
             (slam_threshold(Play::Real, true, fit, level + 6)?, "counts for slams")
         } else {
             (threshold(Play::Real, true, fit, level + 6)?, "counts")

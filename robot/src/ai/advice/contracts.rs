@@ -1,8 +1,7 @@
 //! The contracts within reach, and how to bid toward them.
 //!
 //! The contract rules say what a partnership needs between them for a game
-//! or slam, such as 25 high card points for 3NT, and a convention's natural
-//! entries say it for the slams they describe.  Weighing that
+//! or slam, such as 25 high card points for 3NT.  Weighing that
 //! against the hand and what partner has shown says whether the contract is
 //! already sure, depends on partner, or is out of reach.  When it depends on
 //! partner, what matters is what our next bid tells them: once they know we
@@ -50,9 +49,9 @@ impl Convention {
         let contracts: Vec<Contract> = legal_bids(history)
             .into_iter()
             .filter_map(|bid| {
-                // What the contract rules say a game or slam needs, which
-                // the natural slams say too.  Part-scores are the
-                // judgement's, which says how often each makes.
+                // What the contract rules say a game or slam needs.
+                // Part-scores are the judgement's, which says how often
+                // each makes.
                 let needs = contract_needs(bid)?;
                 let reach = Reach::of(&needs, hand, partner);
                 Some(Contract { bid, needs, reach })

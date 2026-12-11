@@ -77,27 +77,27 @@ impl DisplayAs<HTML> for SheetBody<'_> {}
 impl Sheet {
     /// The sheet, from the tables the bidder weighs.
     pub fn new() -> Self {
+        // A contract's thresholds at a suit, by the declaring side's trumps.
+        type Threshold = fn(Play, bool, Option<usize>, usize) -> Option<i32>;
+        let by_fit = |of: Threshold, ours: bool, tricks: usize| [6, 7, 8, 9, 10].map(|fit| of(Play::Real, ours, Some(fit), tricks).unwrap());
         let side = |ours: bool| Side {
             ours,
             levels: (1..=5)
                 .map(|level| {
                     let tricks = level + 6;
-                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
-                    (suit, threshold(Play::Real, ours, None, tricks))
+                    (by_fit(threshold, ours, tricks), threshold(Play::Real, ours, None, tricks))
                 })
                 .collect(),
             fewer: (FEWEST_TRICKS..7)
                 .map(|tricks| {
-                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
-                    (tricks, suit, threshold(Play::Real, ours, None, tricks).unwrap())
+                    (tricks, by_fit(threshold, ours, tricks), threshold(Play::Real, ours, None, tricks).unwrap())
                 })
                 .collect(),
         };
         Sheet {
             sides: [side(true), side(false)],
             slams: [6, 7].map(|level| {
-                let suit = [6, 7, 8, 9, 10].map(|fit| slam_threshold(Play::Real, true, Some(fit), level + 6).unwrap());
-                (level, suit, slam_threshold(Play::Real, true, None, level + 6).unwrap())
+                (level, by_fit(slam_threshold, true, level + 6), slam_threshold(Play::Real, true, None, level + 6).unwrap())
             }),
             offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
             half_below: 100.0 * chance_by_offset(-0.5),

@@ -218,8 +218,15 @@ pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = {
 /// The count for slams: [`whole_count`] by [`SLAM_WEIGHTS`].
 #[cfg(test)]
 pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
-    let (points, parts) = parts_by(&SLAM_WEIGHTS, mine, partner, shown, strain, ours);
-    points + parts.iter().sum::<f64>()
+    count_by(&SLAM_WEIGHTS, mine, partner, shown, strain, ours, None)
+}
+
+/// The declaring side's count by `weights`, [`WEIGHTS`] or [`SLAM_WEIGHTS`],
+/// with the part `without` left out.
+pub(crate) fn count_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
+    let (points, parts) = parts_by(weights, mine, partner, shown, strain, ours);
+    let left_out = without.map_or(0.0, |part| parts[part as usize]);
+    points + parts.iter().sum::<f64>() - left_out
 }
 
 /// The amounts of the [`Part`]s, in whole numbers, from the values of the
@@ -281,7 +288,7 @@ pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: 
 }
 
 /// [`whole_parts`] by `weights`.
-pub(crate) fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = weights[kind(strain.is_none(), ours)];
@@ -401,7 +408,7 @@ const WHOLE: Table = Table {
 };
 
 /// The lines (4 to 13 tricks) and widths of the count for slams
-/// ([`slam_count`]), fitted as [`WHOLE`]'s are, but to every number of
+/// ([`SLAM_WEIGHTS`]), fitted as [`WHOLE`]'s are, but to every number of
 /// tricks, and with nothing shown of partner's short suits
 /// (`fit_points_formula`).  The chance of 12 tricks is true to the data;
 /// that of 13 is hopeful, since one width serves all the numbers of tricks.
@@ -462,14 +469,19 @@ pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>,
     curve(counting.table(), play, ours, fit, tricks, points)
 }
 
-/// The whole count for slams ([`slam_count`]) at which a contract of
+/// The whole count for slams ([`SLAM_WEIGHTS`]) at which a contract of
 /// `tricks` tricks makes half the time, as [`threshold`] is of the count up
 /// to game, for any number of tricks to thirteen.  It says what a slam
 /// makes, and how many tricks short of one a contract above game does.
 pub fn slam_threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
-    let (line, _, real) = line(&SLAM, ours, fit, tricks)?;
-    let line = if play == Play::Real { line + real } else { line };
-    Some(line.round() as i32)
+    rounded_line(&SLAM, play, ours, fit, tricks)
+}
+
+/// The chance of `tricks` tricks by the count for slams, `count`: the
+/// [`chance_by_offset`] of the count less the contract's [`slam_threshold`],
+/// as [`chance_at`] is by the count up to game.
+pub fn slam_chance_at(play: Play, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
+    Some(chance_by_offset(count - f64::from(slam_threshold(play, ours, fit, tricks)?)))
 }
 
 /// The width, in points, of the sheet's one row of chances: about the width
@@ -489,7 +501,13 @@ pub const SHEET_OFFSETS: i32 = 8;
 /// what real play costs for [`Play::Real`], to the nearest whole point.  The
 /// arguments are as for [`chance_at`].
 pub fn threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
-    let (line, _, real) = line(&WHOLE, ours, fit, tricks)?;
+    rounded_line(&WHOLE, play, ours, fit, tricks)
+}
+
+/// The line of `table` for a contract, with what real play costs for
+/// [`Play::Real`], to the nearest whole point.
+fn rounded_line<const S: usize, const N: usize>(table: &Table<S, N>, play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
+    let (line, _, real) = line(table, ours, fit, tricks)?;
     let line = if play == Play::Real { line + real } else { line };
     Some(line.round() as i32)
 }
