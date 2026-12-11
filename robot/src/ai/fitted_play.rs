@@ -3848,11 +3848,19 @@ mod tests {
         }
     }
 
+    /// Held by a test that changes [`ORACLE`], and by one that compares views
+    /// made at different times, which would differ if it changed between.
+    static ORACLE_IN_USE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// A view of an earlier moment of the play, such as `play_likelihood`
     /// takes, is the view that the player had then, though tricks have been
     /// won since.
     #[test]
     fn a_view_of_an_earlier_moment_is_the_view_then() {
+        let _oracle = ORACLE_IN_USE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Some shapes read the beliefs, which every view of this test must
+        // have, and have alike, whichever tests have run before it.
+        let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
         let mut rng = StdRng::seed_from_u64(4);
         for mut game in some_games().into_iter().step_by(7) {
             let convention = game.system.convention();
@@ -6849,6 +6857,7 @@ mod tests {
 
     #[test]
     fn beliefs_mixed_with_the_truth_are_mixed_entry_by_entry() {
+        let _oracle = ORACLE_IN_USE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
         let models = [
             Model::new(&V2_TRUMPS, 3).grown_to(&V2_TRUMPS_BELIEFS).unwrap(),
