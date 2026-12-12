@@ -1,5 +1,5 @@
 [% use Seat::*; %]
-<div class="board"><div class="side">
+<div class="board"[% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="systems">Bidding system:
 [% for system in robot::BiddingSystem::ALL {
     if self.game.bids.is_empty() { %]

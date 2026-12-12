@@ -39,6 +39,7 @@
         }
         note_finished_hand();
         video.updated();
+        note_turn(true);
     }
     function lost_connection(event) {
         console.log('disconnected');
@@ -124,6 +125,55 @@
     function show_robots(row, step) {
         robots.postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
+    // Whether it was the player's turn in the table as last drawn.
+    var was_my_turn = false;
+    // Says, in a notification, when it becomes the player's turn, if they have
+    // asked for that and are not looking at the page.
+    function note_turn(may_say) {
+        var board = document.querySelector('#main .board');
+        var kind = board && board.dataset.myTurn;
+        if (may_say && kind && !was_my_turn && notices_wanted() &&
+            (document.hidden || !document.hasFocus())) {
+            try {
+                var notice = new Notification('Your turn to ' + kind, {
+                    body: document.title.trim() + ', at ' + decodeURIComponent(location.pathname.split('/')[1] || ''),
+                    tag: 'your-turn',
+                });
+                notice.onclick = function () { window.focus(); notice.close(); };
+            } catch (e) {
+                console.log('notification:', e);
+            }
+        }
+        was_my_turn = !!kind;
+    }
+    function notices_wanted() {
+        return 'Notification' in window && Notification.permission === 'granted' &&
+            localStorage.getItem('notify turn') === 'yes';
+    }
+    // The checkbox for asking to be told, which the browser has to be asked
+    // about when it is first ticked.
+    function set_notify(on) {
+        var box = document.getElementById('notify');
+        if (!on) {
+            localStorage.setItem('notify turn', 'no');
+        } else if (Notification.permission === 'granted') {
+            localStorage.setItem('notify turn', 'yes');
+        } else if (Notification.permission === 'denied') {
+            box.checked = false;
+            box.title = 'This browser is blocking notifications from this site.';
+        } else {
+            Notification.requestPermission().then(function (permission) {
+                box.checked = permission === 'granted';
+                localStorage.setItem('notify turn', box.checked ? 'yes' : 'no');
+            });
+        }
+    }
+    function show_notify_option() {
+        if (!('Notification' in window)) { return; }
+        var box = document.getElementById('notify');
+        box.checked = notices_wanted();
+        box.parentNode.hidden = false;
+    }
     var timer;
     function sendname() {
         window.clearTimeout(timer);
@@ -145,9 +195,12 @@
     <div id="video-bar"></div>
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
+    <label class="notify" hidden><input type="checkbox" id="notify" onchange="set_notify(this.checked)"> Notify me when it is my turn</label>
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
+        note_turn(false);
+        show_notify_option();
     </script>
 </body>
 

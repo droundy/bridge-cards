@@ -901,3 +901,20 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
     }
     panic!("North was left seeing everyone's tile");
 }
+
+/// The page says, for the script that tells the player, whether it is their
+/// turn and to do what.
+#[tokio::test]
+async fn the_page_says_when_it_is_your_turn() {
+    let (addr, app) = serve().await;
+    let game = app.tables.entry("t".into()).clone();
+    let turn = game.read().await.turn().expect("somebody is to bid");
+    let page_of = |seat: Seat| format!("/t/{}", seat.long_name());
+    let (_, body_of_turn) = get(addr, &page_of(turn)).await;
+    assert!(
+        body_of_turn.contains("data-my-turn=\"bid\""),
+        "{body_of_turn}"
+    );
+    let (_, other) = get(addr, &page_of(turn.next())).await;
+    assert!(!other.contains("data-my-turn"), "{other}");
+}
