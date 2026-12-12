@@ -1,4 +1,4 @@
-use crate::Text;
+use crate::{and, or, Text};
 use std::fmt::{self, Display, Formatter};
 
 /// Whether something is one or many, which nouns and verbs agree with.
@@ -28,6 +28,8 @@ impl Word {
     pub const IS: Word = Word::verb("is", "are");
     /// "has" or "have".
     pub const HAS: Word = Word::verb("has", "have");
+    /// "hasn't" or "haven't".
+    pub const HASNT: Word = Word::verb("hasn't", "haven't");
     /// A noun such as `Word::noun("spade", "spades")`.
     pub const fn noun(singular: &'static str, plural: &'static str) -> Self {
         Word {
@@ -207,6 +209,47 @@ pub fn between(lo: impl Into<Amount>, hi: impl Into<Amount>, noun: impl Into<Tex
     } else {
         quantity(format_args!("{lo}–{hi}"), Number::Plural, noun)
     }
+}
+
+/// That a subject has done something with only so much of each noun: "has
+/// promised only 1 club", or where an amount is zero, "hasn't promised any
+/// clubs".  `done` is the past participle, such as "promised", and the verbs
+/// agree with the subject that this is added to.  Several nouns are said
+/// together, those with an amount and then those with none.
+///
+/// ```
+/// use wording::{has_only, numbered, Number, Word};
+///
+/// const CLUB: Word = Word::noun("club", "clubs");
+/// const POINT: Word = Word::noun("point", "points");
+/// let partner = numbered("partner", Number::Singular);
+/// let t = partner + has_only("promised", [(1, CLUB)]);
+/// assert_eq!(t.to_string(), "partner has promised only 1 club");
+/// let you = numbered("you", Number::Plural);
+/// let t = you + has_only("shown", [(0, POINT), (0, CLUB)]);
+/// assert_eq!(t.to_string(), "you haven't shown any points or clubs");
+/// let t = "While partner" + has_only("promised", [(6, POINT), (0, CLUB)]);
+/// assert_eq!(t.to_string(), "While partner has promised only 6 points and hasn't promised any clubs");
+/// ```
+pub fn has_only<A: Into<Amount>, N: Into<Text>>(done: impl Into<Text>, items: impl IntoIterator<Item = (A, N)>) -> Text {
+    let done = done.into();
+    let (mut some, mut none) = (Vec::new(), Vec::new());
+    for (n, noun) in items {
+        let n = n.into();
+        if n.is_zero() {
+            none.push(numbered(noun, Number::Plural));
+        } else {
+            some.push(count(n, noun));
+        }
+    }
+    let mut clauses = Vec::new();
+    if !some.is_empty() {
+        clauses.push(Text::from(Word::HAS) + done.clone() + "only" + and(some));
+    }
+    if !none.is_empty() {
+        clauses.push(Text::from(Word::HASNT) + done + "any" + or(none));
+    }
+    and(clauses)
 }
 
 /// Lets markup of your own, as in `wording::markup!(Suit)`, do what a

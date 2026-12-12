@@ -824,9 +824,9 @@ pub enum Convention {
         the_name: &'static str,
         auctions: Auctions,
     },
-    /// A pass, or a natural bid in a suit or notrump up to game, when the
-    /// last contract stands, the opponents' or partner's (and after
-    /// partner's judged bid, only a pass or a raise of it), which means
+    /// A pass, or a natural bid in a suit or notrump up to game or of a slam,
+    /// once somebody has bid (and after partner's judged bid, only a pass or
+    /// a raise of it), which means
     /// whatever the judgement makes it mean (see `compete`).  Like `Natural`,
     /// it is a default, and only where the judgement weighs the calls
     /// ([`compete::weighs`]).
@@ -1609,7 +1609,7 @@ impl Convention {
                 } else if situation.invites(*call) {
                     "It invites game: partner goes on with the better half of the hands partner might hold."
                 } else {
-                    "It scores best of the bids up to game and passing, by the chances of the points sheet."
+                    "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
@@ -2322,22 +2322,20 @@ impl Convention {
         }
     }
 
-    /// Passing and natural bids in a suit or notrump up to game, weighed by
-    /// the judgement (see `compete`) when the last contract stands, the
-    /// opponents' or partner's, ahead of the natural slams.
+    /// Passing and natural bids in a suit or notrump, up to game or of a
+    /// slam, weighed by the judgement (see `compete`) once somebody has bid.
     fn add_judged_bids(&mut self) {
         self.explain(Explanation::new(
             "Judgement",
             [
-                "When the last contract is up to game and not doubled, and was bid by the \
-              opponents, or by partner with the next opponent passing, a pass or a natural bid \
-              in a suit or notrump up to game that nothing else describes is a matter of \
+                "When somebody has bid, a pass or a natural bid in a suit or notrump, up to \
+              game or of a slam, that nothing else describes is a matter of \
               judgement: of those calls, the hand makes the one that it expects to gain the \
               most IMPs over passing.  It bids notrump with any hand, and a suit where it \
               holds six cards, or eight with the fewest that partner has shown.  Over \
               partner's forcing bid, or below game once your side has forced to it, it \
-              weighs only games.  Where it may not pass but would rather, there or when a \
-              pass would let the opponents play, it bids the game that gains most of those \
+              weighs only games and slams.  Where it may not pass but would rather, there or when a \
+              pass would let the opponents play, it bids the game or slam that gains most of those \
               that make more often than not, or leaves the call to the rest of the system.  \
               Over a forcing bid, when nothing else in the system fits, it does not pass \
               but makes its bid below game that gains most.",
@@ -2356,8 +2354,17 @@ impl Convention {
               the chances of each number of tricks, and so the score of our contract and of \
               letting theirs be played.  Their contract counts without its overtricks, since \
               they would show the strength that takes them by bidding on.  Partner's contract counts as ours does, and a bid in \
-              its strain takes the same tricks as it.  A game of ours that fails counts as \
-              doubled, once the opponents have shown any strength.",
+              its strain takes the same tricks as it.  A game or slam of ours that fails counts as \
+              doubled, once the opponents have shown any strength.  Passing a doubled contract \
+              counts it doubled where the double would stay: when it is theirs, or when your \
+              pass ends the auction.",
+                "For a slam, count as for slams on the points sheet, which takes off honours \
+              that are not protected or that the other hand could ruff anyway.  Never bid a \
+              small slam when the opponents can surely cash two tricks, whatever partner holds \
+              of what has been shown, nor a grand slam when they can cash one.  A small slam \
+              is weighed by what it gains over the game in its strain, and a grand slam by \
+              what it gains over the small slam, and neither is bid unless it makes at least \
+              two times in five.",
                 "What a judged bid shows is read from a thousand deals of the auction, made \
               knowing none of the bidder's cards: the hands in them with which the judgement \
               would make it.  It shows their fewest to most high card points, and the \
@@ -2376,8 +2383,8 @@ impl Convention {
               its high card points and in a suit its short suits as above, is at least that of the middle one of the hands partner might hold by the calls so far, \
               and otherwise passes.  The judgement weighs the raise as partner will answer it.",
                 "It does not double.  It leaves to the other bids the pass that would end the \
-              auction, where a double may be better, and auctions in which our side has \
-              redoubled.",
+              auction with the opponents' contract not doubled, where a double may be better, \
+              and auctions in which our side has redoubled.",
             ]
             .map(String::from)
             .into_iter()
@@ -2388,8 +2395,8 @@ impl Convention {
             )]),
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
-            .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
-            .chain((1..=3).map(|level| format!("{level}N$")))
+            .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+            .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
             .collect();
         self.add(Convention::Judged {
             the_name: "Judgement",
@@ -2398,11 +2405,22 @@ impl Convention {
         });
     }
 
-    /// Natural bids up to game, for the auctions that the judgement does not
-    /// weigh ([`compete::judges_call`]), such as those after a double, where
-    /// nothing else describes them.  Where it does weigh them, they are not
-    /// defaults.
-    fn add_natural_bids_after_doubles(&mut self) {
+    /// A notrump bid that partner forced and nothing else describes, which
+    /// shows nothing.
+    fn add_forced_notrump(&mut self) {
+        self.add(Convention::Forced {
+            the_name: "Forced NT",
+            auctions: Auctions::new(["1. P 1N$", "2. P 2N$"]).unwrap(),
+            min: HandValuation::MIN,
+            max: HandValuation::MAX,
+        });
+    }
+
+    /// Natural bids up to game, for the auctions after our side's redouble,
+    /// which the judgement does not weigh since it never doubles, where
+    /// nothing else describes them.  Elsewhere they are not defaults
+    /// ([`compete::judges_call`]).
+    fn add_natural_bids_after_redoubles(&mut self) {
         let min = HandValuation::MIN;
         let long = |suit, length, hcp| {
             let mut min = min.with_hcp(hcp);
@@ -2442,40 +2460,6 @@ impl Convention {
                 });
             }
         }
-    }
-
-    /// Natural slams, which the judgement does not weigh, for when nothing
-    /// else describes them.
-    fn add_natural_bids(&mut self) {
-        let needs = |bid| rules::contract_points(bid).expect("a slam");
-        let (small, grand) = (needs(Bid::NT(6)), needs(Bid::NT(7)));
-        self.explain(Explanation::new(
-            "Natural slams",
-            [format!(
-                "A slam that nothing else describes is natural: it says that your side has what \
-                 the contract needs, {small} high card points for a small slam and {grand} for a \
-                 grand, with {} trumps in a suit. Count what your hand has together with the \
-                 least that partner has shown.",
-                rules::TRUMPS
-            )],
-        ));
-        for level in [6, 7] {
-            for bid in [Bid::NT(level)].into_iter().chain(Suit::ALL.map(|suit| Bid::Suit(level, suit))) {
-                self.add(Convention::Natural {
-                    the_name: "Natural",
-                    auctions: Auctions::new([format!("{}$", bids_string(&[bid]))]).unwrap(),
-                    min: rules::contract_needs(bid).expect("a slam"),
-                    max: HandValuation::MAX,
-                });
-            }
-        }
-
-        self.add(Convention::Forced {
-            the_name: "Forced NT",
-            auctions: Auctions::new(["1. P 1N$", "2. P 2N$"]).unwrap(),
-            min: HandValuation::MIN,
-            max: HandValuation::MAX,
-        });
     }
 
     /// Sheets' two-suited overcalls of a one-level `opening`: a Michaels
@@ -3391,8 +3375,7 @@ impl Convention {
             }
         }
 
-        sheets.add_natural_bids();
-        sheets.add_natural_bids_after_doubles();
+        sheets.add_forced_notrump();
         // The judgement comes after everything, as in the other systems, so
         // that it bids only when nothing in the sorted table fits: sorted
         // with the rest, its high bids would come before the table's lower
@@ -4367,8 +4350,9 @@ fn sayc_advances_an_unusual_2nt() {
             Suit(3, Diamonds),
             system_bid(system, &after_double, "S KQJ74 H 65 D 863 C T87")
         );
-        // The judgement chooses the game: here five clubs, with four of them.
-        assert_eq!(Suit(5, Clubs), advance(hearts, "S AKQ2 H 65 D AK3 C KT87"));
+        // The judgement chooses the contract: here a slam in clubs, with nine
+        // trumps and 19 points.
+        assert_eq!(Suit(6, Clubs), advance(hearts, "S AKQ2 H 65 D AK3 C KT87"));
     }
 }
 

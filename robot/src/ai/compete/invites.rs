@@ -1,6 +1,6 @@
 //! Invitations: a raise of partner's contract below game.
 //!
-//! Passing partner's contract was open, so raising it short of game asks
+//! Passing partner's contract, not doubled, was open, so raising it short of game asks
 //! partner to go on (unless partner's bid was the judgement's own, whose
 //! raises are weighed by the IMPs they gain): partner bids game with a hand
 //! whose own count in that strain ([`own_count`]: its high-card points, and
@@ -36,19 +36,21 @@ impl Invitation {
 
 /// The game in the strain of `contract`, if `contract` is below it.
 fn game_after(contract: Bid) -> Option<Bid> {
-    let strain = trump(contract);
-    let level = game_tricks(strain) - 6;
-    (contract.level()? < level).then_some(match strain {
-        Some(suit) => Bid::Suit(level, suit),
-        None => Bid::NT(level),
-    })
+    let game = game_in(trump(contract));
+    (contract.level()? < game.level()?).then_some(game)
 }
 
 impl Situation {
-    /// The invitation that a raise makes here: where the contract that
-    /// passing leaves is partner's, below game, and the seat may pass it.
+    /// Whether a raise here can invite: the seat competes, the contract that
+    /// passing leaves is partner's and not doubled, and the seat may pass it.
+    fn may_invite(&self) -> bool {
+        matches!(self.kind, Kind::Compete { .. }) && self.ours && self.passable && !self.doubled
+    }
+
+    /// The invitation that a raise makes here: where the seat
+    /// [`may_invite`](Situation::may_invite) and the contract is below game.
     pub(super) fn invitation(&self) -> Option<Invitation> {
-        if !(matches!(self.kind, Kind::Compete { .. }) && self.ours && self.passable) {
+        if !self.may_invite() {
             return None;
         }
         let game = game_after(self.standing)?;
@@ -61,7 +63,7 @@ impl Situation {
 
     /// Whether bidding `call` here invites partner to game.
     pub(crate) fn invites(&self, call: Bid) -> bool {
-        self.ours && self.passable && matches!(self.kind, Kind::Compete { .. }) && call.is_contract() && trump(call) == trump(self.standing) && game_after(call).is_some()
+        self.may_invite() && call.is_contract() && trump(call) == trump(self.standing) && game_after(call).is_some()
     }
 
     /// In response to partner's judged bid, the invitation that it made, if

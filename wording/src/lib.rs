@@ -32,6 +32,6 @@ mod grammar;
 mod list;
 mod text;
 
-pub use grammar::{a, at_least, at_most, between, count, numbered, Amount, Number, Word};
+pub use grammar::{a, at_least, at_most, between, count, has_only, numbered, Amount, Number, Word};
 pub use list::{and, or, then};
 pub use text::{Form, Markup, Text};
