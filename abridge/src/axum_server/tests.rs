@@ -692,13 +692,29 @@ async fn a_finished_hand_is_in_the_page() {
     assert_eq!(sent, unescape(again.split_once('"').unwrap().0));
 }
 
-/// The next message to `client`, which is about video.
+/// The next message to `client` that is about video, passing over the pages
+/// of the table, which are redrawn as the call changes.
 async fn video_message(client: &mut Client) -> serde_json::Value {
-    let message = recv(client).await;
-    let text = message.to_text().unwrap();
-    // The page's script tells video from the table by this.
-    assert!(text.starts_with('{'), "not about video: {text}");
-    serde_json::from_str(text).unwrap()
+    loop {
+        let message = recv(client).await;
+        let text = message.to_text().unwrap();
+        // The page's script tells video from the table by this.
+        if text.starts_with('{') {
+            return serde_json::from_str(text).unwrap();
+        }
+    }
+}
+
+/// The next page of the table sent to `client` that has `needle` in it.
+async fn page_with(client: &mut Client, needle: &str) -> String {
+    for _ in 0..20 {
+        let message = recv(client).await;
+        let text = message.to_text().unwrap();
+        if !text.starts_with('{') && text.contains(needle) {
+            return text.to_string();
+        }
+    }
+    panic!("no page with {needle}");
 }
 
 async fn ask(client: &mut Client, request: serde_json::Value) {
@@ -846,9 +862,40 @@ async fn setting_up_video_is_not_a_move_in_the_game() {
     )
     .await;
     assert_eq!("signal", video_message(&mut south).await["video"]);
-    // Neither the table nor the robot was sent anything for any of that.
+    // The robot was asked nothing for any of that.
     assert_eq!(asked, game.read().await.robot_asked);
     send(&mut south, &Action::ToggleCountForMe).await;
     assert!(!recv(&mut south).await.to_text().unwrap().starts_with('{'));
     drop(robot.close(None).await);
+}
+
+/// Each seat has a tile in its hand that the page's script puts a picture
+/// in, once the player is in the call.
+#[tokio::test]
+async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
+    let (addr, _app) = serve().await;
+    let (_, body) = get(addr, "/t/south").await;
+    // Everyone has a tile of their own to join from, and nobody else's.
+    assert!(body.contains("class=\"seattile mine\""), "{body}");
+    assert_eq!(1, body.matches("class=\"seattile ").count());
+
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut north = connect(addr, "t/north/ws").await;
+    join(&mut south, "south's secret").await;
+    let page = page_with(&mut south, "seattile absent\" data-seat=\"north\"").await;
+    assert_eq!(4, page.matches("class=\"seattile ").count(), "{page}");
+    // The name is on the tile, and the cards are in a box beside it.
+    assert!(page.contains("</figure><div class=\"cards\">"), "{page}");
+    in_call(&mut north).await;
+    join(&mut north, "north's secret").await;
+    page_with(&mut south, "seattile peer\" data-seat=\"north\"").await;
+    // Not being in the call, North sees only their own tile.
+    ask(&mut north, serde_json::json!("Leave")).await;
+    for _ in 0..20 {
+        let page = page_with(&mut north, "class=\"seattile mine\"").await;
+        if page.matches("class=\"seattile ").count() == 1 {
+            return;
+        }
+    }
+    panic!("North was left seeing everyone's tile");
 }

@@ -11,14 +11,13 @@
 // socket to the server.  Losing the socket leaves the connections as they are,
 // and they are matched up again when it is back.
 //
-// Each player's picture is in their hand, which the server redraws, so the
-// pictures are moved into each new drawing.  The name that the server writes
-// in the hand is moved onto the picture, so that it is shown once.  So are the
-// controls: whoever is asking to be let in, and the way in for me, are in
-// their hands, and so is the button for muting someone.  Once I am in, my own
-// controls are in a bar along the bottom.  Sound is played apart from the pictures, by elements that
-// stay where they are, so that nothing done to the page or to the pictures
-// interrupts it.
+// The server draws each player's tile, with their name, in their hand, and
+// redraws it with the table, so the pieces of a tile that must outlast the
+// redrawing are kept here and put in each new drawing: the picture, which is
+// a video element, and the box of buttons.  So are the buttons for muting
+// someone.  Once I am in, my own controls are in a bar along the bottom.
+// Sound is played apart from the pictures, by elements that stay where they
+// are, so that nothing done to the page or to the pictures interrupts it.
 var video = (function () {
     'use strict';
     // Sound goes ahead of the picture, which is small and square.  Everything
@@ -53,9 +52,6 @@ var video = (function () {
     const connections = new Map();
     // What others have sent before there is a connection to give it to.
     const early = new Map();
-    // The tiles of the seats that nobody is in the call from, by seat, while
-    // I am in the call: for a robot, a person who is not in it, or nobody.
-    const fillers = new Map();
     // The calls whose owners have said goodbye.
     const ended = new Set();
     // My own tile, which is by my seat whether or not I am in the call.
@@ -149,6 +145,7 @@ var video = (function () {
         early.clear();
         if (stream) { stream.getTracks().forEach(track => track.stop()); }
         stream = null;
+        if (mine) { mine.speaking = false; }
         render();
     }
 
@@ -181,8 +178,10 @@ var video = (function () {
     }
 
     function remove_tile(tile) {
-        return_name(tile);
-        tile.figure.remove();
+        tile.picture.remove();
+        tile.controls.remove();
+        tile.extras.forEach(e => e.remove());
+        tile.figure = null;
     }
 
     const SEATS = ['north', 'west', 'east', 'south'];
@@ -193,31 +192,20 @@ var video = (function () {
         return SEATS.find(s => s === seat.toLowerCase());
     }
 
+    // The parts of a tile that are kept from one drawing of the table to the
+    // next.  `figure` is where it is now drawn, if it is.
     function make_tile() {
-        const figure = document.createElement('figure');
-        // The square that a picture, or in its place an icon, fills, with a
-        // name on it.
-        const shot = document.createElement('div');
         const picture = document.createElement('video');
-        const avatar = document.createElement('div');
-        const caption = document.createElement('span');
         const controls = document.createElement('div');
-        shot.className = 'shot';
-        avatar.className = 'avatar';
-        avatar.innerHTML = icon('person');
-        caption.className = 'caption';
-        figure.className = 'seattile';
         controls.className = 'controls';
         picture.autoplay = true;
         picture.playsInline = true;
         picture.muted = true;
         // Until there is a picture to show.
         picture.hidden = true;
-        shot.append(picture, avatar, caption);
-        figure.append(shot, controls);
         return {
-            figure: figure, shot: shot, picture: picture, avatar: avatar,
-            caption: caption, controls: controls, quiet: HOLD,
+            figure: null, picture: picture, controls: controls, extras: [],
+            caption: '', panel: false, asking: false, speaking: false, quiet: HOLD,
         };
     }
 
@@ -280,7 +268,8 @@ var video = (function () {
 
     function show_speaking(tile, level) {
         tile.quiet = level > LOUD ? 0 : tile.quiet + 1;
-        tile.figure.classList.toggle('speaking', tile.quiet < HOLD);
+        tile.speaking = tile.quiet < HOLD;
+        if (tile.figure) { tile.figure.classList.toggle('speaking', tile.speaking); }
     }
 
     function show_picture(tile, track) {
@@ -303,7 +292,7 @@ var video = (function () {
         }
         mute.classList.add('quiet');
         show();
-        c.tile.figure.append(mute);
+        c.tile.extras.push(mute);
     }
 
     // For a browser that will not start someone's sound until asked to.
@@ -312,9 +301,10 @@ var video = (function () {
         tile.ask = button('Play sound', () => {
             sound.play().catch(e => console.log('video:', e));
             tile.ask.remove();
+            tile.extras = tile.extras.filter(e => e !== tile.ask);
             tile.ask = null;
         });
-        tile.figure.append(tile.ask);
+        tile.extras.push(tile.ask);
     }
 
     function send_my_tracks(pc) {
@@ -578,8 +568,6 @@ var video = (function () {
         visibility: 'M480-320q75 0 127.5-52.5T660-500q0-75-52.5-127.5T480-680q-75 0-127.5 52.5T300-500q0 75 52.5 127.5T480-320Zm0-72q-45 0-76.5-31.5T372-500q0-45 31.5-76.5T480-608q45 0 76.5 31.5T588-500q0 45-31.5 76.5T480-392Zm0 192q-134 0-244.5-72T61-462q-5-9-7.5-18.5T51-500q0-10 2.5-19.5T61-538q64-118 174.5-190T480-800q134 0 244.5 72T899-538q5 9 7.5 18.5T909-500q0 10-2.5 19.5T899-462q-64 118-174.5 190T480-200Zm0-300Zm0 220q113 0 207.5-59.5T832-500q-50-101-144.5-160.5T480-720q-113 0-207.5 59.5T128-500q50 101 144.5 160.5T480-280Z',
         visibility_off: 'M607-627q29 29 42.5 66t9.5 76q0 15-11 25.5T622-449q-15 0-25.5-10.5T586-485q5-26-3-50t-25-41q-17-17-41-26t-51-4q-15 0-25.5-11T430-643q0-15 10.5-25.5T466-679q38-4 75 9.5t66 42.5Zm-127-93q-19 0-37 1.5t-36 5.5q-17 3-30.5-5T358-742q-5-16 3.5-31t24.5-18q23-5 46.5-7t47.5-2q137 0 250.5 72T904-534q4 8 6 16.5t2 17.5q0 9-1.5 17.5T905-466q-18 40-44.5 75T802-327q-12 11-28 9t-26-16q-10-14-8.5-30.5T753-392q24-23 44-50t35-58q-50-101-144.5-160.5T480-720Zm0 520q-134 0-245-72.5T60-463q-5-8-7.5-17.5T50-500q0-10 2-19t7-18q20-40 46.5-76.5T166-680l-83-84q-11-12-10.5-28.5T84-820q11-11 28-11t28 11l680 680q11 11 11.5 27.5T820-84q-11 11-28 11t-28-11L624-222q-35 11-71 16.5t-73 5.5ZM222-624q-29 26-53 57t-41 67q50 101 144.5 160.5T480-280q20 0 39-2.5t39-5.5l-36-38q-11 3-21 4.5t-21 1.5q-75 0-127.5-52.5T300-500q0-11 1.5-21t4.5-21l-84-82Zm319 93Zm-151 75Z',
         // Where there is no picture to show.
-        person: 'M480-480q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113t-113 47ZM160-240v-32q0-34 17.5-62.5T224-378q62-31 126-46.5T480-440q66 0 130 15.5T736-378q29 15 46.5 43.5T800-272v32q0 33-23.5 56.5T720-160H240q-33 0-56.5-23.5T160-240Zm80 0h480v-32q0-11-5.5-20T700-306q-54-27-109-40.5T480-360q-56 0-111 13.5T260-306q-9 5-14.5 14t-5.5 20v32Zm240-320q33 0 56.5-23.5T560-640q0-33-23.5-56.5T480-720q-33 0-56.5 23.5T400-640q0 33 23.5 56.5T480-560Zm0-80Zm0 400Z',
-        smart_toy: 'M160-360q-50 0-85-35t-35-85q0-50 35-85t85-35v-80q0-33 23.5-56.5T240-760h120q0-50 35-85t85-35q50 0 85 35t35 85h120q33 0 56.5 23.5T800-680v80q50 0 85 35t35 85q0 50-35 85t-85 35v160q0 33-23.5 56.5T720-120H240q-33 0-56.5-23.5T160-200v-160Zm200-80q25 0 42.5-17.5T420-500q0-25-17.5-42.5T360-560q-25 0-42.5 17.5T300-500q0 25 17.5 42.5T360-440Zm240 0q25 0 42.5-17.5T660-500q0-25-17.5-42.5T600-560q-25 0-42.5 17.5T540-500q0 25 17.5 42.5T600-440ZM360-280h240q17 0 28.5-11.5T640-320q0-17-11.5-28.5T600-360H360q-17 0-28.5 11.5T320-320q0 17 11.5 28.5T360-280Zm-120 80h480v-480H240v480Zm240-240Z',
     };
 
     function icon(name) {
@@ -619,57 +607,28 @@ var video = (function () {
         render();
     }
 
-    // Puts the name the server wrote in a hand onto the tile of its player.
-    function take_name(tile, hand) {
-        const name = hand.querySelector('.name');
-        if (!name || name.parentNode === tile.shot) { return; }
-        if (tile.name) { tile.name.remove(); }
-        tile.shot.append(name);
-        tile.name = name;
-        tile.home = hand;
-    }
-
-    // Puts it back, for a tile that is going away or moving to another hand.
-    function return_name(tile) {
-        const name = tile.name;
-        tile.name = null;
-        if (name && name.parentNode === tile.shot) {
-            if (tile.home && tile.home.isConnected) {
-                tile.home.prepend(name);
-            } else {
-                name.remove();
-            }
-        }
-    }
-
-    // Puts everything else in a hand in one box, which the tile can sit beside.
-    function gather_cards(hand) {
-        if (Array.from(hand.children).some(c => c.classList.contains('cards'))) { return; }
-        const cards = document.createElement('div');
-        cards.className = 'cards';
-        cards.append(...Array.from(hand.childNodes).filter(c => c !== tile_of(hand)));
-        hand.append(cards);
-    }
-
-    function tile_of(hand) {
-        return Array.from(hand.children).find(c => c.classList.contains('seattile'));
-    }
-
-    // Puts a tile in the hand at `seat`, as the table is now drawn.  The
-    // caption says what is wrong, or for a tile of words, what they are.
+    // Puts the parts of a tile that are kept into the tile that the server
+    // drew at `seat`, if it drew one.  The caption says what is wrong, or for a
+    // tile of words, what they are.
     function show_tile(tile, seat, caption) {
-        tile.caption.textContent = caption;
-        const hand = document.getElementById(seat);
-        if (!hand) { return; }
-        if (tile.home && tile.home !== hand) { return_name(tile); }
-        take_name(tile, hand);
-        gather_cards(hand);
-        if (tile.figure.parentNode !== hand) {
-            hand.prepend(tile.figure);
+        tile.caption = caption;
+        const figure = document.querySelector('#' + seat + ' > .seattile');
+        tile.figure = figure;
+        if (!figure) { return; }
+        figure.classList.toggle('panel', tile.panel);
+        figure.classList.toggle('asking', tile.asking);
+        figure.classList.toggle('speaking', tile.speaking);
+        figure.querySelector('.caption').textContent = caption;
+        const shot = figure.querySelector('.shot');
+        if (tile.picture.parentNode !== shot) {
+            shot.prepend(tile.picture);
             if (!tile.picture.hidden) {
                 tile.picture.play().catch(e => console.log('video:', e));
             }
         }
+        const controls = figure.querySelector(':scope > .controls');
+        if (controls !== tile.controls) { controls.replaceWith(tile.controls); }
+        figure.append(...tile.extras.filter(e => e.parentNode !== figure));
     }
 
     // My own controls: the way in, by my seat, and once I am in, along the
@@ -678,7 +637,7 @@ var video = (function () {
         const bar = document.getElementById('video-bar');
         bar.replaceChildren();
         mine.controls.replaceChildren();
-        mine.figure.classList.toggle('panel', !stream);
+        mine.panel = !stream;
         if (stream) {
             show_call_bar(bar);
         } else {
@@ -717,7 +676,8 @@ var video = (function () {
         let tile = asking.get(peer.call);
         if (!tile) {
             tile = make_tile();
-            tile.figure.className = 'seattile asking panel';
+            tile.asking = true;
+            tile.panel = true;
             asking.set(peer.call, tile);
         }
         const declined = refused.has(peer.person);
@@ -736,33 +696,6 @@ var video = (function () {
         show_tile(tile, peer.seat, declined ? 'Not let in' : 'Asking to join');
     }
 
-    // Every seat is at the table, so each that has no tile of a player in the
-    // call has one of its own: a robot's, or the icon of someone who is not
-    // here.
-    function show_fillers(occupied) {
-        const wanted = new Map();
-        if (stream) {
-            for (const seat of SEATS) {
-                if (occupied.has(seat)) { continue; }
-                const hand = document.getElementById(seat);
-                const name = hand && hand.querySelector('.name');
-                if (name) { wanted.set(seat, name.classList.contains('robot') ? 'robot' : 'absent'); }
-            }
-        }
-        prune(fillers, (seat, tile) => wanted.get(seat) === tile.kind);
-        for (const [seat, kind] of wanted) {
-            let tile = fillers.get(seat);
-            if (!tile) {
-                tile = make_tile();
-                tile.kind = kind;
-                tile.figure.className = 'seattile ' + kind;
-                if (kind === 'robot') { tile.avatar.innerHTML = icon('smart_toy'); }
-                fillers.set(seat, tile);
-            }
-            show_tile(tile, seat, '');
-        }
-    }
-
     function render() {
         if (!document.getElementById('video') || !supported()) { return; }
         document.body.classList.toggle('pictures-hidden', hidden);
@@ -770,7 +703,6 @@ var video = (function () {
         if (seat) {
             if (!mine) {
                 mine = make_tile();
-                mine.figure.className = 'seattile mine';
             }
             const camera = stream && stream.getTracks().find(t => t.kind === 'video');
             if (camera && !mine.shown) {
@@ -784,11 +716,9 @@ var video = (function () {
             show_my_controls();
             show_tile(mine, seat, stream ? '' : trouble);
         }
-        const occupied = new Set(seat ? [seat] : []);
         for (const c of connections.values()) {
             const connected = c.pc.connectionState === 'connected';
             show_tile(c.tile, c.seat, connected ? '' : 'connecting…');
-            occupied.add(c.seat);
         }
         const wanted = new Set();
         if (me !== null && stream) {
@@ -797,12 +727,10 @@ var video = (function () {
                     !connections.has(peer.call) && !ended.has(peer.call)) {
                     wanted.add(peer.call);
                     ask_about(peer);
-                    occupied.add(peer.seat);
                 }
             }
         }
         prune(asking, call => wanted.has(call));
-        show_fillers(occupied);
     }
 
     document.addEventListener('DOMContentLoaded', render);

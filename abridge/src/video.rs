@@ -74,6 +74,11 @@ fn session(g: &GameState<WsSender>, seat: Seat) -> Option<&Session> {
     g.connections[seat].as_ref()?.video.as_ref()
 }
 
+/// Whether the player at `seat` is in the call.
+pub(crate) fn in_call(g: &GameState<WsSender>, seat: Seat) -> bool {
+    session(g, seat).is_some()
+}
+
 /// Whether anyone at the table is in the call.
 pub(crate) fn in_use(g: &GameState<WsSender>) -> bool {
     g.connections.iter().flatten().any(|c| c.video.is_some())
@@ -153,11 +158,14 @@ pub(crate) fn handle(
             });
             send(connection, &json!({ "video": "joined", "id": id }));
             g.touch();
+            // Who is in the call is drawn in the pages, as tiles.
+            crate::send_player_pages(g);
             send_peers_to_all(g, relay);
         }
         Request::Leave => {
             if let Some(connection) = &mut g.connections[seat] {
                 if connection.video.take().is_some() {
+                    crate::send_player_pages(g);
                     send_peers_to_all(g, relay);
                 }
             }
