@@ -719,7 +719,7 @@ var video = (function () {
     function show_join_button(controls) {
         const names = peers.map(name_of);
         const join_button = button(joining ? 'Starting…'
-            : names.length ? 'Join video with ' + names.join(', ') : 'Join video', join);
+            : names.length ? 'Join call with ' + names.join(', ') : 'Join call', join);
         join_button.disabled = joining;
         controls.append(join_button);
     }
@@ -781,7 +781,7 @@ var video = (function () {
         }
         bar.append(switch_button('visibility', 'visibility_off', !hidden,
             hidden ? 'Show video' : 'Hide video', () => hide_pictures(!hidden)));
-        const end = icon_button('call_end', 'Leave video', leave);
+        const end = icon_button('call_end', 'Leave call', leave);
         end.classList.add('leave');
         bar.append(end);
     }

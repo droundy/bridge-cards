@@ -86,7 +86,7 @@ function tile(seat, t, mine) {
   let extra = '';
   if (t.kind === 'join') {
     classes.push('panel');
-    controls = `<button>${t.words || 'Join video'}</button>`;
+    controls = `<button>${t.words || 'Join call'}</button>`;
   } else if (t.kind === 'ask') {
     classes.push('asking', 'panel');
     caption = t.caption || 'Asking to join';
@@ -114,7 +114,7 @@ function hand(seat, s) {
 function bar(s) {
   if (!s.bar) { return ''; }
   const sw = (on, off, is_on) => `<button class="${is_on ? '' : 'off'}" title="">${icon(is_on ? on : off)}</button>`;
-  return `<div id="video-bar">${sw('mic', 'mic_off', true)}${sw('videocam', 'videocam_off', !s.camera_off)}${sw('visibility', 'visibility_off', !s.hidden)}<button class="leave" title="Leave video">${icon('call_end')}</button></div>`;
+  return `<div id="video-bar">${sw('mic', 'mic_off', true)}${sw('videocam', 'videocam_off', !s.camera_off)}${sw('visibility', 'visibility_off', !s.hidden)}<button class="leave" title="Leave call">${icon('call_end')}</button></div>`;
 }
 
 function page(s) {
@@ -158,7 +158,7 @@ const SCENARIOS = [
              north: { kind: 'video', name: 'Telephone Home' },
              east: { kind: 'robot', name: 'Grace' }, west: { kind: 'robot', name: 'Edsger' } } },
   { title: 'Not in the call yet: the way in, and someone asking to join', me: 'south', show: ['south'],
-    tiles: { south: { kind: 'join', name: 'Football Rock', words: 'Join video with Telephone Home' },
+    tiles: { south: { kind: 'join', name: 'Football Rock', words: 'Join call with Telephone Home' },
              north: { kind: 'ask', name: 'Telephone Home' } } },
   { title: 'Pictures hidden, sound on', me: 'south', bar: true, hidden: true, show: ['south'],
     tiles: { south: { kind: 'video', name: 'Football Rock' },
