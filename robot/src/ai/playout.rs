@@ -116,7 +116,8 @@ impl PlayAI for PlayoutPlay {
         }
         let candidates: Vec<Card> = one_of_each_run(game).collect();
         let deals = hidden.ensemble(&mut self.rng, self.deals, self.replay.then_some(convention));
-        let Some(totals) = playout_values(game, &candidates, &deals, [model, model], convention) else {
+        let Some(totals) = playout_values(game, &candidates, &deals, [model, model], convention)
+        else {
             return RandomPlay.play(game);
         };
         let totals: Vec<(Card, f64)> = candidates.into_iter().zip(totals).collect();
@@ -201,7 +202,11 @@ pub(crate) fn weighted_playout_values<C>(
 
 /// `game` with the hands of `seats` those of `deal`, as though they had been
 /// dealt those cards and the cards that they have played.
-pub(crate) fn dealt_as<C>(game: &GameState<C>, seats: [Seat; 2], deal: &[Cards; 2]) -> GameState<()> {
+pub(crate) fn dealt_as<C>(
+    game: &GameState<C>,
+    seats: [Seat; 2],
+    deal: &[Cards; 2],
+) -> GameState<()> {
     let mut base = game.without_connections();
     for (seat, cards) in seats.into_iter().zip(*deal) {
         // What the seat has played is the same in every deal.

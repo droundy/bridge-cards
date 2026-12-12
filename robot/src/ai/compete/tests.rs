@@ -1,14 +1,16 @@
 use super::*;
 use crate::ai::datagen::{parse_call, records, Record};
 use crate::ai::knowledge::imps;
-use crate::BiddingSystem;
 use crate::ai::Hand;
+use crate::BiddingSystem;
 use crate::Seat;
 use bridge_deck::Cards;
 use rayon::prelude::*;
 
 fn calls(text: &str) -> Vec<Bid> {
-    text.split_whitespace().map(|c| parse_call(c).unwrap()).collect()
+    text.split_whitespace()
+        .map(|c| parse_call(c).unwrap())
+        .collect()
 }
 
 #[test]
@@ -19,15 +21,27 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     let hand = Hand::from("S 82 H KJ94 D A8432 C Q7".parse::<Cards>().unwrap());
     let situation = table.situation(&calls("1H 2S")).unwrap();
     let weighed = situation.weigh(&hand);
-    assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Spades)), (weighed[0].call, weighed[0].contract));
+    assert_eq!(
+        (Bid::Pass, Bid::Suit(2, Suit::Spades)),
+        (weighed[0].call, weighed[0].contract)
+    );
     for w in &weighed[1..] {
-        assert!(matches!(w.call, Bid::Suit(3 | 4, Suit::Hearts) | Bid::NT(2 | 3)), "{w:?}");
+        assert!(
+            matches!(w.call, Bid::Suit(3 | 4, Suit::Hearts) | Bid::NT(2 | 3)),
+            "{w:?}"
+        );
     }
     let choice = situation.best(&hand);
     // The same hand after the same calls is dealt the same partners.
-    assert_eq!(weighed[1].score, table.situation(&calls("1H 2S")).unwrap().weigh(&hand)[1].score);
+    assert_eq!(
+        weighed[1].score,
+        table.situation(&calls("1H 2S")).unwrap().weigh(&hand)[1].score
+    );
     let best = weighed.iter().map(|w| w.score).fold(f64::MIN, f64::max);
-    assert_eq!(best, weighed.iter().find(|w| w.call == choice).unwrap().score);
+    assert_eq!(
+        best,
+        weighed.iter().find(|w| w.call == choice).unwrap().score
+    );
     assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
     // No judgement when the last contract is ours, unless it is a judged
     // bid of partner's, or when it has been doubled.
@@ -45,8 +59,15 @@ fn a_judged_call_shows_its_bounds() {
         let table = system.convention();
         // The overcall of 3H over 1S is judged, and shows six hearts.
         let bids = calls("1S 3H");
-        assert!(matches!(table.refine(&bids), Some(Convention::Judging { .. })), "{system:?}");
-        assert_eq!(6, table.shown_bounds(&bids, 1).0.length[Suit::Hearts], "{system:?}");
+        assert!(
+            matches!(table.refine(&bids), Some(Convention::Judging { .. })),
+            "{system:?}"
+        );
+        assert_eq!(
+            6,
+            table.shown_bounds(&bids, 1).0.length[Suit::Hearts],
+            "{system:?}"
+        );
         // So the overcaller's partner, judging after 1S 3H 4S, weighs a heart
         // raise with as few as two.
         let situation = table.situation(&calls("1S 3H 4S")).unwrap();
@@ -60,18 +81,29 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     let table = BiddingSystem::Sayc.convention();
     // Partner's 3H over the opening 1S was the judgement's, and the opener's
     // partner has passed.
-    assert!(matches!(table.refine(&calls("1S 3H")), Some(Convention::Judging { .. })));
+    assert!(matches!(
+        table.refine(&calls("1S 3H")),
+        Some(Convention::Judging { .. })
+    ));
     let situation = table.situation(&calls("1S 3H P")).unwrap();
     assert_eq!(Some(Bid::Suit(3, Suit::Hearts)), situation.responding_to());
     let hand = Hand::from("S KJ852 H A732 D AT7 C Q".parse::<Cards>().unwrap());
     let weighed = situation.weigh(&hand);
-    assert_eq!(vec![Bid::Pass, Bid::Suit(4, Suit::Hearts)], weighed.iter().map(|w| w.call).collect::<Vec<_>>());
+    assert_eq!(
+        vec![Bid::Pass, Bid::Suit(4, Suit::Hearts)],
+        weighed.iter().map(|w| w.call).collect::<Vec<_>>()
+    );
     assert_eq!(Bid::Suit(3, Suit::Hearts), weighed[0].contract);
     assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
-    assert!(weighed[1].chance < weighed[0].chance, "4H makes less often than 3H");
+    assert!(
+        weighed[1].chance < weighed[0].chance,
+        "4H makes less often than 3H"
+    );
     assert_eq!(Bid::Suit(4, Suit::Hearts), situation.best(&hand));
     // Nothing to raise to below game after partner's judged game.
-    assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
+    assert!(table
+        .situation(&calls("1S 4H P"))
+        .is_none_or(|s| s.responding_to().is_none()));
 }
 
 /// Partner reads a judged bid as the bidder's hands in the auction's deals
@@ -79,16 +111,27 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
 #[test]
 fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     let table = BiddingSystem::Sayc.convention();
-    let Some(Convention::Judging { situation, call, .. }) = table.refine(&calls("1S 3H")) else { panic!("3H is not judged") };
+    let Some(Convention::Judging {
+        situation, call, ..
+    }) = table.refine(&calls("1S 3H"))
+    else {
+        panic!("3H is not judged")
+    };
     let samples: Vec<_> = situation.making(call).collect();
     assert!(!samples.is_empty(), "{samples:?}");
-    let Bid::Suit(_, suit) = call else { panic!("{call:?} is not in a suit") };
+    let Bid::Suit(_, suit) = call else {
+        panic!("{call:?} is not in a suit")
+    };
     assert!(samples.iter().all(|s| s.length[suit] >= 6), "{samples:?}");
     // A hand that makes it is among their points, and the bid shows them.
     let hand = Hand::from("S 4 H KQJT854 D K93 C 93".parse::<Cards>().unwrap());
     assert_eq!(call, situation.best(&hand));
     let (min, max) = situation.bounds(call);
-    assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));
+    assert!(
+        (min.hcp..=max.hcp).contains(&hand.hcp),
+        "{:?}",
+        (min.hcp, max.hcp)
+    );
     assert!(samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
 }
 
@@ -104,16 +147,28 @@ fn a_response_deals_the_bidder_none_of_the_responders_cards() {
     assert!(!partners.is_empty());
     let (min, max) = table.shown_bounds(&calls("1S 3H P"), 2);
     for partner in partners.iter() {
-        assert_eq!((0, 0, 0), (partner.ace_in_suit[Suit::Hearts], partner.king_in_suit[Suit::Hearts], partner.ace_in_suit[Suit::Spades]));
+        assert_eq!(
+            (0, 0, 0),
+            (
+                partner.ace_in_suit[Suit::Hearts],
+                partner.king_in_suit[Suit::Hearts],
+                partner.ace_in_suit[Suit::Spades]
+            )
+        );
         assert!(partner.length[Suit::Hearts] <= 9, "{partner:?}");
         assert!(partner.within(min, max), "{partner:?}");
     }
     // Enough of them are found, and the judgement makes the bid with each.
     assert!(partners.len() >= ENOUGH, "{}", partners.len());
-    let Kind::Respond { bidder } = &situation.kind else { panic!("partner bid last") };
+    let Kind::Respond { bidder } = &situation.kind else {
+        panic!("partner bid last")
+    };
     let mut worked = Worked::default();
     for partner in partners.iter() {
-        assert_eq!(situation.theirs, bidder.choose(&bidder.weigh_in_auction(partner, &mut worked), partner.hcp));
+        assert_eq!(
+            situation.theirs,
+            bidder.choose(&bidder.weigh_in_auction(partner, &mut worked), partner.hcp)
+        );
     }
 }
 
@@ -129,7 +184,9 @@ fn the_robot_makes_the_judgements_call_unless_an_entry_comes_first() {
         for (seed, hands, bids) in crate::ai::seeded_deals(table.clone(), 100) {
             for n in 0..bids.len() {
                 let history = &bids[..n];
-                let Some(situation) = table.situation(history) else { continue };
+                let Some(situation) = table.situation(history) else {
+                    continue;
+                };
                 let hand = Hand::from(hands[n % 4]);
                 let best = situation.best(&hand);
                 match table.choose(history, &hand) {
@@ -138,7 +195,11 @@ fn the_robot_makes_the_judgements_call_unless_an_entry_comes_first() {
                         judged += 1;
                     }
                     Some(_) => {}
-                    None => assert_eq!(Bid::Pass, best, "seed {seed} after {history:?}: the judgement's call does not fit"),
+                    None => assert_eq!(
+                        Bid::Pass,
+                        best,
+                        "seed {seed} after {history:?}: the judgement's call does not fit"
+                    ),
                 }
             }
         }
@@ -157,8 +218,12 @@ fn final_contract(bids: &[Bid], dealer: Seat) -> Option<(Bid, Seat, bool)> {
         (Bid::NT(_), Bid::NT(_)) => true,
         _ => false,
     };
-    let first = (0..=last).find(|&i| (dealer + i == side || dealer + i == side + 2) && same(bids[i], contract)).unwrap();
-    let doubled = bids[last + 1..].iter().any(|&b| b == Bid::Double || b == Bid::Redouble);
+    let first = (0..=last)
+        .find(|&i| (dealer + i == side || dealer + i == side + 2) && same(bids[i], contract))
+        .unwrap();
+    let doubled = bids[last + 1..]
+        .iter()
+        .any(|&b| b == Bid::Double || b == Bid::Redouble);
     Some((contract, dealer + first, doubled))
 }
 
@@ -167,16 +232,30 @@ fn final_contract(bids: &[Bid], dealer: Seat) -> Option<(Bid, Seat, bool)> {
 /// that goes two or more down is scored doubled, as opponents who saw
 /// every good penalty would make it.
 fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised: bool) -> i32 {
-    let Some((contract, declarer, doubled)) = final_contract(bids, dealer) else { return 0 };
+    let Some((contract, declarer, doubled)) = final_contract(bids, dealer) else {
+        return 0;
+    };
     let strain = match contract {
         Bid::Suit(_, suit) => Some(suit),
         _ => None,
     };
-    let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
+    let s = crate::ai::datagen::STRAINS
+        .iter()
+        .position(|&x| x == strain)
+        .unwrap();
     let tricks = usize::from(record.tricks(declarer)[s]);
     let level = contract.level().unwrap();
-    let points = score(level, strain, doubled || (penalised && tricks + 2 <= level + 6), tricks);
-    if declarer == ours || declarer == ours + 2 { points } else { -points }
+    let points = score(
+        level,
+        strain,
+        doubled || (penalised && tricks + 2 <= level + 6),
+        tricks,
+    );
+    if declarer == ours || declarer == ours + 2 {
+        points
+    } else {
+        -points
+    }
 }
 
 /// `table` without its `Judged` entries: the table as it bid before them.
@@ -201,15 +280,20 @@ fn without_judgement(table: &Convention) -> Convention {
 #[ignore = "bids thousands of deals for minutes"]
 fn score_judged_entries() {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
-    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
-    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne]
+    let records: Vec<Record> = records()
         .into_iter()
-        .map(|system| {
-            let table = system.convention();
-            let old = without_judgement(&table);
-            (system, table, old)
-        })
+        .filter(|r| r.system != BiddingSystem::Sheets && r.is_test())
+        .take(deals)
         .collect();
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> =
+        [BiddingSystem::Sayc, BiddingSystem::TwoOverOne]
+            .into_iter()
+            .map(|system| {
+                let table = system.convention();
+                let old = without_judgement(&table);
+                (system, table, old)
+            })
+            .collect();
     let started = std::time::Instant::now();
     let gains: Vec<[Option<[i32; 2]>; 2]> = records
         .par_iter()
@@ -218,17 +302,31 @@ fn score_judged_entries() {
             let (_, table, old) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
             let bid = |judging: [bool; 4]| {
                 let mut bids: Vec<Bid> = Vec::new();
-                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass]
+                {
                     let seat = dealer + bids.len();
                     let by: &Convention = if judging[seat as usize] { table } else { old };
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
+                    bids.push(if bids.len() >= 60 {
+                        Bid::Pass
+                    } else {
+                        by.bid_for(&bids, &hands[seat].into())
+                    });
                 }
                 bids
             };
             let plain = bid([false; 4]);
             [Seat::South, Seat::West].map(|side| {
-                let judged = bid(std::array::from_fn(|i| i == side as usize || i == (side + 2) as usize));
-                (judged != plain).then(|| [false, true].map(|penalised| imps(our_score(record, &judged, dealer, side, penalised) - our_score(record, &plain, dealer, side, penalised))))
+                let judged = bid(std::array::from_fn(|i| {
+                    i == side as usize || i == (side + 2) as usize
+                }));
+                (judged != plain).then(|| {
+                    [false, true].map(|penalised| {
+                        imps(
+                            our_score(record, &judged, dealer, side, penalised)
+                                - our_score(record, &plain, dealer, side, penalised),
+                        )
+                    })
+                })
             })
         })
         .collect();
@@ -237,15 +335,32 @@ fn score_judged_entries() {
         let lines: Vec<String> = records
             .iter()
             .zip(&gains)
-            .flat_map(|(record, sides)| sides.iter().enumerate().map(move |(side, g)| format!("{} {side} {}", record.seed, g.map_or("- -".to_string(), |g| format!("{} {}", g[0], g[1])))))
+            .flat_map(|(record, sides)| {
+                sides.iter().enumerate().map(move |(side, g)| {
+                    format!(
+                        "{} {side} {}",
+                        record.seed,
+                        g.map_or("- -".to_string(), |g| format!("{} {}", g[0], g[1]))
+                    )
+                })
+            })
             .collect();
         std::fs::write(path, lines.join("\n") + "\n").unwrap();
     }
-    for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
-        let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
+    for (k, scoring) in ["undoubled", "doubled when two or more down"]
+        .into_iter()
+        .enumerate()
+    {
+        let changed: Vec<f64> = gains
+            .iter()
+            .flatten()
+            .flatten()
+            .map(|g| f64::from(g[k]))
+            .collect();
         let n = (gains.len() * 2) as f64;
         let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
-        let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
+        let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>()
+            / (changed.len().max(2) - 1) as f64;
         println!(
             "{} deals, each side judging in turn, in {:.0} s, scored {scoring}: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
             gains.len(),
@@ -270,7 +385,11 @@ fn score_judged_entries() {
 #[ignore = "bids thousands of deals"]
 fn read_judged_bids() {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(2000, |d| d.parse().unwrap());
-    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
+    let records: Vec<Record> = records()
+        .into_iter()
+        .filter(|r| r.system != BiddingSystem::Sheets && r.is_test())
+        .take(deals)
+        .collect();
     #[derive(Default)]
     struct Count {
         bids: usize,
@@ -294,10 +413,19 @@ fn read_judged_bids() {
                 let seat = record.dealer + bids.len();
                 let hand = Hand::from(record.hands[seat]);
                 let started = std::time::Instant::now();
-                let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hand) };
+                let bid = if bids.len() >= 60 {
+                    Bid::Pass
+                } else {
+                    table.bid_for(&bids, &hand)
+                };
                 let took = started.elapsed().as_secs_f64();
                 bids.push(bid);
-                let Some(Convention::Judging { situation, call, .. }) = table.refine(&bids) else { continue };
+                let Some(Convention::Judging {
+                    situation, call, ..
+                }) = table.refine(&bids)
+                else {
+                    continue;
+                };
                 if situation.responding_to().is_some() {
                     count.responses += 1;
                     count.responding += took;
@@ -310,24 +438,42 @@ fn read_judged_bids() {
                 count.bids += 1;
                 // A situation made afresh, so that its deals and readings are
                 // worked out again and timed.
-                let fresh = Situation::new(table, &bids[..bids.len() - 1], situation.calls[1..].to_vec()).unwrap();
+                let fresh = Situation::new(
+                    table,
+                    &bids[..bids.len() - 1],
+                    situation.calls[1..].to_vec(),
+                )
+                .unwrap();
                 let started = std::time::Instant::now();
                 fresh.band(call);
                 count.reading += started.elapsed().as_secs_f64();
                 let (least, most) = situation.bounds(call);
                 // A bid that none of the deals' hands makes reads as any hand
                 // with its length.
-                count.read_as_made += usize::from(situation.band(call).is_none() || situation.making(call).any(|s| s.hcp == hand.hcp));
+                count.read_as_made += usize::from(
+                    situation.band(call).is_none()
+                        || situation.making(call).any(|s| s.hcp == hand.hcp),
+                );
                 count.within += usize::from((least.hcp..=most.hcp).contains(&hand.hcp));
-                let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
+                let w = situation
+                    .weigh(&hand)
+                    .into_iter()
+                    .find(|w| w.call == call)
+                    .unwrap();
                 if w.chance < 0.5 {
                     let (level, strain) = (call.level().unwrap(), trump(call));
                     count.doubtful[level - 1] += 1;
-                    let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
+                    let s = crate::ai::datagen::STRAINS
+                        .iter()
+                        .position(|&x| x == strain)
+                        .unwrap();
                     let tricks = usize::from(record.tricks(seat)[s]);
                     if tricks < level + 6 {
                         count.doubtful_down[level - 1] += 1;
-                        count.doubled_cost[level - 1] += imps(score(level, strain, false, tricks) - score(level, strain, true, tricks));
+                        count.doubled_cost[level - 1] += imps(
+                            score(level, strain, false, tricks)
+                                - score(level, strain, true, tricks),
+                        );
                     }
                 }
             }
@@ -361,8 +507,15 @@ fn read_judged_bids() {
         1000.0 * total.responding / total.responses.max(1) as f64
     );
     let sayc = BiddingSystem::Sayc.convention();
-    if let Some(Convention::Judging { situation, call, .. }) = sayc.refine(&calls("1S 3H")) {
-        println!("1S (3H) reads as {} hands of {:?} high-card points", situation.making(call).count(), situation.band(call));
+    if let Some(Convention::Judging {
+        situation, call, ..
+    }) = sayc.refine(&calls("1S 3H"))
+    {
+        println!(
+            "1S (3H) reads as {} hands of {:?} high-card points",
+            situation.making(call).count(),
+            situation.band(call)
+        );
     } else {
         println!("1S (3H) is not judged");
     }

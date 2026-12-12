@@ -106,12 +106,23 @@ pub const REAL_PLAY_NOTRUMP: f64 = 0.67;
 /// half of our trumps in their suit in one of our hands).  These are the
 /// [`WEIGHTS`] of the parts; everything comes from the hands' values
 /// ([`whole_count`]), so that a table's entry can weigh it.
-pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer) -> f64 {
+pub fn count(
+    counting: Counting,
+    knowledge: &Knowledge,
+    strain: Option<Suit>,
+    declarer: Declarer,
+) -> f64 {
     let values = knowledge.hand.values();
     let partner = &knowledge.partner.0;
     match counting {
         Counting::Hcp => points(&values, partner, declarer.ours()),
-        Counting::Whole => whole_count(&values, partner, &HandValuation::MAX, strain, declarer.ours()),
+        Counting::Whole => whole_count(
+            &values,
+            partner,
+            &HandValuation::MAX,
+            strain,
+            declarer.ours(),
+        ),
     }
 }
 
@@ -120,7 +131,13 @@ pub fn count(counting: Counting, knowledge: &Knowledge, strain: Option<Suit>, de
 /// if `ours`.  `shown` is the most that the calls have shown of partner's
 /// hand ([`HandValuation::MAX`] when nothing), which says which of partner's
 /// short suits the seat knows of.
-pub fn whole_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
+pub fn whole_count(
+    mine: &HandValuation,
+    partner: &HandValuation,
+    shown: &HandValuation,
+    strain: Option<Suit>,
+    ours: bool,
+) -> f64 {
     let (points, parts) = whole_parts(mine, partner, shown, strain, ours);
     points + parts.iter().sum::<f64>()
 }
@@ -154,7 +171,15 @@ pub(crate) const PARTS: usize = 7;
 
 impl Part {
     /// Every part, in the order of [`whole_parts`].
-    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Unneeded];
+    pub(crate) const ALL: [Part; PARTS] = [
+        Part::Short,
+        Part::PartnerTrumps,
+        Part::Stack,
+        Part::PartnerShort,
+        Part::Unprotected,
+        Part::PartnerUnprotected,
+        Part::Unneeded,
+    ];
 }
 
 /// What the [`Sheet`] has a player add when partner may hold more trumps
@@ -165,7 +190,12 @@ pub(crate) const UNSHOWN_TRUMPS: u8 = 1;
 /// The kinds of question that the parts weigh differently: we declare a
 /// suit, we declare notrump, they declare a suit, they declare notrump.
 #[cfg(test)]
-pub(crate) const KINDS: [&str; 4] = ["we declare a suit", "we declare notrump", "they declare a suit", "they declare notrump"];
+pub(crate) const KINDS: [&str; 4] = [
+    "we declare a suit",
+    "we declare notrump",
+    "they declare a suit",
+    "they declare notrump",
+];
 
 /// The kind of a question at notrump or not, declared by our side if
 /// `ours`: an index into [`KINDS`].
@@ -204,7 +234,13 @@ pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = {
 
 /// The count for slams: [`whole_count`] by [`SLAM_WEIGHTS`].
 #[cfg(test)]
-pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> f64 {
+pub(crate) fn slam_count(
+    mine: &HandValuation,
+    partner: &HandValuation,
+    shown: &HandValuation,
+    strain: Option<Suit>,
+    ours: bool,
+) -> f64 {
     let (points, parts) = parts_by(&SLAM_WEIGHTS, mine, partner, shown, strain, ours);
     points + parts.iter().sum::<f64>()
 }
@@ -222,31 +258,63 @@ pub(crate) fn slam_count(mine: &HandValuation, partner: &HandValuation, shown: &
 /// not protected, and at a suit of theirs the trumps of our stack
 /// ([`stack`]).  Every amount is 0 where no count weighs it for the kind of
 /// question.
-pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; PARTS] {
+pub(crate) fn amounts(
+    mine: &HandValuation,
+    partner: &HandValuation,
+    shown: &HandValuation,
+    strain: Option<Suit>,
+    ours: bool,
+) -> [u8; PARTS] {
     let mut amounts = [0; PARTS];
-    let unprotected = |hand: &HandValuation| -> u8 { Suit::ALL.into_iter().map(|s| hand.unprotected_in_suit[s]).sum() };
+    let unprotected = |hand: &HandValuation| -> u8 {
+        Suit::ALL
+            .into_iter()
+            .map(|s| hand.unprotected_in_suit[s])
+            .sum()
+    };
     amounts[Part::Unprotected as usize] = unprotected(mine);
     let Some(trumps) = strain else { return amounts };
     if !ours {
-        amounts[Part::Stack as usize] = stack(usize::from(mine.length[trumps]), usize::from(partner.length[trumps])) as u8;
+        amounts[Part::Stack as usize] = stack(
+            usize::from(mine.length[trumps]),
+            usize::from(partner.length[trumps]),
+        ) as u8;
         return amounts;
     }
-    debug_assert_eq!(13, Suit::ALL.into_iter().map(|s| partner.length[s]).sum::<u8>(), "partner's values must be a whole hand's");
+    debug_assert_eq!(
+        13,
+        Suit::ALL.into_iter().map(|s| partner.length[s]).sum::<u8>(),
+        "partner's values must be a whole hand's"
+    );
     // Honours in trumps are never wasted, whatever their length.
     amounts[Part::Unprotected as usize] -= mine.unprotected_in_suit[trumps];
-    amounts[Part::PartnerUnprotected as usize] = unprotected(partner) - partner.unprotected_in_suit[trumps];
+    amounts[Part::PartnerUnprotected as usize] =
+        unprotected(partner) - partner.unprotected_in_suit[trumps];
     amounts[Part::PartnerTrumps as usize] = partner.length[trumps].saturating_sub(3);
     for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
-        for (hand, other, short) in [(mine, partner, Part::Short), (partner, mine, Part::PartnerShort)] {
+        for (hand, other, short) in [
+            (mine, partner, Part::Short),
+            (partner, mine, Part::PartnerShort),
+        ] {
             if short == Part::PartnerShort && shown.length[suit] > 1 {
                 continue;
             }
-            amounts[short as usize] += short_halves(usize::from(hand.length[trumps]), usize::from(hand.length[suit]));
+            amounts[short as usize] += short_halves(
+                usize::from(hand.length[trumps]),
+                usize::from(hand.length[suit]),
+            );
             // What the other hand's honours in the suit are worth opposite
             // this one's shortness in it.
             match hand.length[suit] {
-                0 => amounts[Part::Unneeded as usize] += other.ace_in_suit[suit] + other.king_in_suit[suit] + other.queen_in_suit[suit],
-                1 => amounts[Part::Unneeded as usize] += other.king_in_suit[suit] + other.queen_in_suit[suit],
+                0 => {
+                    amounts[Part::Unneeded as usize] += other.ace_in_suit[suit]
+                        + other.king_in_suit[suit]
+                        + other.queen_in_suit[suit]
+                }
+                1 => {
+                    amounts[Part::Unneeded as usize] +=
+                        other.king_in_suit[suit] + other.queen_in_suit[suit]
+                }
                 _ => {}
             }
         }
@@ -258,21 +326,41 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &Han
 /// partner's: ours if `ours`, else 40 less ours.
 pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) -> f64 {
     let our_points = f64::from(mine.hcp) + f64::from(partner.hcp);
-    if ours { our_points } else { 40.0 - our_points }
+    if ours {
+        our_points
+    } else {
+        40.0 - our_points
+    }
 }
 
 /// [`whole_count`] in its parts: the declaring side's high-card points, and
 /// what each [`Part`] adds, in the order of [`Part::ALL`].
-pub(crate) fn whole_parts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+pub(crate) fn whole_parts(
+    mine: &HandValuation,
+    partner: &HandValuation,
+    shown: &HandValuation,
+    strain: Option<Suit>,
+    ours: bool,
+) -> (f64, [f64; PARTS]) {
     parts_by(&WEIGHTS, mine, partner, shown, strain, ours)
 }
 
 /// [`whole_parts`] by `weights`.
-fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
+fn parts_by(
+    weights: &[[f64; PARTS]; 4],
+    mine: &HandValuation,
+    partner: &HandValuation,
+    shown: &HandValuation,
+    strain: Option<Suit>,
+    ours: bool,
+) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
     let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = weights[kind(strain.is_none(), ours)];
-    (points, std::array::from_fn(|p| weights[p] * f64::from(amounts[p])))
+    (
+        points,
+        std::array::from_fn(|p| weights[p] * f64::from(amounts[p])),
+    )
 }
 
 /// `x` to the nearest eighth, written as a whole number and a fraction, as
@@ -282,7 +370,11 @@ pub fn in_eighths(x: f64) -> String {
     let eighths = (x.abs() * 8.0).round() as u64;
     let (whole, part) = (eighths / 8, EIGHTHS[(eighths % 8) as usize]);
     let sign = if x < 0.0 && eighths > 0 { "−" } else { "" };
-    if whole == 0 && !part.is_empty() { format!("{sign}{part}") } else { format!("{sign}{whole}{part}") }
+    if whole == 0 && !part.is_empty() {
+        format!("{sign}{part}")
+    } else {
+        format!("{sign}{whole}{part}")
+    }
 }
 
 /// The trumps of a stack, against the opponents' suit: how many more than
@@ -353,7 +445,10 @@ impl Counting {
 /// fit.
 const HCP: Table = Table {
     suit: [HCP_SUIT, HCP_SUIT],
-    notrump: [([14.7, 16.5, 18.3, 20.0, 21.8, 23.7], 2.51), ([14.7, 16.5, 18.3, 20.0, 21.8, 23.7], 2.51)],
+    notrump: [
+        ([14.7, 16.5, 18.3, 20.0, 21.8, 23.7], 2.51),
+        ([14.7, 16.5, 18.3, 20.0, 21.8, 23.7], 2.51),
+    ],
 };
 const HCP_SUIT: [([f64; 8], f64); 5] = [
     ([16.4, 19.0, 21.4, 23.6, 26.0, 28.6, 31.1, 33.6], 3.87),
@@ -384,7 +479,10 @@ const WHOLE: Table = Table {
             ([-2.7, 1.2, 5.0, 8.9, 12.2, 15.5, 18.9, 22.2], 3.79),
         ],
     ],
-    notrump: [([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60), ([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60)],
+    notrump: [
+        ([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60),
+        ([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60),
+    ],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
@@ -403,11 +501,25 @@ pub fn game_tricks(strain: Option<Suit>) -> usize {
 /// level as the lines go on down ([`FEWEST_TRICKS`]), or `None` for no tricks
 /// or above game.  In whole points it is the chance that the
 /// [`Sheet`] prints, so that what the bidder weighs is what it can explain.
-pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, strain: Option<Suit>, declarer: Declarer, tricks: usize) -> Option<f64> {
+pub fn chance_of_making(
+    counting: Counting,
+    play: Play,
+    knowledge: &Knowledge,
+    strain: Option<Suit>,
+    declarer: Declarer,
+    tricks: usize,
+) -> Option<f64> {
     if tricks > game_tricks(strain) {
         return None;
     }
-    chance_at(counting, play, declarer.ours(), knowledge.trumps(strain, declarer), tricks, count(counting, knowledge, strain, declarer))
+    chance_at(
+        counting,
+        play,
+        declarer.ours(),
+        knowledge.trumps(strain, declarer),
+        tricks,
+        count(counting, knowledge, strain, declarer),
+    )
 }
 
 /// The chance that the declaring side, with `fit` trumps (`None` at
@@ -416,7 +528,14 @@ pub fn chance_of_making(counting: Counting, play: Play, knowledge: &Knowledge, s
 /// declares.  A suit goes to the five level, a minor's game.  In whole
 /// points it is the [`Sheet`]'s chance: the [`chance_by_offset`] of the count
 /// less the contract's [`threshold`].
-pub fn chance_at(counting: Counting, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+pub fn chance_at(
+    counting: Counting,
+    play: Play,
+    ours: bool,
+    fit: Option<usize>,
+    tricks: usize,
+    points: f64,
+) -> Option<f64> {
     if counting == Counting::Whole {
         let threshold = threshold(play, ours, fit, tricks)?;
         return Some(chance_by_offset(points - f64::from(threshold)));
@@ -442,7 +561,11 @@ pub const SHEET_OFFSETS: i32 = 8;
 /// arguments are as for [`chance_at`].
 pub fn threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize) -> Option<i32> {
     let (line, _, real) = line(&WHOLE, ours, fit, tricks)?;
-    let line = if play == Play::Real { line + real } else { line };
+    let line = if play == Play::Real {
+        line + real
+    } else {
+        line
+    };
     Some(line.round() as i32)
 }
 
@@ -453,7 +576,9 @@ pub fn percent_by_offset(offset: i32) -> u8 {
     // Beyond [`SHEET_OFFSETS`] it stays at 0% or 100%, so the chances are
     // worked out once, for the offsets up to it either way.
     static PERCENTS: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
-        (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round() as u8).collect()
+        (-SHEET_OFFSETS..=SHEET_OFFSETS)
+            .map(|offset| (100.0 * normal(f64::from(offset) / SHEET_WIDTH)).round() as u8)
+            .collect()
     });
     PERCENTS[(offset.clamp(-SHEET_OFFSETS, SHEET_OFFSETS) + SHEET_OFFSETS) as usize]
 }
@@ -471,9 +596,20 @@ pub fn chance_by_offset(offset: f64) -> f64 {
 }
 
 /// The normal curve of the count less the contract's line, over its width.
-fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+fn curve(
+    table: &Table,
+    play: Play,
+    ours: bool,
+    fit: Option<usize>,
+    tricks: usize,
+    points: f64,
+) -> Option<f64> {
     let (line, width, real) = line(table, ours, fit, tricks)?;
-    let line = if play == Play::Real { line + real } else { line };
+    let line = if play == Play::Real {
+        line + real
+    } else {
+        line
+    };
     Some(normal((points - line) / width))
 }
 
@@ -484,7 +620,11 @@ fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usiz
 /// lowest two.
 fn line(table: &Table, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
     let (lines, width) = table.column(ours, fit);
-    let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
+    let real = if fit.is_some() {
+        REAL_PLAY_SUIT
+    } else {
+        REAL_PLAY_NOTRUMP
+    };
     let line = match tricks.checked_sub(FEWEST_TRICKS) {
         Some(above) => *lines.get(above)?,
         None if tricks > 0 => lines[0] - (FEWEST_TRICKS - tricks) as f64 * (lines[1] - lines[0]),
@@ -512,9 +652,17 @@ fn erfc(x: f64) -> f64 {
     let poly = -z * z - 1.265_512_23
         + t * (1.000_023_68
             + t * (0.374_091_96
-                + t * (0.096_784_18 + t * (-0.186_288_06 + t * (0.278_868_07 + t * (-1.135_203_98 + t * (1.488_515_87 + t * (-0.822_152_23 + t * 0.170_872_77))))))));
+                + t * (0.096_784_18
+                    + t * (-0.186_288_06
+                        + t * (0.278_868_07
+                            + t * (-1.135_203_98
+                                + t * (1.488_515_87 + t * (-0.822_152_23 + t * 0.170_872_77))))))));
     let r = t * poly.exp();
-    if x >= 0.0 { r } else { 2.0 - r }
+    if x >= 0.0 {
+        r
+    } else {
+        2.0 - r
+    }
 }
 
 #[cfg(test)]

@@ -205,6 +205,8 @@ var video = (function () {
         return {
             figure: null, picture: picture, controls: controls, extras: [],
             caption: '', panel: false, asking: false, speaking: false, quiet: HOLD,
+            // What its controls were last made from, so as not to make them again.
+            key: null,
         };
     }
 
@@ -632,10 +634,16 @@ var video = (function () {
     // My own controls: the way in, by my seat, and once I am in, along the
     // bottom of the page, where they stay put as it scrolls.
     function show_my_controls() {
+        mine.panel = !stream;
+        // They are made again only when something they show has changed, so
+        // that a click is not lost to the table being redrawn.
+        const key = JSON.stringify([!!stream, joining, hidden, peers.map(name_of),
+            stream && enabled('audio'), stream && enabled('video')]);
+        if (key === mine.key) { return; }
+        mine.key = key;
         const bar = document.getElementById('video-bar');
         bar.replaceChildren();
         mine.controls.replaceChildren();
-        mine.panel = !stream;
         if (stream) {
             show_call_bar(bar);
         } else {
@@ -679,17 +687,21 @@ var video = (function () {
             asking.set(peer.call, tile);
         }
         const declined = refused.has(peer.person);
-        tile.controls.replaceChildren();
-        tile.controls.append(button('Allow', () => {
-            allowed.add(peer.person);
-            refused.delete(peer.person);
-            reconcile();
-        }, 'Connect to ' + name_of(peer)));
-        if (!declined) {
-            tile.controls.append(button('No', () => {
-                refused.add(peer.person);
-                render();
-            }, 'Do not connect to ' + name_of(peer)));
+        const key = declined + name_of(peer);
+        if (tile.key !== key) {
+            tile.key = key;
+            tile.controls.replaceChildren();
+            tile.controls.append(button('Allow', () => {
+                allowed.add(peer.person);
+                refused.delete(peer.person);
+                reconcile();
+            }, 'Connect to ' + name_of(peer)));
+            if (!declined) {
+                tile.controls.append(button('No', () => {
+                    refused.add(peer.person);
+                    render();
+                }, 'Do not connect to ' + name_of(peer)));
+            }
         }
         show_tile(tile, peer.seat, declined ? 'Not let in' : 'Asking to join');
     }

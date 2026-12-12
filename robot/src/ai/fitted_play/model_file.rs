@@ -44,7 +44,8 @@ impl ModelFile {
     /// Writes it to `path`.
     pub(crate) fn write(&self, path: &str) {
         let mut bytes = MAGIC.to_vec();
-        let number = |bytes: &mut Vec<u8>, number: usize| bytes.extend((number as u32).to_le_bytes());
+        let number =
+            |bytes: &mut Vec<u8>, number: usize| bytes.extend((number as u32).to_le_bytes());
         fn floats(bytes: &mut Vec<u8>, values: &[f64]) {
             bytes.extend(values.iter().flat_map(|&v| (v as f32).to_le_bytes()));
         }
@@ -60,7 +61,10 @@ impl ModelFile {
         model(&mut bytes, &self.best);
         for learner in &self.learners {
             model(&mut bytes, &learner.model);
-            number(&mut bytes, learner.adam.as_ref().map_or(0, |adam| adam.parts().2));
+            number(
+                &mut bytes,
+                learner.adam.as_ref().map_or(0, |adam| adam.parts().2),
+            );
             if let Some(adam) = &learner.adam {
                 let (first, second, _) = adam.parts();
                 floats(&mut bytes, first);
@@ -77,7 +81,10 @@ impl ModelFile {
     /// Reads the file at `path`.
     pub(crate) fn read(path: &str) -> ModelFile {
         let bytes = std::fs::read(path).unwrap();
-        let mut reader = Reader { bytes: &bytes, at: 8 };
+        let mut reader = Reader {
+            bytes: &bytes,
+            at: 8,
+        };
         assert_eq!(&bytes[..8], MAGIC, "{path} is not a play model file");
         let [round, learners, league] = [0; 3].map(|_| reader.number());
         let best = reader.model(path);
@@ -99,7 +106,12 @@ impl ModelFile {
                 (past, reader.model(path))
             })
             .collect();
-        ModelFile { round, best, learners, league }
+        ModelFile {
+            round,
+            best,
+            learners,
+            league,
+        }
     }
 }
 
@@ -115,9 +127,14 @@ impl Reader<'_> {
         let length = self.number();
         let name = std::str::from_utf8(&self.bytes[self.at..self.at + length]).unwrap();
         self.at += length;
-        let shape = Shape::named(name).unwrap_or_else(|| panic!("{path} has a model of the unknown shape {name}"));
+        let shape = Shape::named(name)
+            .unwrap_or_else(|| panic!("{path} has a model of the unknown shape {name}"));
         let n = self.number();
-        assert_eq!(n, shape.size(), "{path} has a model of {name} with the wrong number of weights");
+        assert_eq!(
+            n,
+            shape.size(),
+            "{path} has a model of {name} with the wrong number of weights"
+        );
         Model::with_params(shape, self.floats(n))
     }
 
@@ -156,8 +173,14 @@ mod tests {
             round: 7,
             best: model(&V2, 1),
             learners: vec![
-                Learner { model: model(&V2, 1), adam: None },
-                Learner { model: wide, adam: Some(adam) },
+                Learner {
+                    model: model(&V2, 1),
+                    adam: None,
+                },
+                Learner {
+                    model: wide,
+                    adam: Some(adam),
+                },
             ],
             league: vec![(5, model(&V2_WIDE, 3)), (6, model(&V2, 4))],
         };

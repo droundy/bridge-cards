@@ -32,7 +32,10 @@ fn main() {
     let mut double_dummy = false;
     let mut slams = false;
     while let Some(flag) = args.next() {
-        let mut value = || args.next().unwrap_or_else(|| panic!("{flag} needs a value"));
+        let mut value = || {
+            args.next()
+                .unwrap_or_else(|| panic!("{flag} needs a value"))
+        };
         match flag.as_str() {
             "--out" => out = Some(value()),
             "--deals" => deals = value().parse().expect("--deals"),
@@ -54,10 +57,18 @@ fn main() {
             other => panic!("unknown argument {other}"),
         }
     }
-    let model = model.expect("--model FILE: a play model, in a file named for its shape, as contest-player reads");
+    let model = model.expect(
+        "--model FILE: a play model, in a file named for its shape, as contest-player reads",
+    );
     let out = out.expect("usage: bid-data --out FILE --model FILE [--deals N] [--first SEED] [--system S] [--seconds T] [--threads N] [--double-dummy] [--slams]");
-    let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
-    let file = Mutex::new(std::io::BufWriter::new(std::fs::File::create(&out).expect("cannot create --out")));
+    let systems = [
+        BiddingSystem::Sheets,
+        BiddingSystem::Sayc,
+        BiddingSystem::TwoOverOne,
+    ];
+    let file = Mutex::new(std::io::BufWriter::new(
+        std::fs::File::create(&out).expect("cannot create --out"),
+    ));
     let next = AtomicU64::new(first);
     let written = AtomicU64::new(0);
     let started = std::time::Instant::now();
@@ -99,5 +110,10 @@ fn main() {
         }
     });
     file.lock().unwrap().flush().unwrap();
-    eprintln!("{} deals of the {} seeds from {first} in {:.1?}", written.load(Ordering::Relaxed), next.load(Ordering::Relaxed).min(first + deals) - first, started.elapsed());
+    eprintln!(
+        "{} deals of the {} seeds from {first} in {:.1?}",
+        written.load(Ordering::Relaxed),
+        next.load(Ordering::Relaxed).min(first + deals) - first,
+        started.elapsed()
+    );
 }

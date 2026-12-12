@@ -10,7 +10,7 @@
 use crate::relay::Relay;
 use crate::WsSender;
 use axum::extract::ws::Message;
-use robot::{GameState, PlayerName, Seat};
+use robot::{GameState, Seat};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -135,14 +135,11 @@ fn peers(list: &Value, to: &WsSender, ice: &Value) -> Value {
 
 /// Everyone who is in the call.
 fn peer_list(g: &GameState<WsSender>) -> Value {
-    let peers = [Seat::North, Seat::East, Seat::South, Seat::West]
+    let peers = Seat::ALL
         .into_iter()
         .filter_map(|seat| {
             let session = session(g, seat)?;
-            let name = match &g.names[seat] {
-                PlayerName::Human(name) => name.as_str(),
-                _ => "",
-            };
+            let name = g.names[seat].human_name().unwrap_or("");
             Some(json!({
                 "seat": seat.long_name(),
                 "name": name,

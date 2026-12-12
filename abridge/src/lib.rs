@@ -189,7 +189,7 @@ fn read_action(myseat: Option<Seat>, text: &str) -> serde_json::Result<(Option<u
 fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     let mut changed = false;
     if g.ai.is_some() {
-        for seat in [Seat::North, Seat::South, Seat::East, Seat::West] {
+        for seat in Seat::ALL {
             if g.connections[seat].is_none() && !matches!(g.names[seat], PlayerName::Robot(_)) {
                 g.names[seat] = PlayerName::Robot(random_name());
                 changed = true;
@@ -395,7 +395,7 @@ async fn ws_connected(
         }
         println!("An ai closed!");
         g.ai = None;
-        for s in [Seat::North, Seat::East, Seat::South, Seat::West] {
+        for s in Seat::ALL {
             if g.connections[s].is_none() {
                 g.names[s] = PlayerName::None;
             }
@@ -420,7 +420,7 @@ fn may_act_for(g: &GameState<WsSender>, myseat: Option<Seat>, seat: Seat) -> boo
 
 /// Sends each player their page.
 pub(crate) fn send_player_pages(g: &GameState<WsSender>) {
-    for seat in [Seat::North, Seat::South, Seat::East, Seat::West] {
+    for seat in Seat::ALL {
         if let Some(s) = &g.connections[seat] {
             let pp = Player { seat, game: g };
             let msg = format_as!(HTML, "" pp);

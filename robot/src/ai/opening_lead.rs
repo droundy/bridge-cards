@@ -188,7 +188,8 @@ impl Auction {
     pub(crate) fn new<C>(game: &GameState<C>) -> Option<Auction> {
         let leader = game.turn()?;
         let convention = game.system.table();
-        let bounds = [leader + 1, leader + 2, leader + 3].map(|seat| convention.shown_by(game, seat));
+        let bounds =
+            [leader + 1, leader + 2, leader + 3].map(|seat| convention.shown_by(game, seat));
         let (trump, level, doubled) = contract(&game.bids);
         Some(Auction {
             trump,
@@ -353,17 +354,19 @@ fn features(auction: &Auction, hand: Cards, card: Card) -> [f64; FEATURES.len()]
 /// The weights of [`FEATURES`] against a notrump contract, fitted to 1,501
 /// notrump leads of the 5,000 situations of seed 1.
 const NOTRUMP_WEIGHTS: [f64; FEATURES.len()] = [
-    2.766, -0.064, -0.437, 1.541, -2.635, -1.428, 2.199, 1.598, 1.272, -0.317, 0.000, 2.710, -1.624,
-    -2.589, 2.499, 1.484, -1.498, -1.330, -0.571, 0.302, 2.631, 3.948, 0.072, 0.018, 0.000, 0.039,
-    0.000, 0.181, 0.000, 7.299, -1.306, 0.000, 0.026, -3.275, 0.058, 0.184, 0.000, -0.008, -0.317,
+    2.766, -0.064, -0.437, 1.541, -2.635, -1.428, 2.199, 1.598, 1.272, -0.317, 0.000, 2.710,
+    -1.624, -2.589, 2.499, 1.484, -1.498, -1.330, -0.571, 0.302, 2.631, 3.948, 0.072, 0.018, 0.000,
+    0.039, 0.000, 0.181, 0.000, 7.299, -1.306, 0.000, 0.026, -3.275, 0.058, 0.184, 0.000, -0.008,
+    -0.317,
 ];
 
 /// The weights of [`FEATURES`] against a suit contract, fitted to 3,499
 /// suit leads of the same 5,000 situations.
 const SUIT_WEIGHTS: [f64; FEATURES.len()] = [
-    -1.024, 2.894, 1.309, -0.933, -2.646, -2.885, 2.659, 1.687, 1.010, 0.576, -2.259, 1.494, -0.476,
-    -2.686, 1.343, 1.124, 2.946, 1.687, -0.877, 4.357, -0.097, 3.812, 1.459, -0.232, 2.602, -0.018,
-    -0.000, 1.262, -0.134, 0.270, 0.223, -0.612, 0.109, -0.791, 0.101, 1.092, 0.005, 0.000, -0.024,
+    -1.024, 2.894, 1.309, -0.933, -2.646, -2.885, 2.659, 1.687, 1.010, 0.576, -2.259, 1.494,
+    -0.476, -2.686, 1.343, 1.124, 2.946, 1.687, -0.877, 4.357, -0.097, 3.812, 1.459, -0.232, 2.602,
+    -0.018, -0.000, 1.262, -0.134, 0.270, 0.223, -0.612, 0.109, -0.791, 0.101, 1.092, 0.005, 0.000,
+    -0.024,
 ];
 
 /// How likely a lead of `card` is to be best, the higher the better.
@@ -389,7 +392,9 @@ fn weights_for(auction: &Auction) -> &'static [f64; FEATURES.len()] {
 /// those that the lead conventions allow ([`lead_allowed`]).
 pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> {
     let weights = weights_for(auction);
-    let allowed: Cards = hand.filter(|&card| lead_allowed(auction, hand, card)).fold(Cards::EMPTY, Cards::insert);
+    let allowed: Cards = hand
+        .filter(|&card| lead_allowed(auction, hand, card))
+        .fold(Cards::EMPTY, Cards::insert);
     // Every hand has a suit of four or more, so some lead is always allowed;
     // the whole hand is only a guard.
     let candidates = if allowed.is_empty() { hand } else { allowed };
@@ -463,7 +468,8 @@ pub(crate) fn lead_facts<C>(game: &GameState<C>) -> Option<LeadFact> {
         None if game.ns_tricks + game.ew_tricks == 0 => *game.played.first()?,
         None => return None,
     };
-    let bounds = [leader + 1, leader + 2, leader + 3].map(|seat| game.system.table().shown_by(game, seat));
+    let bounds =
+        [leader + 1, leader + 2, leader + 3].map(|seat| game.system.table().shown_by(game, seat));
     let (trump, _, _) = contract(&game.bids);
     let shows = if partners_suit(bounds[PARTNER].0.length[card.suit()]) {
         LeadShows::Highest
@@ -472,7 +478,11 @@ pub(crate) fn lead_facts<C>(game: &GameState<C>) -> Option<LeadFact> {
     } else {
         return None;
     };
-    Some(LeadFact { leader, card, shows })
+    Some(LeadFact {
+        leader,
+        card,
+        shows,
+    })
 }
 
 /// Opening leads to try [`likely_opening_leads`] on, for the fits in the tests
@@ -517,14 +527,21 @@ mod tests {
 
     /// An auction that showed nothing, but partner's fewest hearts.
     fn auction_with(trump: Option<Suit>, partners_hearts: u8) -> Auction {
-        let open = HandShown { suits: [SuitShown { length: (0, 13), points: (0, 10) }; 4], points: (0, 37) };
+        let open = HandShown {
+            suits: [SuitShown {
+                length: (0, 13),
+                points: (0, 10),
+            }; 4],
+            points: (0, 37),
+        };
         let mut partner = open;
         partner.suits[Suit::Hearts as usize].length.0 = partners_hearts;
         Auction::from_shown(trump, 3, false, [open, partner, open])
     }
 
     fn allowed(auction: &Auction, hand: Cards) -> Cards {
-        hand.filter(|&card| lead_allowed(auction, hand, card)).fold(Cards::EMPTY, Cards::insert)
+        hand.filter(|&card| lead_allowed(auction, hand, card))
+            .fold(Cards::EMPTY, Cards::insert)
     }
 
     #[test]
@@ -539,7 +556,9 @@ mod tests {
         assert_eq!(in_suit, hand - card("♥52"));
         // The robot leads only what the conventions allow.
         let auction = auction_with(None, 0);
-        assert!(likely_opening_leads(&auction, hand).iter().all(|&c| lead_allowed(&auction, hand, c)));
+        assert!(likely_opening_leads(&auction, hand)
+            .iter()
+            .all(|&c| lead_allowed(&auction, hand, c)));
     }
 
     /// The robot's leads keep the conventions, and what lead_facts says that
@@ -558,19 +577,36 @@ mod tests {
             let suit = hand.in_suit(lead.suit());
             let above = suit.filter(|c| c.rank() > lead.rank()).count();
             match lead_facts(&game) {
-                Some(LeadFact { shows: LeadShows::FourthBest, leader: l, card }) => {
+                Some(LeadFact {
+                    shows: LeadShows::FourthBest,
+                    leader: l,
+                    card,
+                }) => {
                     assert_eq!((l, card), (leader, lead));
-                    assert!(auction.trump.is_none() && above == 3 && suit.len() >= 4, "{lead} from {hand}");
+                    assert!(
+                        auction.trump.is_none() && above == 3 && suit.len() >= 4,
+                        "{lead} from {hand}"
+                    );
                     fourth += 1;
                 }
-                Some(LeadFact { shows: LeadShows::Highest, card, .. }) => {
+                Some(LeadFact {
+                    shows: LeadShows::Highest,
+                    card,
+                    ..
+                }) => {
                     assert_eq!((card, above), (lead, 0), "{lead} from {hand}");
                     highest += 1;
                 }
-                None => assert!(auction.trump.is_some() || lead.rank() >= 12, "{lead} from {hand}"),
+                None => assert!(
+                    auction.trump.is_some() || lead.rank() >= 12,
+                    "{lead} from {hand}"
+                ),
             }
         }
-        assert!(fourth > 0 && highest > 0, "{fourth} fourth best, {highest} in partner's suit");
+        assert!(
+            fourth > 0 && highest > 0,
+            "{fourth} fourth best, {highest} in partner's suit"
+        );
     }
 
     /// The live robot's view of the deal places cards by a robot's lead, and
@@ -589,7 +625,9 @@ mod tests {
                 }
                 game.play(game.could_be_played().choose(&mut rng).unwrap());
             }
-            let Some(starting) = game.starting() else { continue };
+            let Some(starting) = game.starting() else {
+                continue;
+            };
             let lead = game.lead.unwrap();
             for (place, &cards) in starting.hands.iter().enumerate() {
                 let seat = lead + place;
@@ -617,7 +655,11 @@ mod tests {
                         let hand = super::super::Hand::replayed(deal[i]);
                         unseen.calls[i]
                             .iter()
-                            .filter(|&&call| !convention.judged(&unseen.bids[..=call]) && convention.bid_for(&unseen.bids[..call], &hand) != unseen.bids[call])
+                            .filter(|&&call| {
+                                !convention.judged(&unseen.bids[..=call])
+                                    && convention.bid_for(&unseen.bids[..call], &hand)
+                                        != unseen.bids[call]
+                            })
                             .count()
                     })
                     .sum();
@@ -771,9 +813,8 @@ mod tests {
 
     /// The auction that `contract_json` wrote.
     fn read_auction(json: &serde_json::Value) -> Auction {
-        let pair = |v: &serde_json::Value| {
-            (v[0].as_u64().unwrap() as u8, v[1].as_u64().unwrap() as u8)
-        };
+        let pair =
+            |v: &serde_json::Value| (v[0].as_u64().unwrap() as u8, v[1].as_u64().unwrap() as u8);
         let shown = std::array::from_fn(|seat| {
             let hand = &json["shown"][seat];
             HandShown {
@@ -1149,4 +1190,3 @@ mod tests {
         }
     }
 }
-

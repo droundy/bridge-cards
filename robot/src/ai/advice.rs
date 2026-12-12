@@ -219,7 +219,11 @@ impl Convention {
             (Forcing::Forcing, _) => Some(Text::from("Partner's bid is forcing, so you must bid.")),
             (_, Some(pass)) if !pass.fits() => Some(match &pass.judged {
                 Some(judged) => Text::from("You should bid: if you passed,") + judged.clone() + ".",
-                None => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
+                None => {
+                    Text::from("You should bid, since a pass would show")
+                        + pass.misses.clone()
+                        + "."
+                }
             }),
             _ => None,
         });
@@ -509,7 +513,9 @@ impl Candidate {
             _ => None,
         };
         let judged = match &meaning {
-            Convention::Judging { call, situation, .. } => judged_text(*call, situation, hand, rank.is_some()),
+            Convention::Judging {
+                call, situation, ..
+            } => judged_text(*call, situation, hand, rank.is_some()),
             _ => None,
         };
         Candidate {
@@ -812,7 +818,10 @@ impl Measure {
     }
     /// Is this the card of a suit, which a bound names with "the"?
     fn is_card(self) -> bool {
-        matches!(self, Measure::AceIn(_) | Measure::KingIn(_) | Measure::QueenIn(_))
+        matches!(
+            self,
+            Measure::AceIn(_) | Measure::KingIn(_) | Measure::QueenIn(_)
+        )
     }
     /// Is this one of the ways of counting the strength of the whole hand?
     fn is_points(self) -> bool {
@@ -1075,13 +1084,22 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// the hands that partner bids it with), the contract that passing leaves, and the
 /// parts of the count without which the hand would call otherwise.  For a
 /// pass, how often the contract that passing leaves makes.
-fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
+fn judged_text(
+    call: Bid,
+    situation: &compete::Situation,
+    hand: &super::Hand,
+    full: bool,
+) -> Option<Text> {
     use super::points_formula::{threshold, Play};
     use super::rules::trump;
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
     let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
-    let whose = if situation.responding_to().is_some() { "partner's" } else { "their" };
+    let whose = if situation.responding_to().is_some() {
+        "partner's"
+    } else {
+        "their"
+    };
     let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
     if call == Bid::Pass {
         return Some(theirs);
@@ -1097,15 +1115,27 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
     }
     let strain = trump(call);
-    let partner = format!("Partner probably holds about {:.0} high card points.", situation.partner_hcp(hand));
+    let partner = format!(
+        "Partner probably holds about {:.0} high card points.",
+        situation.partner_hcp(hand)
+    );
     // In response, the count is the mean over partner's hands, whose fits
     // differ, so it has no one threshold to give.
     let (counted, line) = if situation.responding_to().is_some() {
-        (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
+        (
+            format!(
+                "Opposite the hands that partner bids that with, yours count about {} for",
+                half_points(w.count)
+            ),
+            String::new(),
+        )
     } else {
         let fit = strain.map(|suit| usize::from(hand.length[suit]) + situation.fewest(suit));
         let line = threshold(Play::Real, true, fit, call.level()? + 6)?;
-        (format!("With your hand that counts {} for", half_points(w.count)), format!(", whose threshold is {line}"))
+        (
+            format!("With your hand that counts {} for", half_points(w.count)),
+            format!(", whose threshold is {line}"),
+        )
     };
     let mut text = Text::from(partner)
         + counted
@@ -1125,10 +1155,21 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     let their_strain = trump(pass.contract);
     for otherwise in instead {
-        let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
-            part_text(part, situation.part(hand, part, strain, true), situation.part(hand, part, their_strain, false))
-        });
-        let call = if otherwise == Bid::Pass { Text::from("pass") } else { Text::from("bid") + otherwise };
+        let parts = deciding
+            .iter()
+            .filter(|&&(_, b)| b == otherwise)
+            .map(|&(part, _)| {
+                part_text(
+                    part,
+                    situation.part(hand, part, strain, true),
+                    situation.part(hand, part, their_strain, false),
+                )
+            });
+        let call = if otherwise == Bid::Pass {
+            Text::from("pass")
+        } else {
+            Text::from("bid") + otherwise
+        };
         text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
     }
     Some(text)
@@ -1142,7 +1183,13 @@ fn half_points(count: f64) -> String {
 /// A part of the count, with what it adds to ours, `ours`, and to the
 /// opponents' count of their contract, `theirs`, where it adds anything.
 fn part_text(part: compete::Part, ours: f64, theirs: f64) -> Text {
-    let signed = |x: f64| if x >= 0.0 { format!("+{}", super::points_formula::in_eighths(x)) } else { format!("−{}", super::points_formula::in_eighths(-x)) };
+    let signed = |x: f64| {
+        if x >= 0.0 {
+            format!("+{}", super::points_formula::in_eighths(x))
+        } else {
+            format!("−{}", super::points_formula::in_eighths(-x))
+        }
+    };
     let amount = match (ours != 0.0, theirs != 0.0) {
         (true, true) => format!("{}, their count {}", signed(ours), signed(theirs)),
         (false, true) => format!("their count {}", signed(theirs)),
@@ -1389,23 +1436,25 @@ fn advice_follows_every_seeded_auction() {
     use rayon::prelude::*;
     for system in super::BiddingSystem::ALL {
         let convention = system.convention();
-        super::seeded_deals(system.convention(), 100).into_par_iter().for_each(|(_, hands, bids)| {
-            for i in 0..bids.len() {
-                let text =
-                    format_as!(HTML, convention.advice(&bids[..i], hands[i % 4])).into_string();
-                // The suggestion is the bid the robot made.
-                let made =
-                    format_as!(HTML, "Suggested: <strong>" bids[i] "</strong>").into_string();
-                assert!(
-                    text.contains(&made)
-                        || (bids[i] == Bid::Pass && text.contains("robot would pass")),
-                    "{} after {}:\n{}",
-                    made,
-                    super::bids_string(&bids[..i]),
-                    text
-                );
-            }
-        });
+        super::seeded_deals(system.convention(), 100)
+            .into_par_iter()
+            .for_each(|(_, hands, bids)| {
+                for i in 0..bids.len() {
+                    let text =
+                        format_as!(HTML, convention.advice(&bids[..i], hands[i % 4])).into_string();
+                    // The suggestion is the bid the robot made.
+                    let made =
+                        format_as!(HTML, "Suggested: <strong>" bids[i] "</strong>").into_string();
+                    assert!(
+                        text.contains(&made)
+                            || (bids[i] == Bid::Pass && text.contains("robot would pass")),
+                        "{} after {}:\n{}",
+                        made,
+                        super::bids_string(&bids[..i]),
+                        text
+                    );
+                }
+            });
     }
 }
 
@@ -1542,7 +1591,11 @@ fn hands_lie_within_the_bounds_of_their_calls() {
     let mut counts = std::collections::BTreeMap::<String, (usize, usize)>::new();
     let games: Vec<(&std::sync::Arc<Convention>, Vec<Cards>, Vec<Bid>)> = super::BiddingSystem::ALL
         .into_iter()
-        .flat_map(|system| super::seeded_deals(system.convention(), 200).into_iter().map(move |(_, hands, bids)| (system.table(), hands, bids)))
+        .flat_map(|system| {
+            super::seeded_deals(system.convention(), 200)
+                .into_iter()
+                .map(move |(_, hands, bids)| (system.table(), hands, bids))
+        })
         .collect();
     // Each call's kind of meaning and whether its hand lies outside it,
     // found in parallel, since the competitive judgement takes a while.
@@ -1590,9 +1643,18 @@ fn a_part_says_what_it_does_to_their_count() {
     // A part that counts against the opponents' contract says so, beside
     // what it adds to ours.
     let text = |part, ours, theirs| format_as!(UTF8, part_text(part, ours, theirs)).into_string();
-    assert_eq!("your short suits (+2)", text(compete::Part::Short, 2.0, 0.0));
-    assert_eq!("your side's stack of their trumps (their count −1)", text(compete::Part::Stack, 0.0, -1.0));
-    assert_eq!("your unprotected honours (−½, their count +½)", text(compete::Part::Unprotected, -0.5, 0.5));
+    assert_eq!(
+        "your short suits (+2)",
+        text(compete::Part::Short, 2.0, 0.0)
+    );
+    assert_eq!(
+        "your side's stack of their trumps (their count −1)",
+        text(compete::Part::Stack, 0.0, -1.0)
+    );
+    assert_eq!(
+        "your unprotected honours (−½, their count +½)",
+        text(compete::Part::Unprotected, -0.5, 0.5)
+    );
 }
 
 #[test]
@@ -1640,13 +1702,21 @@ fn advice_on_a_judged_notrump() {
 #[test]
 fn bounds_on_controls_and_key_cards_have_words() {
     use bridge_deck::Suit::{Hearts, Spades};
-    let said = |min: HandValuation, max: HandValuation| format_as!(UTF8, phrases(describe(&min, &max))).into_string();
+    let said = |min: HandValuation, max: HandValuation| {
+        format_as!(UTF8, phrases(describe(&min, &max))).into_string()
+    };
     let mut cue = HandValuation::MIN;
     cue.first_round_control[Spades] = 1;
-    assert_eq!("first-round control of spades", said(cue, HandValuation::MAX));
+    assert_eq!(
+        "first-round control of spades",
+        said(cue, HandValuation::MAX)
+    );
     let mut second = HandValuation::MIN;
     second.second_round_control[Hearts] = 1;
-    assert_eq!("second-round control of hearts", said(second, HandValuation::MAX));
+    assert_eq!(
+        "second-round control of hearts",
+        said(second, HandValuation::MAX)
+    );
     let mut ace = HandValuation::MIN;
     ace.ace_in_suit[Hearts] = 1;
     assert_eq!("the ace of hearts", said(ace, HandValuation::MAX));
@@ -1655,9 +1725,22 @@ fn bounds_on_controls_and_key_cards_have_words() {
     assert_eq!("no king of spades", said(HandValuation::MIN, no_king));
     let mut keys = HandValuation::MIN;
     keys.keycards[Spades] = 2;
-    assert_eq!("2+ key cards with spades as trumps", said(keys, HandValuation::MAX));
+    assert_eq!(
+        "2+ key cards with spades as trumps",
+        said(keys, HandValuation::MAX)
+    );
     // A hand that has no ace is not told that it has 0 of one.
-    let (misses, _) = misses(&ace, &HandValuation::MAX, &"S AKQ H 5432 D 5432 C 432".parse::<Cards>().unwrap().values());
+    let (misses, _) = misses(
+        &ace,
+        &HandValuation::MAX,
+        &"S AKQ H 5432 D 5432 C 432"
+            .parse::<Cards>()
+            .unwrap()
+            .values(),
+    );
     assert_eq!(1, misses.len());
-    assert_eq!("the ace of hearts", format_as!(UTF8, misses.into_iter().next().unwrap().text()).into_string());
+    assert_eq!(
+        "the ace of hearts",
+        format_as!(UTF8, misses.into_iter().next().unwrap().text()).into_string()
+    );
 }

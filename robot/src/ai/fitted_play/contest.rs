@@ -8,9 +8,9 @@
 
 use super::{model_card, Model, SHAPES};
 use crate::ai::Convention;
-use crate::{Bid, GameState, Seat};
 #[cfg(test)]
 use crate::{Action, BiddingSystem, BridgeAi, Seated};
+use crate::{Bid, GameState, Seat};
 use bridge_deck::{Card, Cards};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
@@ -56,11 +56,31 @@ impl Player {
 pub(crate) fn read_model(path: &str) -> Model {
     let shape = path
         .strip_suffix(".txt")
-        .and_then(|stem| SHAPES.iter().filter(|s| stem.ends_with(&format!("-{}", s.name))).max_by_key(|s| s.name.len()))
-        .unwrap_or_else(|| panic!("{path}: the name of a snapshot must end with its shape and .txt"));
+        .and_then(|stem| {
+            SHAPES
+                .iter()
+                .filter(|s| stem.ends_with(&format!("-{}", s.name)))
+                .max_by_key(|s| s.name.len())
+        })
+        .unwrap_or_else(|| {
+            panic!("{path}: the name of a snapshot must end with its shape and .txt")
+        });
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let params: Vec<f64> = text.lines().map(|l| l.trim().parse().unwrap_or_else(|_| panic!("{path}: not a number: {l}"))).collect();
-    assert_eq!(params.len(), shape.size(), "{path}: the shape {} has {} weights", shape.name, shape.size());
+    let params: Vec<f64> = text
+        .lines()
+        .map(|l| {
+            l.trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{path}: not a number: {l}"))
+        })
+        .collect();
+    assert_eq!(
+        params.len(),
+        shape.size(),
+        "{path}: the shape {} has {} weights",
+        shape.name,
+        shape.size()
+    );
     Model::with_params(shape, params)
 }
 
@@ -87,7 +107,9 @@ pub fn deals(seed: u64, count: usize) -> Vec<GameState<()>> {
         let mut bid = true;
         while let Some(seat) = game.bidder() {
             match ai.play(&game) {
-                Action::Bid(bidder, call) if bidder == seat && game.bid_is_legal(seat, call) && game.bids.len() < 80 => {
+                Action::Bid(bidder, call)
+                    if bidder == seat && game.bid_is_legal(seat, call) && game.bids.len() < 80 =>
+                {
                     game.bids.push(call)
                 }
                 _ => {
@@ -115,8 +137,10 @@ pub fn scramble(game: &GameState<()>, rng: &mut StdRng) -> GameState<()> {
     let viewer = game.turn().expect("someone to play");
     let led = !game.played.is_empty() || !game.tricks.is_empty();
     let dummy = game.dummy().filter(|_| led);
-    let hidden: Vec<Seat> =
-        [Seat::South, Seat::West, Seat::North, Seat::East].into_iter().filter(|&s| s != viewer && Some(s) != dummy).collect();
+    let hidden: Vec<Seat> = Seat::ALL
+        .into_iter()
+        .filter(|&s| s != viewer && Some(s) != dummy)
+        .collect();
     let mut unseen: Vec<Card> = hidden.iter().flat_map(|&s| game.hands[s]).collect();
     unseen.shuffle(rng);
     let mut room: Vec<usize> = hidden.iter().map(|&s| game.hands[s].len()).collect();
@@ -124,15 +148,19 @@ pub fn scramble(game: &GameState<()>, rng: &mut StdRng) -> GameState<()> {
     let may_hold = |k: usize, card: Card| !game.shown_out[hidden[k]].contains(card);
     // First the cards that only one hand may hold, then the rest, each to a
     // hand chosen in proportion to its room.
-    let (forced, free): (Vec<Card>, Vec<Card>) =
-        unseen.into_iter().partition(|&card| (0..hidden.len()).filter(|&k| may_hold(k, card)).count() == 1);
+    let (forced, free): (Vec<Card>, Vec<Card>) = unseen
+        .into_iter()
+        .partition(|&card| (0..hidden.len()).filter(|&k| may_hold(k, card)).count() == 1);
     for card in forced {
         let k = (0..hidden.len()).find(|&k| may_hold(k, card)).unwrap();
         dealt[k] += Cards::singleton(card);
         room[k] -= 1;
     }
     for card in free {
-        let total: usize = (0..hidden.len()).filter(|&k| may_hold(k, card)).map(|k| room[k]).sum();
+        let total: usize = (0..hidden.len())
+            .filter(|&k| may_hold(k, card))
+            .map(|k| room[k])
+            .sum();
         let mut pick = rng.gen_range(0..total);
         let k = (0..hidden.len())
             .filter(|&k| may_hold(k, card))
@@ -178,15 +206,21 @@ mod tests {
                 let viewer = game.turn().unwrap();
                 let seen = scramble(&game, &mut rng);
                 let dummy = game.dummy().filter(|_| moves > 0);
-                for seat in [Seat::South, Seat::West, Seat::North, Seat::East] {
+                for seat in Seat::ALL {
                     assert_eq!(seen.hands[seat].len(), game.hands[seat].len());
                     assert!((seen.hands[seat] & seen.shown_out[seat]).is_empty());
-                    assert_eq!(seen.original_hands[seat] - seen.hands[seat], game.original_hands[seat] - game.hands[seat]);
+                    assert_eq!(
+                        seen.original_hands[seat] - seen.hands[seat],
+                        game.original_hands[seat] - game.hands[seat]
+                    );
                     if seat == viewer || Some(seat) == dummy {
                         assert_eq!(seen.hands[seat], game.hands[seat]);
                     }
                 }
-                assert_eq!(seen.hands.iter().fold(Cards::EMPTY, |a, &h| a + h), game.hands.iter().fold(Cards::EMPTY, |a, &h| a + h));
+                assert_eq!(
+                    seen.hands.iter().fold(Cards::EMPTY, |a, &h| a + h),
+                    game.hands.iter().fold(Cards::EMPTY, |a, &h| a + h)
+                );
                 assert_eq!(seen.could_be_played(), game.could_be_played());
                 let legal: Vec<Card> = game.could_be_played().collect();
                 game.play(legal[rng.gen_range(0..legal.len())]);
@@ -200,9 +234,16 @@ mod tests {
     #[test]
     fn models_play_the_same_when_scrambled() {
         let mut rng = StdRng::seed_from_u64(4);
-        let shapes = ["v2-big", "v2-trumps-history-later2", "v2-trumps-history-later2-roles"];
-        let models: Vec<Model> =
-            shapes.iter().enumerate().map(|(k, name)| Model::new(super::super::Shape::named(name).unwrap(), 10 + k as u64)).collect();
+        let shapes = [
+            "v2-big",
+            "v2-trumps-history-later2",
+            "v2-trumps-history-later2-roles",
+        ];
+        let models: Vec<Model> = shapes
+            .iter()
+            .enumerate()
+            .map(|(k, name)| Model::new(super::super::Shape::named(name).unwrap(), 10 + k as u64))
+            .collect();
         let mut differ = 0;
         let mut asked = 0;
         for mut game in deals(6, 12) {
@@ -213,7 +254,9 @@ mod tests {
                     let seen = scramble(&game, &mut rng);
                     for model in &models {
                         asked += 1;
-                        if model_card(model, &game, &convention) != model_card(model, &seen, &convention) {
+                        if model_card(model, &game, &convention)
+                            != model_card(model, &seen, &convention)
+                        {
                             differ += 1;
                         }
                     }

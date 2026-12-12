@@ -112,7 +112,9 @@ impl Hidden {
     /// not have made, since people do not always lead by them either.
     pub(crate) fn lead_missed(&self, deal: &[Cards; 2]) -> usize {
         match self.lead {
-            Some((k, above, held)) => usize::from(((deal[k] + self.played[k]) & above).len() != held),
+            Some((k, above, held)) => {
+                usize::from(((deal[k] + self.played[k]) & above).len() != held)
+            }
             None => 0,
         }
     }
@@ -137,7 +139,9 @@ impl Hidden {
         count: usize,
     ) -> Vec<[Cards; 2]> {
         let replay = self.replay(convention);
-        closest(deals, count, |deal| replay.calls_missed(deal) + self.lead_missed(deal))
+        closest(deals, count, |deal| {
+            replay.calls_missed(deal) + self.lead_missed(deal)
+        })
     }
 
     /// An ensemble of `count` deals, or fewer if the cards cannot be dealt.
@@ -205,7 +209,10 @@ impl Hidden {
             let fits = self.fit_the_bounds(&hands);
             // A deal outside the bounds is not drawn, and is only among the
             // closest if there are not `count` within them.
-            if !fits && closest.len() >= count && closest.last().is_some_and(|&((outside, _), _)| !outside) {
+            if !fits
+                && closest.len() >= count
+                && closest.last().is_some_and(|&((outside, _), _)| !outside)
+            {
                 continue;
             }
             // Count the misses of a deal only as far as it could matter: to
@@ -304,7 +311,8 @@ impl Hidden {
             let hands = proposer.deal(rng);
             // A deal against the opening lead's conventions is taken only by
             // the chance of a miss.
-            if self.fit_the_bidding(&hands) && (self.lead_missed(&hands) == 0 || rng.gen_bool(MISS)) {
+            if self.fit_the_bidding(&hands) && (self.lead_missed(&hands) == 0 || rng.gen_bool(MISS))
+            {
                 return (hands, true);
             }
             last = Some(hands);
@@ -505,7 +513,10 @@ pub(crate) fn best_cheapest(
     trump: Option<Suit>,
 ) -> Option<Card> {
     let sign = if wants_most { 1.0 } else { -1.0 };
-    let best = values.iter().map(|&(_, value)| sign * value).fold(f64::MIN, f64::max);
+    let best = values
+        .iter()
+        .map(|&(_, value)| sign * value)
+        .fold(f64::MIN, f64::max);
     values
         .iter()
         .filter(|&&(_, value)| (sign * value - best).abs() < 1e-9)
@@ -624,7 +635,11 @@ impl EnsemblePlay {
     }
 
     fn with_rng(rng: StdRng) -> Self {
-        EnsemblePlay { rng, replay: false, most_tricks: MOST_TRICKS }
+        EnsemblePlay {
+            rng,
+            replay: false,
+            most_tricks: MOST_TRICKS,
+        }
     }
 
     /// This player, choosing by an ensemble of the deals that the robot would
@@ -771,7 +786,11 @@ mod tests {
                 continue;
             };
             let truth = hidden.seats.map(|s| game.hands[s]);
-            assert_eq!(hidden.lead_missed(&truth), 0, "the robot's lead keeps the conventions");
+            assert_eq!(
+                hidden.lead_missed(&truth),
+                0,
+                "the robot's lead keeps the conventions"
+            );
             checked += 1;
             // The leader's higher cards of the suit, given to the other hand
             // for as many of its cards of other suits.
@@ -795,9 +814,15 @@ mod tests {
                 off += hidden.lead_missed(&deal);
             }
         }
-        assert!(checked > 10 && broken > 5, "{checked} leads checked, {broken} broken");
+        assert!(
+            checked > 10 && broken > 5,
+            "{checked} leads checked, {broken} broken"
+        );
         // A deal against the lead is drawn at a tenth of the chance, and padded only when too few keep it.
-        assert!((off as f64) < 0.2 * drawn as f64, "{off} of {drawn} deals break the lead");
+        assert!(
+            (off as f64) < 0.2 * drawn as f64,
+            "{off} of {drawn} deals break the lead"
+        );
     }
     use crate::situations::Generator;
     use crate::{Bid, BiddingSystem, Seated};
@@ -820,7 +845,10 @@ mod tests {
             .map(|(calls, hand)| {
                 calls
                     .iter()
-                    .filter(|&&call| !convention.judged(&bids[..=call]) && convention.bid_for(&bids[..call], hand) != bids[call])
+                    .filter(|&&call| {
+                        !convention.judged(&bids[..=call])
+                            && convention.bid_for(&bids[..call], hand) != bids[call]
+                    })
                     .count()
             })
             .sum()
@@ -835,16 +863,16 @@ mod tests {
         pub(crate) fn calls_missed(&self, deal: &[Cards; 2], convention: &Convention) -> usize {
             let hands = [0, 1].map(|i| Hand::replayed(deal[i] + self.played[i]));
             calls_missed(convention, &self.bids, &self.calls, &hands)
-    }
+        }
 
-    /// One deal of the hands, in the order of `seats`, and whether it fits the
-    /// auction.  When there is no deal that fits, or too few to be found, it
-    /// is one that has the right cards in each hand and nothing else.  `None`
-    /// only when the cards cannot be dealt at all, which says that what is
-    /// known does not agree with itself.
-    pub(crate) fn sample(&self, rng: &mut impl Rng) -> Option<([Cards; 2], bool)> {
-        Some(self.sample_from(&self.proposer()?, rng))
-    }
+        /// One deal of the hands, in the order of `seats`, and whether it fits the
+        /// auction.  When there is no deal that fits, or too few to be found, it
+        /// is one that has the right cards in each hand and nothing else.  `None`
+        /// only when the cards cannot be dealt at all, which says that what is
+        /// known does not agree with itself.
+        pub(crate) fn sample(&self, rng: &mut impl Rng) -> Option<([Cards; 2], bool)> {
+            Some(self.sample_from(&self.proposer()?, rng))
+        }
     }
 
     /// How many of the tricks left the side of whoever leads this trick wins,
@@ -1121,8 +1149,20 @@ mod tests {
                 let matcher = convention.matcher(&game.bids[..call]);
                 for hand in &hands {
                     let bid = convention.bid_for(&game.bids[..call], hand);
-                    assert_eq!(bid, matcher.bid_for(hand), "{:?} after {:?}", hand, &game.bids[..call]);
-                    assert_eq!(bid == game.bids[call], matcher.makes(hand, game.bids[call]), "{:?} after {:?}", hand, &game.bids[..call]);
+                    assert_eq!(
+                        bid,
+                        matcher.bid_for(hand),
+                        "{:?} after {:?}",
+                        hand,
+                        &game.bids[..call]
+                    );
+                    assert_eq!(
+                        bid == game.bids[call],
+                        matcher.makes(hand, game.bids[call]),
+                        "{:?} after {:?}",
+                        hand,
+                        &game.bids[..call]
+                    );
                     tried += 1;
                 }
             }
@@ -1157,7 +1197,12 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(2);
         let games = games(12, 24);
         let hands = random_hands(&mut rng, 200);
-        let (mut compile, mut fast, mut slow, mut calls) = (std::time::Duration::ZERO, std::time::Duration::ZERO, std::time::Duration::ZERO, 0u32);
+        let (mut compile, mut fast, mut slow, mut calls) = (
+            std::time::Duration::ZERO,
+            std::time::Duration::ZERO,
+            std::time::Duration::ZERO,
+            0u32,
+        );
         for game in &games {
             let convention = game.system.convention();
             for call in 0..game.bids.len() {
@@ -1252,7 +1297,10 @@ mod tests {
         let soft = hidden.posterior(&mut rng, 2000, &replay, 0.3);
         let anything = hidden.posterior(&mut rng, 2000, &replay, 1.0);
         let missing = |deals: &[[Cards; 2]]| {
-            deals.iter().filter(|deal| replay.calls_missed(deal) > 0).count()
+            deals
+                .iter()
+                .filter(|deal| replay.calls_missed(deal) > 0)
+                .count()
         };
         assert_eq!(0, missing(drawn(&strict)));
         assert!(missing(drawn(&soft)) > 0);
@@ -1291,7 +1339,9 @@ mod tests {
         assert_eq!(2000 - dealt.padded, dealt.exact);
         // The deals that make it up are those within the bounds that came
         // closest, before any outside them, and none is there twice.
-        assert!(drawn(&dealt).iter().all(|deal| hidden.fit_the_bidding(deal)));
+        assert!(drawn(&dealt)
+            .iter()
+            .all(|deal| hidden.fit_the_bidding(deal)));
         let made_up = &dealt.deals[2000 - dealt.padded..];
         let outside = made_up
             .iter()
@@ -1320,7 +1370,11 @@ mod tests {
         // The passes over 1NT mean what the competitive judgement makes them
         // mean, which few of the hands dealt to fit their bounds miss, so a
         // few deals may come from beyond them.
-        assert!(dealt.padded * 5 <= dealt.deals.len(), "{} padded", dealt.padded);
+        assert!(
+            dealt.padded * 5 <= dealt.deals.len(),
+            "{} padded",
+            dealt.padded
+        );
         assert!(exact * 3 >= dealt.deals.len() * 2, "{exact} of 100");
     }
 
@@ -1341,7 +1395,10 @@ mod tests {
             .min()
             .unwrap();
         assert!(fewest > 0);
-        assert!(dealt.deals.iter().all(|deal| replay.calls_missed(deal) == fewest));
+        assert!(dealt
+            .deals
+            .iter()
+            .all(|deal| replay.calls_missed(deal) == fewest));
     }
 
     #[test]

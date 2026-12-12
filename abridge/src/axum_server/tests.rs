@@ -764,8 +764,8 @@ async fn players_in_a_call_can_reach_each_other() {
     assert_eq!(vec!["south"], in_call(&mut north).await);
     let north_id = join(&mut north, "north's secret").await;
     assert!(south_id < north_id, "a later joiner has a larger number");
-    assert_eq!(vec!["north", "south"], in_call(&mut north).await);
-    assert_eq!(vec!["north", "south"], in_call(&mut south).await);
+    assert_eq!(vec!["south", "north"], in_call(&mut north).await);
+    assert_eq!(vec!["south", "north"], in_call(&mut south).await);
 
     let data = serde_json::json!({ "candidate": "anything at all" });
     ask(

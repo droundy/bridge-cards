@@ -1,6 +1,6 @@
+pub use ai::{choose_play, BiddingSystem, Booklet, BridgeAi, Convention};
 #[cfg(any(test, feature = "benchmarks"))]
 pub use ai::{EnsemblePlay, PlayAI, PlayoutPlay};
-pub use ai::{choose_play, BiddingSystem, Booklet, BridgeAi, Convention};
 use bridge_deck::{Card, Cards};
 use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
@@ -251,6 +251,14 @@ impl PlayerName {
     pub fn not_human(&self) -> bool {
         !matches!(self, PlayerName::Human(_))
     }
+
+    /// The name of a human player.
+    pub fn human_name(&self) -> Option<&str> {
+        match self {
+            PlayerName::Human(name) => Some(name),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -363,7 +371,10 @@ impl<C> GameState<C> {
     /// The calls whose meanings the play model may read (see
     /// [`GameState::known_calls`]).
     pub fn known_bids(&self) -> &[Bid] {
-        &self.bids[..self.known_calls.unwrap_or(self.bids.len()).min(self.bids.len())]
+        &self.bids[..self
+            .known_calls
+            .unwrap_or(self.bids.len())
+            .min(self.bids.len())]
     }
 
     /// The seat whose calls describe the hand that `seat` holds.
@@ -373,7 +384,10 @@ impl<C> GameState<C> {
 
     /// The seat that holds the hand that the calls of `caller` describe.
     pub fn hand_of_caller(&self, caller: Seat) -> Seat {
-        (0..4).map(Seat::from).find(|&seat| self.hand_called_by(seat) == caller).unwrap_or(caller)
+        (0..4)
+            .map(Seat::from)
+            .find(|&seat| self.hand_called_by(seat) == caller)
+            .unwrap_or(caller)
     }
 
     /// A copy of the game without its players or connections, for a robot
@@ -418,7 +432,9 @@ impl<C> GameState<C> {
 
     /// Which of the bids `seat` made, by their places in the auction.
     pub fn calls_of(&self, seat: Seat) -> Vec<usize> {
-        (0..self.bids.len()).filter(|&i| self.dealer + i == seat).collect()
+        (0..self.bids.len())
+            .filter(|&i| self.dealer + i == seat)
+            .collect()
     }
 
     /// Switch to another bidding system.  Players should do this only before
@@ -474,7 +490,8 @@ impl<C> GameState<C> {
             // What a robot's opening lead shows places the higher cards of
             // its suit (see `lead_facts`); a person may not keep the
             // conventions, so their lead places nothing.
-            let lead = crate::ai::opening_lead::lead_facts(self).filter(|lead| self.names[lead.leader].not_human());
+            let lead = crate::ai::opening_lead::lead_facts(self)
+                .filter(|lead| self.names[lead.leader].not_human());
             if let Some(lead) = lead {
                 if let Some(i) = hidden.iter().position(|&seat| seat == lead.leader) {
                     use crate::ai::opening_lead::LeadShows;
@@ -483,7 +500,9 @@ impl<C> GameState<C> {
                     let gone = self.original_hands[lead.leader] - self.hands[lead.leader];
                     let need = match lead.shows {
                         LeadShows::Highest => 0,
-                        LeadShows::FourthBest => 3usize.saturating_sub((gone & Cards::higher_than(lead.card)).len()),
+                        LeadShows::FourthBest => {
+                            3usize.saturating_sub((gone & Cards::higher_than(lead.card)).len())
+                        }
                     };
                     if need == 0 {
                         hands[other] += above;
@@ -775,7 +794,12 @@ impl<C> GameState<C> {
 
     pub fn trick_finish(&mut self) {
         if self.played.len() == 4 {
-            let cards = [self.played[0], self.played[1], self.played[2], self.played[3]];
+            let cards = [
+                self.played[0],
+                self.played[1],
+                self.played[2],
+                self.played[3],
+            ];
             self.tricks.push((self.lead.unwrap(), cards));
             let winning_seat =
                 self.lead.unwrap() + bridge_solver::winner_so_far(&self.played, self.trump());
@@ -884,6 +908,9 @@ impl std::ops::Sub for Seat {
     }
 }
 impl Seat {
+    /// Every seat, in the order of their numbers.
+    pub const ALL: [Seat; 4] = [Seat::South, Seat::West, Seat::North, Seat::East];
+
     pub fn next(self) -> Self {
         self + 1
     }

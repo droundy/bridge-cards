@@ -22,9 +22,16 @@ struct Holding {
 
 impl Holding {
     fn of(hand: &HandValuation, suit: Suit) -> Holding {
-        let (ace, king, queen) = (hand.ace_in_suit[suit], hand.king_in_suit[suit], hand.queen_in_suit[suit]);
+        let (ace, king, queen) = (
+            hand.ace_in_suit[suit],
+            hand.king_in_suit[suit],
+            hand.queen_in_suit[suit],
+        );
         let jack = hand.hcp_in_suit[suit] - 4 * ace - 3 * king - 2 * queen;
-        Holding { length: hand.length[suit], honours: [ace, king, queen, jack].map(|held| held > 0) }
+        Holding {
+            length: hand.length[suit],
+            honours: [ace, king, queen, jack].map(|held| held > 0),
+        }
     }
 }
 
@@ -37,11 +44,21 @@ impl Holding {
 /// notrump, when the winners outlast both hands, every card of the
 /// defenders' after them wins too.
 fn cashed(a: Holding, b: Holding, trumped: [bool; 2], strain: Option<Suit>, suit: Suit) -> u8 {
-    let run = a.honours.into_iter().zip(b.honours).take_while(|&(a, b)| !a && !b).count() as u8;
+    let run = a
+        .honours
+        .into_iter()
+        .zip(b.honours)
+        .take_while(|&(a, b)| !a && !b)
+        .count() as u8;
     let half = (13 - a.length - b.length).div_ceil(2);
     match strain {
         Some(trumps) if trumps != suit => {
-            let ruffs = [a, b].into_iter().zip(trumped).filter(|&(_, trumped)| trumped).map(|(hand, _)| hand.length).min();
+            let ruffs = [a, b]
+                .into_iter()
+                .zip(trumped)
+                .filter(|&(_, trumped)| trumped)
+                .map(|(hand, _)| hand.length)
+                .min();
             run.min(half).min(ruffs.unwrap_or(a.length.max(b.length)))
         }
         None if run > 0 && run >= a.length.max(b.length) => half,
@@ -58,7 +75,15 @@ pub(crate) fn quick_losers(a: &HandValuation, b: &HandValuation, strain: Option<
     let trumped = [a, b].map(|hand| strain.is_some_and(|trumps| hand.length[trumps] > 0));
     let losers: usize = Suit::ALL
         .into_iter()
-        .map(|suit| usize::from(cashed(Holding::of(a, suit), Holding::of(b, suit), trumped, strain, suit)))
+        .map(|suit| {
+            usize::from(cashed(
+                Holding::of(a, suit),
+                Holding::of(b, suit),
+                trumped,
+                strain,
+                suit,
+            ))
+        })
         .sum();
     losers.min(13)
 }
@@ -67,14 +92,26 @@ pub(crate) fn quick_losers(a: &HandValuation, b: &HandValuation, strain: Option<
 /// any holding of partner's within the bounds that speak of that suit, with
 /// partner holding the ace or not and the king or not (indexed `[ace][king]`);
 /// `None` where partner cannot.
-fn fewest_cashed(mine: &HandValuation, min: &HandValuation, max: &HandValuation, strain: Option<Suit>, suit: Suit) -> [[Option<u8>; 2]; 2] {
+fn fewest_cashed(
+    mine: &HandValuation,
+    min: &HandValuation,
+    max: &HandValuation,
+    strain: Option<Suit>,
+    suit: Suit,
+) -> [[Option<u8>; 2]; 2] {
     let me = Holding::of(mine, suit);
-    let trumped = strain.map_or([false; 2], |trumps| [mine.length[trumps] > 0, max.length[trumps] > 0]);
+    let trumped = strain.map_or([false; 2], |trumps| {
+        [mine.length[trumps] > 0, max.length[trumps] > 0]
+    });
     let within = |value: u8, lo: u8, hi: u8| lo <= value && value <= hi;
     let mut fewest = [[None::<u8>; 2]; 2];
     for honours in 0..16u8 {
         let held: [bool; 4] = std::array::from_fn(|i| honours & (1 << i) != 0);
-        if held.into_iter().zip(me.honours).any(|(theirs, mine)| theirs && mine) {
+        if held
+            .into_iter()
+            .zip(me.honours)
+            .any(|(theirs, mine)| theirs && mine)
+        {
             continue;
         }
         let [ace, king, queen, jack] = held.map(u8::from);
@@ -88,19 +125,45 @@ fn fewest_cashed(mine: &HandValuation, min: &HandValuation, max: &HandValuation,
         }
         let shortest = min.length[suit].max(ace + king + queen + jack);
         // The defenders have every top card that neither hand holds.
-        let missing = 4 - me.honours.into_iter().chain(held).filter(|&held| held).count() as u8;
-        let Some(room) = 13u8.checked_sub(me.length + missing) else { continue };
+        let missing = 4 - me
+            .honours
+            .into_iter()
+            .chain(held)
+            .filter(|&held| held)
+            .count() as u8;
+        let Some(room) = 13u8.checked_sub(me.length + missing) else {
+            continue;
+        };
         // Partner is taken to have a card of the suit, unless a void has
         // been shown, or first-round control, which may be one.
         let may_be_void = max.length[suit] == 0 || min.first_round_control[suit] > 0;
-        let shortest = if may_be_void { shortest } else { shortest.max(room.min(1)) };
+        let shortest = if may_be_void {
+            shortest
+        } else {
+            shortest.max(room.min(1))
+        };
         for length in shortest..=max.length[suit].min(room) {
             let first = u8::from(ace == 1 || length == 0);
             let second = u8::from(ace == 1 || king == 1 || length <= 1);
-            if within(first, min.first_round_control[suit], max.first_round_control[suit])
-                && within(second, min.second_round_control[suit], max.second_round_control[suit])
-            {
-                let losers = cashed(me, Holding { length, honours: held }, trumped, strain, suit);
+            if within(
+                first,
+                min.first_round_control[suit],
+                max.first_round_control[suit],
+            ) && within(
+                second,
+                min.second_round_control[suit],
+                max.second_round_control[suit],
+            ) {
+                let losers = cashed(
+                    me,
+                    Holding {
+                        length,
+                        honours: held,
+                    },
+                    trumped,
+                    strain,
+                    suit,
+                );
                 let best = &mut fewest[usize::from(ace)][usize::from(king)];
                 *best = Some(best.map_or(losers, |best| best.min(losers)));
             }
@@ -125,9 +188,15 @@ fn fewest_cashed(mine: &HandValuation, min: &HandValuation, max: &HandValuation,
 /// the ace, is a quick loser when we lack its ace and cannot ruff it
 /// ourselves.  A surprise void then keeps us out of a slam that would have
 /// made.
-pub(crate) fn fewest_quick_losers(mine: &HandValuation, min: &HandValuation, max: &HandValuation, strain: Option<Suit>) -> Option<usize> {
+pub(crate) fn fewest_quick_losers(
+    mine: &HandValuation,
+    min: &HandValuation,
+    max: &HandValuation,
+    strain: Option<Suit>,
+) -> Option<usize> {
     let suits = Suit::ALL.map(|suit| fewest_cashed(mine, min, max, strain, suit));
-    let within = |value: usize, lo: u8, hi: u8| usize::from(lo) <= value && value <= usize::from(hi);
+    let within =
+        |value: usize, lo: u8, hi: u8| usize::from(lo) <= value && value <= usize::from(hi);
     // Two bits for each suit: whether partner has its ace, and its king.
     (0..256usize)
         .filter_map(|choice| {
@@ -135,11 +204,21 @@ pub(crate) fn fewest_quick_losers(mine: &HandValuation, min: &HandValuation, max
             let king = |i: usize| (choice >> (2 * i + 1)) & 1;
             let aces: usize = (0..4).map(ace).sum();
             let kings: usize = (0..4).map(king).sum();
-            let keycards = Suit::ALL.into_iter().enumerate().all(|(i, suit)| within(aces + king(i), min.keycards[suit], max.keycards[suit]));
-            if !(keycards && within(aces, min.aces, max.aces) && within(kings, min.kings, max.kings)) {
+            let keycards = Suit::ALL
+                .into_iter()
+                .enumerate()
+                .all(|(i, suit)| within(aces + king(i), min.keycards[suit], max.keycards[suit]));
+            if !(keycards
+                && within(aces, min.aces, max.aces)
+                && within(kings, min.kings, max.kings))
+            {
                 return None;
             }
-            let losers: Option<usize> = suits.iter().enumerate().map(|(i, suit)| suit[ace(i)][king(i)].map(usize::from)).sum();
+            let losers: Option<usize> = suits
+                .iter()
+                .enumerate()
+                .map(|(i, suit)| suit[ace(i)][king(i)].map(usize::from))
+                .sum();
             losers.map(|losers| losers.min(13))
         })
         .min()
