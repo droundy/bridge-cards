@@ -184,12 +184,11 @@ var video = (function () {
         tile.figure = null;
     }
 
-    const SEATS = ['north', 'west', 'east', 'south'];
-
-    // The seat this page is for, which is the end of its address.
+    // The seat this page is for, which the server marks by the tile that is
+    // mine.
     function my_seat() {
-        const seat = location.pathname.split('/').filter(Boolean).pop() || '';
-        return SEATS.find(s => s === seat.toLowerCase());
+        const tile = document.querySelector('.seattile.mine');
+        return tile ? tile.dataset.seat : undefined;
     }
 
     // The parts of a tile that are kept from one drawing of the table to the
@@ -365,7 +364,7 @@ var video = (function () {
         const pc = new RTCPeerConnection({ iceServers: ice_servers });
         const c = {
             pc: pc, calls: me < peer.id, queue: Promise.resolve(),
-            call: peer.call, id: peer.id, session: me + ':' + peer.id,
+            call: peer.call, id: peer.id, me: me,
             seat: peer.seat, name: name_of(peer),
             retry: null, gone: null, watching: true,
             tile: make_tile(), sound: document.createElement('audio'),
@@ -482,9 +481,8 @@ var video = (function () {
             c.gone = null;
             c.seat = peer.seat;
             c.name = name_of(peer);
-            const session = me + ':' + peer.id;
-            if (c.session !== session) {
-                c.session = session;
+            if (c.me !== me || c.id !== peer.id) {
+                c.me = me;
                 c.id = peer.id;
                 resume(c);
             }
@@ -750,5 +748,7 @@ var video = (function () {
         // The socket is lost.  The connections carry on without it.
         disconnected: () => { me = null; peers = []; render(); },
         stop: stop,
+        // An icon by name, as an SVG, for the page of tiles in css-test.
+        icon: icon,
     };
 })();

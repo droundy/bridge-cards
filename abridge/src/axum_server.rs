@@ -57,22 +57,22 @@ pub struct Config {
     relay_ip: Option<Ipv4Addr>,
 }
 
+/// The public IPv4 address that `domain` has, if it has one.
+async fn public_address(domain: &str) -> Option<Ipv4Addr> {
+    let mut found = tokio::net::lookup_host((domain, 0)).await.ok()?;
+    found.find_map(|address| match address.ip() {
+        IpAddr::V4(ip) if relay::is_public(ip) => Some(ip),
+        _ => None,
+    })
+}
+
 /// Starts the STUN and TURN server for video, if we know where we are.  The
 /// game goes on without it.
 async fn start_relay(config: &Config) -> Option<Arc<Relay>> {
     let (public_ip, allow_private) = match (config.relay_ip, &config.domain) {
         (Some(ip), _) => (ip, !relay::is_public(ip)),
         (None, Some(domain)) => {
-            let found = tokio::net::lookup_host((domain.as_str(), 0))
-                .await
-                .ok()
-                .and_then(|mut found| {
-                    found.find_map(|address| match address.ip() {
-                        IpAddr::V4(ip) if relay::is_public(ip) => Some(ip),
-                        _ => None,
-                    })
-                });
-            let Some(ip) = found else {
+            let Some(ip) = public_address(domain).await else {
                 eprintln!("No video relay: {domain} has no public address here; use --relay-ip.");
                 return None;
             };

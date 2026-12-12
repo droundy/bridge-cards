@@ -843,6 +843,8 @@ async fn taking_a_seat_does_not_take_its_place_in_the_call() {
     // same person in the same call, so that North keeps its connection.
     let mut back = connect(addr, "t/south/ws").await;
     recv(&mut north).await;
+    // Everyone is told again who is in the call, since someone came.
+    assert_eq!(vec!["north"], in_call(&mut north).await);
     in_call(&mut back).await;
     join(&mut back, "south's secret").await;
     assert_eq!(first, known_by(&video_message(&mut north).await));

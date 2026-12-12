@@ -221,12 +221,10 @@ async fn ws_connected(
             tx: tx.clone(),
             video: None,
         };
-        // Whether taking the seat drops whoever was there from the call.
-        let mut ended_call = false;
+        // Taking a seat may drop whoever was there from the call, and a
+        // newcomer has to be told who is in it.
+        let call_was_on = video::in_use(&g);
         if let Some(seat) = myseat {
-            ended_call = g.connections[seat]
-                .as_ref()
-                .is_some_and(|c| c.video.is_some());
             g.connections[seat] = Some(connection);
             // The seat is taken now, under the name from the cookie, or else
             // the one its page showed.
@@ -241,10 +239,8 @@ async fn ws_connected(
         g.touch();
         name_robot_seats(&mut g);
         send_player_updates(&mut g);
-        if ended_call {
+        if call_was_on {
             video::send_peers_to_all(&g, relay);
-        } else if let Some(seat) = myseat.filter(|_| video::in_use(&g)) {
-            video::send_peers(&g, seat, relay);
         }
         println!("sending table update: {:?}", table_updates.send(()).is_ok());
     }
@@ -381,15 +377,13 @@ async fn ws_connected(
     // place at the table, unless a newer connection has already taken it.
     let mut g = game.write().await;
     g.touch();
-    let mut ended_call = false;
+    let call_was_on = video::in_use(&g);
     if let Some(seat) = myseat {
         if !ours(&g.connections[seat]) {
             return;
         }
         println!("A human closed!");
-        ended_call = g.connections[seat]
-            .take()
-            .is_some_and(|c| c.video.is_some());
+        g.connections[seat] = None;
         if g.ai.is_some() {
             g.names[seat] = PlayerName::Robot(random_name());
         } else {
@@ -409,7 +403,7 @@ async fn ws_connected(
     }
     println!("sending table update: {:?}", table_updates.send(()).is_ok());
     send_player_updates(&mut g);
-    if ended_call {
+    if call_was_on {
         video::send_peers_to_all(&g, relay);
     }
 }

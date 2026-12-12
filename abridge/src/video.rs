@@ -13,7 +13,10 @@ use axum::extract::ws::Message;
 use robot::{GameState, PlayerName, Seat};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Longer messages than this are not about setting up video.
 const LONGEST: usize = 64 * 1024;
@@ -31,6 +34,42 @@ pub(crate) struct Session {
     /// once it has left the call, so that the others know whether what they
     /// are connected to is still there.  Nobody else can claim it either.
     call: String,
+    /// How much this session may still ask the server to pass along.
+    allowance: Arc<Mutex<Allowance>>,
+}
+
+/// How many bytes of signals a session may send in one go, and how many more
+/// each second.  A call takes under 100 kB to set up with everyone, so this
+/// is generous, and it stops a seat from filling another's queue, since
+/// signals are dropped when it runs out (the browsers say them again).
+const BURST: f64 = 256.0 * 1024.0;
+const PER_SECOND: f64 = 64.0 * 1024.0;
+
+#[derive(Debug)]
+struct Allowance {
+    left: f64,
+    at: Instant,
+}
+
+impl Allowance {
+    fn new() -> Self {
+        Allowance {
+            left: BURST,
+            at: Instant::now(),
+        }
+    }
+
+    /// Whether `bytes` may be sent at `now`, spending them if so.
+    fn spend(&mut self, bytes: usize, now: Instant) -> bool {
+        let earned = now.saturating_duration_since(self.at).as_secs_f64() * PER_SECOND;
+        self.left = (self.left + earned).min(BURST);
+        self.at = now;
+        if self.left < bytes as f64 {
+            return false;
+        }
+        self.left -= bytes as f64;
+        true
+    }
 }
 
 /// What a player's page says about video.
@@ -63,8 +102,7 @@ pub(crate) fn parse(text: &str) -> Option<Request> {
 
 /// What others know a secret by, which does not give it away.
 fn public(secret: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, secret.as_bytes());
-    digest.as_ref()[..8]
+    Sha256::digest(secret.as_bytes())[..8]
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
@@ -121,13 +159,6 @@ fn ice_servers(relay: Option<&Relay>) -> Value {
     relay.map_or_else(|| json!([]), Relay::ice_servers)
 }
 
-/// Tells one player who is in the call.
-pub(crate) fn send_peers(g: &GameState<WsSender>, seat: Seat, relay: Option<&Relay>) {
-    if let Some(to) = &g.connections[seat] {
-        send(to, &peers(&peer_list(g), to, &ice_servers(relay)));
-    }
-}
-
 /// Tells everyone at the table who is in the call.
 pub(crate) fn send_peers_to_all(g: &GameState<WsSender>, relay: Option<&Relay>) {
     let list = peer_list(g);
@@ -155,6 +186,7 @@ pub(crate) fn handle(
                 id,
                 person: public(&secret),
                 call: public(&call),
+                allowance: Arc::new(Mutex::new(Allowance::new())),
             });
             send(connection, &json!({ "video": "joined", "id": id }));
             g.touch();
@@ -174,21 +206,56 @@ pub(crate) fn handle(
     }
 }
 
-/// Passes `data` from `seat`, if it is in the call, to the session `to`.  It
-/// changes nothing, so a lock for reading is enough.
+/// Passes `data` from `seat`, if it is in the call and has not sent too much,
+/// to the session `to`.  It changes nothing, so a lock for reading is enough.
 pub(crate) fn signal(g: &GameState<WsSender>, seat: Seat, to: u64, data: &Value) {
-    let Some(from) = session(g, seat).map(|s| s.id) else {
+    let Some(from) = session(g, seat) else {
         return;
     };
-    if let Some(to) = g
+    let Some(to) = g
         .connections
         .iter()
         .flatten()
         .find(|c| c.video.as_ref().is_some_and(|s| s.id == to))
-    {
-        send(
-            to,
-            &json!({ "video": "signal", "from": from, "data": data }),
-        );
+    else {
+        return;
+    };
+    let text = json!({ "video": "signal", "from": from.id, "data": data }).to_string();
+    let allowed = from
+        .allowance
+        .lock()
+        .is_ok_and(|mut left| left.spend(text.len(), Instant::now()));
+    if allowed {
+        to.send(Message::Text(text.into())).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_session_cannot_send_without_limit_but_earns_more_with_time() {
+        let start = Instant::now();
+        let mut allowance = Allowance {
+            left: BURST,
+            at: start,
+        };
+        // Signals of 64 kB: a burst's worth, and then no more.
+        let sent = (0..10)
+            .filter(|_| allowance.spend(64 * 1024, start))
+            .count();
+        assert_eq!(4, sent);
+        // A second later there is one more.
+        let later = start + Duration::from_secs(1);
+        assert!(allowance.spend(64 * 1024, later));
+        assert!(!allowance.spend(64 * 1024, later));
+        // Waiting a long time earns no more than a burst.
+        let much_later = later + Duration::from_secs(3600);
+        let sent = (0..10)
+            .filter(|_| allowance.spend(64 * 1024, much_later))
+            .count();
+        assert_eq!(4, sent);
     }
 }
