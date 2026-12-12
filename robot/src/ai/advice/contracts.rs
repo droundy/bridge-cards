@@ -1,7 +1,7 @@
 //! The contracts within reach, and how to bid toward them.
 //!
-//! The natural entries of a convention say what a partnership needs between
-//! them for a contract, such as 26 high card points for 3NT.  Weighing that
+//! The contract rules say what a partnership needs between them for a game
+//! or slam, such as 25 high card points for 3NT.  Weighing that
 //! against the hand and what partner has shown says whether the contract is
 //! already sure, depends on partner, or is out of reach.  When it depends on
 //! partner, what matters is what our next bid tells them: once they know we
@@ -10,8 +10,8 @@ use super::{
     describe, partner_text, phrases, you, Bound, Candidate, Line, Measure, Need, Reach, Shown,
     Strain, KNOW,
 };
-use crate::ai::rules::{contract_needs, uncontested, Kind};
-use crate::ai::{bids_string, legal_bids, Convention};
+use crate::ai::rules::{contract_needs, Kind};
+use crate::ai::{legal_bids, Convention};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use wording::{and, Text, Word};
@@ -46,14 +46,13 @@ impl Convention {
         me: &Shown,
         candidates: &[Candidate],
     ) -> Vec<(Strain, Line)> {
-        let mut bids = history.to_vec();
-        bids.push(Bid::Pass);
         let contracts: Vec<Contract> = legal_bids(history)
             .into_iter()
-            .filter(|b| b.is_contract())
             .filter_map(|bid| {
-                *bids.last_mut().unwrap() = bid;
-                let needs = self.natural_needs(&bids)?;
+                // What the contract rules say a game or slam needs.
+                // Part-scores are the judgement's, which says how often
+                // each makes.
+                let needs = contract_needs(bid)?;
                 let reach = Reach::of(&needs, hand, partner);
                 Some(Contract { bid, needs, reach })
             })
@@ -106,27 +105,6 @@ impl Convention {
                 (Strain::of(c.bid, &c.needs), Line { bid: c.bid, text })
             })
             .collect()
-    }
-
-    /// What the partnership needs between them for the last bid of `bids`:
-    /// what the contract rules say for a game or slam, where they apply, and
-    /// otherwise what the first natural entry for it says.
-    fn natural_needs(&self, bids: &[Bid]) -> Option<HandValuation> {
-        let auction = bids_string(bids);
-        let candidates = self.candidates(&auction);
-        let entries = self.entries();
-        let ruled = candidates.iter().any(|&i| {
-            matches!(&entries[i], Convention::Contract { auctions, .. } if auctions.matches(bids))
-        });
-        if ruled && uncontested(&auction) {
-            if let Some(needs) = contract_needs(*bids.last()?) {
-                return Some(needs);
-            }
-        }
-        candidates.into_iter().find_map(|i| match &entries[i] {
-            c @ Convention::Natural { min, .. } if c.applies(bids) => Some(*min),
-            _ => None,
-        })
     }
 }
 

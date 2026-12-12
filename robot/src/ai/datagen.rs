@@ -240,6 +240,42 @@ fn after_the_lead(hands: Seated<Cards>, declarer: Seat, lead: Card, solver: &mut
     13 - solver.tricks_after(std::array::from_fn(|n| hands[leader + n]), &[lead])
 }
 
+/// `record`, a deal of the data, with its tricks solved again by best play of
+/// everyone from before the opening lead, which defence that is meant to be
+/// good, as against a slam, needs: no opening lead is chosen.  The seats
+/// solved are those that the record has tricks for.
+pub fn resolve_record(mut record: serde_json::Value) -> serde_json::Value {
+    let hands: [Cards; 4] = SEATS.map(|seat| {
+        let hand = record["hands"][seat.name()].as_str().expect("a hand for each seat");
+        hand.parse().unwrap_or_else(|_| panic!("no hand {hand}"))
+    });
+    let hands = Seated::new(hands);
+    let declarers: Vec<Seat> = SEATS.into_iter().filter(|seat| record["tricks"].get(seat.name()).is_some()).collect();
+    let mut taken = vec![[0; STRAINS.len()]; declarers.len()];
+    // One strain at a time, as in `record`, for the solver's memory's sake.
+    for (s, &strain) in STRAINS.iter().enumerate() {
+        let mut solver = bridge_solver::DoubleDummy::new(strain);
+        for (d, &declarer) in declarers.iter().enumerate() {
+            // The tricks that the record has are usually close.
+            let guess = record["tricks"][declarer.name()][s].as_u64().expect("tricks in each strain") as usize;
+            taken[d][s] = before_the_lead(hands, declarer, guess, &mut solver);
+        }
+    }
+    for (declarer, taken) in declarers.iter().zip(taken) {
+        record["tricks"][declarer.name()] = serde_json::json!(taken);
+    }
+    record["scored"] = serde_json::json!("double dummy");
+    record
+}
+
+/// The tricks that `declarer`'s side takes with best play by everyone, the
+/// opening lead too, by a `solver` of the contract's strain, which is quicker
+/// the closer `guess` is to them.
+fn before_the_lead(hands: Seated<Cards>, declarer: Seat, guess: usize, solver: &mut bridge_solver::DoubleDummy) -> usize {
+    let leader = declarer.next();
+    13 - solver.tricks_near(std::array::from_fn(|n| hands[leader + n]), 13 - guess.min(13))
+}
+
 /// A hand written as "S AKQ H 32 D J1098 C -", with a letter for each suit
 /// and "10" as "T".
 pub fn hand_text(hand: Cards) -> String {
@@ -580,22 +616,45 @@ const PUBLISHED: &str = "https://github.com/droundy/bridge-cards/releases/downlo
 #[cfg(test)]
 const PUBLISHED_SHA256: &str = "f9e6f25a24e8a70ea0304184cd757f91876c306dfb94893644d3865670f4c0ab";
 
-/// The deals of the published data ([`PUBLISHED`]), downloaded the first
-/// time into `tricks-data` in the target directory (`CARGO_TARGET_DIR`, or
-/// `target`) and read from there after, checked by their SHA-256 either
-/// way, so that a file written halfway is downloaded again.
+/// Where 5,000 of the deals of [`PUBLISHED`] (seeds 0 to 99,999 but those 1
+/// mod 5, the first 5,000 of them) are with their tricks solved again from
+/// before the opening lead, as `bid-data --resolve` writes them: best play by
+/// everyone, with no lead chosen.  The count for slams is fitted to them.
+#[cfg(test)]
+const PUBLISHED_BEST_LEAD: &str = "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-best-lead-5k.jsonl.gz";
+
+/// The SHA-256 of the file at [`PUBLISHED_BEST_LEAD`].
+#[cfg(test)]
+const PUBLISHED_BEST_LEAD_SHA256: &str = "14bfe2e5d8691e66ac6decf64c99743becc20f1fb9193ad743b59ee32be13c3e";
+
+/// The deals of the published data ([`PUBLISHED`]).
 #[cfg(test)]
 pub(crate) fn published_records() -> Vec<Record> {
+    downloaded_records(PUBLISHED, PUBLISHED_SHA256)
+}
+
+/// The deals of [`PUBLISHED_BEST_LEAD`].
+#[cfg(test)]
+pub(crate) fn best_lead_records() -> Vec<Record> {
+    downloaded_records(PUBLISHED_BEST_LEAD, PUBLISHED_BEST_LEAD_SHA256)
+}
+
+/// The deals of the gzipped file at `url`, downloaded the first time into
+/// `tricks-data` in the target directory (`CARGO_TARGET_DIR`, or `target`)
+/// and read from there after, checked by their `sha256` either way, so that
+/// a file written halfway is downloaded again.
+#[cfg(test)]
+fn downloaded_records(url: &str, sha256: &str) -> Vec<Record> {
     use sha2::{Digest, Sha256};
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"), Into::into);
     let dir = target.join("tricks-data");
-    let path = dir.join(PUBLISHED.rsplit('/').next().unwrap());
-    let checked = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == PUBLISHED_SHA256;
+    let path = dir.join(url.rsplit('/').next().unwrap());
+    let checked = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == sha256;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) if checked(&bytes) => bytes,
         _ => {
-            let bytes = download(PUBLISHED);
-            assert!(checked(&bytes), "{PUBLISHED} is not the data that was published");
+            let bytes = download(url);
+            assert!(checked(&bytes), "{url} is not the data that was published");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             bytes
@@ -674,6 +733,24 @@ mod tests {
     fn hands_are_written_with_a_letter_for_each_suit() {
         let hand: Cards = "S AJ82 H - D K C T9".parse().unwrap();
         assert_eq!("S AJ82 H - D K C T9", hand_text(hand));
+    }
+
+    #[test]
+    fn a_record_is_solved_again_from_before_the_lead() {
+        // Each hand holds a suit, so whoever's suit is trumps takes every
+        // trick, and at notrump the leader does.
+        let record = serde_json::json!({
+            "hands": {"S": "S AKQJT98765432 H - D - C -", "W": "S - H AKQJT98765432 D - C -",
+                      "N": "S - H - D AKQJT98765432 C -", "E": "S - H - D - C AKQJT98765432"},
+            "tricks": {"S": [1, 1, 1, 1, 1], "N": [1, 1, 1, 1, 1]},
+            "scored": "double dummy after the lead",
+        });
+        let solved = resolve_record(record);
+        // Clubs, diamonds, hearts, spades and notrump.
+        assert_eq!(serde_json::json!([0, 13, 0, 13, 0]), solved["tricks"]["S"]);
+        assert_eq!(serde_json::json!([0, 13, 0, 13, 0]), solved["tricks"]["N"]);
+        assert_eq!(None, solved["tricks"].get("W"));
+        assert_eq!("double dummy", solved["scored"]);
     }
 
     #[test]

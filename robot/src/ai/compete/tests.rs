@@ -12,6 +12,14 @@ fn calls(text: &str) -> Vec<Bid> {
 }
 
 #[test]
+fn no_small_slam_is_likely_below_the_count_that_looks_for_one() {
+    for fit in [Some(6), Some(7), Some(8), Some(9), Some(10), None] {
+        let chance = slam_chance_at(Play::Real, true, fit, 12, SLAM_COUNT).unwrap();
+        assert!(chance < SLAM_HOPE, "{fit:?}: {chance}");
+    }
+}
+
+#[test]
 fn it_weighs_passing_against_our_suits_up_to_game() {
     let table = BiddingSystem::Sayc.convention();
     // Partner opened 1H and the opponent on the right overcalled 2S; we hold
@@ -29,12 +37,109 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     let best = weighed.iter().map(|w| w.score).fold(f64::MIN, f64::max);
     assert_eq!(best, weighed.iter().find(|w| w.call == choice).unwrap().score);
     assert!(weighed.iter().all(|w| (0.0..=1.0).contains(&w.chance)));
-    // No judgement when the last contract is ours, unless it is a judged
-    // bid of partner's, or when it has been doubled.
-    assert!(table.situation(&calls("1H 2S X P")).is_none());
-    assert!(table.situation(&calls("1H P 2H P")).is_none());
+    // No judgement before anybody has bid, and one after a double.
+    assert!(table.situation(&calls("1H 2S X P")).is_some());
+    assert!(table.situation(&calls("1S X")).is_some());
+    assert!(table.situation(&calls("P P")).is_none());
     assert!(table.situation(&calls("1S")).is_some());
-    assert!(table.situation(&calls("1S X")).is_none());
+    // When partner's contract stands, passing leaves it, against the bids
+    // that nothing else describes (here the raises are the contract rules').
+    let situation = table.situation(&calls("1H P 2H P")).unwrap();
+    assert!(situation.standing_is_ours());
+    let weighed = situation.weigh(&Hand::from("S A8 H KJ94 D AQ9843 C 7".parse::<Cards>().unwrap()));
+    assert_eq!((Bid::Pass, Bid::Suit(2, Suit::Hearts)), (weighed[0].call, weighed[0].contract));
+    assert!(weighed[0].chance > 0.8, "{weighed:?}");
+    let diamonds = weighed.iter().find(|w| w.call == Bid::Suit(3, Suit::Diamonds)).unwrap();
+    assert!(diamonds.chance > 0.5, "{weighed:?}");
+}
+
+/// The judgement does not pass partner's forcing bid: when it would rather
+/// pass, it leaves the call to the rest of the table, and when nothing there
+/// fits, it makes the best of the bids that it weighs.
+#[test]
+fn it_does_not_pass_a_forcing_bid() {
+    let table = BiddingSystem::Sayc.convention();
+    // A new suit by responder forces opener.
+    let bids = calls("1D P 1S P");
+    assert!(table.check_forcing(&bids[..3]) >= crate::ai::Forcing::Forcing);
+    let mut passed = bids.clone();
+    passed.push(Bid::Pass);
+    assert!(!weighs(&table, &passed));
+    assert!(!matches!(table.refine(&passed), Some(Convention::Judging { .. })));
+    let situation = table.situation(&bids).unwrap();
+    assert!(situation.calls.iter().any(|&call| call != Bid::Pass), "{:?}", situation.calls);
+    let matcher = table.matcher(&bids);
+    let mut rng = <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(0);
+    let mut forced = 0;
+    for _ in 0..200 {
+        let hand = Hand::from({ let mut all = Cards::ALL; all.pick_rng(&mut rng, 13).unwrap() });
+        // Of its own choice, the judgement bids only games here.
+        let best = situation.best(&hand);
+        assert!(best == Bid::Pass || is_game(best), "{best:?} with {}", hand.cards);
+        // Its last resort is a bid, when it weighs one for the hand.
+        let last = situation.forced_bid(&hand);
+        assert!(last.is_none_or(|bid| bid != Bid::Pass && situation.calls.contains(&bid)), "{last:?} with {}", hand.cards);
+        let chosen = table.choose(&bids, &hand);
+        if last.is_some() {
+            assert!(chosen.as_ref().is_some_and(|(call, _)| *call != Bid::Pass), "{chosen:?} with {}", hand.cards);
+        }
+        // A replay of the auction agrees.
+        let call = chosen.as_ref().map_or(Bid::Pass, |(call, _)| *call);
+        assert_eq!(call, matcher.bid_for(&hand), "with {}", hand.cards);
+        assert!(matcher.makes(&hand, call), "{call:?} with {}", hand.cards);
+        forced += usize::from(best == Bid::Pass && call == last.unwrap_or(Bid::Pass) && call != Bid::Pass);
+    }
+    assert!(forced > 0);
+}
+
+/// After a double, the judgement describes the bids that nothing else does.
+#[test]
+fn it_judges_the_bids_after_a_double() {
+    for system in BiddingSystem::ALL {
+        let table = system.convention();
+        // A raise over a double, and a game after partner's takeout double.
+        for auction in ["1S 2H 2S X 3S", "1S X P 4H", "1H 2S X P 6H"] {
+            let bids = calls(auction);
+            assert!(weighs(&table, &bids), "{system:?} {auction}");
+            let meaning = table.refine(&bids);
+            assert!(!matches!(meaning, None | Some(Convention::Forced { .. })), "{system:?} {auction}");
+        }
+    }
+}
+
+/// Passing leaves a double in where it would stay: theirs always, and ours
+/// only when the pass ends the auction.
+#[test]
+fn a_double_counts_where_it_would_stay() {
+    let times = |auction: &str| {
+        let standing = standing(&calls(auction)).unwrap();
+        (standing.ours, standing.doubled, standing.times)
+    };
+    assert_eq!((false, false, 1), times("1H"));
+    // Partner's takeout double, passed to us.
+    assert_eq!((false, true, 2), times("1H X P"));
+    // Their double of partner's opening, with their other hand yet to call.
+    assert_eq!((true, true, 1), times("1H X"));
+    assert_eq!((true, true, 2), times("1H X P P"));
+    // They redoubled, and the doubler's side is to call.
+    assert_eq!((false, true, 4), times("1H X XX P P"));
+}
+
+/// With the cards for a slam that nothing in the table describes, the
+/// judgement bids it.
+#[test]
+fn it_bids_a_slam_that_it_expects_to_make() {
+    let table = BiddingSystem::Sheets.convention();
+    // Partner opened 1S and the opponent overcalled 2H.
+    let history = calls("1S 2H");
+    let situation = table.situation(&history).unwrap();
+    let hand = Hand::from("S AKQJ4 H - D AKQJ2 C A43".parse::<Cards>().unwrap());
+    let choice = situation.best(&hand);
+    assert!(is_slam(choice), "{choice:?}: {:?}", situation.weigh(&hand));
+    // A hand far short of one weighs no slam at all.
+    let hand = Hand::from("S KJ943 H 432 D KQ42 C 3".parse::<Cards>().unwrap());
+    let weighed = situation.weigh(&hand);
+    assert!(weighed.iter().all(|w| !is_slam(w.call)), "{weighed:?}");
 }
 
 /// A judged call shows what the judgement bids it with, so that later
@@ -50,7 +155,7 @@ fn a_judged_call_shows_its_bounds() {
         // So the overcaller's partner, judging after 1S 3H 4S, weighs a heart
         // raise with as few as two.
         let situation = table.situation(&calls("1S 3H 4S")).unwrap();
-        assert_eq!(6, situation.fewest(Suit::Hearts), "{system:?}");
+        assert_eq!(6, situation.promised().length[Suit::Hearts], "{system:?}");
         assert_eq!(2, situation.shortest(Suit::Hearts), "{system:?}");
     }
 }
@@ -72,6 +177,32 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
     assert_eq!(Bid::Suit(4, Suit::Hearts), situation.best(&hand));
     // Nothing to raise to below game after partner's judged game.
     assert!(table.situation(&calls("1S 4H P")).is_none_or(|s| s.responding_to().is_none()));
+}
+
+/// Raising partner's contract short of game invites, and no other bid does.
+#[test]
+fn only_a_raise_of_partners_contract_invites() {
+    let table = BiddingSystem::Sayc.convention();
+    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().invites(parse_call(call).unwrap());
+    assert!(invites("1S P 2S P", "3S"));
+    // A game leaves nothing to invite.
+    assert!(!invites("1S P 2S P", "4S"));
+    // A jump into another strain, a raise of a bid that could not be
+    // passed, and any bid over their contract do not.
+    assert!(!invites("1S P 2S P", "3C"));
+    assert!(!invites("1D P 1S P", "2S"));
+    assert!(!invites("1D P 1S 2H", "3S"));
+}
+
+/// Partner goes on from an invitation with the better half of the hands
+/// that the calls have shown, as in Sheets' 1NT-2NT, which opens 15 to 17.
+#[test]
+fn partner_goes_on_from_an_invitation_with_the_better_half() {
+    let table = Convention::sheets();
+    let auction = calls("1N P 2N P");
+    let answer = |hand: &str| table.bid_for(&auction, &Hand::from(hand.parse::<Cards>().unwrap()));
+    assert_eq!(Bid::Pass, answer("S AQ2 H KJ3 D KJ32 C J32"));
+    assert_eq!(Bid::NT(3), answer("S AQ2 H KJ3 D KJ32 C Q32"));
 }
 
 /// Partner reads a judged bid as the bidder's hands in the auction's deals
@@ -113,7 +244,7 @@ fn a_response_deals_the_bidder_none_of_the_responders_cards() {
     let Kind::Respond { bidder } = &situation.kind else { panic!("partner bid last") };
     let mut worked = Worked::default();
     for partner in partners.iter() {
-        assert_eq!(situation.theirs, bidder.choose(&bidder.weigh_in_auction(partner, &mut worked), partner.hcp));
+        assert_eq!(situation.standing, bidder.choose(&bidder.weigh_in_auction(partner, &mut worked), partner.hcp));
     }
 }
 
@@ -179,13 +310,12 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
-/// `table` without its `Judged` entries: the table as it bid before them.
+/// `table` without its `Judged` entry, which leaves its natural bids, if it
+/// has any, only after a redouble.
 fn without_judgement(table: &Convention) -> Convention {
     let mut old = Convention::new("without judgement");
-    for entry in table.entries() {
-        if !matches!(entry, Convention::Judged { .. }) {
-            old.add(entry.clone());
-        }
+    for entry in table.entries().iter().filter(|e| !matches!(e, Convention::Judged { .. })) {
+        old.add(entry.clone());
     }
     old
 }
@@ -193,16 +323,16 @@ fn without_judgement(table: &Convention) -> Convention {
 /// Scores the `Judged` entries on the test deals (seed 0 mod 5) of the data
 /// (`datagen::records`), at most `COMPETE_DEALS` of them: each deal is bid by
 /// its system's table, with one side's seats using the table as it is and the
-/// other's the table without its `Judged` entries, and the other way round,
+/// other's the table without its `Judged` entries ([`without_judgement`]),
+/// which has natural bids only after a redouble, and the other way round,
 /// against all four without them; the final contracts are scored in double
-/// dummy as the data give them.  Sheets has no `Judged` entries, so its deals
-/// are left out.
+/// dummy as the data give them.
 #[test]
 #[ignore = "bids thousands of deals for minutes"]
 fn score_judged_entries() {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
-    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
-    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = [BiddingSystem::Sayc, BiddingSystem::TwoOverOne]
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = BiddingSystem::ALL
         .into_iter()
         .map(|system| {
             let table = system.convention();
@@ -241,22 +371,29 @@ fn score_judged_entries() {
             .collect();
         std::fs::write(path, lines.join("\n") + "\n").unwrap();
     }
-    for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
-        let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
-        let n = (gains.len() * 2) as f64;
-        let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
-        let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
-        println!(
-            "{} deals, each side judging in turn, in {:.0} s, scored {scoring}: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
-            gains.len(),
-            started.elapsed().as_secs_f64(),
-            changed.len(),
-            n,
-            100.0 * changed.len() as f64 / n,
-            mean,
-            (variance / changed.len().max(1) as f64).sqrt(),
-            changed.iter().sum::<f64>() / n
-        );
+    let report = |name: &str, gains: &[[Option<[i32; 2]>; 2]]| {
+        for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
+            let changed: Vec<f64> = gains.iter().flatten().flatten().map(|g| f64::from(g[k])).collect();
+            let n = (gains.len() * 2) as f64;
+            let mean = changed.iter().sum::<f64>() / changed.len().max(1) as f64;
+            let variance = changed.iter().map(|g| (g - mean).powi(2)).sum::<f64>() / (changed.len().max(2) - 1) as f64;
+            println!(
+                "{name}: {} deals, each side judging in turn, in {:.0} s, scored {scoring}: {} auctions of {} changed ({:.1}%); the judging side gains {:+.3} IMPs a changed auction (standard error {:.3}), {:+.4} a deal",
+                gains.len(),
+                started.elapsed().as_secs_f64(),
+                changed.len(),
+                n,
+                100.0 * changed.len() as f64 / n,
+                mean,
+                (variance / changed.len().max(1) as f64).sqrt(),
+                changed.iter().sum::<f64>() / n
+            );
+        }
+    };
+    report("All systems", &gains);
+    for system in BiddingSystem::ALL {
+        let of: Vec<[Option<[i32; 2]>; 2]> = records.iter().zip(&gains).filter(|(r, _)| r.system == system).map(|(_, g)| *g).collect();
+        report(&format!("{system:?}"), &of);
     }
 }
 

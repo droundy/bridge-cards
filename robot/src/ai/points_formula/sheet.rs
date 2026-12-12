@@ -3,7 +3,7 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::{chance_by_offset, count, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -36,9 +36,12 @@ struct Example {
 }
 
 /// The sheet: a page for a player to count by and to look up the chance of
-/// making a contract, from the one level up to game, in real play.
+/// making a contract, from the one level to slam, in real play.
 pub struct Sheet {
     sides: [Side; 2],
+    /// The thresholds of our small and grand slams, by the count for slams:
+    /// the level, those at a suit as for [`Side::levels`], and at notrump.
+    slams: [(usize, [i32; 5], i32); 2],
     /// The offsets from the threshold that the row prints, with the chance
     /// of making at each, in whole percent.
     offsets: Vec<(i32, u8)>,
@@ -74,24 +77,28 @@ impl DisplayAs<HTML> for SheetBody<'_> {}
 impl Sheet {
     /// The sheet, from the tables the bidder weighs.
     pub fn new() -> Self {
+        // A contract's thresholds at a suit, by the declaring side's trumps.
+        type Threshold = fn(Play, bool, Option<usize>, usize) -> Option<i32>;
+        let by_fit = |of: Threshold, ours: bool, tricks: usize| [6, 7, 8, 9, 10].map(|fit| of(Play::Real, ours, Some(fit), tricks).unwrap());
         let side = |ours: bool| Side {
             ours,
             levels: (1..=5)
                 .map(|level| {
                     let tricks = level + 6;
-                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
-                    (suit, threshold(Play::Real, ours, None, tricks))
+                    (by_fit(threshold, ours, tricks), threshold(Play::Real, ours, None, tricks))
                 })
                 .collect(),
             fewer: (FEWEST_TRICKS..7)
                 .map(|tricks| {
-                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
-                    (tricks, suit, threshold(Play::Real, ours, None, tricks).unwrap())
+                    (tricks, by_fit(threshold, ours, tricks), threshold(Play::Real, ours, None, tricks).unwrap())
                 })
                 .collect(),
         };
         Sheet {
             sides: [side(true), side(false)],
+            slams: [6, 7].map(|level| {
+                (level, by_fit(slam_threshold, true, level + 6), slam_threshold(Play::Real, true, None, level + 6).unwrap())
+            }),
             offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
             half_below: 100.0 * chance_by_offset(-0.5),
             unshown: f64::from(super::UNSHOWN_TRUMPS),

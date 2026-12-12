@@ -75,7 +75,7 @@ use wording::{numbered, Number, Text, Word};
 const A_SUIT: u8 = 4;
 
 /// The trumps a suit contract needs between the two hands.
-const TRUMPS: u8 = 8;
+pub(crate) const TRUMPS: u8 = 8;
 /// The cards in a suit of its own that a hand may play as the game in a game
 /// force, when no fit is known (or as many as it has shown).
 const OWN_SUIT: u8 = 6;
@@ -885,10 +885,15 @@ impl Convention {
     /// Has the side making the last of `bids` forced to game, and not yet
     /// bid one?
     fn game_forced(&self, bids: &[Bid]) -> bool {
-        let history = &bids[..bids.len().saturating_sub(1)];
+        self.game_forced_after(&bids[..bids.len().saturating_sub(1)])
+    }
+
+    /// Whether our side has forced to game and has not reached it, for the
+    /// seat to call after `history`.
+    pub(crate) fn game_forced_after(&self, history: &[Bid]) -> bool {
         !ours(history).is_some_and(|c| Kind::of(c) >= Kind::Game)
-            && earlier_auctions(bids, 2)
-                .chain(earlier_auctions(bids, 4))
+            && earlier_auctions(history, 1)
+                .chain(earlier_auctions(history, 3))
                 .any(|earlier| self.check_forcing(earlier) == Forcing::GameForcing)
     }
 
@@ -955,6 +960,14 @@ impl Convention {
             .filter_map(|&p| {
                 let mut auction = history.to_vec();
                 auction.push(p);
+                // Only a bid whose default is the rules' can be placed by
+                // them; and finding what a bid of another default means could
+                // weigh this very auction (the judgement's does), which asks
+                // what this bid explores.
+                let default = self.default_for(&bids_string(&auction), &auction);
+                if !default.is_some_and(|i| matches!(self.entries()[i], Convention::Contract { .. })) {
+                    return None;
+                }
                 match self.refine(&auction) {
                     Some(c @ Convention::Contracted { .. }) => Some(c),
                     _ => None,
