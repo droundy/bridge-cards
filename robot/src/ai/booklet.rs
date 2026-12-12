@@ -413,14 +413,14 @@ mod tests {
         let rules = "<h3>When the opponents have only passed</h3>";
         let sheets = html(BiddingSystem::Sheets);
         assert!(!sheets.contains(rules));
-        assert!(sheets.contains("<h3>Judgement</h3>"));
+        assert!(sheets.contains("<h3>Passing, bidding and competing</h3>"));
         let html = html(BiddingSystem::Sayc);
         let explained = words(&html[html.find(rules).expect("no contract rules")..]);
         assert!(
             explained.contains("a game in notrump or a major needs 25 points"),
             "{explained}"
         );
-        assert!(explained.contains("Judgement\n"), "{explained}");
+        assert!(explained.contains("Passing, bidding and competing\n"), "{explained}");
     }
 
     #[test]
