@@ -63,6 +63,8 @@
             console.log('connected');
             if (reconnecting) {
                 reconnecting = false;
+                // A turn may have come while the socket was lost.
+                was_my_turn = false;
                 video.reconnected();
             }
         };
@@ -127,21 +129,44 @@
     }
     // Whether it was the player's turn in the table as last drawn.
     var was_my_turn = false;
-    // Says, in a notification, when it becomes the player's turn, if they have
-    // asked for that and are not looking at the page.
+    // The bell for the player's turn is one element that is kept, which a
+    // browser lets play once the player has done something on the page.
+    var bell = new Audio('/your-play.mp3');
+    bell.preload = 'auto';
+    function unlock_bell() {
+        bell.muted = true;
+        bell.play().then(function () {
+            bell.pause();
+            bell.currentTime = 0;
+            bell.muted = false;
+            ['click', 'keydown', 'touchstart'].forEach(function (name) {
+                document.removeEventListener(name, unlock_bell, true);
+            });
+        }).catch(function () { bell.muted = false; });
+    }
+    ['click', 'keydown', 'touchstart'].forEach(function (name) {
+        document.addEventListener(name, unlock_bell, true);
+    });
+    // Rings the bell, and says in a notification if they have asked for that
+    // and are not looking at the page, when it becomes the player's turn.
+    // `may_say` is false for the table as first drawn, which the player is
+    // looking at.
     function note_turn(may_say) {
         var board = document.querySelector('#main .board');
         var kind = board && board.dataset.myTurn;
-        if (may_say && kind && !was_my_turn && notices_wanted() &&
-            (document.hidden || !document.hasFocus())) {
-            try {
-                var notice = new Notification('Your turn to ' + kind, {
-                    body: document.title.trim() + ', at ' + decodeURIComponent(location.pathname.split('/')[1] || ''),
-                    tag: 'your-turn',
-                });
-                notice.onclick = function () { window.focus(); notice.close(); };
-            } catch (e) {
-                console.log('notification:', e);
+        if (may_say && kind && !was_my_turn) {
+            bell.currentTime = 0;
+            bell.play().catch(function (e) { console.log('bell:', e); });
+            if (notices_wanted() && (document.hidden || !document.hasFocus())) {
+                try {
+                    var notice = new Notification('Your turn to ' + kind, {
+                        body: document.title.trim() + ', at ' + decodeURIComponent(location.pathname.split('/')[1] || ''),
+                        tag: 'your-turn',
+                    });
+                    notice.onclick = function () { window.focus(); notice.close(); };
+                } catch (e) {
+                    console.log('notification:', e);
+                }
             }
         }
         was_my_turn = !!kind;
@@ -199,7 +224,8 @@
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
-        note_turn(false);
+        // A page that was reloaded while hidden may have missed its turn.
+        note_turn(document.hidden);
         show_notify_option();
     </script>
 </body>
