@@ -172,33 +172,25 @@
         was_my_turn = !!kind;
     }
     function notices_wanted() {
-        return 'Notification' in window && Notification.permission === 'granted' &&
-            localStorage.getItem('notify turn') === 'yes';
+        return 'Notification' in window && Notification.permission === 'granted';
     }
-    // The checkbox for asking to be told, which the browser has to be asked
-    // about when it is first ticked.
-    function set_notify(on) {
-        var box = document.getElementById('notify');
-        if (!on) {
-            localStorage.setItem('notify turn', 'no');
-        } else if (Notification.permission === 'granted') {
-            localStorage.setItem('notify turn', 'yes');
-        } else if (Notification.permission === 'denied') {
-            box.checked = false;
-            box.title = 'This browser is blocking notifications from this site.';
-        } else {
-            Notification.requestPermission().then(function (permission) {
-                box.checked = permission === 'granted';
-                localStorage.setItem('notify turn', box.checked ? 'yes' : 'no');
-            });
+    // The browser is asked, once, about notifications, at the player's first
+    // click or key press, since it will not ask on its own, and a page that
+    // asks as soon as it loads is not trusted.  What it answers is what they
+    // get, and they can change it in the browser's settings for the site.
+    function ask_for_notices() {
+        ['click', 'keydown', 'touchstart'].forEach(function (name) {
+            document.removeEventListener(name, ask_for_notices, true);
+        });
+        if ('Notification' in window && Notification.permission === 'default' &&
+            localStorage.getItem('asked about notices') !== 'yes') {
+            localStorage.setItem('asked about notices', 'yes');
+            Notification.requestPermission();
         }
     }
-    function show_notify_option() {
-        if (!('Notification' in window)) { return; }
-        var box = document.getElementById('notify');
-        box.checked = notices_wanted();
-        box.parentNode.hidden = false;
-    }
+    ['click', 'keydown', 'touchstart'].forEach(function (name) {
+        document.addEventListener(name, ask_for_notices, true);
+    });
     var timer;
     function sendname() {
         window.clearTimeout(timer);
@@ -220,13 +212,11 @@
     <div id="video-bar"></div>
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
-    <label class="notify" hidden><input type="checkbox" id="notify" onchange="set_notify(this.checked)"> Notify me when it is my turn</label>
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
-        show_notify_option();
     </script>
 </body>
 

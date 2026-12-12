@@ -870,10 +870,3 @@ body:has(#video-bar button) {
 .replay .hand {
     font-size: 18px;
 }
-
-/* The tick for being told, in a notification, when it is the player's turn. */
-.notify:not([hidden]) {
-    display: block;
-    margin: 0.5rem 0.2rem;
-    font-size: small;
-}
