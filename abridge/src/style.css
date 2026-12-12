@@ -536,6 +536,34 @@ table {
     display: none;
 }
 
+/* While a camera is off, the picture of the player that was kept, or else the
+   icon, is shown, and not the black that it sends. */
+.seattile.off video {
+    display: none;
+}
+
+body:not(.pictures-hidden) .seattile.off video ~ .avatar {
+    display: flex;
+}
+
+.seattile.photo .avatar {
+    inset: 0;
+    background: var(--photo) center / cover;
+}
+
+.seattile.photo .avatar svg {
+    display: none;
+}
+
+.seattile.snap .shot {
+    animation: snap 0.4s ease-out;
+}
+
+@keyframes snap {
+    from { filter: brightness(3); }
+    to { filter: none; }
+}
+
 /* The name of the player, which the server wrote in their hand and the page
    moves here, along the bottom. */
 .seattile .shot .name {
@@ -624,6 +652,15 @@ table {
     position: static;
     padding: 0 0 0.2rem;
     background: none;
+}
+
+/* Before the player is in the call, their picture is faintly behind the
+   words. */
+.seattile.panel.mine.photo {
+    background-image: linear-gradient(rgba(60, 64, 67, 0.8), rgba(60, 64, 67, 0.8)),
+        var(--photo);
+    background-size: cover;
+    background-position: center;
 }
 
 .seattile.mine video {
