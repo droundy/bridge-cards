@@ -157,10 +157,10 @@
         if (may_say && kind && !was_my_turn) {
             bell.currentTime = 0;
             bell.play().catch(function (e) { console.log('bell:', e); });
-            if (notices_wanted() && (document.hidden || !document.hasFocus())) {
+            if (notices_wanted() && away()) {
                 try {
                     var notice = new Notification('Your turn to ' + kind, {
-                        body: document.title.trim() + ', at ' + decodeURIComponent(location.pathname.split('/')[1] || ''),
+                        body: seat_title.trim() + ', at ' + decodeURIComponent(location.pathname.split('/')[1] || ''),
                         tag: 'your-turn',
                     });
                     notice.onclick = function () { window.focus(); notice.close(); };
@@ -170,7 +170,21 @@
             }
         }
         was_my_turn = !!kind;
+        mark_title();
     }
+    // Whether the player is not looking at the page: on another tab or window.
+    function away() {
+        return document.hidden || !document.hasFocus();
+    }
+    // The title the page was given, which says it is the player's turn while
+    // they are away and it is, so that it shows on the tab among the others.
+    var seat_title = document.title;
+    function mark_title() {
+        document.title = was_my_turn && away() ? '\u25cf Your turn \u2013 ' + seat_title.trim() : seat_title;
+    }
+    ['visibilitychange', 'focus', 'blur'].forEach(function (name) {
+        window.addEventListener(name, mark_title);
+    });
     function notices_wanted() {
         return 'Notification' in window && Notification.permission === 'granted';
     }
