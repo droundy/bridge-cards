@@ -54,11 +54,7 @@ pub(crate) struct Parameters {
 
 impl Default for Parameters {
     fn default() -> Self {
-        Parameters {
-            h: [0.0; 52],
-            phi: [[0.0; COUNTS]; 4],
-            psi: [0.0; POINTS],
-        }
+        Parameters { h: [0.0; 52], phi: [[0.0; COUNTS]; 4], psi: [0.0; POINTS] }
     }
 }
 
@@ -121,12 +117,7 @@ pub(crate) struct Chances {
 /// A suit's free cards with their weights and points, the forward weights
 /// of each, the suit's context, and the backward weights of each once they
 /// are wanted.
-type SuitWeights = (
-    Vec<(Card, f64, usize)>,
-    Vec<Poly>,
-    Poly,
-    std::sync::OnceLock<Vec<Poly>>,
-);
+type SuitWeights = (Vec<(Card, f64, usize)>, Vec<Poly>, Poly, std::sync::OnceLock<Vec<Poly>>);
 
 /// The joint chances of where some cards of a suit lie (see
 /// [`Beliefs::joint`]).
@@ -153,24 +144,14 @@ impl Joint {
         // `Beliefs::chain`), so the cards come there in the reverse order,
         // and bit `t` is for the card at `n - 1 - t` of them.
         let highest = cards[n - 1];
-        let start = free
-            .iter()
-            .position(|f| f.0 == highest)
-            .expect("a free card");
+        let start = free.iter().position(|f| f.0 == highest).expect("a free card");
         assert!(
-            cards
-                .iter()
-                .rev()
-                .enumerate()
-                .all(|(t, &c)| free.get(start + t).is_some_and(|f| f.0 == c)),
+            cards.iter().rev().enumerate().all(|(t, &c)| free.get(start + t).is_some_and(|f| f.0 == c)),
             "cards that are free and next to each other"
         );
         // Where the cards straddle the end of a block, its weight goes in
         // here, by the count of the first hand's cards in it.
-        let block = self
-            .beliefs
-            .block_of(suit)
-            .filter(|(b, _)| start < *b && *b < start + n);
+        let block = self.beliefs.block_of(suit).filter(|(b, _)| start < *b && *b < start + n);
         let (before, after) = (&forward[start], &backward[start + n]);
         (0..1usize << n)
             .map(|bits| {
@@ -187,9 +168,7 @@ impl Joint {
                 }
                 let mut sum = 0.0;
                 for k in 0..before.counts {
-                    let weight = block
-                        .as_ref()
-                        .map_or(1.0, |(_, weight)| weight(k + in_block));
+                    let weight = block.as_ref().map_or(1.0, |(_, weight)| weight(k + in_block));
                     if weight == 0.0 {
                         continue;
                     }
@@ -219,22 +198,12 @@ struct Poly {
 
 impl Poly {
     fn one() -> Poly {
-        Poly {
-            log_scale: 0.0,
-            counts: 1,
-            points: 1,
-            c: vec![1.0],
-        }
+        Poly { log_scale: 0.0, counts: 1, points: 1, c: vec![1.0] }
     }
 
     fn zero(counts: usize, points: usize, log_scale: f64) -> Poly {
         let (counts, points) = (counts.min(COUNTS), points.min(POINTS));
-        Poly {
-            log_scale,
-            counts,
-            points,
-            c: vec![0.0; counts * points],
-        }
+        Poly { log_scale, counts, points, c: vec![0.0; counts * points] }
     }
 
     /// The weight of `k` cards and `p` points.
@@ -262,11 +231,7 @@ impl Poly {
 
     /// The weights of two sets of cards together.
     fn times(&self, other: &Poly) -> Poly {
-        let mut product = Poly::zero(
-            self.counts + other.counts - 1,
-            self.points + other.points - 1,
-            self.log_scale + other.log_scale,
-        );
+        let mut product = Poly::zero(self.counts + other.counts - 1, self.points + other.points - 1, self.log_scale + other.log_scale);
         for k in 0..self.counts {
             for p in 0..self.points {
                 let w = self.get(k, p);
@@ -327,15 +292,7 @@ impl Beliefs {
     /// Vacant places: every split of the `unseen` cards that gives the first
     /// hand `first_size` of them equally likely.
     pub(crate) fn vacant(unseen: Cards, first_size: usize) -> Beliefs {
-        Beliefs {
-            unseen,
-            in_first: Cards::EMPTY,
-            in_second: Cards::EMPTY,
-            first_size,
-            parameters: Parameters::default(),
-            points: true,
-            block: None,
-        }
+        Beliefs { unseen, in_first: Cards::EMPTY, in_second: Cards::EMPTY, first_size, parameters: Parameters::default(), points: true, block: None }
     }
 
     /// The free cards of `suit` in the order that they are summed over: the
@@ -351,15 +308,10 @@ impl Beliefs {
     /// the first hand's cards among those (with the block's cards known to be
     /// in the first hand): `None` when the suit has no block.
     fn block_of(&self, suit: Suit) -> Option<(usize, impl Fn(usize) -> f64 + '_)> {
-        let block = self
-            .block
-            .as_ref()
-            .filter(|b| b.cards.in_suit(suit) == b.cards && !b.cards.is_empty())?;
+        let block = self.block.as_ref().filter(|b| b.cards.in_suit(suit) == b.cards && !b.cards.is_empty())?;
         let free = (self.free() & block.cards).len();
         let known = (self.in_first & block.cards).len();
-        Some((free, move |k: usize| {
-            block.potential.get(k + known).map_or(0.0, |&v| v.exp())
-        }))
+        Some((free, move |k: usize| block.potential.get(k + known).map_or(0.0, |&v| v.exp())))
     }
 
     /// The high card points of `card`, or 0 if the beliefs leave points out.
@@ -420,8 +372,7 @@ impl Beliefs {
         let mut forward = vec![Poly::one()];
         weigh(&mut forward);
         for card in self.chain(suit) {
-            let next =
-                forward[forward.len() - 1].with_card(self.h(card).exp(), self.points_of(card));
+            let next = forward[forward.len() - 1].with_card(self.h(card).exp(), self.points_of(card));
             forward.push(next);
             weigh(&mut forward);
         }
@@ -496,13 +447,7 @@ impl Beliefs {
     /// card (forward) and of those after it with the context (backward), so
     /// that a card's chance is the sum over both of the splits that give it
     /// to the first.
-    fn card_chances(
-        &self,
-        suit: Suit,
-        forward: &[Poly],
-        backward: &[Poly],
-        log_z: f64,
-    ) -> Vec<(Card, f64)> {
+    fn card_chances(&self, suit: Suit, forward: &[Poly], backward: &[Poly], log_z: f64) -> Vec<(Card, f64)> {
         let cards = self.chain(suit);
         (0..cards.len())
             .map(|i| {
@@ -514,11 +459,7 @@ impl Beliefs {
                         sum += before.get(k, p) * after.get(k + 1, p + pts);
                     }
                 }
-                let chance = if sum > 0.0 {
-                    (before.log_scale + after.log_scale + (w * sum).ln() - log_z).exp()
-                } else {
-                    0.0
-                };
+                let chance = if sum > 0.0 { (before.log_scale + after.log_scale + (w * sum).ln() - log_z).exp() } else { 0.0 };
                 (cards[i], chance)
             })
             .collect()
@@ -582,9 +523,7 @@ impl Beliefs {
 
     /// The log of the normalization from the weights of each suit.
     fn log_normalization_of(&self, suits: &[Poly; 4]) -> f64 {
-        let others = suits[1..]
-            .iter()
-            .fold(Poly::one(), |product, poly| product.times(poly));
+        let others = suits[1..].iter().fold(Poly::one(), |product, poly| product.times(poly));
         suits[0].log_dot(&self.context(&others, &self.exp_psi(), &suits[0]))
     }
 
@@ -595,8 +534,7 @@ impl Beliefs {
         let suits: [Poly; 4] = std::array::from_fn(|s| both[s].1.clone());
         let exp_psi = self.exp_psi();
         let others = Beliefs::others(&suits);
-        let contexts: [Poly; 4] =
-            std::array::from_fn(|s| self.context(&others[s], &exp_psi, &suits[s]));
+        let contexts: [Poly; 4] = std::array::from_fn(|s| self.context(&others[s], &exp_psi, &suits[s]));
         let log_z = suits[0].log_dot(&contexts[0]);
         let mut card = [0.0; 52];
         for c in self.in_first {
@@ -614,12 +552,9 @@ impl Beliefs {
             let s = suit as usize;
             let known = self.in_first.in_suit(suit).len();
             for k in 0..suits[s].counts.min(COUNTS - known) {
-                let sum: f64 = (0..suits[s].points)
-                    .map(|p| suits[s].get(k, p) * contexts[s].get(k, p))
-                    .sum();
+                let sum: f64 = (0..suits[s].points).map(|p| suits[s].get(k, p) * contexts[s].get(k, p)).sum();
                 if sum > 0.0 {
-                    length[s][k + known] =
-                        (suits[s].log_scale + contexts[s].log_scale + sum.ln() - log_z).exp();
+                    length[s][k + known] = (suits[s].log_scale + contexts[s].log_scale + sum.ln() - log_z).exp();
                 }
             }
         }
@@ -631,12 +566,7 @@ impl Beliefs {
                 *chance = (all.log_scale + w.ln() + self.psi(p) - log_z).exp();
             }
         }
-        Chances {
-            card,
-            length,
-            points,
-            log_normalization: log_z,
-        }
+        Chances { card, length, points, log_normalization: log_z }
     }
 
     /// What [`Joint::of`] needs: each suit's free cards with their forward
@@ -646,28 +576,19 @@ impl Beliefs {
         let suits: [Poly; 4] = std::array::from_fn(|s| both[s].1.clone());
         let exp_psi = self.exp_psi();
         let others = Beliefs::others(&suits);
-        let contexts: [Poly; 4] =
-            std::array::from_fn(|s| self.context(&others[s], &exp_psi, &suits[s]));
+        let contexts: [Poly; 4] = std::array::from_fn(|s| self.context(&others[s], &exp_psi, &suits[s]));
         let log_z = suits[0].log_dot(&contexts[0]);
         let [a, b, c, d] = both;
         let [ca, cb, cc, cd] = contexts;
         let each = |s: usize, (forward, _): (Vec<Poly>, Poly), context: Poly| {
             let suit = Suit::ALL[s];
-            let cards: Vec<(Card, f64, usize)> = self
-                .chain(suit)
-                .into_iter()
-                .map(|card| (card, self.h(card).exp(), self.points_of(card)))
-                .collect();
+            let cards: Vec<(Card, f64, usize)> =
+                self.chain(suit).into_iter().map(|card| (card, self.h(card).exp(), self.points_of(card))).collect();
             (cards, forward, context, std::sync::OnceLock::new())
         };
         Joint {
             beliefs: self.clone(),
-            suits: [
-                each(0, a, ca),
-                each(1, b, cb),
-                each(2, c, cc),
-                each(3, d, cd),
-            ],
+            suits: [each(0, a, ca), each(1, b, cb), each(2, c, cc), each(3, d, cd)],
             log_z,
         }
     }
@@ -679,38 +600,23 @@ impl Beliefs {
     /// The weights of each suit are `suits`, and `rest` keeps, for each set
     /// of suits that no forced card is in, the weights of those suits
     /// together.
-    fn log_normalization_forcing(
-        &self,
-        to_first: Cards,
-        to_second: Cards,
-        suits: &[Poly; 4],
-        rest: &mut Vec<(usize, Poly)>,
-    ) -> f64 {
+    fn log_normalization_forcing(&self, to_first: Cards, to_second: Cards, suits: &[Poly; 4], rest: &mut Vec<(usize, Poly)>) -> f64 {
         let (to_first, to_second) = (to_first & self.unseen, to_second & self.unseen);
-        if !(to_first & to_second).is_empty()
-            || !(to_first & self.in_second).is_empty()
-            || !(to_second & self.in_first).is_empty()
-        {
+        if !(to_first & to_second).is_empty() || !(to_first & self.in_second).is_empty() || !(to_second & self.in_first).is_empty() {
             return f64::NEG_INFINITY;
         }
         let mut forced = self.clone();
         forced.in_first += to_first;
         forced.in_second += to_second;
-        if forced.in_first.len() > forced.first_size
-            || forced.in_second.len() > forced.unseen.len() - forced.first_size
-        {
+        if forced.in_first.len() > forced.first_size || forced.in_second.len() > forced.unseen.len() - forced.first_size {
             return f64::NEG_INFINITY;
         }
         // Cards known to be in the first hand carry no field, so those that
         // were free bring theirs.
         let fields: f64 = (to_first - self.in_first).map(|card| self.h(card)).sum();
         // Only the suits of the cards that were forced weigh otherwise.
-        let touched = Suit::ALL
-            .iter()
-            .filter(|&&suit| !(to_first + to_second).in_suit(suit).is_empty());
-        let mask = touched
-            .clone()
-            .fold(0, |mask, &suit| mask | 1 << suit as usize);
+        let touched = Suit::ALL.iter().filter(|&&suit| !(to_first + to_second).in_suit(suit).is_empty());
+        let mask = touched.clone().fold(0, |mask, &suit| mask | 1 << suit as usize);
         let part = touched.fold(Poly::one(), |part, &suit| {
             let forward = forced.forward(suit);
             part.times(&forced.suit(suit, &forward[forward.len() - 1]))
@@ -718,9 +624,7 @@ impl Beliefs {
         let others = match rest.iter().find(|(m, _)| *m == mask) {
             Some((_, others)) => others.clone(),
             None => {
-                let others = (0..4)
-                    .filter(|s| mask & 1 << s == 0)
-                    .fold(Poly::one(), |product, s| product.times(&suits[s]));
+                let others = (0..4).filter(|s| mask & 1 << s == 0).fold(Poly::one(), |product, s| product.times(&suits[s]));
                 rest.push((mask, others.clone()));
                 others
             }
@@ -740,13 +644,7 @@ impl Beliefs {
     /// chance of every set of those is a sum over the splits that give them
     /// to the other hand, from which inclusion–exclusion gives the chance of
     /// each way the events can fall.
-    pub(crate) fn beating(
-        &self,
-        led: Cards,
-        following: Cards,
-        ruffing: Cards,
-        after: [bool; 2],
-    ) -> [[f64; 3]; 3] {
+    pub(crate) fn beating(&self, led: Cards, following: Cards, ruffing: Cards, after: [bool; 2]) -> [[f64; 3]; 3] {
         self.beater().beating(led, following, ruffing, after)
     }
 
@@ -754,13 +652,7 @@ impl Beliefs {
     pub(crate) fn beater(&self) -> Beater {
         let suits = self.suits().map(|s| s.1);
         let log_z = self.log_normalization_of(&suits);
-        Beater {
-            beliefs: self.clone(),
-            suits,
-            log_z,
-            rest: Default::default(),
-            kept: Default::default(),
-        }
+        Beater { beliefs: self.clone(), suits, log_z, rest: Default::default(), kept: Default::default() }
     }
 }
 
@@ -783,13 +675,7 @@ type Kept = ((Cards, Cards, Cards, [bool; 2]), [[f64; 3]; 3]);
 
 impl Beater {
     /// [`Beliefs::beating`].
-    pub(crate) fn beating(
-        &self,
-        led: Cards,
-        following: Cards,
-        ruffing: Cards,
-        after: [bool; 2],
-    ) -> [[f64; 3]; 3] {
+    pub(crate) fn beating(&self, led: Cards, following: Cards, ruffing: Cards, after: [bool; 2]) -> [[f64; 3]; 3] {
         let key = (led, following, ruffing, after);
         if let Some((_, chances)) = self.kept.lock().unwrap().iter().find(|(k, _)| *k == key) {
             return *chances;
@@ -832,10 +718,7 @@ impl Beater {
                 if let Some(&(_, chance)) = known.iter().find(|(k, _)| *k == key) {
                     return chance;
                 }
-                let chance = (beliefs
-                    .log_normalization_forcing(to_first, to_second, suits, &mut rest)
-                    - log_z)
-                    .exp();
+                let chance = (beliefs.log_normalization_forcing(to_first, to_second, suits, &mut rest) - log_z).exp();
                 known.push((key, chance));
                 chance
             })
@@ -846,11 +729,7 @@ impl Beater {
             let mut chance = 0.0;
             for (set, &p) in all.iter().enumerate() {
                 if set & exactly == exactly {
-                    let sign = if (set ^ exactly).count_ones() % 2 == 0 {
-                        1.0
-                    } else {
-                        -1.0
-                    };
+                    let sign = if (set ^ exactly).count_ones() % 2 == 0 { 1.0 } else { -1.0 };
                     chance += sign * p;
                 }
             }
@@ -877,6 +756,7 @@ impl Beater {
 }
 
 impl Beliefs {
+
     /// The log of the weight of the split that gives the first hand the
     /// unseen cards `first`, before normalization.
     fn log_weight(&self, first: Cards) -> f64 {
@@ -888,14 +768,8 @@ impl Beliefs {
             "{first} is not a first hand of these beliefs"
         );
         let fields: f64 = (first - self.in_first).map(|card| self.h(card)).sum();
-        let potentials: f64 = Suit::ALL
-            .map(|suit| self.phi(suit, first.in_suit(suit).len()))
-            .iter()
-            .sum();
-        let block = self
-            .block
-            .as_ref()
-            .map_or(0.0, |b| b.potential[(first & b.cards).len()]);
+        let potentials: f64 = Suit::ALL.map(|suit| self.phi(suit, first.in_suit(suit).len())).iter().sum();
+        let block = self.block.as_ref().map_or(0.0, |b| b.potential[(first & b.cards).len()]);
         fields + potentials + self.psi(self.points_in(first)) + block
     }
 
@@ -912,8 +786,7 @@ impl Beliefs {
         let chances = self.chances();
         let mut slope = Parameters::default();
         for card in self.free() {
-            slope.h[index(card)] =
-                f64::from(u8::from(first.contains(card))) - chances.card[index(card)];
+            slope.h[index(card)] = f64::from(u8::from(first.contains(card))) - chances.card[index(card)];
         }
         for suit in Suit::ALL {
             let s = suit as usize;
@@ -939,9 +812,7 @@ impl Beliefs {
         let mut so_far = 0;
         for suit in Suit::ALL {
             let s = suit as usize;
-            let later = suits[s + 1..]
-                .iter()
-                .fold(Poly::one(), |product, poly| product.times(poly));
+            let later = suits[s + 1..].iter().fold(Poly::one(), |product, poly| product.times(poly));
             // The weight of each count and points of this suit, with all
             // that the later suits can add to them.
             let mut weights = Vec::new();
@@ -973,12 +844,7 @@ impl Beliefs {
                 draw -= chance;
             }
             let (k, p) = pick;
-            first += self.deal_in_suit(
-                suit,
-                k,
-                p - self.points_in(self.in_first.in_suit(suit)),
-                rng,
-            );
+            first += self.deal_in_suit(suit, k, p - self.points_in(self.in_first.in_suit(suit)), rng);
             left -= k;
             so_far += p;
         }
@@ -987,13 +853,7 @@ impl Beliefs {
 
     /// `count` of the free cards of `suit` with `points` among them, dealt
     /// with chances in proportion to e<sup>Σh</sup>.
-    fn deal_in_suit(
-        &self,
-        suit: Suit,
-        count: usize,
-        points_wanted: usize,
-        rng: &mut impl Rng,
-    ) -> Cards {
+    fn deal_in_suit(&self, suit: Suit, count: usize, points_wanted: usize, rng: &mut impl Rng) -> Cards {
         let cards = self.chain(suit);
         let block = self.block_of(suit);
         // The log weights of the subsets of the cards from `i` on, by their
@@ -1005,11 +865,7 @@ impl Beliefs {
         let weigh = |rest: &mut [[f64; POINTS]; COUNTS]| {
             if let Some((_, weight)) = &block {
                 for (k, row) in rest.iter_mut().enumerate() {
-                    let w = if k <= count {
-                        weight(count - k).ln()
-                    } else {
-                        f64::NEG_INFINITY
-                    };
+                    let w = if k <= count { weight(count - k).ln() } else { f64::NEG_INFINITY };
                     row.iter_mut().for_each(|v| *v += w);
                 }
             }
@@ -1092,9 +948,7 @@ pub(crate) struct Evidence {
 impl Evidence {
     /// No evidence: vacant places, with the cards' places kept exactly.
     pub(crate) fn none() -> Evidence {
-        Evidence {
-            weights: vec![0.0; FIELD_WEIGHTS + LENGTH_WEIGHTS],
-        }
+        Evidence { weights: vec![0.0; FIELD_WEIGHTS + LENGTH_WEIGHTS] }
     }
 
     /// The evidence of `weights`, as [`Evidence::weights`] holds them, or as
@@ -1109,8 +963,7 @@ impl Evidence {
             let (fields, lengths) = (FIELD_WEIGHTS / PLAYERS * 2, LENGTH_WEIGHTS / PLAYERS * 2);
             assert_eq!(weights.len(), fields + lengths, "the evidence's weights");
             evidence.weights[..fields].copy_from_slice(&weights[..fields]);
-            evidence.weights[FIELD_WEIGHTS..FIELD_WEIGHTS + lengths]
-                .copy_from_slice(&weights[fields..]);
+            evidence.weights[FIELD_WEIGHTS..FIELD_WEIGHTS + lengths].copy_from_slice(&weights[fields..]);
         }
         evidence
     }
@@ -1146,9 +999,7 @@ pub(crate) struct Prior {
 impl Prior {
     /// No prior: vacant places.
     pub(crate) fn none() -> Prior {
-        Prior {
-            weights: vec![0.0; LENGTH_PRIOR + POINTS_PRIOR],
-        }
+        Prior { weights: vec![0.0; LENGTH_PRIOR + POINTS_PRIOR] }
     }
 
     /// The auction alone: each length and number of points outside what
@@ -1197,9 +1048,7 @@ impl Showed {
     /// Whether `hand` is outside what the calls showed.
     fn outside(&self, hand: Cards) -> bool {
         let out = |(low, high): (usize, usize), v: usize| v < low || v > high;
-        Suit::ALL
-            .iter()
-            .any(|&suit| out(self.lengths[suit as usize], hand.in_suit(suit).len()))
+        Suit::ALL.iter().any(|&suit| out(self.lengths[suit as usize], hand.in_suit(suit).len()))
             || out(self.points, hand.high_card_points())
     }
 }
@@ -1230,12 +1079,7 @@ impl Opening {
             }
         }
         let ((l1, h1), (l2, h2)) = (one.points, two.points);
-        for (p, &s) in of_parameters
-            .psi
-            .iter()
-            .enumerate()
-            .take(self.points.min(POINTS - 1) + 1)
-        {
+        for (p, &s) in of_parameters.psi.iter().enumerate().take(self.points.min(POINTS - 1) + 1) {
             slope[points_entry(one.role, l1, h1, p)] += s;
             if self.points - p < POINTS {
                 slope[points_entry(two.role, l2, h2, self.points - p)] += s;
@@ -1273,20 +1117,9 @@ pub(crate) fn replayed<C>(
     }
     let plays: Vec<Card> = plays.collect();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    game.original_hands
-        .iter()
-        .for_each(|hand| hand.to_string().hash(&mut hasher));
-    (
-        viewer as usize,
-        game.dealer as usize,
-        game.known_bids().len(),
-    )
-        .hash(&mut hasher);
-    (
-        std::ptr::from_ref(prior) as usize,
-        std::ptr::from_ref(evidence) as usize,
-    )
-        .hash(&mut hasher);
+    game.original_hands.iter().for_each(|hand| hand.to_string().hash(&mut hasher));
+    (viewer as usize, game.dealer as usize, game.known_bids().len()).hash(&mut hasher);
+    (std::ptr::from_ref(prior) as usize, std::ptr::from_ref(evidence) as usize).hash(&mut hasher);
     let key = hasher.finish();
     game.dummy()?;
     let mut replay = game.without_connections();
@@ -1304,12 +1137,7 @@ pub(crate) fn replayed<C>(
                 entry.insert((Vec::new(), vec![tracker]))
             }
         };
-        let shared = path
-            .0
-            .iter()
-            .zip(&plays)
-            .take_while(|(a, b)| a == b)
-            .count();
+        let shared = path.0.iter().zip(&plays).take_while(|(a, b)| a == b).count();
         path.0.truncate(shared);
         path.1.truncate(shared + 1);
         for &card in &plays[..shared] {
@@ -1353,11 +1181,7 @@ impl Update {
         }
         let phi = &of_parameters.phi[self.suit as usize];
         for (l, &s) in phi.iter().enumerate().take(self.unseen + 1) {
-            let entry = if self.first {
-                self.lengths + l
-            } else {
-                self.lengths + self.unseen - l
-            };
+            let entry = if self.first { self.lengths + l } else { self.lengths + self.unseen - l };
             slope[entry] += s;
         }
     }
@@ -1395,24 +1219,14 @@ impl Tracker {
         let mut hidden = (1..4).map(|n| viewer + n).filter(|&s| s != dummy);
         let (first, second) = (hidden.next()?, hidden.next()?);
         let unseen = Cards::ALL - game.original_hands[viewer] - game.original_hands[dummy];
-        Some(Tracker {
-            first,
-            second,
-            declarer: dummy + 2,
-            beliefs: Beliefs::vacant(unseen, 13),
-        })
+        Some(Tracker { first, second, declarer: dummy + 2, beliefs: Beliefs::vacant(unseen, 13) })
     }
 
     /// Adds to the beliefs, before the opening lead of `game`, what the
     /// `prior` makes of what the calls of each hidden hand showed, read by
     /// `convention`: the first hand's lengths and points directly, and the
     /// second's as what the first's leave it.  Gives the entries it used.
-    pub(crate) fn start<C>(
-        &mut self,
-        game: &crate::GameState<C>,
-        convention: &super::Convention,
-        prior: &Prior,
-    ) -> Opening {
+    pub(crate) fn start<C>(&mut self, game: &crate::GameState<C>, convention: &super::Convention, prior: &Prior) -> Opening {
         let showed = [self.first, self.second].map(|seat| {
             let caller = game.hand_called_by(seat);
             let place = (caller as usize + 4 - game.dealer as usize) % 4;
@@ -1425,35 +1239,24 @@ impl Tracker {
             };
             Showed {
                 role: usize::from(seat != self.declarer),
-                lengths: Suit::ALL
-                    .map(|suit| bounds(min.length[suit], max.length[suit], COUNTS - 1)),
+                lengths: Suit::ALL.map(|suit| bounds(min.length[suit], max.length[suit], COUNTS - 1)),
                 points: bounds(min.hcp, max.hcp, POINTS - 1),
             }
         });
         let unseen = Suit::ALL.map(|suit| self.beliefs.unseen.in_suit(suit).len());
         let points = self.beliefs.points_in(self.beliefs.unseen);
-        let opening = Opening {
-            showed,
-            unseen,
-            points,
-        };
+        let opening = Opening { showed, unseen, points };
         let [one, two] = showed;
         let parameters = &mut self.beliefs.parameters;
         for (suit, &n) in unseen.iter().enumerate() {
             let (l1, h1) = one.lengths[suit];
             let (l2, h2) = two.lengths[suit];
             for (l, potential) in parameters.phi[suit].iter_mut().enumerate().take(n + 1) {
-                *potential += prior.weights[length_entry(one.role, l1, h1, l)]
-                    + prior.weights[length_entry(two.role, l2, h2, n - l)];
+                *potential += prior.weights[length_entry(one.role, l1, h1, l)] + prior.weights[length_entry(two.role, l2, h2, n - l)];
             }
         }
         let ((l1, h1), (l2, h2)) = (one.points, two.points);
-        for (p, potential) in parameters
-            .psi
-            .iter_mut()
-            .enumerate()
-            .take(points.min(POINTS - 1) + 1)
-        {
+        for (p, potential) in parameters.psi.iter_mut().enumerate().take(points.min(POINTS - 1) + 1) {
             *potential += prior.weights[points_entry(one.role, l1, h1, p)];
             if points - p < POINTS {
                 *potential += prior.weights[points_entry(two.role, l2, h2, points - p)];
@@ -1467,12 +1270,7 @@ impl Tracker {
     /// has shown out, and the play of a hidden hand, or for a defender the
     /// declarer's play from the dummy, adds the `evidence` of how it was
     /// played, which it gives as an [`Update`].
-    pub(crate) fn observe<C>(
-        &mut self,
-        game: &crate::GameState<C>,
-        card: Card,
-        evidence: &Evidence,
-    ) -> Option<Update> {
+    pub(crate) fn observe<C>(&mut self, game: &crate::GameState<C>, card: Card, evidence: &Evidence) -> Option<Update> {
         let seat = game.hand_playing()?;
         let dummy = self.declarer + 2;
         // The hidden hand that the play shows something of, and who played.
@@ -1484,16 +1282,9 @@ impl Tracker {
             return None;
         };
         let first = shown == self.first;
-        let trick: &[Card] = if game.played.len() == 4 {
-            &[]
-        } else {
-            &game.played
-        };
+        let trick: &[Card] = if game.played.len() == 4 { &[] } else { &game.played };
         let trump = game.trump();
-        let unplayed = game
-            .hands
-            .iter()
-            .fold(Cards::EMPTY, |all, &hand| all + hand);
+        let unplayed = game.hands.iter().fold(Cards::EMPTY, |all, &hand| all + hand);
         let suit = card.suit();
         let led = trick.first().map(|c| c.suit());
         let how = match led {
@@ -1521,16 +1312,8 @@ impl Tracker {
             Some(w) if beats(trump, card, w) => 1,
             Some(_) => 2,
         };
-        let rank_among = |c: Card, cards: Cards| {
-            cards
-                .in_suit(c.suit())
-                .filter(|x| x.rank() > c.rank())
-                .count()
-                .min(RANKS - 1)
-        };
-        let context = ((((player * PLACES + trick.len()) * HOWS + how) * TRUMPS + trumps) * STATES
-            + state)
-            * RANKS
+        let rank_among = |c: Card, cards: Cards| cards.in_suit(c.suit()).filter(|x| x.rank() > c.rank()).count().min(RANKS - 1);
+        let context = ((((player * PLACES + trick.len()) * HOWS + how) * TRUMPS + trumps) * STATES + state) * RANKS
             + rank_among(card, unplayed);
 
         // What is known exactly, which the dummy's cards were already.
@@ -1571,11 +1354,7 @@ impl Tracker {
         // What an opening lead shows by the conventions, exactly, in place of
         // what the evidence would make of it.
         // (`PLAY_LOC_NO_LEAD_FACTS` leaves them out, to see what they are worth.)
-        if game.tricks.is_empty()
-            && game.played.is_empty()
-            && seat != dummy
-            && std::env::var_os("PLAY_LOC_NO_LEAD_FACTS").is_none()
-        {
+        if game.tricks.is_empty() && game.played.is_empty() && seat != dummy && std::env::var_os("PLAY_LOC_NO_LEAD_FACTS").is_none() {
             let mut led = game.without_connections();
             led.play(card);
             if let Some(fact) = super::opening_lead::lead_facts(&led) {
@@ -1587,21 +1366,11 @@ impl Tracker {
                 // The leader's cards of the block are all unseen, since the
                 // player sees the others; the first hand holds them, or the
                 // rest of the unseen ones.
-                let first_holds = if first {
-                    Some(held)
-                } else {
-                    (beliefs.unseen & cards).len().checked_sub(held)
-                };
+                let first_holds = if first { Some(held) } else { (beliefs.unseen & cards).len().checked_sub(held) };
                 // The splits that keep the conventions, and those that do not,
                 // which together have the chance LEAD_MISS.
                 let with = |keep: bool| {
-                    let potential = std::array::from_fn(|m| {
-                        if (Some(m) == first_holds) == keep {
-                            0.0
-                        } else {
-                            f64::NEG_INFINITY
-                        }
-                    });
+                    let potential = std::array::from_fn(|m| if (Some(m) == first_holds) == keep { 0.0 } else { f64::NEG_INFINITY });
                     let mut weighed = beliefs.clone();
                     weighed.block = Some(Block { cards, potential });
                     weighed.log_normalization()
@@ -1612,13 +1381,7 @@ impl Tracker {
                 } else {
                     (LEAD_MISS / (1.0 - LEAD_MISS)).ln() + kept - broken
                 };
-                let potential = std::array::from_fn(|m| {
-                    if Some(m) == first_holds && kept > f64::NEG_INFINITY {
-                        0.0
-                    } else {
-                        off
-                    }
-                });
+                let potential = std::array::from_fn(|m| if Some(m) == first_holds && kept > f64::NEG_INFINITY { 0.0 } else { off });
                 beliefs.block = Some(Block { cards, potential });
                 return None;
             }
@@ -1629,14 +1392,8 @@ impl Tracker {
         let sign = if first { 1.0 } else { -1.0 };
         let mut fields = Vec::new();
         for c in (beliefs.unseen - beliefs.in_first - beliefs.in_second).in_suit(suit) {
-            let (low, high) = if c.rank() < card.rank() {
-                (c, card)
-            } else {
-                (card, c)
-            };
-            let touching = !after
-                .in_suit(suit)
-                .any(|x| x.rank() > low.rank() && x.rank() < high.rank());
+            let (low, high) = if c.rank() < card.rank() { (c, card) } else { (card, c) };
+            let touching = !after.in_suit(suit).any(|x| x.rank() > low.rank() && x.rank() < high.rank());
             let relation = if c.rank() < card.rank() {
                 if touching {
                     0
@@ -1658,19 +1415,9 @@ impl Tracker {
         let unseen = beliefs.unseen.in_suit(suit).len();
         let phi = &mut beliefs.parameters.phi[suit as usize];
         for (l, potential) in phi.iter_mut().enumerate().take(unseen + 1) {
-            *potential += evidence.weights[if first {
-                lengths + l
-            } else {
-                lengths + unseen - l
-            }];
+            *potential += evidence.weights[if first { lengths + l } else { lengths + unseen - l }];
         }
-        Some(Update {
-            fields,
-            lengths,
-            suit,
-            first,
-            unseen,
-        })
+        Some(Update { fields, lengths, suit, first, unseen })
     }
 }
 
@@ -1688,9 +1435,7 @@ mod tests {
             if bits.count_ones() as usize != beliefs.wanted() {
                 continue;
             }
-            let chosen = (0..free.len())
-                .filter(|i| bits & (1 << i) != 0)
-                .fold(Cards::EMPTY, |cards, i| cards + Cards::singleton(free[i]));
+            let chosen = (0..free.len()).filter(|i| bits & (1 << i) != 0).fold(Cards::EMPTY, |cards, i| cards + Cards::singleton(free[i]));
             let first = beliefs.in_first + chosen;
             splits.push((first, beliefs.log_weight(first)));
         }
@@ -1715,20 +1460,12 @@ mod tests {
         }
         let p = &mut beliefs.parameters;
         p.h.iter_mut().for_each(|h| *h = rng.gen_range(-2.0..2.0));
-        p.phi
-            .iter_mut()
-            .flatten()
-            .for_each(|phi| *phi = rng.gen_range(-1.5..1.5));
-        p.psi
-            .iter_mut()
-            .for_each(|psi| *psi = rng.gen_range(-1.0..1.0));
+        p.phi.iter_mut().flatten().for_each(|phi| *phi = rng.gen_range(-1.5..1.5));
+        p.psi.iter_mut().for_each(|psi| *psi = rng.gen_range(-1.0..1.0));
         // Half the time, a block: the cards of a suit above some rank, with
         // a potential on the first hand's count among them, soft, or hard
         // with one count that can be met.
-        let suits: Vec<Suit> = Suit::ALL
-            .into_iter()
-            .filter(|&s| beliefs.free().in_suit(s).len() >= 2)
-            .collect();
+        let suits: Vec<Suit> = Suit::ALL.into_iter().filter(|&s| beliefs.free().in_suit(s).len() >= 2).collect();
         if !suits.is_empty() && rng.gen_bool(0.5) {
             let suit = suits[rng.gen_range(0..suits.len())];
             let free: Vec<Card> = beliefs.free().in_suit(suit).collect();
@@ -1736,17 +1473,12 @@ mod tests {
             let cards = Cards::higher_than(below);
             let mut potential = [0.0; COUNTS];
             if rng.gen_bool(0.5) {
-                potential
-                    .iter_mut()
-                    .for_each(|v| *v = rng.gen_range(-2.0..2.0));
+                potential.iter_mut().for_each(|v| *v = rng.gen_range(-2.0..2.0));
             } else {
                 let known = (beliefs.in_first & cards).len();
                 let most = known + (beliefs.free() & cards).len().min(beliefs.wanted());
                 let allowed = rng.gen_range(known..=most);
-                potential
-                    .iter_mut()
-                    .enumerate()
-                    .for_each(|(m, v)| *v = if m == allowed { 0.0 } else { f64::NEG_INFINITY });
+                potential.iter_mut().enumerate().for_each(|(m, v)| *v = if m == allowed { 0.0 } else { f64::NEG_INFINITY });
             }
             beliefs.block = Some(Block { cards, potential });
         }
@@ -1762,11 +1494,7 @@ mod tests {
                 let splits = every_split(&beliefs);
                 let log_z = log_sum_exp(splits.iter().map(|s| s.1));
                 let chances = beliefs.chances();
-                assert!(
-                    (chances.log_normalization - log_z).abs() < 1e-9,
-                    "{} against {log_z}",
-                    chances.log_normalization
-                );
+                assert!((chances.log_normalization - log_z).abs() < 1e-9, "{} against {log_z}", chances.log_normalization);
                 let mut card = [0.0; 52];
                 let mut length = [[0.0; COUNTS]; 4];
                 let mut points = [0.0; POINTS];
@@ -1786,14 +1514,8 @@ mod tests {
                         assert!((beliefs.log_likelihood(*first) - (log_w - log_z)).abs() < 1e-9);
                     }
                 }
-                let close =
-                    |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
-                assert!(
-                    close(&chances.card, &card),
-                    "{:?}\n{:?}",
-                    chances.card,
-                    card
-                );
+                let close = |a: &[f64], b: &[f64]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9);
+                assert!(close(&chances.card, &card), "{:?}\n{:?}", chances.card, card);
                 assert!(close(chances.length.as_flattened(), length.as_flattened()));
                 assert!(close(&chances.points, &points));
             }
@@ -1818,10 +1540,7 @@ mod tests {
                             let chances = joint.of(cards);
                             let mut counted = vec![0.0; 1 << n];
                             for (first, log_w) in &splits {
-                                let bits = (0..n)
-                                    .filter(|&t| first.contains(cards[t]))
-                                    .map(|t| 1 << t)
-                                    .sum::<usize>();
+                                let bits = (0..n).filter(|&t| first.contains(cards[t])).map(|t| 1 << t).sum::<usize>();
                                 counted[bits] += (log_w - log_z).exp();
                             }
                             for (a, b) in chances.iter().zip(&counted) {
@@ -1881,38 +1600,23 @@ mod tests {
             let seen = *counts.get(first).unwrap_or(&0) as f64;
             chi_squared += (seen - expected).powi(2) / expected;
         }
-        assert_eq!(
-            counts
-                .keys()
-                .filter(|first| !splits.iter().any(|s| s.0 == **first))
-                .count(),
-            0
-        );
+        assert_eq!(counts.keys().filter(|first| !splits.iter().any(|s| s.0 == **first)).count(), 0);
         // Far beyond what chance gives for this many splits.
         let freedom = splits.len() as f64 - 1.0;
-        assert!(
-            chi_squared < freedom + 6.0 * (2.0 * freedom).sqrt(),
-            "chi squared {chi_squared} on {freedom}"
-        );
+        assert!(chi_squared < freedom + 6.0 * (2.0 * freedom).sqrt(), "chi squared {chi_squared} on {freedom}");
     }
 
     /// Trackers for the declarer and both defenders of `game`.
     fn trackers(game: &crate::GameState<()>) -> Vec<Tracker> {
         let declarer = game.dummy().unwrap() + 2;
-        [declarer, declarer + 1, declarer + 3]
-            .iter()
-            .map(|&viewer| Tracker::new(game, viewer).unwrap())
-            .collect()
+        [declarer, declarer + 1, declarer + 3].iter().map(|&viewer| Tracker::new(game, viewer).unwrap()).collect()
     }
 
     #[test]
     fn trackers_keep_the_cards_places_exactly() {
         let mut rng = StdRng::seed_from_u64(7);
         let mut evidence = Evidence::none();
-        evidence
-            .weights
-            .iter_mut()
-            .for_each(|w| *w = rng.gen_range(-1.0..1.0));
+        evidence.weights.iter_mut().for_each(|w| *w = rng.gen_range(-1.0..1.0));
         let (mut updates, mut from_the_dummy) = (0, 0);
         for game in crate::ai::opening_lead::candidates::opening_leads(29, 20) {
             let mut game = game.without_connections();
@@ -1921,10 +1625,7 @@ mod tests {
                 let legal: Vec<Card> = game.could_be_played().collect();
                 let card = legal[rng.gen_range(0..legal.len())];
                 let before = trackers.clone();
-                let observed: Vec<Option<Update>> = trackers
-                    .iter_mut()
-                    .map(|t| t.observe(&game, card, &evidence))
-                    .collect();
+                let observed: Vec<Option<Update>> = trackers.iter_mut().map(|t| t.observe(&game, card, &evidence)).collect();
                 let at = game.without_connections();
                 game.play(card);
                 for ((tracker, update), before) in trackers.iter().zip(&observed).zip(&before) {
@@ -1932,10 +1633,7 @@ mod tests {
                     let first = game.hands[tracker.first];
                     assert_eq!(beliefs.unseen, first + game.hands[tracker.second]);
                     assert!(beliefs.in_first.difference(first).is_empty());
-                    assert!(beliefs
-                        .in_second
-                        .difference(game.hands[tracker.second])
-                        .is_empty());
+                    assert!(beliefs.in_second.difference(game.hands[tracker.second]).is_empty());
                     assert_eq!(beliefs.first_size, first.len());
                     let Some(update) = update else { continue };
                     if beliefs.unseen.is_empty() {
@@ -1947,12 +1645,7 @@ mod tests {
                     // difference of the update with each entry moved.
                     let mut slope = vec![0.0; evidence.weights.len()];
                     update.add_slope(beliefs, first, &mut slope);
-                    let used: Vec<usize> = update
-                        .fields
-                        .iter()
-                        .map(|f| f.1)
-                        .chain([update.lengths, update.lengths + 1])
-                        .collect();
+                    let used: Vec<usize> = update.fields.iter().map(|f| f.1).chain([update.lengths, update.lengths + 1]).collect();
                     for entry in used {
                         let moved = |by: f64| {
                             let mut moved = evidence.clone();
@@ -1963,30 +1656,20 @@ mod tests {
                         };
                         let e = 1e-5;
                         let difference = (moved(e) - moved(-e)) / (2.0 * e);
-                        assert!(
-                            (difference - slope[entry]).abs() < 1e-6,
-                            "entry {entry}: {difference} against {}",
-                            slope[entry]
-                        );
+                        assert!((difference - slope[entry]).abs() < 1e-6, "entry {entry}: {difference} against {}", slope[entry]);
                     }
                 }
             }
         }
         assert!(updates > 500, "only {updates} updates");
-        assert!(
-            from_the_dummy > 100,
-            "only {from_the_dummy} updates from the dummy"
-        );
+        assert!(from_the_dummy > 100, "only {from_the_dummy} updates from the dummy");
     }
 
     #[test]
     fn the_prior_slope_is_that_of_the_log_likelihood() {
         let mut rng = StdRng::seed_from_u64(8);
         let mut prior = Prior::walls(3.0);
-        prior
-            .weights
-            .iter_mut()
-            .for_each(|w| *w += rng.gen_range(-0.5..0.5));
+        prior.weights.iter_mut().for_each(|w| *w += rng.gen_range(-0.5..0.5));
         let mut checked = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(31, 10) {
             let convention = game.system.convention();
@@ -1996,10 +1679,7 @@ mod tests {
                 let opening = started.start(&game, &convention, &prior);
                 let mut slope = vec![0.0; prior.weights.len()];
                 opening.add_slope(&started.beliefs, first, &mut slope);
-                let used: Vec<usize> = (0..slope.len())
-                    .filter(|&i| slope[i] != 0.0)
-                    .take(40)
-                    .collect();
+                let used: Vec<usize> = (0..slope.len()).filter(|&i| slope[i] != 0.0).take(40).collect();
                 for entry in used {
                     let moved = |by: f64| {
                         let mut moved = prior.clone();
@@ -2010,11 +1690,7 @@ mod tests {
                     };
                     let e = 1e-5;
                     let difference = (moved(e) - moved(-e)) / (2.0 * e);
-                    assert!(
-                        (difference - slope[entry]).abs() < 1e-6,
-                        "entry {entry}: {difference} against {}",
-                        slope[entry]
-                    );
+                    assert!((difference - slope[entry]).abs() < 1e-6, "entry {entry}: {difference} against {}", slope[entry]);
                     checked += 1;
                 }
             }
@@ -2026,15 +1702,9 @@ mod tests {
     fn replayed_beliefs_are_the_same_kept_or_afresh() {
         let mut rng = StdRng::seed_from_u64(13);
         let mut prior = Prior::walls(5.0);
-        prior
-            .weights
-            .iter_mut()
-            .for_each(|w| *w += rng.gen_range(-0.3..0.3));
+        prior.weights.iter_mut().for_each(|w| *w += rng.gen_range(-0.3..0.3));
         let mut evidence = Evidence::none();
-        evidence
-            .weights
-            .iter_mut()
-            .for_each(|w| *w = rng.gen_range(-0.5..0.5));
+        evidence.weights.iter_mut().for_each(|w| *w = rng.gen_range(-0.5..0.5));
         let mut compared = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(43, 8) {
             let convention = game.system.convention();
@@ -2045,15 +1715,7 @@ mod tests {
                 let mut plays = Vec::new();
                 while !played.hand_done {
                     for viewer in [declarer, declarer + 1, declarer + 3] {
-                        let kept = replayed(
-                            &game,
-                            &convention,
-                            viewer,
-                            plays.iter().copied(),
-                            &prior,
-                            &evidence,
-                        )
-                        .unwrap();
+                        let kept = replayed(&game, &convention, viewer, plays.iter().copied(), &prior, &evidence).unwrap();
                         let mut afresh = Tracker::new(&game, viewer).unwrap();
                         afresh.start(&game, &convention, &prior);
                         let mut replay = game.without_connections();
@@ -2062,10 +1724,7 @@ mod tests {
                             replay.play(card);
                         }
                         assert_eq!(kept.beliefs.unseen, afresh.beliefs.unseen);
-                        assert_eq!(
-                            (kept.beliefs.in_first, kept.beliefs.in_second),
-                            (afresh.beliefs.in_first, afresh.beliefs.in_second)
-                        );
+                        assert_eq!((kept.beliefs.in_first, kept.beliefs.in_second), (afresh.beliefs.in_first, afresh.beliefs.in_second));
                         assert_eq!(kept.beliefs.parameters, afresh.beliefs.parameters);
                         compared += 1;
                     }
@@ -2081,9 +1740,7 @@ mod tests {
 
     /// The cards of `cards` that `keep` keeps, asked one card at a time.
     fn some_of(cards: Cards, mut keep: impl FnMut() -> bool) -> Cards {
-        cards
-            .filter(|_| keep())
-            .fold(Cards::EMPTY, |kept, card| kept + Cards::singleton(card))
+        cards.filter(|_| keep()).fold(Cards::EMPTY, |kept, card| kept + Cards::singleton(card))
     }
 
     #[test]
@@ -2093,19 +1750,12 @@ mod tests {
         for size in [6, 8, 10, 12] {
             for _ in 0..30 {
                 let beliefs = random_beliefs(&mut rng, size);
-                let suits: Vec<Suit> = Suit::ALL
-                    .into_iter()
-                    .filter(|&s| !beliefs.unseen.in_suit(s).is_empty())
-                    .collect();
+                let suits: Vec<Suit> = Suit::ALL.into_iter().filter(|&s| !beliefs.unseen.in_suit(s).is_empty()).collect();
                 let led_suit = suits[rng.gen_range(0..suits.len())];
                 let led = beliefs.unseen.in_suit(led_suit);
                 let following = some_of(led, || rng.gen_bool(0.5));
                 let trumps = Suit::ALL[rng.gen_range(0..4)];
-                let ruffing = if trumps == led_suit {
-                    Cards::EMPTY
-                } else {
-                    some_of(beliefs.unseen.in_suit(trumps), || rng.gen_bool(0.6))
-                };
+                let ruffing = if trumps == led_suit { Cards::EMPTY } else { some_of(beliefs.unseen.in_suit(trumps), || rng.gen_bool(0.6)) };
                 let after = [rng.gen_bool(0.7), rng.gen_bool(0.7)];
                 let chances = beliefs.beating(led, following, ruffing, after);
                 let splits = every_split(&beliefs);
@@ -2124,8 +1774,7 @@ mod tests {
                 let mut counted = [[0.0; 3]; 3];
                 for (first, log_w) in &splits {
                     let second = beliefs.unseen - *first;
-                    counted[state(*first, after[0])][state(second, after[1])] +=
-                        (log_w - log_z).exp();
+                    counted[state(*first, after[0])][state(second, after[1])] += (log_w - log_z).exp();
                 }
                 let total: f64 = chances.iter().flatten().sum();
                 assert!((total - 1.0).abs() < 1e-9, "the chances sum to {total}");
@@ -2142,24 +1791,11 @@ mod tests {
     fn evidence_from_before_the_dummy_shows_nothing_of_the_dummy() {
         let mut rng = StdRng::seed_from_u64(17);
         let mut evidence = Evidence::none();
-        evidence
-            .weights
-            .iter_mut()
-            .for_each(|w| *w = rng.gen_range(-1.0..1.0));
+        evidence.weights.iter_mut().for_each(|w| *w = rng.gen_range(-1.0..1.0));
         let (fields, lengths) = (FIELD_WEIGHTS / PLAYERS * 2, LENGTH_WEIGHTS / PLAYERS * 2);
-        let old: Vec<f64> = evidence.weights[..fields]
-            .iter()
-            .chain(&evidence.weights[FIELD_WEIGHTS..FIELD_WEIGHTS + lengths])
-            .copied()
-            .collect();
-        assert_eq!(
-            Evidence::from_weights(&old).weights,
-            evidence.without_the_dummy().weights
-        );
-        assert_eq!(
-            Evidence::from_weights(&evidence.weights).weights,
-            evidence.weights
-        );
+        let old: Vec<f64> = evidence.weights[..fields].iter().chain(&evidence.weights[FIELD_WEIGHTS..FIELD_WEIGHTS + lengths]).copied().collect();
+        assert_eq!(Evidence::from_weights(&old).weights, evidence.without_the_dummy().weights);
+        assert_eq!(Evidence::from_weights(&evidence.weights).weights, evidence.weights);
     }
 
     #[test]
@@ -2178,49 +1814,23 @@ mod tests {
                 tracker.observe(&game, lead, &Evidence::none());
             }
             game.play(lead);
-            let Some(fact) = lead_facts(&game) else {
-                continue;
-            };
-            let held = if fact.shows == LeadShows::FourthBest {
-                3.0
-            } else {
-                0.0
-            };
+            let Some(fact) = lead_facts(&game) else { continue };
+            let held = if fact.shows == LeadShows::FourthBest { 3.0 } else { 0.0 };
             fourth += usize::from(fact.shows == LeadShows::FourthBest);
-            for tracker in trackers
-                .iter()
-                .filter(|t| t.first == leader || t.second == leader)
-            {
+            for tracker in trackers.iter().filter(|t| t.first == leader || t.second == leader) {
                 let beliefs = &tracker.beliefs;
                 assert!(beliefs.block.is_some());
                 let chances = beliefs.chances();
                 // The leader's expected count among the cards above the lead.
-                let in_first: f64 = (beliefs.unseen & Cards::higher_than(lead))
-                    .map(|c| chances.card[index(c)])
-                    .sum();
+                let in_first: f64 = (beliefs.unseen & Cards::higher_than(lead)).map(|c| chances.card[index(c)]).sum();
                 let above = (beliefs.unseen & Cards::higher_than(lead)).len() as f64;
-                let leaders = if tracker.first == leader {
-                    in_first
-                } else {
-                    above - in_first
-                };
-                assert!(
-                    (leaders - held).abs() < 0.05,
-                    "{lead}: {leaders} against {held}"
-                );
-                assert!(
-                    beliefs
-                        .log_likelihood(game.hands[tracker.first])
-                        .is_finite(),
-                    "the true deal is possible"
-                );
+                let leaders = if tracker.first == leader { in_first } else { above - in_first };
+                assert!((leaders - held).abs() < 0.05, "{lead}: {leaders} against {held}");
+                assert!(beliefs.log_likelihood(game.hands[tracker.first]).is_finite(), "the true deal is possible");
                 checked += 1;
             }
         }
-        assert!(
-            checked > 20 && fourth > 0,
-            "{checked} trackers, {fourth} fourth-best leads"
-        );
+        assert!(checked > 20 && fourth > 0, "{checked} trackers, {fourth} fourth-best leads");
     }
 
     #[test]
@@ -2254,11 +1864,7 @@ mod timing {
         let mut rng = StdRng::seed_from_u64(6);
         let mut deck = Cards::ALL;
         let mut beliefs = Beliefs::vacant(deck.pick_rng(&mut rng, 26).unwrap(), 13);
-        beliefs
-            .parameters
-            .h
-            .iter_mut()
-            .for_each(|h| *h = rng.gen_range(-2.0..2.0));
+        beliefs.parameters.h.iter_mut().for_each(|h| *h = rng.gen_range(-2.0..2.0));
         let started = std::time::Instant::now();
         let n = 200;
         let mut sum = 0.0;
@@ -2281,9 +1887,6 @@ mod timing {
         for _ in 0..n {
             sum += beliefs.chances().card.iter().sum::<f64>();
         }
-        println!(
-            "chances without points: {:?} each ({sum})",
-            started.elapsed() / n
-        );
+        println!("chances without points: {:?} each ({sum})", started.elapsed() / n);
     }
 }

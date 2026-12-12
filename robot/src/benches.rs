@@ -42,7 +42,9 @@
 //! vary from run to run, and so does the loss, which is a mean over the
 //! situations of a stage.
 
-use crate::ai::ensemble::{card_values, plays_for_the_leaders, starting_with, values_over, Hidden};
+use crate::ai::ensemble::{
+    card_values, plays_for_the_leaders, starting_with, values_over, Hidden,
+};
 use crate::ai::opening_lead::candidates::opening_leads;
 use crate::ai::opening_lead::{likely_opening_leads, Auction};
 use crate::situations::Generator;
@@ -339,12 +341,7 @@ fn play_quality(situations: &Vec<String>, chosen: Vec<Option<String>>) -> Metric
 fn opening_lead_hands() -> Vec<(Auction, Cards)> {
     opening_leads(1, 64)
         .iter()
-        .map(|game| {
-            (
-                Auction::new(game).unwrap(),
-                game.hands[game.turn().unwrap()],
-            )
-        })
+        .map(|game| (Auction::new(game).unwrap(), game.hands[game.turn().unwrap()]))
         .collect()
 }
 

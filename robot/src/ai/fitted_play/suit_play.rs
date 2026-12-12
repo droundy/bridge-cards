@@ -47,19 +47,9 @@ impl Search {
 
     /// The tricks that the player's side takes when the hands are `hands`
     /// and the current trick, which `leader` led, has `trick[..n]`.
-    pub(super) fn within(
-        &mut self,
-        hands: Hands,
-        leader: usize,
-        trick: &mut [Played; 4],
-        n: usize,
-    ) -> u8 {
+    pub(super) fn within(&mut self, hands: Hands, leader: usize, trick: &mut [Played; 4], n: usize) -> u8 {
         if n == 4 {
-            let (winner, _) = trick
-                .iter()
-                .filter_map(|&(h, r)| Some((h, r?)))
-                .max_by_key(|&(_, r)| r)
-                .unwrap();
+            let (winner, _) = trick.iter().filter_map(|&(h, r)| Some((h, r?))).max_by_key(|&(_, r)| r).unwrap();
             return u8::from(winner.is_multiple_of(2)) + self.led_by(hands, winner);
         }
         let hand = (leader + n) % 4;
@@ -69,11 +59,7 @@ impl Search {
         }
         // Cards that no other card still out, nor one in the trick, lies
         // between are the same card: try the lowest of each run.
-        let out = hands.iter().fold(0, |all, &h| all | h)
-            | trick[..n]
-                .iter()
-                .filter_map(|p| p.1)
-                .fold(0, |all, r| all | 1 << r);
+        let out = hands.iter().fold(0, |all, &h| all | h) | trick[..n].iter().filter_map(|p| p.1).fold(0, |all, r| all | 1 << r);
         let ours = hand.is_multiple_of(2);
         let mut best: Option<u8> = None;
         for rank in 0..13 {
@@ -114,10 +100,7 @@ mod tests {
     fn top_cards_take_their_tricks() {
         let mut search = Search::default();
         // AK opposite two small, the opponents with three each: two tricks.
-        assert_eq!(
-            search.led_by([A | K, X | Y, 1 << 2 | 1 << 3 | 1 << 4, Q | J | T], 0),
-            2
-        );
+        assert_eq!(search.led_by([A | K, X | Y, 1 << 2 | 1 << 3 | 1 << 4, Q | J | T], 0), 2);
     }
 
     #[test]

@@ -32,13 +32,8 @@ use rand::SeedableRng;
 
 /// The strains in the order that the data lists them: clubs, diamonds,
 /// hearts, spades and notrump.
-pub const STRAINS: [Option<Suit>; 5] = [
-    Some(Suit::Clubs),
-    Some(Suit::Diamonds),
-    Some(Suit::Hearts),
-    Some(Suit::Spades),
-    None,
-];
+pub const STRAINS: [Option<Suit>; 5] =
+    [Some(Suit::Clubs), Some(Suit::Diamonds), Some(Suit::Hearts), Some(Suit::Spades), None];
 
 /// The seats in the order that the data lists them.
 pub const SEATS: [Seat; 4] = Seat::ALL;
@@ -70,12 +65,7 @@ fn over(bids: &[Bid]) -> bool {
 /// little, and perhaps the calls just before it, and nothing from the calls
 /// made up to end it.  `None` if no level of the strain can follow any start
 /// of the auction.
-pub fn play_auction(
-    bids: &[Bid],
-    dealer: Seat,
-    declarer: Seat,
-    strain: Option<Suit>,
-) -> Option<(Vec<Bid>, usize)> {
+pub fn play_auction(bids: &[Bid], dealer: Seat, declarer: Seat, strain: Option<Suit>) -> Option<(Vec<Bid>, usize)> {
     let last = bids.iter().rposition(|b| b.is_contract()).unwrap_or(0);
     let at = |level: usize| match strain {
         None => Bid::NT(level),
@@ -127,10 +117,7 @@ impl Player {
     /// This player, but one that plays only the opening lead and gives the
     /// tricks of best play by everyone after it, double dummy.
     pub fn after_the_lead(self) -> Self {
-        Player {
-            double_dummy: true,
-            ..self
-        }
+        Player { double_dummy: true, ..self }
     }
 
     /// The tricks that `declarer`'s side takes in `strain` (`None` for
@@ -152,15 +139,9 @@ impl Player {
     ) -> usize {
         if self.double_dummy {
             let lead = self.opening_lead(hands, system, dealer, bids, declarer, strain);
-            after_the_lead(
-                hands,
-                declarer,
-                lead,
-                &mut bridge_solver::DoubleDummy::new(strain),
-            )
+            after_the_lead(hands, declarer, lead, &mut bridge_solver::DoubleDummy::new(strain))
         } else {
-            let (mut game, by_the_table) =
-                Self::game(hands, system, dealer, bids, declarer, strain);
+            let (mut game, by_the_table) = Self::game(hands, system, dealer, bids, declarer, strain);
             let table = system.convention();
             let convention = if by_the_table { &table } else { &self.nothing };
             Self::play_out(&self.model, &mut self.rng, &mut game, convention)
@@ -203,11 +184,7 @@ impl Player {
                 true
             }
             None => {
-                (game.dealer, game.bids, game.known_calls) = (
-                    declarer,
-                    vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass],
-                    Some(0),
-                );
+                (game.dealer, game.bids, game.known_calls) = (declarer, vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass], Some(0));
                 false
             }
         };
@@ -258,12 +235,7 @@ impl Player {
 
 /// The tricks that `declarer`'s side takes with best play by everyone after
 /// the opening lead `lead`, by a `solver` of the contract's strain.
-fn after_the_lead(
-    hands: Seated<Cards>,
-    declarer: Seat,
-    lead: Card,
-    solver: &mut bridge_solver::DoubleDummy,
-) -> usize {
+fn after_the_lead(hands: Seated<Cards>, declarer: Seat, lead: Card, solver: &mut bridge_solver::DoubleDummy) -> usize {
     let leader = declarer.next();
     13 - solver.tricks_after(std::array::from_fn(|n| hands[leader + n]), &[lead])
 }
@@ -295,11 +267,7 @@ pub fn deal(seed: u64) -> (Seated<Cards>, Seat) {
     let mut seated: Seated<Cards> = Seated::new([Cards::EMPTY; 4]);
     let dealer = Seat::from(seed as usize);
     for n in 0..4 {
-        seated[dealer + n] = if n < 3 {
-            deck.pick_rng(&mut rng, 13).unwrap()
-        } else {
-            deck
-        };
+        seated[dealer + n] = if n < 3 { deck.pick_rng(&mut rng, 13).unwrap() } else { deck };
     }
     (seated, dealer)
 }
@@ -312,9 +280,7 @@ pub fn deal(seed: u64) -> (Seated<Cards>, Seat) {
 /// lead make a small slam about half the time at a strength of 29, whatever
 /// the shape, and a grand slam at about 33.
 pub fn slam_strength(a: Cards, b: Cards) -> usize {
-    let fits = Suit::ALL
-        .into_iter()
-        .filter(|&trumps| (a + b).in_suit(trumps).len() >= 8);
+    let fits = Suit::ALL.into_iter().filter(|&trumps| (a + b).in_suit(trumps).len() >= 8);
     let shortest = fits
         .flat_map(|trumps| Suit::ALL.into_iter().filter(move |&s| s != trumps))
         .map(|s| a.in_suit(s).len().min(b.in_suit(s).len()))
@@ -356,9 +322,7 @@ pub fn slam_chance(strength: usize) -> f64 {
 /// the chance of the tricks given the hands without bias.
 pub fn slam_range(hands: Seated<Cards>) -> Option<([Seat; 2], f64)> {
     let strength = |[a, b]: [Seat; 2]| slam_strength(hands[a], hands[b]);
-    let side = [[Seat::South, Seat::North], [Seat::West, Seat::East]]
-        .into_iter()
-        .max_by_key(|&side| strength(side))?;
+    let side = [[Seat::South, Seat::North], [Seat::West, Seat::East]].into_iter().max_by_key(|&side| strength(side))?;
     let chance = slam_chance(strength(side));
     (chance > 0.0).then_some((side, chance))
 }
@@ -368,11 +332,7 @@ pub fn slam_range(hands: Seated<Cards>) -> Option<([Seat; 2], f64)> {
 pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> Vec<Bid> {
     let mut bids: Vec<Bid> = Vec::new();
     while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-        let bid = if bids.len() >= 60 {
-            Bid::Pass
-        } else {
-            table.bid_for(&bids, &hands[dealer + bids.len()].into())
-        };
+        let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hands[dealer + bids.len()].into()) };
         bids.push(bid);
     }
     bids
@@ -394,11 +354,7 @@ pub fn deal_record(seed: u64, system: BiddingSystem, player: &mut Player) -> ser
 /// was.  Such data are not a sample of all deals, but the tricks that each
 /// deal's hands take are as unbiased as in any other, and weighing each deal
 /// by one over its chance gives back the mix of all deals.
-pub fn slam_record(
-    seed: u64,
-    system: BiddingSystem,
-    player: &mut Player,
-) -> Option<serde_json::Value> {
+pub fn slam_record(seed: u64, system: BiddingSystem, player: &mut Player) -> Option<serde_json::Value> {
     use rand::Rng;
     let (side, chance) = slam_range(deal(seed).0)?;
     // A stream of its own, so that the draw is not the deal's.
@@ -412,12 +368,7 @@ pub fn slam_record(
 }
 
 /// The record of [`deal_record`], with the tricks of `declarers` only.
-fn record(
-    seed: u64,
-    system: BiddingSystem,
-    player: &mut Player,
-    declarers: &[Seat],
-) -> serde_json::Value {
+fn record(seed: u64, system: BiddingSystem, player: &mut Player, declarers: &[Seat]) -> serde_json::Value {
     // The same seed gives the same record, whichever thread makes it.
     player.rng = rand::rngs::StdRng::seed_from_u64(seed);
     let (hands, dealer) = deal(seed);
@@ -431,14 +382,7 @@ fn record(
         // is kept at once.  Some deals' tables take hundreds of megabytes.
         let leads: Vec<Vec<Card>> = declarers
             .iter()
-            .map(|&declarer| {
-                STRAINS
-                    .iter()
-                    .map(|&strain| {
-                        player.opening_lead(hands, system, dealer, &bids, declarer, strain)
-                    })
-                    .collect()
-            })
+            .map(|&declarer| STRAINS.iter().map(|&strain| player.opening_lead(hands, system, dealer, &bids, declarer, strain)).collect())
             .collect();
         let mut taken = vec![vec![0; STRAINS.len()]; declarers.len()];
         for (s, &strain) in STRAINS.iter().enumerate() {
@@ -452,10 +396,8 @@ fn record(
         }
     } else {
         for &declarer in declarers {
-            let taken: Vec<usize> = STRAINS
-                .iter()
-                .map(|&strain| player.tricks(hands, system, dealer, &bids, declarer, strain))
-                .collect();
+            let taken: Vec<usize> =
+                STRAINS.iter().map(|&strain| player.tricks(hands, system, dealer, &bids, declarer, strain)).collect();
             tricks.insert(declarer.name().to_string(), serde_json::json!(taken));
         }
     }
@@ -486,12 +428,7 @@ pub(crate) fn parse_call(text: &str) -> Option<Bid> {
             let level = text.get(..1)?.parse::<usize>().ok()?;
             match text.get(1..)? {
                 "N" => Bid::NT(level),
-                s => Bid::Suit(
-                    level,
-                    Suit::ALL
-                        .into_iter()
-                        .find(|suit| s.starts_with(suit.latin().to_ascii_uppercase()))?,
-                ),
+                s => Bid::Suit(level, Suit::ALL.into_iter().find(|suit| s.starts_with(suit.latin().to_ascii_uppercase()))?),
             }
         }
     })
@@ -506,13 +443,7 @@ pub(crate) fn parse_seat(text: &str) -> Option<Seat> {
 /// The system that a slug names (see [`BiddingSystem::slug`]).
 #[cfg(test)]
 pub(crate) fn parse_system(text: &str) -> Option<BiddingSystem> {
-    [
-        BiddingSystem::Sheets,
-        BiddingSystem::Sayc,
-        BiddingSystem::TwoOverOne,
-    ]
-    .into_iter()
-    .find(|s| s.slug() == text)
+    [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne].into_iter().find(|s| s.slug() == text)
 }
 
 /// A deal of the data, as the tests read it: its seed, system and dealer,
@@ -551,8 +482,7 @@ impl Record {
 
     /// [`Record::solved`], for the code that reads data of all four seats.
     pub fn tricks(&self, seat: Seat) -> &[u8; 5] {
-        self.solved(seat)
-            .expect("this deal has only some seats' tricks (slam data)")
+        self.solved(seat).expect("this deal has only some seats' tricks (slam data)")
     }
 
     /// How much the deal counts for the mix of all deals: one over the
@@ -595,11 +525,7 @@ pub(crate) fn records() -> Vec<Record> {
 #[cfg(test)]
 pub(crate) fn records_in(paths: &str) -> Vec<Record> {
     let mut files = Vec::new();
-    for path in paths
-        .split(',')
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-    {
+    for path in paths.split(',').map(str::trim).filter(|path| !path.is_empty()) {
         let (dir, name) = path.rsplit_once('/').unwrap_or((".", path));
         match name.split_once('*') {
             None => files.push(path.to_string()),
@@ -607,11 +533,7 @@ pub(crate) fn records_in(paths: &str) -> Vec<Record> {
                 let mut found: Vec<String> = std::fs::read_dir(dir)
                     .unwrap_or_else(|e| panic!("{dir}: {e}"))
                     .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-                    .filter(|file| {
-                        file.len() >= prefix.len() + suffix.len()
-                            && file.starts_with(prefix)
-                            && file.ends_with(suffix)
-                    })
+                    .filter(|file| file.len() >= prefix.len() + suffix.len() && file.starts_with(prefix) && file.ends_with(suffix))
                     .map(|file| format!("{dir}/{file}"))
                     .collect();
                 assert!(!found.is_empty(), "no file matches {path}");
@@ -625,11 +547,7 @@ pub(crate) fn records_in(paths: &str) -> Vec<Record> {
         .iter()
         .map(|path| {
             let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-            if path.ends_with(".gz") {
-                gunzip(&bytes)
-            } else {
-                String::from_utf8(bytes).unwrap()
-            }
+            if path.ends_with(".gz") { gunzip(&bytes) } else { String::from_utf8(bytes).unwrap() }
         })
         .collect();
     records_of(&texts.join("\n"))
@@ -639,14 +557,8 @@ pub(crate) fn records_in(paths: &str) -> Vec<Record> {
 #[cfg(test)]
 fn records_of(text: &str) -> Vec<Record> {
     use rayon::prelude::*;
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .collect();
-    lines
-        .par_iter()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    lines.par_iter().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
 /// The text of the gzipped `bytes`.
@@ -654,9 +566,7 @@ fn records_of(text: &str) -> Vec<Record> {
 fn gunzip(bytes: &[u8]) -> String {
     use std::io::Read;
     let mut text = String::new();
-    flate2::read::GzDecoder::new(bytes)
-        .read_to_string(&mut text)
-        .unwrap();
+    flate2::read::GzDecoder::new(bytes).read_to_string(&mut text).unwrap();
     text
 }
 
@@ -664,8 +574,7 @@ fn gunzip(bytes: &[u8]) -> String {
 /// their systems' tables, with the tricks of every contract double dummy
 /// after the robot's opening lead, as `bid-data --double-dummy` writes them.
 #[cfg(test)]
-const PUBLISHED: &str =
-    "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-lead-100k.jsonl.gz";
+const PUBLISHED: &str = "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-lead-100k.jsonl.gz";
 
 /// The SHA-256 of the file at [`PUBLISHED`].
 #[cfg(test)]
@@ -678,10 +587,7 @@ const PUBLISHED_SHA256: &str = "f9e6f25a24e8a70ea0304184cd757f91876c306dfb948936
 #[cfg(test)]
 pub(crate) fn published_records() -> Vec<Record> {
     use sha2::{Digest, Sha256};
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"),
-        Into::into,
-    );
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"), Into::into);
     let dir = target.join("tricks-data");
     let path = dir.join(PUBLISHED.rsplit('/').next().unwrap());
     let checked = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == PUBLISHED_SHA256;
@@ -689,10 +595,7 @@ pub(crate) fn published_records() -> Vec<Record> {
         Ok(bytes) if checked(&bytes) => bytes,
         _ => {
             let bytes = download(PUBLISHED);
-            assert!(
-                checked(&bytes),
-                "{PUBLISHED} is not the data that was published"
-            );
+            assert!(checked(&bytes), "{PUBLISHED} is not the data that was published");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(&path, &bytes).unwrap();
             bytes
@@ -708,25 +611,12 @@ pub(crate) fn published_records() -> Vec<Record> {
     reason = "ring has no post-quantum key exchange, which a public download does not need; aws-lc, which has, needs cmake to build"
 )]
 fn download(url: &str) -> Vec<u8> {
-    let tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .build();
-    let agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .build()
-        .new_agent();
+    let tls = ureq::tls::TlsConfig::builder().unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider())).build();
+    let agent = ureq::Agent::config_builder().tls_config(tls).build().new_agent();
     agent
         .get(url)
         .call()
-        .and_then(|mut response| {
-            response
-                .body_mut()
-                .with_config()
-                .limit(1 << 30)
-                .read_to_vec()
-        })
+        .and_then(|mut response| response.body_mut().with_config().limit(1 << 30).read_to_vec())
         .unwrap_or_else(|e| panic!("downloading {url}: {e}"))
 }
 
@@ -753,54 +643,26 @@ mod read {
     pub fn solved<'de, D: Deserializer<'de>>(d: D) -> Result<Seated<Option<[u8; 5]>>, D::Error> {
         let mut by_letter = HashMap::<&str, [u8; 5]>::deserialize(d)?;
         let mut take = |seat: Seat| by_letter.remove(seat.name());
-        Ok(Seated::new([
-            take(SEATS[0]),
-            take(SEATS[1]),
-            take(SEATS[2]),
-            take(SEATS[3]),
-        ]))
+        Ok(Seated::new([take(SEATS[0]), take(SEATS[1]), take(SEATS[2]), take(SEATS[3])]))
     }
 
     /// Calls separated by spaces.
     pub fn calls<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Bid>, D::Error> {
-        <&str>::deserialize(d)?
-            .split(' ')
-            .map(|c| parse_call(c).ok_or_else(|| D::Error::custom(format!("no call {c}"))))
-            .collect()
+        <&str>::deserialize(d)?.split(' ').map(|c| parse_call(c).ok_or_else(|| D::Error::custom(format!("no call {c}")))).collect()
     }
 
     /// Something for each seat, by the seats' letters.
-    pub fn by_seat<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
-        d: D,
-    ) -> Result<Seated<T>, D::Error> {
+    pub fn by_seat<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Seated<T>, D::Error> {
         let mut by_letter = HashMap::<&str, T>::deserialize(d)?;
-        let mut take = |seat: Seat| {
-            by_letter
-                .remove(seat.name())
-                .ok_or_else(|| D::Error::custom(format!("nothing for {}", seat.name())))
-        };
-        Ok(Seated::new([
-            take(SEATS[0])?,
-            take(SEATS[1])?,
-            take(SEATS[2])?,
-            take(SEATS[3])?,
-        ]))
+        let mut take = |seat: Seat| by_letter.remove(seat.name()).ok_or_else(|| D::Error::custom(format!("nothing for {}", seat.name())));
+        Ok(Seated::new([take(SEATS[0])?, take(SEATS[1])?, take(SEATS[2])?, take(SEATS[3])?]))
     }
 
     /// The four hands, each as cards are written.
     pub fn hands<'de, D: Deserializer<'de>>(d: D) -> Result<Seated<Cards>, D::Error> {
         let texts: Seated<&str> = by_seat(d)?;
-        let hand = |seat: Seat| {
-            texts[seat]
-                .parse::<Cards>()
-                .map_err(|_| D::Error::custom(format!("no hand {}", texts[seat])))
-        };
-        Ok(Seated::new([
-            hand(SEATS[0])?,
-            hand(SEATS[1])?,
-            hand(SEATS[2])?,
-            hand(SEATS[3])?,
-        ]))
+        let hand = |seat: Seat| texts[seat].parse::<Cards>().map_err(|_| D::Error::custom(format!("no hand {}", texts[seat])));
+        Ok(Seated::new([hand(SEATS[0])?, hand(SEATS[1])?, hand(SEATS[2])?, hand(SEATS[3])?]))
     }
 }
 
@@ -816,42 +678,22 @@ mod tests {
 
     #[test]
     fn calls_seats_and_systems_read_back() {
-        let bids = [
-            Bid::Pass,
-            Bid::Suit(1, Suit::Hearts),
-            Bid::Double,
-            Bid::Redouble,
-            Bid::NT(3),
-        ];
-        let read: Vec<Bid> = bids_string(&bids)
-            .split(' ')
-            .map(|c| parse_call(c).unwrap())
-            .collect();
+        let bids = [Bid::Pass, Bid::Suit(1, Suit::Hearts), Bid::Double, Bid::Redouble, Bid::NT(3)];
+        let read: Vec<Bid> = bids_string(&bids).split(' ').map(|c| parse_call(c).unwrap()).collect();
         assert_eq!(bids.to_vec(), read);
         for seat in SEATS {
             assert_eq!(Some(seat), parse_seat(seat.name()));
         }
-        for system in [
-            BiddingSystem::Sheets,
-            BiddingSystem::Sayc,
-            BiddingSystem::TwoOverOne,
-        ] {
+        for system in [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
             assert_eq!(Some(system), parse_system(system.slug()));
         }
     }
 
     #[test]
     fn a_contract_is_played_after_the_real_auction_but_its_last_bid() {
-        let bids: Vec<Bid> = "1N P 2H P 2S P P P"
-            .split(' ')
-            .map(|c| parse_call(c).unwrap())
-            .collect();
+        let bids: Vec<Bid> = "1N P 2H P 2S P P P".split(' ').map(|c| parse_call(c).unwrap()).collect();
         let play = |declarer: Seat, strain: Option<Suit>| {
-            bids_string(
-                &play_auction(&bids, Seat::South, declarer, strain)
-                    .unwrap()
-                    .0,
-            )
+            bids_string(&play_auction(&bids, Seat::South, declarer, strain).unwrap().0)
         };
         // West needs one pass to reach its turn.  North would need two, after
         // which three passes would end the auction, so North bids in place of its 2H.
@@ -861,42 +703,19 @@ mod tests {
         // East would need three passes, which would end it, so East bids in place of the last pass.
         assert_eq!("1N P 2H 5C P P P", play(Seat::East, Some(Suit::Clubs)));
         // After a slam, the strain is played at the lowest level that is legal, or not after the auction.
-        let slam: Vec<Bid> = "1S P 3S P 4N P 5H P 7N P P P"
-            .split(' ')
-            .map(|c| parse_call(c).unwrap())
-            .collect();
-        assert_eq!(
-            "1S P 3S P 4N P 5H P 5S P P P",
-            bids_string(
-                &play_auction(&slam, Seat::South, Seat::South, Some(Suit::Spades))
-                    .unwrap()
-                    .0
-            )
-        );
+        let slam: Vec<Bid> = "1S P 3S P 4N P 5H P 7N P P P".split(' ').map(|c| parse_call(c).unwrap()).collect();
+        assert_eq!("1S P 3S P 4N P 5H P 5S P P P", bids_string(&play_auction(&slam, Seat::South, Seat::South, Some(Suit::Spades)).unwrap().0));
         let passed = [Bid::Pass; 4];
-        assert_eq!(
-            "P P 3N P P P",
-            bids_string(
-                &play_auction(&passed, Seat::South, Seat::North, None)
-                    .unwrap()
-                    .0
-            )
-        );
+        assert_eq!("P P 3N P P P", bids_string(&play_auction(&passed, Seat::South, Seat::North, None).unwrap().0));
         for auction in [&bids[..], &slam[..], &passed[..]] {
             for declarer in SEATS {
                 for strain in STRAINS {
-                    if let Some((played, known)) =
-                        play_auction(auction, Seat::South, declarer, strain)
-                    {
+                    if let Some((played, known)) = play_auction(auction, Seat::South, declarer, strain) {
                         // The known calls are the real auction's, before its final contract bid.
                         let final_bid = auction.iter().rposition(|b| b.is_contract()).unwrap_or(0);
                         assert!(known <= final_bid && played[..known] == auction[..known]);
                         for n in 0..played.len() {
-                            assert!(
-                                bid_follows(&played[..n], played[n]),
-                                "{}",
-                                bids_string(&played)
-                            );
+                            assert!(bid_follows(&played[..n], played[n]), "{}", bids_string(&played));
                         }
                         assert!(over(&played));
                         let last = played.iter().rposition(|b| b.is_contract()).unwrap();
@@ -911,34 +730,19 @@ mod tests {
     fn slam_strength_counts_points_and_shortness_beside_a_fit() {
         let hand = |text: &str| -> Cards { text.parse().unwrap() };
         // 29 points, no fit.
-        let (a, b) = (
-            hand("S AK2 H KQ2 D A32 C 5432"),
-            hand("S QJ3 H A43 D KQ4 C J76"),
-        );
+        let (a, b) = (hand("S AK2 H KQ2 D A32 C 5432"), hand("S QJ3 H A43 D KQ4 C J76"));
         assert_eq!(29, slam_strength(a, b));
         // 24 points and eight spades: one more.
-        let (a, b) = (
-            hand("S AK432 H KQ2 D A3 C 543"),
-            hand("S Q65 H A43 D Q54 C 8762"),
-        );
+        let (a, b) = (hand("S AK432 H KQ2 D A3 C 543"), hand("S Q65 H A43 D Q54 C 8762"));
         assert_eq!(25, slam_strength(a, b));
         // A singleton beside the fit: two more.
-        let (a, b) = (
-            hand("S AK432 H KQ2 D A32 C 5"),
-            hand("S Q65 H A43 D Q54 C 8762"),
-        );
+        let (a, b) = (hand("S AK432 H KQ2 D A32 C 5"), hand("S Q65 H A43 D Q54 C 8762"));
         assert_eq!(26, slam_strength(a, b));
         // A void beside the fit: five more.
-        let (a, b) = (
-            hand("S AK432 H KQ32 D A532 C -"),
-            hand("S Q65 H A43 D Q54 C 8762"),
-        );
+        let (a, b) = (hand("S AK432 H KQ32 D A532 C -"), hand("S Q65 H A43 D Q54 C 8762"));
         assert_eq!(29, slam_strength(a, b));
         // A singleton in the trump suit itself counts only as the fit.
-        let (a, b) = (
-            hand("S 2 H KQ32 D A532 C AK32"),
-            hand("S AKQ6543 H A4 D Q4 C 87"),
-        );
+        let (a, b) = (hand("S 2 H KQ32 D A532 C AK32"), hand("S AKQ6543 H A4 D Q4 C 87"));
         assert_eq!(32, slam_strength(a, b));
         assert_eq!(0.0, slam_chance(SLAM_WEAKEST - 1));
         assert_eq!(1.0, slam_chance(SLAM_ALWAYS));
@@ -948,10 +752,7 @@ mod tests {
 
     #[test]
     fn slam_data_choose_about_one_seed_in_ten() {
-        let chosen: f64 = (0..20_000)
-            .filter_map(|seed| slam_range(deal(seed).0))
-            .map(|(_, chance)| chance)
-            .sum();
+        let chosen: f64 = (0..20_000).filter_map(|seed| slam_range(deal(seed).0)).map(|(_, chance)| chance).sum();
         let fraction = chosen / 20_000.0;
         assert!(fraction > 0.09 && fraction < 0.12, "{fraction}");
     }
@@ -998,24 +799,13 @@ mod tests {
     fn play_at_game_and_at_the_lowest_level() {
         use bridge_solver::DoubleDummy;
         use std::io::Write;
-        let var =
-            |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
+        let var = |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
         let model = std::env::var("BID_DATA_MODEL").unwrap();
-        let (deals, first, threads) = (
-            var("LEVEL_DEALS", 2000),
-            var("LEVEL_FIRST", 0),
-            var("LEVEL_THREADS", 12),
-        );
+        let (deals, first, threads) = (var("LEVEL_DEALS", 2000), var("LEVEL_FIRST", 0), var("LEVEL_THREADS", 12));
         let solve = var("LEVEL_DD", 1) == 1;
-        let out = std::sync::Mutex::new(
-            std::fs::File::create(std::env::var("LEVEL_DATA").unwrap()).unwrap(),
-        );
+        let out = std::sync::Mutex::new(std::fs::File::create(std::env::var("LEVEL_DATA").unwrap()).unwrap());
         let next = std::sync::atomic::AtomicU64::new(first);
-        let systems = [
-            BiddingSystem::Sheets,
-            BiddingSystem::Sayc,
-            BiddingSystem::TwoOverOne,
-        ];
+        let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
         std::thread::scope(|scope| {
             for thread in 0..threads {
                 let (model, out, next) = (&model, &out, &next);
@@ -1093,23 +883,12 @@ mod tests {
     fn losses_by_double_dummy() {
         use bridge_solver::DoubleDummy;
         use std::io::Write;
-        let var =
-            |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
+        let var = |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
         let model = std::env::var("BID_DATA_MODEL").unwrap();
-        let (deals, first, threads) = (
-            var("LOSS_DEALS", 300),
-            var("LOSS_FIRST", 3_000_000),
-            var("LOSS_THREADS", 12),
-        );
-        let out = std::sync::Mutex::new(
-            std::fs::File::create(std::env::var("LOSS_DATA").unwrap()).unwrap(),
-        );
+        let (deals, first, threads) = (var("LOSS_DEALS", 300), var("LOSS_FIRST", 3_000_000), var("LOSS_THREADS", 12));
+        let out = std::sync::Mutex::new(std::fs::File::create(std::env::var("LOSS_DATA").unwrap()).unwrap());
         let next = std::sync::atomic::AtomicU64::new(first);
-        let systems = [
-            BiddingSystem::Sheets,
-            BiddingSystem::Sayc,
-            BiddingSystem::TwoOverOne,
-        ];
+        let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
         std::thread::scope(|scope| {
             for thread in 0..threads {
                 let (model, out, next) = (&model, &out, &next);
@@ -1190,9 +969,7 @@ mod tests {
             let ours = hands[declarer] + hands[declarer + 2];
             let hcp = hands[declarer].values().hcp + hands[declarer + 2].values().hcp;
             for (s, strain) in STRAINS.into_iter().enumerate() {
-                if !(20..=28).contains(&hcp)
-                    || strain.is_some_and(|suit| ours.in_suit(suit).len() < 8)
-                {
+                if !(20..=28).contains(&hcp) || strain.is_some_and(|suit| ours.in_suit(suit).len() < 8) {
                     continue;
                 }
                 let mut game = GameState::<()>::new();
@@ -1203,19 +980,15 @@ mod tests {
                         &table
                     }
                     None => {
-                        (game.dealer, game.bids, game.known_calls) = (
-                            declarer,
-                            vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass],
-                            Some(0),
-                        );
+                        (game.dealer, game.bids, game.known_calls) =
+                            (declarer, vec![game_in(strain), Bid::Pass, Bid::Pass, Bid::Pass], Some(0));
                         &nothing
                     }
                 };
                 game.hands = hands;
                 game.original_hands = hands;
                 game.lead = Some(declarer.next());
-                let mut rng =
-                    rand::rngs::StdRng::seed_from_u64(seed * 20 + 5 * declarer as u64 + s as u64);
+                let mut rng = rand::rngs::StdRng::seed_from_u64(seed * 20 + 5 * declarer as u64 + s as u64);
                 let taken = Player::play_out(&player.model, &mut rng, &mut game, convention);
                 contracts.push((declarer, s, strain, hcp, game, taken));
             }
@@ -1241,28 +1014,13 @@ mod tests {
     fn defenders_leads() {
         use bridge_solver::DoubleDummy;
         use std::io::Write;
-        let var =
-            |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
+        let var = |name: &str, default: u64| std::env::var(name).map_or(default, |v| v.parse().unwrap());
         let model = std::env::var("BID_DATA_MODEL").unwrap();
-        let (deals, first, threads) = (
-            var("LEADS_DEALS", 600),
-            var("LEADS_FIRST", 3_000_000),
-            var("LEADS_THREADS", 12),
-        );
-        let out = std::sync::Mutex::new(
-            std::fs::File::create(std::env::var("LEADS_DATA").unwrap()).unwrap(),
-        );
+        let (deals, first, threads) = (var("LEADS_DEALS", 600), var("LEADS_FIRST", 3_000_000), var("LEADS_THREADS", 12));
+        let out = std::sync::Mutex::new(std::fs::File::create(std::env::var("LEADS_DATA").unwrap()).unwrap());
         let next = std::sync::atomic::AtomicU64::new(first);
-        let systems = [
-            BiddingSystem::Sheets,
-            BiddingSystem::Sayc,
-            BiddingSystem::TwoOverOne,
-        ];
-        let ranks = |cards: Cards| -> Vec<Vec<u8>> {
-            Suit::ALL
-                .map(|suit| cards.in_suit(suit).map(|c| c.rank()).collect())
-                .to_vec()
-        };
+        let systems = [BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne];
+        let ranks = |cards: Cards| -> Vec<Vec<u8>> { Suit::ALL.map(|suit| cards.in_suit(suit).map(|c| c.rank()).collect()).to_vec() };
         std::thread::scope(|scope| {
             for thread in 0..threads {
                 let (model, out, next, ranks) = (&model, &out, &next, &ranks);

@@ -8,14 +8,7 @@ use rand::Rng;
 
 /// The counts of `values` that stay the same whichever suit is which.
 fn whole_counts(values: &HandValuation) -> [u8; 6] {
-    [
-        values.hcp,
-        values.lhcp,
-        values.shcp,
-        values.nltc2,
-        values.aces,
-        values.kings,
-    ]
+    [values.hcp, values.lhcp, values.shcp, values.nltc2, values.aces, values.kings]
 }
 
 /// The counts of `values` in `suit`, which go with its cards to whichever
@@ -54,11 +47,7 @@ fn fitting(values: &HandValuation, (min, max): &(HandValuation, HandValuation)) 
     }
     Suit::ALL.map(|from| {
         let counts = suit_counts(values, from);
-        Suit::ALL
-            .into_iter()
-            .enumerate()
-            .filter(|&(_, to)| between(counts, suit_counts(min, to), suit_counts(max, to)))
-            .fold(0, |bits, (k, _)| bits | (1 << k))
+        Suit::ALL.into_iter().enumerate().filter(|&(_, to)| between(counts, suit_counts(min, to), suit_counts(max, to))).fold(0, |bits, (k, _)| bits | (1 << k))
     })
 }
 
@@ -116,42 +105,21 @@ fn orders(alike: impl Fn(usize, usize) -> bool) -> Vec<[usize; 4]> {
 /// dealing stops after the shuffle in which it first said so; so it may be
 /// handed a few deals more than it wants.  Returns how many deals it tried,
 /// each order of each shuffle one, those dropped included.
-pub(super) fn deal(
-    cards: &mut [Card],
-    bounds: &[&(HandValuation, HandValuation); 4],
-    tries: usize,
-    rng: &mut impl Rng,
-    mut keep: impl FnMut(&[HandValuation; 4]) -> bool,
-) -> usize {
+pub(super) fn deal(cards: &mut [Card], bounds: &[&(HandValuation, HandValuation); 4], tries: usize, rng: &mut impl Rng, mut keep: impl FnMut(&[HandValuation; 4]) -> bool) -> usize {
     debug_assert_eq!(cards.len(), 52);
     let suit_alike = |a: usize, b: usize| {
         let (a, b) = (Suit::ALL[a], Suit::ALL[b]);
-        bounds.iter().all(|(min, max)| {
-            [min, max]
-                .iter()
-                .all(|v| suit_counts(v, a) == suit_counts(v, b))
-        })
+        bounds.iter().all(|(min, max)| [min, max].iter().all(|v| suit_counts(v, a) == suit_counts(v, b)))
     };
     let (suit_orders, hand_orders) = (orders(suit_alike), orders(|a, b| bounds[a] == bounds[b]));
     let mut tried = 0;
     for _ in 0..tries {
         tried += suit_orders.len() * hand_orders.len();
-        let hands = [
-            draw(cards, 0, rng),
-            draw(cards, 13, rng),
-            draw(cards, 26, rng),
-            cards[39..]
-                .iter()
-                .fold(Cards::EMPTY, |hand, &card| hand.insert(card)),
-        ];
+        let hands = [draw(cards, 0, rng), draw(cards, 13, rng), draw(cards, 26, rng), cards[39..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card))];
         let values = hands.map(|hand| hand.values());
         let fits: [[[u8; 4]; 4]; 4] = values.map(|v| bounds.map(|b| fitting(&v, b)));
         // How many hands could fit each seat, in some order of their suits.
-        let could = |seat: usize| {
-            (0..4)
-                .filter(|&hand| fits[hand][seat].iter().all(|&bits| bits != 0))
-                .count()
-        };
+        let could = |seat: usize| (0..4).filter(|&hand| fits[hand][seat].iter().all(|&bits| bits != 0)).count();
         let mut seats = [0, 1, 2, 3];
         seats.sort_by_key(|&seat| could(seat));
         if could(seats[0]) == 0 {
@@ -162,8 +130,7 @@ pub(super) fn deal(
             let mut fit = [[false; 4]; 4];
             for &seat in &seats {
                 for hand in 0..4 {
-                    fit[hand][seat] =
-                        (0..4).all(|from| fits[hand][seat][from] & (1 << to[from]) != 0);
+                    fit[hand][seat] = (0..4).all(|from| fits[hand][seat][from] & (1 << to[from]) != 0);
                 }
                 if !(0..4).any(|hand| fit[hand][seat]) {
                     continue 'orders;
@@ -192,37 +159,16 @@ pub(super) fn deal(
 /// of them.  The first hand is drawn first and the second next, each only
 /// once the hands before it fit, and the third takes the rest, which keeps
 /// the same deals as dealing all three at once, but faster.
-pub(super) fn deal_three(
-    cards: &mut [Card],
-    bounds: [&(HandValuation, HandValuation); 3],
-    wanted: usize,
-    tries: usize,
-    rng: &mut impl Rng,
-) -> Vec<HandValuation> {
+pub(super) fn deal_three(cards: &mut [Card], bounds: [&(HandValuation, HandValuation); 3], wanted: usize, tries: usize, rng: &mut impl Rng) -> Vec<HandValuation> {
     debug_assert_eq!(cards.len(), 39);
-    let fits =
-        |hand: Cards, (min, max): &(HandValuation, HandValuation)| -> Option<HandValuation> {
-            let lengths = Suit::ALL.into_iter().all(|suit| {
-                (min.length[suit]..=max.length[suit]).contains(&(hand.in_suit(suit).len() as u8))
-            });
-            lengths
-                .then(|| hand.values())
-                .filter(|values| values.within(*min, *max))
-        };
+    let fits = |hand: Cards, (min, max): &(HandValuation, HandValuation)| -> Option<HandValuation> {
+        let lengths = Suit::ALL.into_iter().all(|suit| (min.length[suit]..=max.length[suit]).contains(&(hand.in_suit(suit).len() as u8)));
+        lengths.then(|| hand.values()).filter(|values| values.within(*min, *max))
+    };
     let mut firsts = Vec::with_capacity(wanted);
     for _ in 0..tries {
-        let Some(first) = fits(draw(cards, 0, rng), bounds[0]) else {
-            continue;
-        };
-        if fits(draw(cards, 13, rng), bounds[1]).is_some()
-            && fits(
-                cards[26..]
-                    .iter()
-                    .fold(Cards::EMPTY, |hand, &card| hand.insert(card)),
-                bounds[2],
-            )
-            .is_some()
-        {
+        let Some(first) = fits(draw(cards, 0, rng), bounds[0]) else { continue };
+        if fits(draw(cards, 13, rng), bounds[1]).is_some() && fits(cards[26..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card)), bounds[2]).is_some() {
             firsts.push(first);
             if firsts.len() == wanted {
                 break;
@@ -260,14 +206,9 @@ mod tests {
             for to in &orders(|_, _| false) {
                 let mut permuted = Cards::EMPTY;
                 for card in hand {
-                    permuted = permuted
-                        .insert(Card::new(Suit::ALL[to[card.suit() as usize]], card.rank()));
+                    permuted = permuted.insert(Card::new(Suit::ALL[to[card.suit() as usize]], card.rank()));
                 }
-                assert_eq!(
-                    permuted.values(),
-                    moved(&hand.values(), to),
-                    "{hand:?} to {to:?}"
-                );
+                assert_eq!(permuted.values(), moved(&hand.values(), to), "{hand:?} to {to:?}");
             }
         }
     }
@@ -288,12 +229,7 @@ mod tests {
             for to in &all {
                 let shifted = moved(&values[0], to);
                 let fits = shifted.within(bounds.0, bounds.1);
-                assert_eq!(
-                    fits,
-                    (0..4).all(|from| fit[from] & (1 << to[from]) != 0),
-                    "{:?} in {to:?} against {bounds:?}",
-                    values[0]
-                );
+                assert_eq!(fits, (0..4).all(|from| fit[from] & (1 << to[from]) != 0), "{:?} in {to:?} against {bounds:?}", values[0]);
                 fitted += usize::from(fits);
                 checked += 1;
             }

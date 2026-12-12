@@ -80,11 +80,8 @@ impl Generator {
                 if game.tricks.is_empty() && game.played.is_empty() {
                     if let Some(auction) = crate::ai::opening_lead::Auction::new(game) {
                         let hand = game.hands[game.turn().unwrap()];
-                        let allowed: Vec<Card> = legal
-                            .iter()
-                            .copied()
-                            .filter(|&c| crate::ai::opening_lead::lead_allowed(&auction, hand, c))
-                            .collect();
+                        let allowed: Vec<Card> =
+                            legal.iter().copied().filter(|&c| crate::ai::opening_lead::lead_allowed(&auction, hand, c)).collect();
                         if !allowed.is_empty() {
                             legal = allowed;
                         }

@@ -3,10 +3,7 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{
-    chance_by_offset, count, percent_by_offset, threshold, Counting, Play, FEWEST_TRICKS,
-    REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH,
-};
+use super::{chance_by_offset, count, percent_by_offset, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -82,28 +79,20 @@ impl Sheet {
             levels: (1..=5)
                 .map(|level| {
                     let tricks = level + 6;
-                    let suit = [6, 7, 8, 9, 10]
-                        .map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
+                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
                     (suit, threshold(Play::Real, ours, None, tricks))
                 })
                 .collect(),
             fewer: (FEWEST_TRICKS..7)
                 .map(|tricks| {
-                    let suit = [6, 7, 8, 9, 10]
-                        .map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
-                    (
-                        tricks,
-                        suit,
-                        threshold(Play::Real, ours, None, tricks).unwrap(),
-                    )
+                    let suit = [6, 7, 8, 9, 10].map(|fit| threshold(Play::Real, ours, Some(fit), tricks).unwrap());
+                    (tricks, suit, threshold(Play::Real, ours, None, tricks).unwrap())
                 })
                 .collect(),
         };
         Sheet {
             sides: [side(true), side(false)],
-            offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS)
-                .map(|offset| (offset, percent_by_offset(offset)))
-                .collect(),
+            offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS).map(|offset| (offset, percent_by_offset(offset))).collect(),
             half_below: 100.0 * chance_by_offset(-0.5),
             unshown: f64::from(super::UNSHOWN_TRUMPS),
             example: Example::new(),
@@ -122,18 +111,11 @@ impl Example {
         let hand: Cards = "S AK52 H QJ93 D K C 8652".parse().unwrap();
         let partner: Cards = "S QJ43 H K2 D Q752 C A43".parse().unwrap();
         let knowledge = Knowledge::exact(hand, partner);
-        let spades = count(
-            Counting::Whole,
-            &knowledge,
-            Some(Suit::Spades),
-            Declarer::Me,
-        );
+        let spades = count(Counting::Whole, &knowledge, Some(Suit::Spades), Declarer::Me);
         let notrump = count(Counting::Whole, &knowledge, None, Declarer::Me);
         let spades_threshold = threshold(Play::Real, true, Some(8), 10).unwrap();
         let notrump_threshold = threshold(Play::Real, true, None, 9).unwrap();
-        let percent = |count: f64, threshold: i32| {
-            (100.0 * chance_by_offset(count - f64::from(threshold))).round()
-        };
+        let percent = |count: f64, threshold: i32| (100.0 * chance_by_offset(count - f64::from(threshold))).round();
         Example {
             hand,
             partner,
@@ -166,10 +148,7 @@ fn offset(offset: i32) -> String {
 
 /// Real play's cost in points, as the sheet writes it.
 fn cost(points: f64) -> String {
-    format!("{points:.2}")
-        .trim_end_matches('0')
-        .trim_end_matches('.')
-        .to_string()
+    format!("{points:.2}").trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 #[cfg(test)]
@@ -181,23 +160,11 @@ mod tests {
         let example = &Sheet::new().example;
         // 13 and 12 high-card points; the singleton diamond and partner's
         // fourth spade.
-        assert_eq!(
-            (13, 12),
-            (example.hand.values().hcp, example.partner.values().hcp)
-        );
+        assert_eq!((13, 12), (example.hand.values().hcp, example.partner.values().hcp));
         assert_eq!(13.0 + 12.0 + 3.0 + 1.0, example.spades);
         assert_eq!(13.0 + 12.0, example.notrump);
-        assert_eq!(
-            (26, 85.0),
-            (example.spades_threshold, example.spades_percent)
-        );
-        assert_eq!(
-            (24, 63.0),
-            (example.notrump_threshold, example.notrump_percent)
-        );
-        assert_eq!(
-            ["26⅞", "23", "½", "−⅛"],
-            [26.875, 23.0, 0.5, -0.125].map(number)
-        );
+        assert_eq!((26, 85.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((24, 63.0), (example.notrump_threshold, example.notrump_percent));
+        assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }
 }

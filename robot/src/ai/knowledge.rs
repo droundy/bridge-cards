@@ -30,23 +30,12 @@ pub struct Knowledge {
 impl Knowledge {
     /// What `seat`, with `hand`, knows after the calls `history` from
     /// `dealer`, by what `table` says that they show.
-    pub fn new(
-        table: &Convention,
-        dealer: Seat,
-        history: &[Bid],
-        seat: Seat,
-        hand: Cards,
-    ) -> Knowledge {
+    pub fn new(table: &Convention, dealer: Seat, history: &[Bid], seat: Seat, hand: Cards) -> Knowledge {
         let shown = |who: Seat| {
             let first = (who as usize + 4 - dealer as usize) % 4;
             table.shown_bounds(history, (history.len() + 4 - first) % 4)
         };
-        Knowledge {
-            hand,
-            partner: shown(seat + 2),
-            left: shown(seat + 1),
-            right: shown(seat + 3),
-        }
+        Knowledge { hand, partner: shown(seat + 2), left: shown(seat + 1), right: shown(seat + 3) }
     }
 
     /// The seat's `hand`, and partner's hand counted exactly (`partner`'s
@@ -54,12 +43,7 @@ impl Knowledge {
     /// printed; nothing of the opponents.
     pub fn exact(hand: Cards, partner: Cards) -> Knowledge {
         let partner = partner.values();
-        Knowledge {
-            hand,
-            partner: (partner, partner),
-            left: (HandValuation::MIN, HandValuation::MAX),
-            right: (HandValuation::MIN, HandValuation::MAX),
-        }
+        Knowledge { hand, partner: (partner, partner), left: (HandValuation::MIN, HandValuation::MAX), right: (HandValuation::MIN, HandValuation::MAX) }
     }
 
     /// The declaring side's trumps in `strain` (`None` at notrump) when
@@ -68,11 +52,7 @@ impl Knowledge {
     pub fn trumps(&self, strain: Option<Suit>, declarer: Declarer) -> Option<usize> {
         strain.map(|trumps| {
             let ours = self.hand.in_suit(trumps).len() + usize::from(self.partner.0.length[trumps]);
-            if declarer.ours() {
-                ours
-            } else {
-                13usize.saturating_sub(ours)
-            }
+            if declarer.ours() { ours } else { 13usize.saturating_sub(ours) }
         })
     }
 
@@ -83,8 +63,7 @@ impl Knowledge {
     /// does not is taken, as for the opening lead.
     #[cfg(test)]
     pub fn deals(&self, rng: &mut impl Rng, count: usize) -> Vec<[Cards; 4]> {
-        Unseen::within(self.hand, [self.left, self.partner, self.right])
-            .ensemble(rng, self.hand, count, None)
+        Unseen::within(self.hand, [self.left, self.partner, self.right]).ensemble(rng, self.hand, count, None)
     }
 }
 
@@ -99,12 +78,7 @@ pub enum Declarer {
 
 impl Declarer {
     /// All four, in order.
-    pub const ALL: [Declarer; 4] = [
-        Declarer::Me,
-        Declarer::Partner,
-        Declarer::Left,
-        Declarer::Right,
-    ];
+    pub const ALL: [Declarer; 4] = [Declarer::Me, Declarer::Partner, Declarer::Left, Declarer::Right];
 
     /// The declarer's seat when `seat` asks.
     pub fn seat(self, seat: Seat) -> Seat {
@@ -135,11 +109,7 @@ pub fn score_times(level: usize, strain: Option<Suit>, times: i32, tricks: usize
     let need = level + 6;
     if tricks < need {
         let down = (need - tricks) as i32;
-        return if doubled {
-            -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) * times / 2
-        } else {
-            -50 * down
-        };
+        return if doubled { -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) * times / 2 } else { -50 * down };
     }
     let per = match strain {
         None | Some(Suit::Hearts | Suit::Spades) => 30,
@@ -158,10 +128,8 @@ pub fn score_times(level: usize, strain: Option<Suit>, times: i32, tricks: usize
 
 /// International match points for a difference of `points`.
 pub fn imps(points: i32) -> i32 {
-    const STEPS: [i32; 24] = [
-        20, 50, 90, 130, 170, 220, 270, 320, 370, 430, 500, 600, 750, 900, 1100, 1300, 1500, 1750,
-        2000, 2250, 2500, 3000, 3500, 4000,
-    ];
+    const STEPS: [i32; 24] =
+        [20, 50, 90, 130, 170, 220, 270, 320, 370, 430, 500, 600, 750, 900, 1100, 1300, 1500, 1750, 2000, 2250, 2500, 3000, 3500, 4000];
     let n = STEPS.partition_point(|&s| s <= points.abs()) as i32;
     n * points.signum()
 }

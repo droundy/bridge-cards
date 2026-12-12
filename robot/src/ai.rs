@@ -139,11 +139,7 @@ pub struct Hand {
 
 impl From<Cards> for Hand {
     fn from(cards: Cards) -> Hand {
-        Hand {
-            cards,
-            values: cards.values(),
-            judged: true,
-        }
+        Hand { cards, values: cards.values(), judged: true }
     }
 }
 
@@ -155,10 +151,7 @@ impl Hand {
     /// and its entries do not stand in the way of other calls.
     #[cfg(any(test, feature = "benchmarks"))]
     pub fn replayed(cards: Cards) -> Hand {
-        Hand {
-            judged: false,
-            ..Hand::from(cards)
-        }
+        Hand { judged: false, ..Hand::from(cards) }
     }
 }
 
@@ -568,18 +561,18 @@ impl PlayAI for RandomPlay {
 use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF8};
 mod advice;
 mod auction;
+mod compete;
+mod dealing;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
-mod compete;
-mod dealing;
 #[cfg(any(test, feature = "benchmarks"))]
 pub(crate) mod ensemble;
-pub(crate) mod fitted_play;
+pub(crate) mod opening_lead;
 mod fitting;
+pub(crate) mod fitted_play;
 #[cfg(test)]
 mod locations;
-pub(crate) mod opening_lead;
 #[cfg(any(test, feature = "benchmarks"))]
 pub use ensemble::EnsemblePlay;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -589,9 +582,9 @@ pub use playout::PlayoutPlay;
 #[cfg(test)]
 mod daily_columns;
 pub mod datagen;
+pub(crate) mod rules;
 pub mod knowledge;
 pub mod points_formula;
-pub(crate) mod rules;
 mod sayc;
 use auction::{Auctions, Pattern};
 pub use booklet::Booklet;
@@ -948,28 +941,14 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
     ];
     let mut ranges = Vec::new();
     for suit in Suit::ALL {
-        for ((min, max), (most, before, after)) in counts(min, suit)
-            .into_iter()
-            .zip(counts(max, suit))
-            .zip(NAMES)
-        {
+        for ((min, max), (most, before, after)) in counts(min, suit).into_iter().zip(counts(max, suit)).zip(NAMES) {
             // A range that says nothing is not written, so its name is not made.
             if min > 0 || max < most {
-                ranges.push(ValueRange::new(
-                    min,
-                    max,
-                    most,
-                    &format_as!(HTML, before "" suit "" after).into_string(),
-                ));
+                ranges.push(ValueRange::new(min, max, most, &format_as!(HTML, before "" suit "" after).into_string()));
             }
         }
     }
-    format_as!(
-        HTML,
-        for range in ranges.iter() {
-            range
-        }
-    )
+    format_as!(HTML, for range in ranges.iter() { range })
 }
 
 /// What the auctions a table has been asked about mean, remembered.  A copy
@@ -981,8 +960,7 @@ pub struct Meanings {
     found: std::sync::Mutex<std::collections::HashMap<String, Option<Convention>>>,
     /// The situations that the competitive judgement weighs, by the auction
     /// before the call, as `bids_string` writes it.
-    situations:
-        std::sync::Mutex<std::collections::HashMap<String, Option<Arc<compete::Situation>>>>,
+    situations: std::sync::Mutex<std::collections::HashMap<String, Option<Arc<compete::Situation>>>>,
     /// Which table's meanings these are, and since when: it changes whenever
     /// the meanings are forgotten, so that a thread's [`ShownMemo`] never
     /// outlives what it was worked out from.
@@ -1077,11 +1055,7 @@ impl Meanings {
         meaning
     }
     /// The situation after `history`, from `find` the first time.
-    fn situation(
-        &self,
-        history: &[Bid],
-        find: impl FnOnce() -> Option<Arc<compete::Situation>>,
-    ) -> Option<Arc<compete::Situation>> {
+    fn situation(&self, history: &[Bid], find: impl FnOnce() -> Option<Arc<compete::Situation>>) -> Option<Arc<compete::Situation>> {
         let key = bids_string(history);
         if let Some(situation) = self.situations.lock().unwrap().get(&key) {
             return situation.clone();
@@ -1168,12 +1142,10 @@ impl Convention {
                 (*min, *max)
             }
             Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
-            Convention::Judging {
-                call, situation, ..
-            } => situation.bounds(*call),
-            Convention::Ordered { .. }
-            | Convention::Contract { .. }
-            | Convention::Judged { .. } => (HandValuation::MIN, HandValuation::MAX),
+            Convention::Judging { call, situation, .. } => situation.bounds(*call),
+            Convention::Ordered { .. } | Convention::Contract { .. } | Convention::Judged { .. } => {
+                (HandValuation::MIN, HandValuation::MAX)
+            }
         }
     }
     /// Does `hand` fit this bid?
@@ -1195,9 +1167,7 @@ impl Convention {
                 ..
             } => explored_fits(min, max, exploration, hand),
             Convention::SlamAsk { asking, .. } => asking_fits(asking, hand),
-            Convention::Judging {
-                call, situation, ..
-            } => hand.judged && situation.best(hand) == *call,
+            Convention::Judging { call, situation, .. } => hand.judged && situation.best(hand) == *call,
             _ => {
                 let (min, max) = self.bounds();
                 hand.within(min, max)
@@ -1292,9 +1262,7 @@ impl Convention {
                     default = Some(i);
                 }
                 Convention::Judged { auctions, .. }
-                    if default.is_none()
-                        && auctions.matches(bids)
-                        && compete::weighs(self, bids) =>
+                    if default.is_none() && auctions.matches(bids) && compete::weighs(self, bids) =>
                 {
                     default = Some(i);
                 }
@@ -1316,9 +1284,7 @@ impl Convention {
     /// default, so that when the call it likes best means something else, it
     /// makes the best of those it may.
     fn situation(&self, history: &[Bid]) -> Option<Arc<compete::Situation>> {
-        let Convention::Ordered { meanings, .. } = self else {
-            return None;
-        };
+        let Convention::Ordered { meanings, .. } = self else { return None };
         meanings.situation(history, || {
             let mut bids = history.to_vec();
             bids.push(Bid::Pass);
@@ -1326,8 +1292,7 @@ impl Convention {
                 .into_iter()
                 .filter(|&call| {
                     *bids.last_mut().unwrap() = call;
-                    self.default_for(&bids_string(&bids), &bids)
-                        .is_some_and(|i| matches!(self.entries()[i], Convention::Judged { .. }))
+                    self.default_for(&bids_string(&bids), &bids).is_some_and(|i| matches!(self.entries()[i], Convention::Judged { .. }))
                 })
                 .collect();
             compete::Situation::new(self, history, calls).map(Arc::new)
@@ -2333,10 +2298,7 @@ impl Convention {
             ],
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
-            .chain(
-                (1..=5)
-                    .flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))),
-            )
+            .chain((1..=5).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
             .chain((1..=3).map(|level| format!("{level}N$")))
             .collect();
         self.add(Convention::Judged {
@@ -3476,16 +3438,11 @@ fn seeded_deals(convention: Arc<Convention>, deals: u64) -> Vec<(u64, Vec<Cards>
     #[cfg(test)]
     {
         use rayon::prelude::*;
-        (0..deals)
-            .into_par_iter()
-            .map(|seed| seeded_deal(&convention, seed))
-            .collect()
+        (0..deals).into_par_iter().map(|seed| seeded_deal(&convention, seed)).collect()
     }
     #[cfg(not(test))]
     {
-        (0..deals)
-            .map(|seed| seeded_deal(&convention, seed))
-            .collect()
+        (0..deals).map(|seed| seeded_deal(&convention, seed)).collect()
     }
 }
 
@@ -3710,11 +3667,7 @@ fn a_matcher_leaves_the_remembered_meanings_to_what_is_asked() {
     let Convention::Ordered { meanings, .. } = &convention else {
         panic!("the table is ordered");
     };
-    let histories = [
-        vec![],
-        vec![Suit(1, Clubs), Pass],
-        vec![NT(1), Pass, Suit(2, Clubs), Pass],
-    ];
+    let histories = [vec![], vec![Suit(1, Clubs), Pass], vec![NT(1), Pass, Suit(2, Clubs), Pass]];
     let before = meanings.len();
     for history in &histories {
         convention.matcher(history);
@@ -3723,11 +3676,7 @@ fn a_matcher_leaves_the_remembered_meanings_to_what_is_asked() {
     // Asking `refine` for the meaning of every legal bid, as the matcher
     // once did besides, remembers far more.
     let asked = Convention::sayc();
-    let Convention::Ordered {
-        meanings: asked_meanings,
-        ..
-    } = &asked
-    else {
+    let Convention::Ordered { meanings: asked_meanings, .. } = &asked else {
         panic!("the table is ordered");
     };
     for history in &histories {
@@ -3737,11 +3686,7 @@ fn a_matcher_leaves_the_remembered_meanings_to_what_is_asked() {
             asked.refine(&bids);
         }
     }
-    assert!(
-        added * 3 < asked_meanings.len(),
-        "{added} against {}",
-        asked_meanings.len()
-    );
+    assert!(added * 3 < asked_meanings.len(), "{added} against {}", asked_meanings.len());
 }
 
 #[test]
@@ -3851,10 +3796,7 @@ fn test_major_raise_with_three_card_support() {
 
     for (name, mut system) in [
         ("SAYC", ConventionalBid(BiddingSystem::Sayc.convention())),
-        (
-            "2/1",
-            ConventionalBid(BiddingSystem::TwoOverOne.convention()),
-        ),
+        ("2/1", ConventionalBid(BiddingSystem::TwoOverOne.convention())),
     ] {
         // Three card support and a minimum raises the major, even though
         // the two over one forcing notrump is also available.
@@ -4466,10 +4408,7 @@ fn holes(convention: &Arc<Convention>, deals: u64) -> Vec<String> {
         }
         holes
     };
-    seeded_deals(convention.clone(), deals)
-        .into_par_iter()
-        .flat_map_iter(holes_in)
-        .collect()
+    seeded_deals(convention.clone(), deals).into_par_iter().flat_map_iter(holes_in).collect()
 }
 
 #[test]
