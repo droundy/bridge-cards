@@ -33,6 +33,8 @@ mod contracts;
 const HCP: Word = Word::noun("high card point", "high card points");
 const LHCP: Word = Word::noun("long high card point", "long high card points");
 const SHCP: Word = Word::noun("short high card point", "short high card points");
+const ABRIDGE_POINT: Word = Word::noun("abridge point", "abridge points");
+const ABRIDGE_SLAM_POINT: Word = Word::noun("abridge slam point", "abridge slam points");
 const LOSER: Word = Word::noun("loser", "losers");
 const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
@@ -1146,10 +1148,11 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// `hand`, or nothing for a call that it does not weigh.  For a bid: the
 /// chance that its contract makes and the IMPs that it is expected to gain
 /// over passing; with `full`, for the bid that the hand makes, also partner's
-/// likely high-card points, the count and the threshold that the chance
-/// comes from (in response to partner's judged bid, the count alone, over
-/// the hands that partner bids it with), the contract that passing leaves, and the
-/// parts of the count without which the hand would call otherwise.  For a
+/// likely high-card points, the abridge points and the threshold that the
+/// chance comes from (in response to partner's judged bid, the abridge
+/// points alone, over the hands that partner bids it with), the contract that
+/// passing leaves, and the parts of the abridge points without which the hand
+/// would call otherwise.  For a
 /// pass, how often the contract that passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool, weighed: &[compete::Weighed]) -> Option<Text> {
     let pass = &weighed[0];
@@ -1165,7 +1168,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             Text::from(call) + "makes about" + percent(w.chance)
         };
         let rule = format!(
-            "Partner's raise invites game: bid it if your own count is at least {}, the middle of what you might hold, and you have {}.",
+            "Partner's raise invites game: bid it if your own abridge points (AP) are at least {}, the middle of what you might hold, and you have {} AP.",
             super::points_formula::in_eighths(invitation.threshold),
             super::points_formula::in_eighths(super::points_formula::own_count(hand, invitation.strain))
         );
@@ -1193,21 +1196,21 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     let threshold = situation.likely_threshold(hand, call)?;
     let partner = partner_holds(situation, hand, call);
-    // In response, the count is the mean over partner's hands, whose fits
-    // differ, so it has no one threshold to give.
+    // A slam is counted for slams, in abridge slam points, on lines of its own.
+    let (points, ap, unit) = if compete::is_slam(call) { (ABRIDGE_SLAM_POINT, " (ASP) for", "ASP") } else { (ABRIDGE_POINT, " (AP) for", "AP") };
+    // In response, the abridge points are the mean over partner's hands,
+    // whose fits differ, so they have no one threshold to give.
     let (counted, whose_threshold) = if situation.responding_to().is_some() {
-        (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
+        (Text::from("Opposite the hands that partner bids that with, your hand is worth about") + count(half_points(w.count), points) + ap, String::new())
     } else {
-        // A slam is counted for slams, on lines of its own.
-        let counts = if compete::is_slam(call) { "counts for slams" } else { "counts" };
-        (format!("With your hand that {counts} {} for", half_points(w.count)), format!(", whose threshold is {threshold}"))
+        (Text::from("Your hand is worth") + count(half_points(w.count), points) + ap, format!(", whose threshold is {threshold} {unit}"))
     };
     let mut text = partner
         + counted
         + call
         + format!("{whose_threshold}: it makes about {}, where", percent(w.chance))
         + theirs;
-    // The parts of the count that made the choice, by the call that the
+    // The parts of the abridge points that made the choice, by the call that the
     // hand would make without each.
     let deciding = situation.deciding(hand, call);
     let mut instead: Vec<Bid> = Vec::new();
@@ -1222,7 +1225,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
-            // A part that only the count for slams weighs adds nothing to a
+            // A part that only the abridge slam points weigh adds nothing to a
             // lower call, so it is told by what it adds to the slam that it
             // keeps the hand from.
             let mut adds = situation.part(hand, part, call, true);
@@ -1239,7 +1242,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
 
 /// What an invitation asks of partner, as a player can follow it.
 fn invites_text(invitation: &compete::Invitation) -> Text {
-    Text::from("It invites") + invitation.game + "." + Text::from(invitation.asks())
+    Text::from("It invites") + invitation.game + "." + Text::from(invitation.asks(true))
 }
 
 /// How many IMPs a call must lose to another, with partner held to what was
@@ -1308,15 +1311,15 @@ fn most_points(least: &HandValuation) -> (u8, Measure) {
         .expect("three counts")
 }
 
-/// A count to the nearest half point, as "25" or "25½".
-fn half_points(count: f64) -> String {
-    super::points_formula::in_eighths((count * 2.0).round() / 2.0)
+/// A number of points to the nearest half point, as "25" or "25½".
+fn half_points(points: f64) -> Amount {
+    Amount::halves((points * 2.0).round() as i64)
 }
 
-/// A part of the count, with what it adds to ours, `ours`, and to the
-/// count of the contract that passing leaves, `theirs`, where it adds
-/// anything: the opponents' count of their contract, or when it is
-/// `partners`, our count of it.
+/// A part of the abridge points, with what it adds to ours, `ours`, and to
+/// the points of the contract that passing leaves, `theirs`, where it adds
+/// anything: the opponents' points for their contract, or when it is
+/// `partners`, our points for it.
 fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>) -> Text {
     let signed = |x: f64| if x >= 0.0 { format!("+{}", super::points_formula::in_eighths(x)) } else { format!("−{}", super::points_formula::in_eighths(-x)) };
     let what = match part {
@@ -1334,7 +1337,7 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>)
     let ours = (ours != 0.0 || !says_theirs).then(|| signed(ours));
     let theirs = says_theirs.then(|| match partners {
         Some(_) => format!("{} for", signed(theirs)),
-        None => format!("their count {}", signed(theirs)),
+        None => format!("their AP {}", signed(theirs)),
     });
     let text = Text::from(format!("{what} ({}", [ours, theirs].into_iter().flatten().collect::<Vec<_>>().join(", ")));
     match partners.filter(|_| says_theirs) {
@@ -1639,7 +1642,7 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid, since passing would do worse.
-            Suggested: 2♥. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, where their 1♠ would make about 90%.
+            Suggested: 2♥. Partner probably holds about 13 high card points. Your hand is worth 24½ abridge points (AP) for 2♥, whose threshold is 20 AP: it makes about 91%, where their 1♠ would make about 90%.
             ♥ 3♥ makes about 67%, better than passing.
             Pass: their 1♠ would make about 90%."#]],
     );
@@ -1774,8 +1777,8 @@ fn a_part_says_what_it_does_to_their_count() {
     // what it adds to ours.
     let text = |part, ours, theirs| format_as!(UTF8, part_text(part, ours, theirs, None)).into_string();
     assert_eq!("your short suits (+2)", text(compete::Part::Short, 2.0, 0.0));
-    assert_eq!("your side's stack of their trumps (their count −1)", text(compete::Part::Stack, 0.0, -1.0));
-    assert_eq!("your unprotected honours (−½, their count +½)", text(compete::Part::Unprotected, -0.5, 0.5));
+    assert_eq!("your side's stack of their trumps (their AP −1)", text(compete::Part::Stack, 0.0, -1.0));
+    assert_eq!("your unprotected honours (−½, their AP +½)", text(compete::Part::Unprotected, -0.5, 0.5));
     // Against partner's contract, a part says what it adds to its count,
     // once when it adds the same as to the bid's.
     let partners = |part, ours, theirs| format_as!(UTF8, part_text(part, ours, theirs, Some(crate::Bid::Suit(2, bridge_deck::Suit::Hearts)))).into_string();
@@ -1798,7 +1801,7 @@ fn advice_on_a_judged_raise() {
             Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
             Together you have 21–28 high card points and 10+ hearts.
             You should bid, since passing would do worse.
-            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, where partner's 3♥ would make about 99%.
+            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, your hand is worth about 29½ abridge points (AP) for 4♥: it makes about 92%, where partner's 3♥ would make about 99%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14).
             Pass: partner's 3♥ would make about 99%."#]],
     );
@@ -1813,7 +1816,7 @@ fn advice_on_an_invitation_says_the_rule() {
     let advice = Convention::sheets().advice(&[NT(1), Pass, NT(2), Pass], hand);
     let text = format_as!(UTF8, advice).into_string();
     assert!(text.contains("Suggested: 3NT"), "{text}");
-    assert!(text.contains("Partner's raise invites game: bid it if your own count is at least 16"), "{text}");
+    assert!(text.contains("Partner's raise invites game: bid it if your own abridge points (AP) are at least 16"), "{text}");
 }
 
 #[test]
@@ -1839,7 +1842,7 @@ fn advice_says_what_a_call_relies_on_partner_for() {
     // With no clubs opposite, there would be no slam.
     let slam = text(&[Suit(1, Hearts), Suit(2, Spades)], "S A H 95 D AJ86 C AKQJ94");
     assert!(slam.contains("Partner probably holds about 12 high card points and 2 clubs, though they haven't promised any clubs."), "{slam}");
-    assert!(slam.contains("for 6♣, whose threshold is 32:"), "{slam}");
+    assert!(slam.contains("for 6♣, whose threshold is 32 ASP:"), "{slam}");
     // Neither points nor spades promised, and only without both would the
     // game be a clear loss.
     let game = text(&[Suit(3, Diamonds)], "S AKQJ32 H AJ D 8 C AQ74");
@@ -1860,7 +1863,7 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid, since passing would do worse.
-            Suggested: 3NT. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, where their 1♠ would make about 5%.
+            Suggested: 3NT. Partner probably holds about 13 high card points. Your hand is worth 26½ abridge points (AP) for 3NT, whose threshold is 24 AP: it makes about 77%, where their 1♠ would make about 5%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
             Pass: their 1♠ would make about 5%."#]],
@@ -1902,11 +1905,11 @@ fn advice_names_an_invitation_and_what_it_asks() {
     assert!(inviting.contains("2NT invites 3NT and makes about"), "{inviting}");
     let invited = advice_text(table.clone(), &[NT(1), Pass, NT(2), Pass], "S AQ2 H KJ3 D KJ32 C Q32");
     assert!(invited.contains("Partner bid 2NT to invite 3NT."), "{invited}");
-    assert!(invited.contains("bid it if your own count is at least 16"), "{invited}");
+    assert!(invited.contains("bid it if your own abridge points (AP) are at least 16"), "{invited}");
     // The hover over the bid says the same, with no name of a convention.
     let hover = table.refine(&[NT(1), Pass, NT(2)]).unwrap().description().into_string();
     assert!(hover.contains("Invites 3NT"), "{hover}");
-    assert!(hover.contains("count of at least 16 (high card points)"), "{hover}");
+    assert!(hover.contains("at least 16 abridge points (AP) in their own hand (high card points)"), "{hover}");
     assert!(!hover.contains("Judgement"), "{hover}");
 }
 

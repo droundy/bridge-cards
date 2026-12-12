@@ -2,7 +2,8 @@
 //! what a player can count at the table, and what a bidder can explain.
 //!
 //! The declaring side's points, counted from one seat's hand and partner's
-//! (as [`Knowledge::exact`] tells it), are compared with
+//! (as [`Knowledge::exact`] tells it), are what players read as *abridge
+//! points* (AP), and are compared with
 //! the points that the contract needs to make half the time, its line, and
 //! the chance is the normal curve of the difference over a width:
 //!
@@ -10,7 +11,7 @@
 //! P(make) = Φ((points − line) / width)
 //! ```
 //!
-//! The weights of the count's parts ([`WEIGHTS`]), its lines and its widths
+//! The weights of the abridge points' parts ([`WEIGHTS`]), its lines and its widths
 //! are fitted to the double-dummy data by maximum likelihood, by the ignored
 //! test `fit_points_formula` (in `fit.rs`), which also says what each weight
 //! is worth to the fit.  The lines and widths are by the declaring side's
@@ -22,7 +23,8 @@
 //! [`Play::Real`] adds them to the lines, and the tests leave them out, as
 //! the data are double dummy.
 //!
-//! Slams have a count and lines of their own, below.
+//! Slams have a count, read as *abridge slam points*, and lines of their own,
+//! below.
 //!
 //! A player counts in whole points ([`Counting::Whole`]) from a sheet
 //! ([`Sheet`]) of two small tables: each contract's threshold, the whole
@@ -126,10 +128,10 @@ pub fn whole_count(mine: &HandValuation, partner: &HandValuation, shown: &HandVa
     count_by(&WEIGHTS, mine, partner, shown, strain, ours, None)
 }
 
-/// What a hand brings of its own to our side's count up to game in `strain`
-/// (`None` for notrump), as [`whole_count`] counts it from that hand's seat:
-/// its high-card points, and at a suit its short suits outside trumps
-/// ([`Part::Short`]).  The rest of that count is read from partner's hand.
+/// What a hand brings of its own to our side's abridge points up to game in
+/// `strain` (`None` for notrump), as [`whole_count`] counts them from that
+/// hand's seat: its high-card points, and at a suit its short suits outside
+/// trumps ([`Part::Short`]).  The rest is read from partner's hand.
 pub(crate) fn own_count(hand: &HandValuation, strain: Option<Suit>) -> f64 {
     let short = strain.map_or(0, |trumps| {
         let side = Suit::ALL.into_iter().filter(|&suit| suit != trumps);

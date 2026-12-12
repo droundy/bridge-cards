@@ -1610,7 +1610,7 @@ impl Convention {
                     return format_as!(HTML,
                         "<strong>Invites " invitation.game "</strong><br/>"
                         suit_ranges(&min, &max) ""
-                        invitation.asks()
+                        invitation.asks(false)
                     );
                 }
                 let what = if *call == Bid::Pass {

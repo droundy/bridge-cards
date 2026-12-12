@@ -50,7 +50,7 @@ struct Invite {
     /// only in it.
     suit: Option<FormattedString<HTML>>,
     game: FormattedString<HTML>,
-    /// The least own count with which partner goes on.
+    /// The least own abridge points with which partner goes on.
     count: String,
     /// What is counted.
     counted: &'static str,
@@ -205,7 +205,7 @@ fn invites(table: &Convention) -> Vec<Invite> {
         ]
     };
     // What each auction invites to, and whether it counts short suits, and the
-    // count that partner needs.
+    // abridge points that partner needs.
     let found = |bids: &[Bid]| {
         let Some(Convention::Judging {
             call, situation, ..
