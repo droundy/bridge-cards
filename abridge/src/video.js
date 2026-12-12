@@ -643,7 +643,6 @@ var video = (function () {
     // Puts a tile in the hand at `seat`, as the table is now drawn.  The
     // caption says what is wrong, or for a tile of words, what they are.
     function show_tile(tile, seat, caption) {
-        tile.figure.dataset.seat = seat;
         tile.caption.textContent = caption;
         const hand = document.getElementById(seat);
         if (!hand) { return; }

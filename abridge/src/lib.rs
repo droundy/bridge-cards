@@ -256,6 +256,9 @@ async fn ws_connected(
         }
     });
 
+    // Whether this connection still holds its seat, which a newer one may have taken.
+    let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
+
     // Every time the user sends a message, broadcast it to
     // all other users...
     while let Some(result) = user_ws_rx.next().await {
@@ -278,12 +281,20 @@ async fn ws_connected(
         // Video is set up over the same socket, and is none of the game's
         // business: nothing is redrawn, and the robot is asked nothing.
         if let (Some(seat), Some(request)) = (myseat, video::parse(text.as_str())) {
-            let mut g = game.write().await;
-            if g.connections[seat]
-                .as_ref()
-                .is_some_and(|c| c.same_channel(&tx))
-            {
-                video::handle(&mut g, seat, request, relay);
+            match request {
+                // Signals only pass along, and there are many of them.
+                video::Request::Signal { to, data } => {
+                    let g = game.read().await;
+                    if ours(&g.connections[seat]) {
+                        video::signal(&g, seat, to, &data);
+                    }
+                }
+                request => {
+                    let mut g = game.write().await;
+                    if ours(&g.connections[seat]) {
+                        video::handle(&mut g, seat, request, relay);
+                    }
+                }
             }
             continue;
         }
@@ -370,7 +381,6 @@ async fn ws_connected(
     // place at the table, unless a newer connection has already taken it.
     let mut g = game.write().await;
     g.touch();
-    let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
     let mut ended_call = false;
     if let Some(seat) = myseat {
         if !ours(&g.connections[seat]) {

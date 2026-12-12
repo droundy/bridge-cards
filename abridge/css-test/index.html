@@ -89,7 +89,7 @@ function tile(seat, t, mine) {
   } else if (!mine && t.kind !== 'robot' && t.kind !== 'absent' && t.kind !== 'empty') {
     extra = `<button class="quiet" title="Mute">${icon(t.muted ? 'volume_off' : 'volume_up')}</button>`;
   }
-  return `<figure class="${classes.join(' ')}" data-seat="${seat}"><div class="shot">${picture}${avatar}<span class="caption">${caption}</span>${name}</div><div class="controls">${controls}</div>${extra}</figure>`;
+  return `<figure class="${classes.join(' ')}"><div class="shot">${picture}${avatar}<span class="caption">${caption}</span>${name}</div><div class="controls">${controls}</div>${extra}</figure>`;
 }
 
 function hand(seat, s) {

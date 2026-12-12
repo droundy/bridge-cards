@@ -54,7 +54,8 @@ struct Envelope {
 
 /// The request in `text`, if it is about video rather than the game.
 pub(crate) fn parse(text: &str) -> Option<Request> {
-    if text.len() > LONGEST {
+    // Nearly every message is a game action, so skip the parse for those.
+    if text.len() > LONGEST || !text.contains("\"Video\"") {
         return None;
     }
     serde_json::from_str::<Envelope>(text).ok().map(|e| e.video)
@@ -82,9 +83,15 @@ fn send(to: &WsSender, message: &Value) {
     to.send(Message::Text(message.to_string().into())).ok();
 }
 
-/// Who is in the call, as it is told to `to`, with the servers to connect
-/// through if `to` is in it too.
-fn peers(g: &GameState<WsSender>, to: &WsSender, relay: Option<&Relay>) -> Value {
+/// Who is in the call, as it is told to `to`, with the servers (`ice`) to
+/// connect through if `to` is in it too.
+fn peers(list: &Value, to: &WsSender, ice: &Value) -> Value {
+    let ice_servers = if to.video.is_some() { ice } else { &json!([]) };
+    json!({ "video": "peers", "peers": list, "ice_servers": ice_servers })
+}
+
+/// Everyone who is in the call.
+fn peer_list(g: &GameState<WsSender>) -> Value {
     let peers = [Seat::North, Seat::East, Seat::South, Seat::West]
         .into_iter()
         .filter_map(|seat| {
@@ -102,24 +109,26 @@ fn peers(g: &GameState<WsSender>, to: &WsSender, relay: Option<&Relay>) -> Value
             }))
         })
         .collect::<Vec<_>>();
-    let ice_servers = match relay {
-        Some(relay) if to.video.is_some() => relay.ice_servers(),
-        _ => json!([]),
-    };
-    json!({ "video": "peers", "peers": peers, "ice_servers": ice_servers })
+    Value::Array(peers)
+}
+
+fn ice_servers(relay: Option<&Relay>) -> Value {
+    relay.map_or_else(|| json!([]), Relay::ice_servers)
 }
 
 /// Tells one player who is in the call.
 pub(crate) fn send_peers(g: &GameState<WsSender>, seat: Seat, relay: Option<&Relay>) {
     if let Some(to) = &g.connections[seat] {
-        send(to, &peers(g, to, relay));
+        send(to, &peers(&peer_list(g), to, &ice_servers(relay)));
     }
 }
 
 /// Tells everyone at the table who is in the call.
 pub(crate) fn send_peers_to_all(g: &GameState<WsSender>, relay: Option<&Relay>) {
+    let list = peer_list(g);
+    let ice = ice_servers(relay);
     for to in g.connections.iter().flatten() {
-        send(to, &peers(g, to, relay));
+        send(to, &peers(&list, to, &ice));
     }
 }
 
@@ -153,21 +162,25 @@ pub(crate) fn handle(
                 }
             }
         }
-        Request::Signal { to, data } => {
-            let Some(from) = session(g, seat).map(|s| s.id) else {
-                return;
-            };
-            if let Some(to) = g
-                .connections
-                .iter()
-                .flatten()
-                .find(|c| c.video.as_ref().is_some_and(|s| s.id == to))
-            {
-                send(
-                    to,
-                    &json!({ "video": "signal", "from": from, "data": data }),
-                );
-            }
-        }
+        Request::Signal { to, data } => signal(g, seat, to, &data),
+    }
+}
+
+/// Passes `data` from `seat`, if it is in the call, to the session `to`.  It
+/// changes nothing, so a lock for reading is enough.
+pub(crate) fn signal(g: &GameState<WsSender>, seat: Seat, to: u64, data: &Value) {
+    let Some(from) = session(g, seat).map(|s| s.id) else {
+        return;
+    };
+    if let Some(to) = g
+        .connections
+        .iter()
+        .flatten()
+        .find(|c| c.video.as_ref().is_some_and(|s| s.id == to))
+    {
+        send(
+            to,
+            &json!({ "video": "signal", "from": from, "data": data }),
+        );
     }
 }
