@@ -16,7 +16,7 @@ use super::points_formula::{Sheet, SheetBody};
 use super::{BiddingSystem, Convention, Explanation, Forcing};
 use crate::Bid;
 use bridge_deck::HandValuation;
-use display_as::{format_as, with_template, DisplayAs, HTML};
+use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML};
 use std::collections::BTreeMap;
 use wording::{and, at_least, Text, Word};
 
@@ -42,6 +42,20 @@ struct Natural {
     needs: Text,
 }
 
+/// What partner needs to go on from an invitation that the judgement makes.
+struct Invite {
+    /// The auction, with the opponents passing.
+    auction: FormattedString<HTML>,
+    /// What its suit is, where the auction stands for several that differ
+    /// only in it.
+    suit: Option<FormattedString<HTML>>,
+    game: FormattedString<HTML>,
+    /// The least own count with which partner goes on.
+    count: String,
+    /// What is counted.
+    counted: &'static str,
+}
+
 /// A booklet on a bidding system.
 pub struct Booklet {
     system: BiddingSystem,
@@ -52,6 +66,9 @@ pub struct Booklet {
     /// What the table says about how it bids.
     explanations: Vec<Explanation>,
     natural: Vec<Natural>,
+    /// What partner needs to go on from an invitation that the judgement
+    /// makes.
+    invites: Vec<Invite>,
     /// The points sheet, for a system whose robots weigh contested calls by
     /// it ([`Convention::Judged`]).
     points: Option<Sheet>,
@@ -95,7 +112,12 @@ impl Booklet {
             invitations: meanings.invites,
             explanations: table.explanations().to_vec(),
             natural: naturals(&table),
-            points: table.entries().iter().any(|e| matches!(e, Convention::Judged { .. })).then(Sheet::new),
+            invites: invites(&table),
+            points: table
+                .entries()
+                .iter()
+                .any(|e| matches!(e, Convention::Judged { .. }))
+                .then(Sheet::new),
         }
     }
 }
@@ -147,6 +169,97 @@ fn naturals(table: &Convention) -> Vec<Natural> {
     }
     naturals.sort_by_key(|n| n.bids[0]);
     naturals
+}
+
+/// The invitations that the judgement makes of the kinds that people know:
+/// 1NT – 2NT, and the opener's three of a major after a raise to two.  What
+/// partner needs to go on is the middle of what their calls show, which
+/// differs by seat, so it is said for first seat with the opponents passing.
+/// The two majors share a line when they need the same.
+fn invites(table: &Convention) -> Vec<Invite> {
+    use bridge_deck::Suit::{Hearts, Spades};
+    let html = |bid: Bid| format_as!(HTML, bid).into_string();
+    let write = |bids: &[Bid], with: &dyn Fn(Bid) -> String| {
+        let calls: Vec<String> = bids
+            .iter()
+            .filter(|&&b| b != Bid::Pass)
+            .map(|&b| with(b))
+            .collect();
+        html_text(calls.join(" – "))
+    };
+    let counted = |short: bool| match short {
+        true => "high card points and short suits",
+        false => "high card points",
+    };
+    let major = |bid: Bid| match bid {
+        Bid::Suit(level, _) => format!("{level}M"),
+        bid => html(bid),
+    };
+    let raise = |suit| {
+        vec![
+            Bid::Suit(1, suit),
+            Bid::Pass,
+            Bid::Suit(2, suit),
+            Bid::Pass,
+            Bid::Suit(3, suit),
+        ]
+    };
+    // What each auction invites to, and whether it counts short suits, and the
+    // count that partner needs.
+    let found = |bids: &[Bid]| {
+        let Some(Convention::Judging {
+            call, situation, ..
+        }) = table.refine(bids)
+        else {
+            return None;
+        };
+        let invitation = situation.invitation_by(call)?;
+        let count = super::points_formula::in_eighths(invitation.threshold);
+        Some((invitation.game, invitation.strain.is_some(), count))
+    };
+    let mut invites = Vec::new();
+    let notrump = [Bid::NT(1), Bid::Pass, Bid::NT(2)];
+    if let Some((game, short, count)) = found(&notrump) {
+        let suit = None;
+        invites.push(Invite {
+            auction: write(&notrump, &html),
+            suit,
+            game: html_text(html(game)),
+            count,
+            counted: counted(short),
+        });
+    }
+    let (hearts, spades) = (raise(Hearts), raise(Spades));
+    match (found(&hearts), found(&spades)) {
+        (Some((game, short, count)), Some((_, _, other))) if count == other => {
+            invites.push(Invite {
+                auction: write(&hearts, &major),
+                suit: Some(html_text("M is ♥ or ♠".to_string())),
+                game: html_text(major(game)),
+                count,
+                counted: counted(short),
+            });
+        }
+        (hearts_found, spades_found) => {
+            for (bids, found) in [(&hearts, hearts_found), (&spades, spades_found)] {
+                if let Some((game, short, count)) = found {
+                    invites.push(Invite {
+                        auction: write(bids, &html),
+                        suit: None,
+                        game: html_text(html(game)),
+                        count,
+                        counted: counted(short),
+                    });
+                }
+            }
+        }
+    }
+    invites
+}
+
+/// Text that is already HTML.
+fn html_text(text: String) -> FormattedString<HTML> {
+    FormattedString::from_formatted(text)
 }
 
 #[cfg(test)]
@@ -300,14 +413,14 @@ mod tests {
         let rules = "<h3>When the opponents have only passed</h3>";
         let sheets = html(BiddingSystem::Sheets);
         assert!(!sheets.contains(rules));
-        assert!(sheets.contains("<h3>Judgement</h3>"));
+        assert!(sheets.contains("<h3>Passing, bidding and competing</h3>"));
         let html = html(BiddingSystem::Sayc);
         let explained = words(&html[html.find(rules).expect("no contract rules")..]);
         assert!(
             explained.contains("a game in notrump or a major needs 25 points"),
             "{explained}"
         );
-        assert!(explained.contains("Judgement\n"), "{explained}");
+        assert!(explained.contains("Passing, bidding and competing\n"), "{explained}");
     }
 
     #[test]

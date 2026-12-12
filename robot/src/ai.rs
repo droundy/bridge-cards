@@ -1602,20 +1602,23 @@ impl Convention {
             Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, situation } => {
+            Convention::Judging { call, situation, .. } => {
+                // The judgement is how the robot chooses, not a convention a
+                // player knows by name, so only an invitation has a heading.
                 let (min, max) = self.bounds();
+                if let Some(invitation) = situation.invitation_by(*call) {
+                    return format_as!(HTML,
+                        "<strong>Invites " invitation.game "</strong><br/>"
+                        suit_ranges(&min, &max) ""
+                        invitation.asks()
+                    );
+                }
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
-                } else if situation.invites(*call) {
-                    "It invites game: partner goes on with the better half of the hands partner might hold."
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
-                format_as!(HTML,
-                    "<strong>" the_name "</strong><br/>"
-                    suit_ranges(&min, &max) ""
-                    what
-                )
+                format_as!(HTML, suit_ranges(&min, &max) "" what)
             }
             Convention::Contracted {
                 the_name, reason, ..
@@ -2326,73 +2329,35 @@ impl Convention {
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
     fn add_judged_bids(&mut self) {
         self.explain(Explanation::new(
-            "Judgement",
+            "Passing, bidding and competing",
             [
-                "When somebody has bid, a pass or a natural bid in a suit or notrump, up to \
-              game or of a slam, that nothing else describes is a matter of \
-              judgement: of those calls, the hand makes the one that it expects to gain the \
-              most IMPs over passing.  It bids notrump with any hand, and a suit where it \
-              holds six cards, or eight with the fewest that partner has shown.  Over \
-              partner's forcing bid, or below game once your side has forced to it, it \
-              weighs only games and slams.  Where it may not pass but would rather, there or when a \
-              pass would let the opponents play, it bids the game or slam that gains most of those \
-              that make more often than not, or leaves the call to the rest of the system.  \
-              Over a forcing bid, when nothing else in the system fits, it does not pass \
-              but makes its bid below game that gains most.",
-                "It counts by the points sheet, for each of two hundred hands that it deals \
-              partner from the cards you do not hold, each fitting what partner's calls and \
-              the opponents' have shown; the chances and the scores are the means over them.  \
-              For a contract of ours in a suit: our two hands' high card points; your short \
-              suits, a doubleton 1½, a singleton 3 and a void 4½, each less one for each \
-              trump you hold fewer than four, and never below nothing; one more for each of \
-              partner's trumps beyond three; and each side suit that the calls have shown \
-              partner to have at most one card of, counted as your own are, by partner's \
-              trumps.  At notrump: our two hands' high card points.  For theirs: 40 less our \
-              high card points, and in a suit, one less for each trump of a stack, more than \
-              half of our trumps in their suit in one hand.  Each count, set against the \
-              thresholds of each number of tricks, those of fewer than seven included, gives \
-              the chances of each number of tricks, and so the score of our contract and of \
-              letting theirs be played.  Their contract counts without its overtricks, since \
-              they would show the strength that takes them by bidding on.  Partner's contract counts as ours does, and a bid in \
-              its strain takes the same tricks as it.  A game or slam of ours that fails counts as \
-              doubled, once the opponents have shown any strength.  Passing a doubled contract \
-              counts it doubled where the double would stay: when it is theirs, or when your \
-              pass ends the auction.",
-                "For a slam, count as for slams on the points sheet, which takes off honours \
-              that are not protected or that the other hand could ruff anyway.  Never bid a \
-              small slam when the opponents can surely cash two tricks, whatever partner holds \
-              of what has been shown, nor a grand slam when they can cash one.  A small slam \
-              is weighed by what it gains over the game in its strain, and a grand slam by \
-              what it gains over the small slam, and neither is bid unless it makes at least \
-              two times in five.",
-                "What a judged bid shows is read from a thousand deals of the auction, made \
-              knowing none of the bidder's cards: the hands in them with which the judgement \
-              would make it.  It shows their fewest to most high card points, and the \
-              judgement makes it only with a hand within them; if no hand in the deals makes \
-              it, it shows only its length.",
-                "When partner's judged bid is below game and the next opponent passes, you weigh \
-              passing it against raising it in its strain up to game, by the IMPs that each \
-              raise is expected to gain, with a game that fails doubled as above.  Of the \
-              hands dealt partner from the cards you do not hold, only those with which the \
-              judgement would make partner's bid are counted, with more dealt while they are \
-              few; where the bid shows only its length, all of them are counted.  Each is counted with yours as \
-              above, from your seat, and the two hands' trumps are the fit.  Your pass or \
-              raise shows nothing more.",
-                "Raising partner's suit or notrump short of game, when you could have passed and \
-              partner's bid was not itself judged, invites.  Partner goes on to game with a hand whose own count in that strain, \
-              its high card points and in a suit its short suits as above, is at least that of the middle one of the hands partner might hold by the calls so far, \
-              and otherwise passes.  The judgement weighs the raise as partner will answer it.",
-                "It does not double.  It leaves to the other bids the pass that would end the \
-              auction with the opponents' contract not doubled, where a double may be better, \
-              and auctions in which our side has redoubled.",
-            ]
-            .map(String::from)
-            .into_iter()
-            .chain([format!(
-                "It would rather make its contracts than gain the most: it counts a contract \
-              of ours that goes down {} IMPs worse than its score.",
-                compete::CAUTION
-            )]),
+                "When somebody has bid and no page describes your call, the robots choose \
+              between passing and a natural bid in a suit or notrump, up to game, or of a \
+              slam: the one that they expect to score best against passing.  They bid \
+              notrump with any hand, and a suit where they hold six cards, or eight with the \
+              fewest that partner has shown.  The chances come from the points sheet below.  \
+              A bid is made only with a hand whose high card points are among those that it \
+              shows, so that partner can rely on what it says.",
+                "Over partner's forcing bid, or below game once your side has forced to it, \
+              only games and slams are weighed.  Where they may not pass but would rather, \
+              there or when a pass would let the opponents play, they bid the game or slam that \
+              gains most of those that make more often than not, or leave the call to the \
+              rest of the system.  Over a forcing bid, when nothing else in the system fits, \
+              they do not pass but make the best bid below game.",
+                "A slam is bid only when it makes at least two times in five.  A small slam is \
+              weighed by what it gains over the game in its strain, and a grand slam by what \
+              it gains over the small slam.  They never bid a small slam when the opponents \
+              can surely cash two tricks, whatever partner holds of what has been shown, nor \
+              a grand slam when they can cash one.",
+                "Raising partner's suit or notrump short of game, when you could have passed, \
+              invites partner to bid game: see Invitations below.",
+                "They do not double.  A pass that would end the auction with the opponents' \
+              contract not doubled, where a double may be better, and auctions in which our \
+              side has redoubled, are left to the rest of the system.",
+                "They would rather make their contracts than score the most: they count a \
+              contract of ours that goes down as somewhat worse than its score, so that they \
+              go down less often.",
+            ],
         ));
         let calls: Vec<String> = std::iter::once("P$".to_string())
             .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
