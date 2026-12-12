@@ -576,14 +576,16 @@ table {
 }
 
 /* With the pictures hidden, only the names are left, by the buttons that
-   mute. */
-.pictures-hidden .seattile:not(.panel) .shot {
+   mute.  The prompts and the way in have no picture either, only words. */
+.pictures-hidden .seattile .shot,
+.seattile.panel .shot {
     aspect-ratio: auto;
     overflow: visible;
     background: none;
 }
 
-.pictures-hidden .seattile .avatar {
+.pictures-hidden .seattile .avatar,
+.seattile.panel .avatar {
     display: none;
 }
 
@@ -591,19 +593,13 @@ table {
     display: none;
 }
 
-.pictures-hidden .seattile .shot .name {
+.pictures-hidden .seattile .shot .name,
+.seattile.panel .shot .name {
     position: static;
     padding: 0;
     color: inherit;
     background: none;
     text-align: center;
-}
-
-/* The prompts and the way in have no picture, only words. */
-.seattile.panel .shot {
-    aspect-ratio: auto;
-    overflow: visible;
-    background: none;
 }
 
 /* A seat that nobody is in the call from is dimmer than one that is. */
@@ -615,18 +611,10 @@ table {
     font-style: italic;
 }
 
-.seattile.panel .avatar {
-    display: none;
-}
-
 /* Above the words, since there is no picture for it to be on. */
 .seattile.panel .shot .name {
-    position: static;
     padding: 0 0 0.2rem;
-    color: inherit;
-    background: none;
     font-weight: bold;
-    text-align: center;
 }
 
 .seattile.panel .caption {

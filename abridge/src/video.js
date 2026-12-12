@@ -170,15 +170,27 @@ var video = (function () {
         remove_tile(c.tile);
     }
 
+    // Removes the tiles of `tiles` that `keep` does not want.
+    function prune(tiles, keep) {
+        for (const [key, tile] of Array.from(tiles)) {
+            if (!keep(key, tile)) {
+                remove_tile(tile);
+                tiles.delete(key);
+            }
+        }
+    }
+
     function remove_tile(tile) {
         return_name(tile);
         tile.figure.remove();
     }
 
+    const SEATS = ['north', 'west', 'east', 'south'];
+
     // The seat this page is for, which is the end of its address.
     function my_seat() {
         const seat = location.pathname.split('/').filter(Boolean).pop() || '';
-        return ['north', 'east', 'south', 'west'].find(s => s === seat.toLowerCase());
+        return SEATS.find(s => s === seat.toLowerCase());
     }
 
     function make_tile() {
@@ -287,9 +299,7 @@ var video = (function () {
         function show() {
             const off = silenced.has(person);
             c.sound.muted = off;
-            mute.classList.toggle('off', off);
-            mute.innerHTML = icon(off ? 'volume_off' : 'volume_up');
-            mute.title = (off ? 'Unmute ' : 'Mute ') + c.name;
+            set_switch(mute, 'volume_up', 'volume_off', !off, (off ? 'Unmute ' : 'Mute ') + c.name);
         }
         mute.classList.add('quiet');
         show();
@@ -588,10 +598,15 @@ var video = (function () {
 
     // A round button for something I can turn on and off, in red while it is off.
     function switch_button(on_icon, off_icon, on, title, onclick) {
-        const b = button('', onclick, title);
+        const b = button('', onclick);
+        set_switch(b, on_icon, off_icon, on, title);
+        return b;
+    }
+
+    function set_switch(b, on_icon, off_icon, on, title) {
         b.innerHTML = icon(on ? on_icon : off_icon);
         b.classList.toggle('off', !on);
-        return b;
+        b.title = title;
     }
 
     function enabled(kind) {
@@ -664,31 +679,37 @@ var video = (function () {
         bar.replaceChildren();
         mine.controls.replaceChildren();
         mine.figure.classList.toggle('panel', !stream);
-        const controls = stream ? bar : mine.controls;
-        if (!stream) {
-            const names = peers.map(name_of);
-            const join_button = button(joining ? 'Starting…'
-                : names.length ? 'Join video with ' + names.join(', ') : 'Join video', join);
-            join_button.disabled = joining;
-            controls.append(join_button);
-            return;
+        if (stream) {
+            show_call_bar(bar);
+        } else {
+            show_join_button(mine.controls);
         }
+    }
+
+    function show_join_button(controls) {
+        const names = peers.map(name_of);
+        const join_button = button(joining ? 'Starting…'
+            : names.length ? 'Join video with ' + names.join(', ') : 'Join video', join);
+        join_button.disabled = joining;
+        controls.append(join_button);
+    }
+
+    function show_call_bar(bar) {
         if (enabled('audio') !== null) {
-            controls.append(switch_button('mic', 'mic_off', enabled('audio'),
+            bar.append(switch_button('mic', 'mic_off', enabled('audio'),
                 enabled('audio') ? 'Mute my microphone' : 'Unmute my microphone',
                 () => toggle('audio')));
         }
         if (enabled('video') !== null) {
-            controls.append(switch_button('videocam', 'videocam_off', enabled('video'),
+            bar.append(switch_button('videocam', 'videocam_off', enabled('video'),
                 enabled('video') ? 'Turn my camera off' : 'Turn my camera on',
                 () => toggle('video')));
         }
-        controls.append(switch_button('visibility', 'visibility_off', !hidden,
+        bar.append(switch_button('visibility', 'visibility_off', !hidden,
             hidden ? 'Show video' : 'Hide video', () => hide_pictures(!hidden)));
-        const end = button('', leave, 'Leave video');
-        end.innerHTML = icon('call_end');
+        const end = switch_button('call_end', 'call_end', true, 'Leave video', leave);
         end.classList.add('leave');
-        controls.append(end);
+        bar.append(end);
     }
 
     // Asks, by someone's seat, whether to let them in.
@@ -721,19 +742,14 @@ var video = (function () {
     function show_fillers(occupied) {
         const wanted = new Map();
         if (stream) {
-            for (const seat of ['north', 'west', 'east', 'south']) {
+            for (const seat of SEATS) {
                 if (occupied.has(seat)) { continue; }
                 const hand = document.getElementById(seat);
                 const name = hand && hand.querySelector('.name');
                 if (name) { wanted.set(seat, name.classList.contains('robot') ? 'robot' : 'absent'); }
             }
         }
-        for (const [seat, tile] of Array.from(fillers)) {
-            if (wanted.get(seat) !== tile.kind) {
-                remove_tile(tile);
-                fillers.delete(seat);
-            }
-        }
+        prune(fillers, (seat, tile) => wanted.get(seat) === tile.kind);
         for (const [seat, kind] of wanted) {
             let tile = fillers.get(seat);
             if (!tile) {
@@ -785,12 +801,7 @@ var video = (function () {
                 }
             }
         }
-        for (const [call, tile] of Array.from(asking)) {
-            if (!wanted.has(call)) {
-                remove_tile(tile);
-                asking.delete(call);
-            }
-        }
+        prune(asking, call => wanted.has(call));
         show_fillers(occupied);
     }
 
