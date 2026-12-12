@@ -8,17 +8,15 @@
     <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
+<script src="/video.js"></script>
 <script type="text/javascript">
     var ws_protocol = 'ws://';
     if (location.protocol == 'https:') {
         ws_protocol = 'wss://';
     }
-    var ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
-    console.log('did websocket');
-
-    ws.onopen = function () {
-        console.log('connected');
-    };
+    var ws;
+    // Whether the socket is a replacement for one that was lost during a call.
+    var reconnecting = false;
     // Which sections the player last left open, by id, so that they stay
     // that way when the page is replaced.
     var open_sections = {};
@@ -27,27 +25,60 @@
             open_sections[event.target.id] = event.target.open;
         }
     }, true);
-    ws.onmessage = function (event) {
+    function got_message(event) {
+        // The server sends the page as HTML, and what it has to say about
+        // video as JSON.
+        if (event.data.startsWith('{')) {
+            video.receive(JSON.parse(event.data));
+            return;
+        }
         console.log('got html data');
         document.getElementById('main').innerHTML = event.data;
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
         note_finished_hand();
-    };
-    ws.onclose = function (event) {
+        video.updated();
+        note_turn(true);
+    }
+    function lost_connection(event) {
         console.log('disconnected');
         if (event.code == 4000) {
             // The table closed for inactivity, so wait for the player to come back.
+            video.stop();
             document.getElementById('main').innerHTML =
                 '<p>' + event.reason + ' <a href="">Sit down again</a></p>';
+        } else if (video.active()) {
+            // Reloading would end the call, so only replace the socket.
+            video.disconnected();
+            reconnecting = true;
+            setTimeout(connect, 2000);
         } else {
             location.reload();
         }
-    };
-    function send_message(action) {
-        ws.send(action);
     }
+    function connect() {
+        ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
+        ws.onopen = function () {
+            console.log('connected');
+            if (reconnecting) {
+                reconnecting = false;
+                // A turn may have come while the socket was lost.
+                was_my_turn = false;
+                video.reconnected();
+            }
+        };
+        ws.onmessage = got_message;
+        ws.onclose = lost_connection;
+    }
+    function send_message(action) {
+        // While the socket is being replaced there is nobody to tell.
+        if (ws.readyState === WebSocket.OPEN) {
+            ws.send(action);
+        }
+    }
+    video.attach(send_message);
+    connect();
     // The last hand that was finished here, which the robots can be asked
     // about even after the table has redealt.  Their answer is shown outside
     // of #main, which the server replaces, and is worked out here in the
@@ -96,6 +127,84 @@
     function show_robots(row, step) {
         robots.postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
+    // Whether it was the player's turn in the table as last drawn.
+    var was_my_turn = false;
+    // The bell for the player's turn is one element that is kept, which a
+    // browser lets play once the player has done something on the page.
+    var bell = new Audio('/your-play.mp3');
+    bell.preload = 'auto';
+    function unlock_bell() {
+        bell.muted = true;
+        bell.play().then(function () {
+            bell.pause();
+            bell.currentTime = 0;
+            bell.muted = false;
+            ['click', 'keydown', 'touchstart'].forEach(function (name) {
+                document.removeEventListener(name, unlock_bell, true);
+            });
+        }).catch(function () { bell.muted = false; });
+    }
+    ['click', 'keydown', 'touchstart'].forEach(function (name) {
+        document.addEventListener(name, unlock_bell, true);
+    });
+    // Rings the bell, and says in a notification if they have asked for that
+    // and are not looking at the page, when it becomes the player's turn.
+    // `may_say` is false for the table as first drawn, which the player is
+    // looking at.
+    function note_turn(may_say) {
+        var board = document.querySelector('#main .board');
+        var kind = board && board.dataset.myTurn;
+        if (may_say && kind && !was_my_turn) {
+            bell.currentTime = 0;
+            bell.play().catch(function (e) { console.log('bell:', e); });
+            if (notices_wanted() && away()) {
+                try {
+                    var notice = new Notification('Your turn to ' + kind, {
+                        body: seat_title.trim() + ', at ' + decodeURIComponent(location.pathname.split('/')[1] || ''),
+                        tag: 'your-turn',
+                    });
+                    notice.onclick = function () { window.focus(); notice.close(); };
+                } catch (e) {
+                    console.log('notification:', e);
+                }
+            }
+        }
+        was_my_turn = !!kind;
+        mark_title();
+    }
+    // Whether the player is not looking at the page: on another tab or window.
+    function away() {
+        return document.hidden || !document.hasFocus();
+    }
+    // The title the page was given, which says it is the player's turn while
+    // they are away and it is, so that it shows on the tab among the others.
+    var seat_title = document.title;
+    function mark_title() {
+        document.title = was_my_turn && away() ? '\u25cf Your turn \u2013 ' + seat_title.trim() : seat_title;
+    }
+    ['visibilitychange', 'focus', 'blur'].forEach(function (name) {
+        window.addEventListener(name, mark_title);
+    });
+    function notices_wanted() {
+        return 'Notification' in window && Notification.permission === 'granted';
+    }
+    // The browser is asked, once, about notifications, at the player's first
+    // click or key press, since it will not ask on its own, and a page that
+    // asks as soon as it loads is not trusted.  What it answers is what they
+    // get, and they can change it in the browser's settings for the site.
+    function ask_for_notices() {
+        ['click', 'keydown', 'touchstart'].forEach(function (name) {
+            document.removeEventListener(name, ask_for_notices, true);
+        });
+        if ('Notification' in window && Notification.permission === 'default' &&
+            localStorage.getItem('asked about notices') !== 'yes') {
+            localStorage.setItem('asked about notices', 'yes');
+            Notification.requestPermission();
+        }
+    }
+    ['click', 'keydown', 'touchstart'].forEach(function (name) {
+        document.addEventListener(name, ask_for_notices, true);
+    });
     var timer;
     function sendname() {
         window.clearTimeout(timer);
@@ -105,7 +214,7 @@
             let value = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
             document.cookie = value;
             console.log('setting cookie to', document.cookie, value);
-            ws.send(JSON.stringify({ "Name": name }));
+            send_message(JSON.stringify({ "Name": name }));
         }, 1000);
     }
 </script>
@@ -113,11 +222,15 @@
 <body>
     <button class="robots" onclick="window.open(window.location.origin + window.location.pathname + '/robot','newwindow', 'width=300,height=250')">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
+    <section id="video" hidden></section>
+    <div id="video-bar"></div>
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
+        // A page that was reloaded while hidden may have missed its turn.
+        note_turn(document.hidden);
     </script>
 </body>
 

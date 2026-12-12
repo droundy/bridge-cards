@@ -36,7 +36,7 @@ pub const STRAINS: [Option<Suit>; 5] =
     [Some(Suit::Clubs), Some(Suit::Diamonds), Some(Suit::Hearts), Some(Suit::Spades), None];
 
 /// The seats in the order that the data lists them.
-pub const SEATS: [Seat; 4] = [Seat::South, Seat::West, Seat::North, Seat::East];
+pub const SEATS: [Seat; 4] = Seat::ALL;
 
 /// The contract that a strain is played in: its game.
 fn game_in(strain: Option<Suit>) -> Bid {

@@ -15,6 +15,7 @@ async fn serve() -> (SocketAddr, AppState) {
     let app = AppState {
         tables: TableMap::default(),
         table_updates,
+        relay: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -642,7 +643,7 @@ async fn a_websocket_takes_its_seat_with_its_name() {
 #[tokio::test]
 async fn the_robots_files_are_sent_only_when_they_change() {
     let (addr, _) = serve().await;
-    for path in ["/robot.js", "/compare-worker.js"] {
+    for path in ["/robot.js", "/compare-worker.js", "/video.js"] {
         let (head, body) = get(addr, path).await;
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
         assert!(!body.is_empty(), "{path}");
@@ -689,4 +690,231 @@ async fn a_finished_hand_is_in_the_page() {
     let (_, body) = get(addr, "/t/south").await;
     let again = body.split_once("data-game=\"").expect("data-game").1;
     assert_eq!(sent, unescape(again.split_once('"').unwrap().0));
+}
+
+/// The next message to `client` that is about video, passing over the pages
+/// of the table, which are redrawn as the call changes.
+async fn video_message(client: &mut Client) -> serde_json::Value {
+    loop {
+        let message = recv(client).await;
+        let text = message.to_text().unwrap();
+        // The page's script tells video from the table by this.
+        if text.starts_with('{') {
+            return serde_json::from_str(text).unwrap();
+        }
+    }
+}
+
+/// The next page of the table sent to `client` that has `needle` in it.
+async fn page_with(client: &mut Client, needle: &str) -> String {
+    for _ in 0..20 {
+        let message = recv(client).await;
+        let text = message.to_text().unwrap();
+        if !text.starts_with('{') && text.contains(needle) {
+            return text.to_string();
+        }
+    }
+    panic!("no page with {needle}");
+}
+
+async fn ask(client: &mut Client, request: serde_json::Value) {
+    let request = serde_json::json!({ "Video": request });
+    client
+        .send(tungstenite::Message::text(request.to_string()))
+        .await
+        .unwrap();
+}
+
+/// Joins the call, and returns the number the server gives `client`.
+async fn join(client: &mut Client, secret: &str) -> u64 {
+    let call = format!("{secret}'s call");
+    ask(
+        client,
+        serde_json::json!({ "Join": { "secret": secret, "call": call } }),
+    )
+    .await;
+    let joined = video_message(client).await;
+    assert_eq!("joined", joined["video"]);
+    joined["id"].as_u64().unwrap()
+}
+
+/// The seats in the call, as `client` is told next.
+async fn in_call(client: &mut Client) -> Vec<String> {
+    let message = video_message(client).await;
+    assert_eq!("peers", message["video"], "{message}");
+    message["peers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["seat"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn players_in_a_call_can_reach_each_other() {
+    let (addr, _app) = serve().await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut north = connect(addr, "t/north/ws").await;
+    // North's arrival redrew South's table.
+    recv(&mut south).await;
+
+    let south_id = join(&mut south, "south's secret").await;
+    assert_eq!(vec!["south"], in_call(&mut south).await);
+    // Those not in the call hear who is.
+    assert_eq!(vec!["south"], in_call(&mut north).await);
+    let north_id = join(&mut north, "north's secret").await;
+    assert!(south_id < north_id, "a later joiner has a larger number");
+    assert_eq!(vec!["south", "north"], in_call(&mut north).await);
+    assert_eq!(vec!["south", "north"], in_call(&mut south).await);
+
+    let data = serde_json::json!({ "candidate": "anything at all" });
+    ask(
+        &mut north,
+        serde_json::json!({ "Signal": { "to": south_id, "data": data } }),
+    )
+    .await;
+    let signal = video_message(&mut south).await;
+    assert_eq!("signal", signal["video"]);
+    assert_eq!(north_id, signal["from"].as_u64().unwrap());
+    assert_eq!(data, signal["data"]);
+
+    ask(&mut north, serde_json::json!("Leave")).await;
+    assert_eq!(vec!["south"], in_call(&mut north).await);
+    assert_eq!(vec!["south"], in_call(&mut south).await);
+}
+
+#[tokio::test]
+async fn taking_a_seat_does_not_take_its_place_in_the_call() {
+    let (addr, _app) = serve().await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut north = connect(addr, "t/north/ws").await;
+    recv(&mut south).await;
+    let south_id = join(&mut south, "south's secret").await;
+    in_call(&mut south).await;
+    in_call(&mut north).await;
+    join(&mut north, "north's secret").await;
+    in_call(&mut south).await;
+    let message = video_message(&mut north).await;
+    let known_by = |message: &serde_json::Value| {
+        let south = message["peers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["seat"] == "south")
+            .expect("South is not in the call");
+        ["person", "call"].map(|key| south[key].as_str().unwrap().to_string())
+    };
+    let first = known_by(&message);
+    for known in &first {
+        assert!(!known.contains("secret"), "a secret was passed on: {known}");
+    }
+
+    // Someone else takes South's seat, and is not in the call.
+    let mut other = connect(addr, "t/south/ws").await;
+    recv(&mut north).await;
+    assert_eq!(vec!["north"], in_call(&mut north).await);
+    assert_eq!(vec!["north"], in_call(&mut other).await);
+    // The connection that was there can no longer say anything.
+    ask(
+        &mut south,
+        serde_json::json!({ "Signal": { "to": south_id + 1, "data": 1 } }),
+    )
+    .await;
+    ask(
+        &mut south,
+        serde_json::json!({ "Join": { "secret": "south's secret", "call": "x" } }),
+    )
+    .await;
+
+    // Joining, the newcomer is told apart from who was there before.
+    join(&mut other, "another secret").await;
+    let message = video_message(&mut north).await;
+    assert_eq!("peers", message["video"], "{message}");
+    let theirs = known_by(&message);
+    assert_ne!(first[0], theirs[0]);
+    assert_ne!(first[1], theirs[1]);
+
+    // Hanging up leaves the call.
+    drop(other);
+    recv(&mut north).await;
+    assert_eq!(vec!["north"], in_call(&mut north).await);
+
+    // The tab that was there at first, back on a new socket, is known as the
+    // same person in the same call, so that North keeps its connection.
+    let mut back = connect(addr, "t/south/ws").await;
+    recv(&mut north).await;
+    // Everyone is told again who is in the call, since someone came.
+    assert_eq!(vec!["north"], in_call(&mut north).await);
+    in_call(&mut back).await;
+    join(&mut back, "south's secret").await;
+    assert_eq!(first, known_by(&video_message(&mut north).await));
+}
+
+#[tokio::test]
+async fn setting_up_video_is_not_a_move_in_the_game() {
+    let (addr, app) = serve().await;
+    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let (mut robot, asked) = robot_tab(addr).await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let id = join(&mut south, "secret").await;
+    in_call(&mut south).await;
+    ask(
+        &mut south,
+        serde_json::json!({ "Signal": { "to": id, "data": 1 } }),
+    )
+    .await;
+    assert_eq!("signal", video_message(&mut south).await["video"]);
+    // The robot was asked nothing for any of that.
+    assert_eq!(asked, game.read().await.robot_asked);
+    send(&mut south, &Action::ToggleCountForMe).await;
+    assert!(!recv(&mut south).await.to_text().unwrap().starts_with('{'));
+    drop(robot.close(None).await);
+}
+
+/// Each seat has a tile in its hand that the page's script puts a picture
+/// in, once the player is in the call.
+#[tokio::test]
+async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
+    let (addr, _app) = serve().await;
+    let (_, body) = get(addr, "/t/south").await;
+    // Everyone has a tile of their own to join from, and nobody else's.
+    assert!(body.contains("class=\"seattile mine\""), "{body}");
+    assert_eq!(1, body.matches("class=\"seattile ").count());
+
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut north = connect(addr, "t/north/ws").await;
+    join(&mut south, "south's secret").await;
+    let page = page_with(&mut south, "seattile absent\" data-seat=\"north\"").await;
+    assert_eq!(4, page.matches("class=\"seattile ").count(), "{page}");
+    // The name is on the tile, and the cards are in a box beside it.
+    assert!(page.contains("</figure><div class=\"cards\">"), "{page}");
+    in_call(&mut north).await;
+    join(&mut north, "north's secret").await;
+    page_with(&mut south, "seattile peer\" data-seat=\"north\"").await;
+    // Not being in the call, North sees only their own tile.
+    ask(&mut north, serde_json::json!("Leave")).await;
+    for _ in 0..20 {
+        let page = page_with(&mut north, "class=\"seattile mine\"").await;
+        if page.matches("class=\"seattile ").count() == 1 {
+            return;
+        }
+    }
+    panic!("North was left seeing everyone's tile");
+}
+
+/// The page says, for the script that tells the player, whether it is their
+/// turn and to do what.
+#[tokio::test]
+async fn the_page_says_when_it_is_your_turn() {
+    let (addr, app) = serve().await;
+    let game = app.tables.entry("t".into()).clone();
+    let turn = game.read().await.turn().expect("somebody is to bid");
+    let page_of = |seat: Seat| format!("/t/{}", seat.long_name());
+    let (_, body_of_turn) = get(addr, &page_of(turn)).await;
+    assert!(
+        body_of_turn.contains("data-my-turn=\"bid\""),
+        "{body_of_turn}"
+    );
+    let (_, other) = get(addr, &page_of(turn.next())).await;
+    assert!(!other.contains("data-my-turn"), "{other}");
 }

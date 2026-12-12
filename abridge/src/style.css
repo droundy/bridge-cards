@@ -461,6 +461,374 @@ table {
     left: 3em;
 }
 
+/* The sound of the video call is played by elements in here, which are never
+   shown. */
+#video {
+    display: none;
+}
+
+/* Each player in the call is in their hand: to the left of North's and
+   South's cards, and above West's and East's, which have no room to spare on
+   a phone. */
+.hand:has(> .seattile) {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.4rem;
+}
+
+.hand > .seattile {
+    flex: none;
+    margin: 0;
+}
+
+#west:has(> .seattile),
+#east:has(> .seattile) {
+    flex-direction: column;
+    align-items: center;
+}
+
+.seattile {
+    margin: 0.15rem 0;
+    width: clamp(3.5rem, 18vw, 6.5rem);
+    font-size: 11px;
+    text-align: center;
+}
+
+/* The square for a picture, an icon where there is none, and a name on it. */
+.seattile .shot {
+    position: relative;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: 0.4rem;
+    background: #3c4043;
+}
+
+.seattile video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    /* How far in the player has zoomed, which is done here and not by the
+       camera, so that it works for every browser. */
+    transform: scale(var(--zoom, 1));
+}
+
+.seattile video[hidden],
+.pictures-hidden .seattile video {
+    display: none;
+}
+
+.seattile .avatar {
+    position: absolute;
+    inset: 0 0 1.2rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #9aa0a6;
+}
+
+.seattile .avatar svg {
+    width: 60%;
+    height: 60%;
+}
+
+.seattile video:not([hidden]) ~ .avatar {
+    display: none;
+}
+
+/* While a camera is off, the picture of the player that was kept, or else the
+   icon, is shown, and not the black that it sends. */
+.seattile.off video {
+    display: none;
+}
+
+body:not(.pictures-hidden) .seattile.off video ~ .avatar {
+    display: flex;
+}
+
+.seattile.photo .avatar {
+    inset: 0;
+    background: var(--photo) center / cover;
+}
+
+.seattile.photo .avatar svg {
+    display: none;
+}
+
+.seattile.snap .shot {
+    animation: snap 0.4s ease-out;
+}
+
+@keyframes snap {
+    from { filter: brightness(3); }
+    to { filter: none; }
+}
+
+/* The name of the player, which the server wrote in their hand and the page
+   moves here, along the bottom. */
+.seattile .shot .name {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 0.5rem 0.3rem 0.1rem;
+    max-height: 100%;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    line-height: 1.15;
+    /* A very long name is cut off after three lines. */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    text-align: left;
+    color: white;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+}
+
+.seattile .shot .name .emoji {
+    display: none;
+}
+
+/* What is wrong, in the middle, or for a tile of words, what the words are. */
+.seattile .caption {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.3rem;
+    text-align: center;
+    color: white;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.seattile .caption:empty {
+    display: none;
+}
+
+/* With the pictures hidden, only the names are left, by the buttons that
+   mute.  The prompts and the way in have no picture either, only words. */
+.pictures-hidden .seattile .shot,
+.seattile.panel .shot {
+    aspect-ratio: auto;
+    overflow: visible;
+    background: none;
+}
+
+.pictures-hidden .seattile .avatar,
+.seattile.panel .avatar {
+    display: none;
+}
+
+.pictures-hidden .seattile:not(.panel) .caption {
+    display: none;
+}
+
+.pictures-hidden .seattile .shot .name,
+.seattile.panel .shot .name {
+    position: static;
+    padding: 0;
+    color: inherit;
+    background: none;
+    text-align: center;
+}
+
+/* A seat that nobody is in the call from is dimmer than one that is. */
+.seattile.absent .shot {
+    opacity: 0.6;
+}
+
+.seattile .shot .name.empty {
+    font-style: italic;
+}
+
+/* Above the words, since there is no picture for it to be on. */
+.seattile.panel .shot .name {
+    padding: 0 0 0.2rem;
+    font-weight: bold;
+}
+
+.seattile.panel .caption {
+    position: static;
+    padding: 0 0 0.2rem;
+    background: none;
+}
+
+/* Before the player is in the call, their picture is faintly behind the
+   words. */
+.seattile.panel.mine.photo {
+    background-image: linear-gradient(rgba(60, 64, 67, 0.8), rgba(60, 64, 67, 0.8)),
+        var(--photo);
+    background-size: cover;
+    background-position: center;
+}
+
+.seattile.mine video {
+    transform: scale(calc(var(--zoom, 1) * -1), var(--zoom, 1));
+}
+
+/* The controls of each player in the call are with their picture, as in a
+   video call: round buttons, red while a switch is off, and a red one to
+   leave.  The others get a button to mute them, on their picture or by itself
+   where there is none to show.  Mine, once I am in, are in a bar along the
+   bottom of the window, with room left under the page to read what it covers. */
+.seattile {
+    position: relative;
+}
+
+.seattile .controls:empty,
+.hand > .cards:not(:has(*)) {
+    display: none;
+}
+
+.seattile .controls {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.2rem;
+    margin-top: 0.15rem;
+}
+
+#video-bar {
+    position: fixed;
+    bottom: 0.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    gap: 0.6rem;
+    padding: 0.4rem 0.7rem;
+    border-radius: 2rem;
+    background: rgba(32, 33, 36, 0.92);
+    box-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.4);
+}
+
+#video-bar:empty {
+    display: none;
+}
+
+body:has(#video-bar button) {
+    padding-bottom: 4.5rem;
+}
+
+.seattile button,
+#video-bar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 1.9rem;
+    height: 1.9rem;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: #3c4043;
+    color: white;
+    cursor: pointer;
+}
+
+#video-bar button {
+    width: 2.6rem;
+    height: 2.6rem;
+}
+
+#video-bar input[type="range"] {
+    width: 5rem;
+    margin: 0;
+}
+
+#video-bar svg {
+    width: 24px;
+    height: 24px;
+}
+
+.seattile button:hover,
+#video-bar button:hover {
+    background: #5f6368;
+}
+
+.seattile button.off,
+#video-bar button.off {
+    background: #ea4335;
+}
+
+.seattile button.leave,
+#video-bar button.leave {
+    width: 3.6rem;
+    border-radius: 1.3rem;
+    background: #ea4335;
+}
+
+.seattile button.leave:hover,
+.seattile button.off:hover,
+#video-bar button.leave:hover,
+#video-bar button.off:hover {
+    background: #c5221f;
+}
+
+/* Where there is no picture yet, a rounded square the size of one holds the
+   words and buttons, which are not icons. */
+.seattile.panel {
+    box-sizing: border-box;
+    aspect-ratio: 1;
+    padding: 0.25rem;
+    border-radius: 0.4rem;
+    background: #3c4043;
+    color: white;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.seattile button:not(:has(svg)) {
+    width: auto;
+    height: auto;
+    min-height: 1.6rem;
+    padding: 0.2rem 0.5rem;
+    border-radius: 0.6rem;
+    background: #1a73e8;
+    white-space: normal;
+    line-height: 1.2;
+    font-size: 11px;
+}
+
+.seattile button.quiet {
+    position: absolute;
+    top: 0.2rem;
+    right: 0.2rem;
+    width: 1.6rem;
+    height: 1.6rem;
+    opacity: 0.8;
+}
+
+.seattile button.quiet:hover {
+    opacity: 1;
+}
+
+.pictures-hidden .seattile button.quiet,
+.seattile video[hidden] ~ button.quiet {
+    position: relative;
+    top: auto;
+    right: auto;
+}
+
+.seattile.asking .caption {
+    font-weight: bold;
+}
+
+/* Whoever is speaking, by their picture and, in case it is hidden, their
+   name. */
+.seattile.speaking .shot {
+    box-shadow: 0 0 0 0.2rem var(--alert);
+}
+
+.pictures-hidden .seattile.speaking .name {
+    color: var(--alert);
+    font-weight: bold;
+}
+
 /* What the robots made of the last hand, under the board. */
 #compare {
     clear: both;
