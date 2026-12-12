@@ -190,7 +190,7 @@ fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     let mut changed = false;
     if g.ai.is_some() {
         for seat in Seat::ALL {
-            if g.connections[seat].is_none() && !matches!(g.names[seat], PlayerName::Robot(_)) {
+            if g.connections[seat].is_none() && !g.names[seat].is_robot() {
                 g.names[seat] = PlayerName::Robot(random_name());
                 changed = true;
             }
@@ -252,6 +252,8 @@ async fn ws_connected(
         }
     });
 
+    // How many signals for video this connection may still send.
+    let mut allowance = video::Allowance::new();
     // Whether this connection still holds its seat, which a newer one may have taken.
     let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
 
@@ -280,9 +282,11 @@ async fn ws_connected(
             match request {
                 // Signals only pass along, and there are many of them.
                 video::Request::Signal { to, data } => {
-                    let g = game.read().await;
-                    if ours(&g.connections[seat]) {
-                        video::signal(&g, seat, to, &data);
+                    if allowance.spend(text.len(), std::time::Instant::now()) {
+                        let g = game.read().await;
+                        if ours(&g.connections[seat]) {
+                            video::signal(&g, seat, to, &data);
+                        }
                     }
                 }
                 request => {
@@ -419,13 +423,18 @@ fn may_act_for(g: &GameState<WsSender>, myseat: Option<Seat>, seat: Seat) -> boo
 }
 
 /// Sends each player their page.
-pub(crate) fn send_player_pages(g: &GameState<WsSender>) {
+fn send_player_pages(g: &GameState<WsSender>) {
     for seat in Seat::ALL {
-        if let Some(s) = &g.connections[seat] {
-            let pp = Player { seat, game: g };
-            let msg = format_as!(HTML, "" pp);
-            s.send(Message::Text(msg.into_string().into())).ok();
-        }
+        send_player_page(g, seat);
+    }
+}
+
+/// Sends the player at `seat`, if there is one, their page.
+pub(crate) fn send_player_page(g: &GameState<WsSender>, seat: Seat) {
+    if let Some(s) = &g.connections[seat] {
+        let pp = Player { seat, game: g };
+        let msg = format_as!(HTML, "" pp);
+        s.send(Message::Text(msg.into_string().into())).ok();
     }
 }
 
@@ -474,15 +483,15 @@ impl<'a> Player<'a> {
     /// of their own when there is a call to see them in.
     fn tile(&self, seat: Seat) -> SeatTile {
         let kind = if seat == self.seat {
-            Some("mine")
+            Some(TileKind::Mine)
         } else if !video::in_call(self.game, self.seat) {
             None
         } else if video::in_call(self.game, seat) {
-            Some("peer")
-        } else if matches!(self.game.names[seat], PlayerName::Robot(_)) {
-            Some("robot")
+            Some(TileKind::Peer)
+        } else if self.game.names[seat].is_robot() {
+            Some(TileKind::Robot)
         } else {
-            Some("absent")
+            Some(TileKind::Absent)
         };
         SeatTile {
             name: self.get_name(seat),
@@ -500,29 +509,50 @@ impl<'a> Player<'a> {
     }
 }
 
-/// The top of a hand: the name at a seat, on a tile for a picture when `kind`
-/// says what is there (`mine`, a `peer` in the call, a `robot`, or someone
-/// `absent` from it), and then the opening of the `cards` that the hand
-/// goes on to hold, which the hand closes.  The page's script puts the picture
-/// and the buttons in the tile, and keeps them across the redrawing that
-/// replaces it.
+/// What is at a seat, as a tile for a picture shows it.
+#[derive(Clone, Copy)]
+enum TileKind {
+    /// The player's own.
+    Mine,
+    /// Someone in the call.
+    Peer,
+    /// A robot's.
+    Robot,
+    /// Someone who is not in the call, or nobody.
+    Absent,
+}
+
+impl TileKind {
+    /// What the page's styles and script know it by.
+    fn class(self) -> &'static str {
+        match self {
+            TileKind::Mine => "mine",
+            TileKind::Peer => "peer",
+            TileKind::Robot => "robot",
+            TileKind::Absent => "absent",
+        }
+    }
+
+    /// The outline of the icon on a tile that has no picture.
+    fn avatar(self) -> &'static str {
+        match self {
+            // Material Symbols "smart_toy".
+            TileKind::Robot => "M160-360q-50 0-85-35t-35-85q0-50 35-85t85-35v-80q0-33 23.5-56.5T240-760h120q0-50 35-85t85-35q50 0 85 35t35 85h120q33 0 56.5 23.5T800-680v80q50 0 85 35t35 85q0 50-35 85t-85 35v160q0 33-23.5 56.5T720-120H240q-33 0-56.5-23.5T160-200v-160Zm200-80q25 0 42.5-17.5T420-500q0-25-17.5-42.5T360-560q-25 0-42.5 17.5T300-500q0 25 17.5 42.5T360-440Zm240 0q25 0 42.5-17.5T660-500q0-25-17.5-42.5T600-560q-25 0-42.5 17.5T540-500q0 25 17.5 42.5T600-440ZM360-280h240q17 0 28.5-11.5T640-320q0-17-11.5-28.5T600-360H360q-17 0-28.5 11.5T320-320q0 17 11.5 28.5T360-280Zm-120 80h480v-480H240v480Zm240-240Z",
+            // Material Symbols "person".
+            _ => "M480-480q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113t-113 47ZM160-240v-32q0-34 17.5-62.5T224-378q62-31 126-46.5T480-440q66 0 130 15.5T736-378q29 15 46.5 43.5T800-272v32q0 33-23.5 56.5T720-160H240q-33 0-56.5-23.5T160-240Zm80 0h480v-32q0-11-5.5-20T700-306q-54-27-109-40.5T480-360q-56 0-111 13.5T260-306q-9 5-14.5 14t-5.5 20v32Zm240-320q33 0 56.5-23.5T560-640q0-33-23.5-56.5T480-720q-33 0-56.5 23.5T400-640q0 33 23.5 56.5T480-560Zm0-80Zm0 400Z",
+        }
+    }
+}
+
+/// The top of a hand: the name at a seat, on a tile for a picture when there
+/// is a `kind` of tile, and then the opening of the `cards` that the hand
+/// goes on to hold, which the hand closes.  The page's script puts the
+/// picture and the buttons in the tile, and keeps them across the redrawing
+/// that replaces it.
 struct SeatTile {
     name: IsMe<PlayerName>,
     seat: Seat,
-    kind: Option<&'static str>,
-}
-
-impl SeatTile {
-    /// The outline of the icon on a tile that has no picture.
-    fn avatar(&self) -> &'static str {
-        if self.kind == Some("robot") {
-            // Material Symbols "smart_toy".
-            "M160-360q-50 0-85-35t-35-85q0-50 35-85t85-35v-80q0-33 23.5-56.5T240-760h120q0-50 35-85t85-35q50 0 85 35t35 85h120q33 0 56.5 23.5T800-680v80q50 0 85 35t35 85q0 50-35 85t-85 35v160q0 33-23.5 56.5T720-120H240q-33 0-56.5-23.5T160-200v-160Zm200-80q25 0 42.5-17.5T420-500q0-25-17.5-42.5T360-560q-25 0-42.5 17.5T300-500q0 25 17.5 42.5T360-440Zm240 0q25 0 42.5-17.5T660-500q0-25-17.5-42.5T600-560q-25 0-42.5 17.5T540-500q0 25 17.5 42.5T600-440ZM360-280h240q17 0 28.5-11.5T640-320q0-17-11.5-28.5T600-360H360q-17 0-28.5 11.5T320-320q0 17 11.5 28.5T360-280Zm-120 80h480v-480H240v480Zm240-240Z"
-        } else {
-            // Material Symbols "person".
-            "M480-480q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113t-113 47ZM160-240v-32q0-34 17.5-62.5T224-378q62-31 126-46.5T480-440q66 0 130 15.5T736-378q29 15 46.5 43.5T800-272v32q0 33-23.5 56.5T720-160H240q-33 0-56.5-23.5T160-240Zm80 0h480v-32q0-11-5.5-20T700-306q-54-27-109-40.5T480-360q-56 0-111 13.5T260-306q-9 5-14.5 14t-5.5 20v32Zm240-320q33 0 56.5-23.5T560-640q0-33-23.5-56.5T480-720q-33 0-56.5 23.5T400-640q0 33 23.5 56.5T480-560Zm0-80Zm0 400Z"
-        }
-    }
+    kind: Option<TileKind>,
 }
 #[with_template("[%" "%]" "seat-tile.html")]
 impl DisplayAs<HTML> for SeatTile {}

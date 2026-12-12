@@ -4,7 +4,7 @@ match self.kind {
         %]<div class="cards">[% self.name %][%
     }
     Some(kind) => {
-        %]<figure class="seattile [% kind %]" data-seat="[% self.seat.long_name() %]"><div class="shot">[% self.name %]<div class="avatar"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="[% self.avatar() %]"/></svg></div><span class="caption"></span></div><div class="controls"></div></figure><div class="cards">[%
+        %]<figure class="seattile [% kind.class() %]" data-seat="[% self.seat.long_name() %]"><div class="shot">[% self.name %]<div class="avatar"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="[% kind.avatar() %]"/></svg></div><span class="caption"></span></div><div class="controls"></div></figure><div class="cards">[%
     }
 }
 %]

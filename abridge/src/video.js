@@ -214,7 +214,7 @@ var video = (function () {
         picture.hidden = true;
         return {
             figure: null, picture: picture, controls: controls, extras: [], zoom: 1,
-            caption: '', panel: false, asking: false, speaking: false, quiet: HOLD,
+            panel: false, asking: false, speaking: false, quiet: HOLD,
             // What its controls were last made from, so as not to make them again.
             key: null,
         };
@@ -308,14 +308,14 @@ var video = (function () {
 
     // For a browser that will not start someone's sound until asked to.
     function offer_sound(tile, sound) {
-        if (tile.ask) { return; }
-        tile.ask = button('Play sound', () => {
+        if (tile.extras.some(e => e.classList.contains('ask'))) { return; }
+        const ask = button('Play sound', () => {
             sound.play().catch(e => console.log('video:', e));
-            tile.ask.remove();
-            tile.extras = tile.extras.filter(e => e !== tile.ask);
-            tile.ask = null;
+            ask.remove();
+            tile.extras = tile.extras.filter(e => e !== ask);
         });
-        tile.extras.push(tile.ask);
+        ask.classList.add('ask');
+        tile.extras.push(ask);
     }
 
     function send_my_tracks(pc) {
@@ -405,8 +405,7 @@ var video = (function () {
             clearTimeout(c.retry);
             if (pc.connectionState === 'connected') {
                 next(c, () => tune(c));
-                say_whether_watching(c);
-                say_zoom(c);
+                say_state(c);
             }
             // Look for another way through, as after changing networks.
             if (pc.connectionState === 'failed' && c.calls) { pc.restartIce(); }
@@ -443,8 +442,7 @@ var video = (function () {
         } catch (e) {
             console.log('video:', e);
         }
-        say_whether_watching(c);
-        say_zoom(c);
+        say_state(c);
         if (!c.calls) { return; }
         if (c.pc.signalingState === 'have-local-offer') {
             // No answer came, so say it again.
@@ -466,12 +464,15 @@ var video = (function () {
                 }
             } else if (data.candidate) {
                 await c.pc.addIceCandidate(data.candidate);
-            } else if (data.watching !== undefined) {
-                c.watching = data.watching;
-                await tune(c);
-            } else if (data.zoom !== undefined) {
-                c.tile.zoom = clamp_zoom(data.zoom);
-                render();
+            } else {
+                if (data.zoom !== undefined) {
+                    c.tile.zoom = clamp_zoom(data.zoom);
+                    if (c.tile.figure) { c.tile.figure.style.setProperty('--zoom', c.tile.zoom); }
+                }
+                if (data.watching !== undefined && data.watching !== c.watching) {
+                    c.watching = data.watching;
+                    await tune(c);
+                }
             }
         });
     }
@@ -553,26 +554,28 @@ var video = (function () {
         }
     }
 
-    function say_zoom(c) {
-        signal(c.id, { zoom: zoom });
+    // What the other end should know about my picture: whether I am looking
+    // at theirs, and how far in mine is zoomed.
+    function say_state(c) {
+        signal(c.id, { watching: !hidden, zoom: zoom });
     }
 
-    function set_zoom(z) {
+    // Moving the slider zooms my own picture at once, and the others are told
+    // when it is let go.
+    function set_zoom(z, done) {
         zoom = clamp_zoom(z);
-        localStorage.setItem('video zoom', zoom);
-        for (const c of connections.values()) { say_zoom(c); }
+        if (done) {
+            localStorage.setItem('video zoom', zoom);
+            for (const c of connections.values()) { say_state(c); }
+        }
         render();
-    }
-
-    function say_whether_watching(c) {
-        signal(c.id, { watching: !hidden });
     }
 
     // Hides the pictures, or shows them again.  The sound goes on.
     function hide_pictures(hide) {
         hidden = hide;
         localStorage.setItem('video hidden', hide ? 'yes' : 'no');
-        for (const c of connections.values()) { say_whether_watching(c); }
+        for (const c of connections.values()) { say_state(c); }
         render();
     }
 
@@ -610,6 +613,13 @@ var video = (function () {
         return b;
     }
 
+    // A round button with an icon.
+    function icon_button(name, title, onclick) {
+        const b = button('', onclick, title);
+        b.innerHTML = icon(name);
+        return b;
+    }
+
     // A round button for something I can turn on and off, in red while it is off.
     function switch_button(on_icon, off_icon, on, title, onclick) {
         const b = button('', onclick);
@@ -637,7 +647,6 @@ var video = (function () {
     // drew at `seat`, if it drew one.  The caption says what is wrong, or for a
     // tile of words, what they are.
     function show_tile(tile, seat, caption) {
-        tile.caption = caption;
         const figure = document.querySelector('#' + seat + ' > .seattile');
         tile.figure = figure;
         if (!figure) { return; }
@@ -695,7 +704,8 @@ var video = (function () {
         slider.step = 0.1;
         slider.value = zoom;
         slider.title = 'Zoom in on my picture';
-        slider.oninput = () => set_zoom(slider.value);
+        slider.oninput = () => set_zoom(slider.value, false);
+        slider.onchange = () => set_zoom(slider.value, true);
         return slider;
     }
 
@@ -709,11 +719,11 @@ var video = (function () {
             bar.append(switch_button('videocam', 'videocam_off', enabled('video'),
                 enabled('video') ? 'Turn my camera off' : 'Turn my camera on',
                 () => toggle('video')));
+            bar.append(zoom_slider());
         }
-        if (enabled('video') !== null) { bar.append(zoom_slider()); }
         bar.append(switch_button('visibility', 'visibility_off', !hidden,
             hidden ? 'Show video' : 'Hide video', () => hide_pictures(!hidden)));
-        const end = switch_button('call_end', 'call_end', true, 'Leave video', leave);
+        const end = icon_button('call_end', 'Leave video', leave);
         end.classList.add('leave');
         bar.append(end);
     }

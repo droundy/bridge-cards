@@ -252,6 +252,11 @@ impl PlayerName {
         !matches!(self, PlayerName::Human(_))
     }
 
+    /// Whether this is a robot's name.
+    pub fn is_robot(&self) -> bool {
+        matches!(self, PlayerName::Robot(_))
+    }
+
     /// The name of a human player.
     pub fn human_name(&self) -> Option<&str> {
         match self {

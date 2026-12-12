@@ -15,7 +15,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Longer messages than this are not about setting up video.
@@ -34,25 +33,23 @@ pub(crate) struct Session {
     /// once it has left the call, so that the others know whether what they
     /// are connected to is still there.  Nobody else can claim it either.
     call: String,
-    /// How much this session may still ask the server to pass along.
-    allowance: Arc<Mutex<Allowance>>,
 }
 
-/// How many bytes of signals a session may send in one go, and how many more
-/// each second.  A call takes under 100 kB to set up with everyone, so this
-/// is generous, and it stops a seat from filling another's queue, since
+/// How many bytes of signals a connection may send in one go, and how many
+/// more each second.  A call takes under 100 kB to set up with everyone, so
+/// this is generous, and it stops a seat from filling another's queue, since
 /// signals are dropped when it runs out (the browsers say them again).
 const BURST: f64 = 256.0 * 1024.0;
 const PER_SECOND: f64 = 64.0 * 1024.0;
 
 #[derive(Debug)]
-struct Allowance {
+pub(crate) struct Allowance {
     left: f64,
     at: Instant,
 }
 
 impl Allowance {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Allowance {
             left: BURST,
             at: Instant::now(),
@@ -60,7 +57,7 @@ impl Allowance {
     }
 
     /// Whether `bytes` may be sent at `now`, spending them if so.
-    fn spend(&mut self, bytes: usize, now: Instant) -> bool {
+    pub(crate) fn spend(&mut self, bytes: usize, now: Instant) -> bool {
         let earned = now.saturating_duration_since(self.at).as_secs_f64() * PER_SECOND;
         self.left = (self.left + earned).min(BURST);
         self.at = now;
@@ -102,10 +99,7 @@ pub(crate) fn parse(text: &str) -> Option<Request> {
 
 /// What others know a secret by, which does not give it away.
 fn public(secret: &str) -> String {
-    Sha256::digest(secret.as_bytes())[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    format!("{:x}", Sha256::digest(secret.as_bytes()))[..16].to_string()
 }
 
 fn session(g: &GameState<WsSender>, seat: Seat) -> Option<&Session> {
@@ -183,29 +177,45 @@ pub(crate) fn handle(
                 id,
                 person: public(&secret),
                 call: public(&call),
-                allowance: Arc::new(Mutex::new(Allowance::new())),
             });
             send(connection, &json!({ "video": "joined", "id": id }));
             g.touch();
-            // Who is in the call is drawn in the pages, as tiles.
-            crate::send_player_pages(g);
+            send_call_pages(g, seat);
             send_peers_to_all(g, relay);
         }
         Request::Leave => {
             if let Some(connection) = &mut g.connections[seat] {
                 if connection.video.take().is_some() {
-                    crate::send_player_pages(g);
+                    send_call_pages(g, seat);
                     send_peers_to_all(g, relay);
                 }
             }
         }
-        Request::Signal { to, data } => signal(g, seat, to, &data),
+        // Signals change nothing, and are passed along by `signal`.
+        Request::Signal { .. } => {}
     }
 }
 
-/// Passes `data` from `seat`, if it is in the call and has not sent too much,
-/// to the session `to`.  It changes nothing, so a lock for reading is enough.
+/// Redraws the tiles of the pages that show who is in the call: those of the
+/// players in it, and of `seat`, who has just joined or left.  The others
+/// see only their own tile, which does not change.
+fn send_call_pages(g: &GameState<WsSender>, seat: Seat) {
+    for s in Seat::ALL {
+        if s == seat || in_call(g, s) {
+            crate::send_player_page(g, s);
+        }
+    }
+}
+
+/// Passes `data` from `seat`, if it is in the call, to the session `to`.  It
+/// changes nothing, so a lock for reading is enough.
 pub(crate) fn signal(g: &GameState<WsSender>, seat: Seat, to: u64, data: &Value) {
+    #[derive(serde::Serialize)]
+    struct Signal<'a> {
+        video: &'static str,
+        from: u64,
+        data: &'a Value,
+    }
     let Some(from) = session(g, seat) else {
         return;
     };
@@ -217,12 +227,12 @@ pub(crate) fn signal(g: &GameState<WsSender>, seat: Seat, to: u64, data: &Value)
     else {
         return;
     };
-    let text = json!({ "video": "signal", "from": from.id, "data": data }).to_string();
-    let allowed = from
-        .allowance
-        .lock()
-        .is_ok_and(|mut left| left.spend(text.len(), Instant::now()));
-    if allowed {
+    let signal = Signal {
+        video: "signal",
+        from: from.id,
+        data,
+    };
+    if let Ok(text) = serde_json::to_string(&signal) {
         to.send(Message::Text(text.into())).ok();
     }
 }
