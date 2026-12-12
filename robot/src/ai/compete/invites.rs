@@ -3,8 +3,8 @@
 //! Passing partner's contract, not doubled, was open, so raising it short of game asks
 //! partner to go on (unless partner's bid was the judgement's own, whose
 //! raises are weighed by the IMPs they gain): partner bids game with a hand
-//! whose own count in that strain ([`own_count`]: its high-card points, and
-//! at a suit its short suits) is at least the median of the hands that
+//! whose own abridge points in that strain ([`own_count`]: its high-card
+//! points, and at a suit its short suits) are at least the median of the hands that
 //! partner's calls have shown, and otherwise passes.  Nothing about the
 //! hands that make the raise is needed, so a player can do the same at the
 //! table.  The judgement weighs such a raise, for each of partner's hands,
@@ -19,8 +19,8 @@ use crate::ai::points_formula::own_count;
 pub(crate) struct Invitation {
     /// The suit raised, or notrump.
     pub(crate) strain: Option<Suit>,
-    /// Partner goes on with a hand whose [`own_count`] in `strain` is at
-    /// least this: whole and half points often tie with the middle hand, and
+    /// Partner goes on with a hand whose own abridge points ([`own_count`]) in
+    /// `strain` are at least this: whole and half points often tie with the middle hand, and
     /// leaving the ties out would leave far more than half behind.
     pub(crate) threshold: f64,
     /// The game that partner goes on to.
@@ -29,10 +29,13 @@ pub(crate) struct Invitation {
 
 impl Invitation {
     /// What partner does with the invitation, as a player can follow it.
-    pub(crate) fn asks(&self) -> String {
+    /// `defined` is whether the text it goes in has already said what
+    /// abridge points (AP) are.
+    pub(crate) fn asks(&self, defined: bool) -> String {
         let count = if self.strain.is_some() { "high card points and short suits" } else { "high card points" };
+        let points = if defined { "AP" } else { "abridge points (AP)" };
         format!(
-            "Partner goes on to game with a count of at least {} ({count}), the middle of what partner might hold; with less, partner passes.",
+            "Partner goes on to game with at least {} {points} in their own hand ({count}), the middle of what partner might hold; with less, partner passes.",
             crate::ai::points_formula::in_eighths(self.threshold)
         )
     }

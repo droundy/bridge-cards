@@ -168,9 +168,9 @@ they are left to the rules.[% } %]</p>
 </tbody>
 </table>
 [% } %][% if !self.invites.is_empty() { %]<h2 id="invitations">Invitations</h2>
-<p>A raise of partner's suit or of notrump, short of game, invites partner to bid game, when you could have passed and partner's bid was one that a page describes. Partner goes on to game with a hand whose own count is at least that of the middle one of the hands that their calls show, and otherwise passes. A hand's own count is its high card points and, in a suit, its short suits, counted as on the points sheet below. The counts here are for first seat, with the opponents passing; they differ a little from other seats, and the advice says the count for the auction you are in.</p>
+<p>A raise of partner's suit or of notrump, short of game, invites partner to bid game, when you could have passed and partner's bid was one that a page describes. Partner goes on to game with a hand whose own abridge points (AP) are at least those of the middle one of the hands that their calls show, and otherwise passes. A hand's own AP are its high card points and, in a suit, its short suits, counted as on the points sheet below. The AP here are for first seat, with the opponents passing; they differ a little from other seats, and the advice says the AP for the auction you are in.</p>
 <table>
-<thead><tr><th>Auction</th><th>Invites</th><th>Partner goes on with a count of at least</th></tr></thead>
+<thead><tr><th>Auction</th><th>Invites</th><th>Partner goes on with at least this many AP</th></tr></thead>
 <tbody>[% for invite in self.invites.iter() { %]
 <tr><th>[% invite.auction %][% if let Some(suit) = &invite.suit { %] <span class="alt">([% suit %])</span>[% } %]</th><td>[% invite.game %]</td><td>[% invite.count %] ([% invite.counted %])</td></tr>[% } %]
 </tbody>
