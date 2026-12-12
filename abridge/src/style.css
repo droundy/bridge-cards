@@ -508,6 +508,9 @@ table {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    /* How far in the player has zoomed, which is done here and not by the
+       camera, so that it works for every browser. */
+    transform: scale(var(--zoom, 1));
 }
 
 .seattile video[hidden],
@@ -624,7 +627,7 @@ table {
 }
 
 .seattile.mine video {
-    transform: scaleX(-1);
+    transform: scale(calc(var(--zoom, 1) * -1), var(--zoom, 1));
 }
 
 /* The controls of each player in the call are with their picture, as in a
@@ -691,6 +694,11 @@ body:has(#video-bar button) {
 #video-bar button {
     width: 2.6rem;
     height: 2.6rem;
+}
+
+#video-bar input[type="range"] {
+    width: 5rem;
+    margin: 0;
 }
 
 #video-bar svg {

@@ -61,6 +61,16 @@ var video = (function () {
     // Whether I have asked not to be shown anyone, and so not to be sent
     // their pictures.
     let hidden = localStorage.getItem('video hidden') === 'yes';
+    // How much I have zoomed in on my own picture, which is how the others
+    // show it: they scale it in their pages, so it works with any camera.
+    const MOST_ZOOM = 3;
+    let zoom = clamp_zoom(localStorage.getItem('video zoom'));
+
+    // What to make of a zoom, which may be anything that was sent.
+    function clamp_zoom(z) {
+        z = Number(z);
+        return Number.isFinite(z) ? Math.min(MOST_ZOOM, Math.max(1, z)) : 1;
+    }
 
     function supported() {
         return !!(window.RTCPeerConnection && navigator.mediaDevices &&
@@ -203,7 +213,7 @@ var video = (function () {
         // Until there is a picture to show.
         picture.hidden = true;
         return {
-            figure: null, picture: picture, controls: controls, extras: [],
+            figure: null, picture: picture, controls: controls, extras: [], zoom: 1,
             caption: '', panel: false, asking: false, speaking: false, quiet: HOLD,
             // What its controls were last made from, so as not to make them again.
             key: null,
@@ -396,6 +406,7 @@ var video = (function () {
             if (pc.connectionState === 'connected') {
                 next(c, () => tune(c));
                 say_whether_watching(c);
+                say_zoom(c);
             }
             // Look for another way through, as after changing networks.
             if (pc.connectionState === 'failed' && c.calls) { pc.restartIce(); }
@@ -433,6 +444,7 @@ var video = (function () {
             console.log('video:', e);
         }
         say_whether_watching(c);
+        say_zoom(c);
         if (!c.calls) { return; }
         if (c.pc.signalingState === 'have-local-offer') {
             // No answer came, so say it again.
@@ -457,6 +469,9 @@ var video = (function () {
             } else if (data.watching !== undefined) {
                 c.watching = data.watching;
                 await tune(c);
+            } else if (data.zoom !== undefined) {
+                c.tile.zoom = clamp_zoom(data.zoom);
+                render();
             }
         });
     }
@@ -536,6 +551,17 @@ var video = (function () {
         } else if (message.video === 'signal') {
             receive_signal(message.from, message.data);
         }
+    }
+
+    function say_zoom(c) {
+        signal(c.id, { zoom: zoom });
+    }
+
+    function set_zoom(z) {
+        zoom = clamp_zoom(z);
+        localStorage.setItem('video zoom', zoom);
+        for (const c of connections.values()) { say_zoom(c); }
+        render();
     }
 
     function say_whether_watching(c) {
@@ -618,6 +644,7 @@ var video = (function () {
         figure.classList.toggle('panel', tile.panel);
         figure.classList.toggle('asking', tile.asking);
         figure.classList.toggle('speaking', tile.speaking);
+        figure.style.setProperty('--zoom', tile.zoom);
         figure.querySelector('.caption').textContent = caption;
         const shot = figure.querySelector('.shot');
         if (tile.picture.parentNode !== shot) {
@@ -659,6 +686,19 @@ var video = (function () {
         controls.append(join_button);
     }
 
+    // How far in to zoom on my picture, for the others and for me.
+    function zoom_slider() {
+        const slider = document.createElement('input');
+        slider.type = 'range';
+        slider.min = 1;
+        slider.max = MOST_ZOOM;
+        slider.step = 0.1;
+        slider.value = zoom;
+        slider.title = 'Zoom in on my picture';
+        slider.oninput = () => set_zoom(slider.value);
+        return slider;
+    }
+
     function show_call_bar(bar) {
         if (enabled('audio') !== null) {
             bar.append(switch_button('mic', 'mic_off', enabled('audio'),
@@ -670,6 +710,7 @@ var video = (function () {
                 enabled('video') ? 'Turn my camera off' : 'Turn my camera on',
                 () => toggle('video')));
         }
+        if (enabled('video') !== null) { bar.append(zoom_slider()); }
         bar.append(switch_button('visibility', 'visibility_off', !hidden,
             hidden ? 'Show video' : 'Hide video', () => hide_pictures(!hidden)));
         const end = switch_button('call_end', 'call_end', true, 'Leave video', leave);
@@ -714,6 +755,7 @@ var video = (function () {
             if (!mine) {
                 mine = make_tile();
             }
+            mine.zoom = zoom;
             const camera = stream && stream.getTracks().find(t => t.kind === 'video');
             if (camera && !mine.shown) {
                 show_picture(mine, camera);
