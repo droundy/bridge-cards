@@ -148,6 +148,12 @@ fn names_are_trimmed_and_kept_short() {
 async fn a_player_changes_their_name_but_not_to_nothing() {
     let (addr, app) = serve().await;
     let game = Arc::clone(&app.tables.entry("t".to_string()));
+    // The page's field takes as many characters as the server keeps.
+    let (_, page) = get(addr, "/t/north").await;
+    assert!(
+        page.contains(&format!("maxlength=\"{}\"", crate::MAX_NAME)),
+        "{page}"
+    );
     let mut north = connect(addr, "t/north/ws").await;
     send(&mut north, &Action::Name("  Ada  ".to_string())).await;
     recv(&mut north).await;

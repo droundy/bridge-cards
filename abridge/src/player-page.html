@@ -270,7 +270,7 @@
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
     <dialog id="name-dialog">
         <form onsubmit="save_name(event)">
-            <label>My name <input id="name-input" maxlength="24" autocomplete="off" spellcheck="false"></label>
+            <label>My name <input id="name-input" maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false"></label>
             <p id="name-error" role="alert" hidden>Please enter a name.</p>
             <div class="buttons">
                 <button type="button" onclick="document.getElementById('name-dialog').close()">Cancel</button>
