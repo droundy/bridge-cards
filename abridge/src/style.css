@@ -5,6 +5,12 @@
     --dummy-background: #d3d3d3;
     --table: lightgreen;
 
+    /* The call's and the dialog's buttons: what ends or turns something off,
+       and what goes ahead. */
+    --danger: #ea4335;
+    --danger-hover: #c5221f;
+    --primary: #1a73e8;
+
     --spades: black;
     --hearts: red;
     --diamonds: #dd8800;
@@ -198,9 +204,9 @@ a.button {
 }
 
 #name-dialog button[type="submit"] {
-    background: #1a73e8;
+    background: var(--primary);
     color: white;
-    border-color: #1a73e8;
+    border-color: var(--primary);
 }
 
 .alert {
@@ -829,19 +835,19 @@ body:has(#video-bar button) {
 
 .seattile button.off,
 #video-bar button.off {
-    background: #ea4335;
+    background: var(--danger);
 }
 
 #video-bar button.leave {
     width: 3.6rem;
     border-radius: 1.3rem;
-    background: #ea4335;
+    background: var(--danger);
 }
 
 .seattile button.off:hover,
 #video-bar button.leave:hover,
 #video-bar button.off:hover {
-    background: #c5221f;
+    background: var(--danger-hover);
 }
 
 /* Where there is no picture yet, a rounded square the size of one holds the
@@ -865,7 +871,7 @@ body:has(#video-bar button) {
     min-height: 1.6rem;
     padding: 0.2rem 0.5rem;
     border-radius: 0.6rem;
-    background: #1a73e8;
+    background: var(--primary);
     white-space: normal;
     line-height: 1.2;
     font-size: 11px;
