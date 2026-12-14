@@ -96,6 +96,41 @@
     function show_robots(row, step) {
         robots.postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
+    // The robots that play for the empty seats, when this page is the one
+    // that has them.  They run in a worker, with a websocket of their own.
+    var robot_player = null;
+    // The page is reloaded when its websocket is lost, which must not stop
+    // the robots, so the tab remembers, by table, that it has them.
+    var robots_key = 'robots ' + location.pathname;
+    function toggle_robots() {
+        if (robot_player) {
+            stop_robots();
+        } else {
+            start_robots();
+        }
+    }
+    function start_robots() {
+        var address = ws_protocol + location.host + location.pathname + '/robot/ws';
+        robot_player = new Worker('/robot-worker.js?' + encodeURIComponent(address), { type: 'module' });
+        robot_player.onmessage = function (event) { stop_robots(event.data.ended); };
+        robot_player.onerror = function () { stop_robots('The robots could not be loaded.'); };
+        sessionStorage.setItem(robots_key, 'yes');
+        show_robots_button();
+    }
+    // Ends the robots, with the reason if they could not go on.
+    function stop_robots(reason) {
+        if (robot_player) { robot_player.terminate(); }
+        robot_player = null;
+        sessionStorage.removeItem(robots_key);
+        show_robots_button(reason);
+    }
+    function show_robots_button(reason) {
+        var button = document.getElementById('robots-button');
+        button.setAttribute('aria-pressed', robot_player !== null);
+        button.title = robot_player
+            ? 'Robots are playing for the empty seats.  Click to stop them.'
+            : (reason || 'Have robots play for the empty seats');
+    }
     var timer;
     function sendname() {
         window.clearTimeout(timer);
@@ -111,13 +146,14 @@
 </script>
 
 <body>
-    <button class="robots" onclick="window.open(window.location.origin + window.location.pathname + '/robot','newwindow', 'width=300,height=250')">Robots</button>
+    <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
+        if (sessionStorage.getItem(robots_key) === 'yes') { start_robots(); }
     </script>
 </body>
 
