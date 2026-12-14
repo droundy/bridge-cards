@@ -350,7 +350,7 @@ button:disabled {
 }
 
 /* While this page has the robots playing for the empty seats. */
-.robots.on {
+.robots[aria-pressed="true"] {
     background: #3a6b3a;
     color: white;
 }

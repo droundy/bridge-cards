@@ -99,40 +99,37 @@
     // The robots that play for the empty seats, when this page is the one
     // that has them.  They run in a worker, with a websocket of their own.
     var robot_player = null;
+    // The page is reloaded when its websocket is lost, which must not stop
+    // the robots, so the tab remembers, by table, that it has them.
+    var robots_key = 'robots ' + location.pathname;
     function toggle_robots() {
         if (robot_player) {
-            robot_player.postMessage({ stop: true });
+            stop_robots();
         } else {
             start_robots();
         }
     }
     function start_robots() {
-        robot_player = new Worker('/robot-worker.js', { type: 'module' });
-        robot_player.onmessage = function (event) {
-            show_robots_state(event.data.state, event.data.reason);
-        };
-        robot_player.onerror = function () {
-            show_robots_state('failed', 'The robots could not be loaded.');
-        };
-        robot_player.postMessage({ start: ws_protocol + location.host + location.pathname + '/robot/ws' });
-        // The page is reloaded when its websocket is lost, which must not
-        // stop the robots, so they are kept for this tab.
-        sessionStorage.setItem('robots', 'yes');
-        show_robots_state('connecting');
+        var address = ws_protocol + location.host + location.pathname + '/robot/ws';
+        robot_player = new Worker('/robot-worker.js?' + encodeURIComponent(address), { type: 'module' });
+        robot_player.onmessage = function (event) { stop_robots(event.data.ended); };
+        robot_player.onerror = function () { stop_robots('The robots could not be loaded.'); };
+        sessionStorage.setItem(robots_key, 'yes');
+        show_robots_button();
     }
-    function show_robots_state(state, reason) {
+    // Ends the robots, with the reason if they could not go on.
+    function stop_robots(reason) {
+        if (robot_player) { robot_player.terminate(); }
+        robot_player = null;
+        sessionStorage.removeItem(robots_key);
+        show_robots_button(reason);
+    }
+    function show_robots_button(reason) {
         var button = document.getElementById('robots-button');
-        var running = state === 'on' || state === 'connecting';
-        button.classList.toggle('on', running);
-        button.setAttribute('aria-pressed', running);
-        button.title = running
+        button.setAttribute('aria-pressed', robot_player !== null);
+        button.title = robot_player
             ? 'Robots are playing for the empty seats.  Click to stop them.'
             : (reason || 'Have robots play for the empty seats');
-        if (!running && robot_player) {
-            robot_player.terminate();
-            robot_player = null;
-            sessionStorage.removeItem('robots');
-        }
     }
     var timer;
     function sendname() {
@@ -156,7 +153,7 @@
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
-        if (sessionStorage.getItem('robots') === 'yes') { start_robots(); }
+        if (sessionStorage.getItem(robots_key) === 'yes') { start_robots(); }
     </script>
 </body>
 
