@@ -249,17 +249,14 @@
     function edit_name() {
         var input = document.getElementById('name-input');
         input.value = my_name();
-        document.getElementById('name-error').hidden = true;
+        input.setCustomValidity('');
         document.getElementById('name-dialog').showModal();
         input.select();
     }
     function save_name(event) {
         event.preventDefault();
+        // The browser has already refused a blank name.
         var name = document.getElementById('name-input').value.trim();
-        if (name.length == 0) {
-            document.getElementById('name-error').hidden = false;
-            return;
-        }
         document.cookie = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
         // The others are not redrawn for a name that has not changed.
         if (name !== my_name()) { send_message(JSON.stringify({ "Name": name })); }
@@ -272,8 +269,7 @@
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
     <dialog id="name-dialog">
         <form onsubmit="save_name(event)">
-            <label>My name <input id="name-input" maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false"></label>
-            <p id="name-error" role="alert" hidden>Please enter a name.</p>
+            <label>My name <input id="name-input" required maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false" oninput="this.setCustomValidity(this.value.trim() ? '' : 'Please enter a name.')"></label>
             <div class="buttons">
                 <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
                 <button type="submit">Save</button>

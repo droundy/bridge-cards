@@ -183,12 +183,6 @@ a.button {
     outline-offset: 1px;
 }
 
-#name-dialog p {
-    margin: 0.5rem 0 0;
-    font-size: small;
-    color: #ea4335;
-}
-
 #name-dialog .buttons {
     display: flex;
     justify-content: flex-end;
