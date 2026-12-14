@@ -349,6 +349,12 @@ button:disabled {
     width: 5em;
 }
 
+/* While this page has the robots playing for the empty seats. */
+.robots.on {
+    background: #3a6b3a;
+    color: white;
+}
+
 .bidhistory {
     margin: 0.25rem;
     font-size: 14px;

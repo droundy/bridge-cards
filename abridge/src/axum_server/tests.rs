@@ -110,14 +110,10 @@ async fn serves_the_pages() {
         PlayerName::Human(_)
     ));
 
-    let (head, _) = get(addr, "/a%20table/south/robot").await;
-    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     // A bad seat is a 404, with a way back to the home page.
-    for path in ["/a%20table/sideways", "/a%20table/sideways/robot"] {
-        let (head, body) = get(addr, path).await;
-        assert!(head.starts_with("HTTP/1.1 404"), "{path}: {head}");
-        assert!(body.contains(r#"href="/""#), "{path} has no link home");
-    }
+    let (head, body) = get(addr, "/a%20table/sideways").await;
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    assert!(body.contains(r#"href="/""#), "the 404 has no link home");
     // Nor does a websocket to a bad seat get upgraded.
     for path in ["a%20table/sideways/ws", "a%20table/sideways/robot/ws"] {
         match tokio_tungstenite::connect_async(ws_url(addr, path)).await {
@@ -642,7 +638,7 @@ async fn a_websocket_takes_its_seat_with_its_name() {
 #[tokio::test]
 async fn the_robots_files_are_sent_only_when_they_change() {
     let (addr, _) = serve().await;
-    for path in ["/robot.js", "/compare-worker.js"] {
+    for path in ["/robot.js", "/compare-worker.js", "/robot-worker.js"] {
         let (head, body) = get(addr, path).await;
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
         assert!(!body.is_empty(), "{path}");
