@@ -60,7 +60,10 @@ var video = (function () {
     const asking = new Map();
     // Whether I have asked not to be shown anyone, and so not to be sent
     // their pictures.
-    let hidden = localStorage.getItem('video hidden') === 'yes';
+    let hidden = false;
+    // An older version remembered this, which left people wondering where the
+    // pictures had gone.
+    localStorage.removeItem('video hidden');
     // How much I have zoomed in on my own picture, which is how the others
     // show it: they scale it in their pages, so it works with any camera.
     const MOST_ZOOM = 3;
@@ -157,6 +160,7 @@ var video = (function () {
 
     function stop() {
         me = null;
+        hidden = false;
         clearInterval(looking);
         close_ears();
         for (const call of Array.from(connections.keys())) { close(call); }
@@ -596,7 +600,6 @@ var video = (function () {
     // Hides the pictures, or shows them again.  The sound goes on.
     function hide_pictures(hide) {
         hidden = hide;
-        localStorage.setItem('video hidden', hide ? 'yes' : 'no');
         for (const c of connections.values()) { say_state(c); }
         render();
     }
