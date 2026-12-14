@@ -129,6 +129,14 @@
     }
     // Whether it was the player's turn in the table as last drawn.
     var was_my_turn = false;
+    // What a browser counts as the player doing something on the page.
+    var GESTURES = ['click', 'keydown', 'touchstart'];
+    function wait_for_gesture(handler) {
+        GESTURES.forEach(function (name) { document.addEventListener(name, handler, true); });
+    }
+    function stop_waiting_for_gesture(handler) {
+        GESTURES.forEach(function (name) { document.removeEventListener(name, handler, true); });
+    }
     // The bell for the player's turn is one element that is kept, which a
     // browser lets play once the player has done something on the page.
     var bell = new Audio('/your-play.mp3');
@@ -139,14 +147,10 @@
             bell.pause();
             bell.currentTime = 0;
             bell.muted = false;
-            ['click', 'keydown', 'touchstart'].forEach(function (name) {
-                document.removeEventListener(name, unlock_bell, true);
-            });
+            stop_waiting_for_gesture(unlock_bell);
         }).catch(function () { bell.muted = false; });
     }
-    ['click', 'keydown', 'touchstart'].forEach(function (name) {
-        document.addEventListener(name, unlock_bell, true);
-    });
+    wait_for_gesture(unlock_bell);
     // Rings the bell, and says in a notification if they have asked for that
     // and are not looking at the page, when it becomes the player's turn.
     // `may_say` is false for the table as first drawn, which the player is
@@ -193,18 +197,14 @@
     // asks as soon as it loads is not trusted.  What it answers is what they
     // get, and they can change it in the browser's settings for the site.
     function ask_for_notices() {
-        ['click', 'keydown', 'touchstart'].forEach(function (name) {
-            document.removeEventListener(name, ask_for_notices, true);
-        });
+        stop_waiting_for_gesture(ask_for_notices);
         if ('Notification' in window && Notification.permission === 'default' &&
             localStorage.getItem('asked about notices') !== 'yes') {
             localStorage.setItem('asked about notices', 'yes');
             Notification.requestPermission();
         }
     }
-    ['click', 'keydown', 'touchstart'].forEach(function (name) {
-        document.addEventListener(name, ask_for_notices, true);
-    });
+    wait_for_gesture(ask_for_notices);
     // The robots that play for the empty seats, when this page is the one
     // that has them.  They run in a worker, with a websocket of their own.
     var robot_player = null;

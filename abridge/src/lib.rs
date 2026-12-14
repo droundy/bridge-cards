@@ -282,7 +282,7 @@ async fn ws_connected(
             match request {
                 // Signals only pass along, and there are many of them.
                 video::Request::Signal { to, data } => {
-                    if allowance.spend(text.len(), std::time::Instant::now()) {
+                    if allowance.spend(text.len(), Instant::now()) {
                         let g = game.read().await;
                         if ours(&g.connections[seat]) {
                             video::signal(&g, seat, to, &data);

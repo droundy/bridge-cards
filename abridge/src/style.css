@@ -759,14 +759,12 @@ body:has(#video-bar button) {
     background: #ea4335;
 }
 
-.seattile button.leave,
 #video-bar button.leave {
     width: 3.6rem;
     border-radius: 1.3rem;
     background: #ea4335;
 }
 
-.seattile button.leave:hover,
 .seattile button.off:hover,
 #video-bar button.leave:hover,
 #video-bar button.off:hover {
