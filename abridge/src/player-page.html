@@ -242,26 +242,28 @@
     }
     // The player's name is changed in a dialog that the table's redrawing
     // does not touch, so that nothing is lost to it halfway through typing.
-    function edit_name() {
+    function my_name() {
         var mine = document.querySelector('#main .name.me');
+        return mine ? mine.textContent.trim() : '';
+    }
+    function edit_name() {
         var input = document.getElementById('name-input');
-        input.value = mine ? mine.textContent.trim() : '';
+        input.value = my_name();
         document.getElementById('name-error').hidden = true;
         document.getElementById('name-dialog').showModal();
         input.select();
     }
     function save_name(event) {
         event.preventDefault();
-        var input = document.getElementById('name-input');
-        // The server keeps no more than this, trimmed.
-        var name = input.value.trim().slice(0, input.maxLength);
+        var name = document.getElementById('name-input').value.trim();
         if (name.length == 0) {
             document.getElementById('name-error').hidden = false;
             return;
         }
         document.cookie = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
-        send_message(JSON.stringify({ "Name": name }));
-        document.getElementById('name-dialog').close();
+        // The others are not redrawn for a name that has not changed.
+        if (name !== my_name()) { send_message(JSON.stringify({ "Name": name })); }
+        event.target.closest('dialog').close();
     }
 </script>
 
@@ -273,7 +275,7 @@
             <label>My name <input id="name-input" maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false"></label>
             <p id="name-error" role="alert" hidden>Please enter a name.</p>
             <div class="buttons">
-                <button type="button" onclick="document.getElementById('name-dialog').close()">Cancel</button>
+                <button type="button" onclick="this.closest('dialog').close()">Cancel</button>
                 <button type="submit">Save</button>
             </div>
         </form>

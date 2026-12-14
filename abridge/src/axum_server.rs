@@ -340,11 +340,7 @@ async fn table_seat(
     let game = Arc::clone(&app.tables.entry(table));
     let mut g = game.write().await;
     g.touch();
-    g.names[seat] = PlayerName::Human(
-        jar.get("name")
-            .and_then(|c| clean_name(c.value()))
-            .unwrap_or_else(random_name),
-    );
+    g.names[seat] = PlayerName::Human(cookie_name(&jar).unwrap_or_else(random_name));
     // Render while `g` is held, since the page borrows from it.
     Ok(Page(PlayerPage(Player { seat, game: &g })).into_response())
 }
@@ -374,6 +370,11 @@ async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String
     }
 }
 
+/// The name a player's cookie gives them, if it gives one.
+fn cookie_name(jar: &CookieJar) -> Option<String> {
+    jar.get("name").and_then(|c| clean_name(c.value()))
+}
+
 async fn table_sock(
     State(app): State<AppState>,
     Path((table, seat)): Path<(String, String)>,
@@ -382,7 +383,7 @@ async fn table_sock(
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
-    let name = jar.get("name").map(|c| c.value().to_string());
+    let name = cookie_name(&jar);
     Ok(ws.on_upgrade(move |socket| {
         ws_connected(Some(seat), name, socket, game, app.table_updates, app.relay)
     }))

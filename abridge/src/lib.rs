@@ -243,13 +243,11 @@ async fn ws_connected(
             g.connections[seat] = Some(connection);
             // The seat is taken now, under the name from the cookie, or else
             // the one its page showed.
-            g.names[seat] = PlayerName::Human(
-                match (name.as_deref().and_then(clean_name), &g.names[seat]) {
-                    (Some(name), _) => name,
-                    (None, PlayerName::Human(shown)) => shown.clone(),
-                    (None, _) => random_name(),
-                },
-            );
+            g.names[seat] = PlayerName::Human(match (name, &g.names[seat]) {
+                (Some(name), _) => name,
+                (None, PlayerName::Human(shown)) => shown.clone(),
+                (None, _) => random_name(),
+            });
         } else {
             g.ai = Some(connection);
         }
