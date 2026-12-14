@@ -36,6 +36,8 @@ use bridge_deck::{HandValuation, Suit};
 
 #[cfg(test)]
 mod fit;
+#[cfg(test)]
+mod inputs;
 mod losers;
 mod sheet;
 
