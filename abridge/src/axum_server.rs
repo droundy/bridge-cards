@@ -3,8 +3,7 @@
 
 use super::relay::{self, Relay, RelayConfig};
 use super::{
-    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, RobotPage, Room, TableMap,
-    TableToJoin,
+    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap, TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, RawQuery, State};
@@ -193,11 +192,11 @@ fn router(app: AppState) -> Router {
         .route("/robot_bg.wasm", get(robot_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
         .route("/video.js", get(video_js))
+        .route("/robot-worker.js", get(robot_worker_js))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
         .route("/{table}/{seat}", get(table_seat))
-        .route("/{table}/{seat}/robot", get(table_robot_tab))
         .route("/{table}/{seat}/ws", get(table_sock))
         .route("/{table}/{seat}/robot/ws", get(table_robot_sock))
         // Show the list of tables for any other path, as the site always has.
@@ -294,6 +293,12 @@ async fn video_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
+async fn robot_worker_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("robot-worker.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
 /// The tables that are open right now.
 async fn room(tables: &TableMap) -> Room {
     // Don't hold the map's lock while waiting for the tables'.
@@ -340,13 +345,6 @@ async fn table_seat(
     );
     // Render while `g` is held, since the page borrows from it.
     Ok(Page(PlayerPage(Player { seat, game: &g })).into_response())
-}
-
-async fn table_robot_tab(
-    Path((_table, seat)): Path<(String, String)>,
-) -> Result<Page<RobotPage>, NotFound> {
-    parse_seat(&seat)?;
-    Ok(Page(RobotPage))
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {

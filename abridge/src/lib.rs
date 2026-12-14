@@ -561,11 +561,6 @@ struct PlayerPage<'a>(Player<'a>);
 #[with_template("[%" "%]" "player-page.html")]
 impl<'a> DisplayAs<HTML> for PlayerPage<'a> {}
 
-struct RobotPage;
-
-#[with_template("[%" "%]" "robot-page.html")]
-impl DisplayAs<HTML> for RobotPage {}
-
 struct TableToJoin {
     table: String,
     dealer: Seat,
