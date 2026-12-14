@@ -240,23 +240,44 @@
             ? 'Robots are playing for the empty seats.  Click to stop them.'
             : (reason || 'Have robots play for the empty seats');
     }
-    var timer;
-    function sendname() {
-        window.clearTimeout(timer);
-        timer = window.setTimeout(function () {
-            let name = document.getElementById('myname').innerText;
-            if (name.trim().length == 0) { return; } // avoid accidentally saving a blank name
-            let value = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
-            document.cookie = value;
-            console.log('setting cookie to', document.cookie, value);
-            send_message(JSON.stringify({ "Name": name }));
-        }, 1000);
+    // The player's name is changed in a dialog that the table's redrawing
+    // does not touch, so that nothing is lost to it halfway through typing.
+    function edit_name() {
+        var mine = document.querySelector('#main .name.me');
+        var input = document.getElementById('name-input');
+        input.value = mine ? mine.textContent.trim() : '';
+        document.getElementById('name-error').hidden = true;
+        document.getElementById('name-dialog').showModal();
+        input.select();
+    }
+    function save_name(event) {
+        event.preventDefault();
+        var input = document.getElementById('name-input');
+        // The server keeps no more than this, trimmed.
+        var name = input.value.trim().slice(0, input.maxLength);
+        if (name.length == 0) {
+            document.getElementById('name-error').hidden = false;
+            return;
+        }
+        document.cookie = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
+        send_message(JSON.stringify({ "Name": name }));
+        document.getElementById('name-dialog').close();
     }
 </script>
 
 <body>
     <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
+    <dialog id="name-dialog">
+        <form onsubmit="save_name(event)">
+            <label>My name <input id="name-input" maxlength="24" autocomplete="off" spellcheck="false"></label>
+            <p id="name-error" role="alert" hidden>Please enter a name.</p>
+            <div class="buttons">
+                <button type="button" onclick="document.getElementById('name-dialog').close()">Cancel</button>
+                <button type="submit">Save</button>
+            </div>
+        </form>
+    </dialog>
     <section id="video" hidden></section>
     <div id="video-bar"></div>
     <main id="main">[% self.0 %]</main>

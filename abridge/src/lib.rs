@@ -86,6 +86,21 @@ async fn close_idle_tables(tables: &TableMap, now: Instant) {
     }
 }
 
+/// The most characters a player's name may have.
+const MAX_NAME: usize = 24;
+
+/// A name as a player may have it: without control characters or spaces at
+/// its ends, and no longer than `MAX_NAME`, or `None` if nothing is left.
+fn clean_name(name: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NAME)
+        .collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 fn random_name() -> String {
     let name = memorable_wordlist::space_delimited(18);
     let mut out = String::with_capacity(name.len());
@@ -228,11 +243,13 @@ async fn ws_connected(
             g.connections[seat] = Some(connection);
             // The seat is taken now, under the name from the cookie, or else
             // the one its page showed.
-            g.names[seat] = PlayerName::Human(match (name, &g.names[seat]) {
-                (Some(name), _) => name,
-                (None, PlayerName::Human(shown)) => shown.clone(),
-                (None, _) => random_name(),
-            });
+            g.names[seat] = PlayerName::Human(
+                match (name.as_deref().and_then(clean_name), &g.names[seat]) {
+                    (Some(name), _) => name,
+                    (None, PlayerName::Human(shown)) => shown.clone(),
+                    (None, _) => random_name(),
+                },
+            );
         } else {
             g.ai = Some(connection);
         }
@@ -359,7 +376,7 @@ async fn ws_connected(
                         }
                     }
                     Action::Name(name) => {
-                        if let Some(myseat) = myseat {
+                        if let (Some(myseat), Some(name)) = (myseat, clean_name(&name)) {
                             g.names[myseat] = PlayerName::Human(name);
                             if video::in_use(&g) {
                                 video::send_peers_to_all(&g, relay);

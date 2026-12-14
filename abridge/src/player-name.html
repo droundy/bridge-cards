@@ -10,7 +10,7 @@ match self {
         %]<span class="name">[% name %]</span>[%
     }
     IsMe::Me(PlayerName::Human(name)) => {
-        %]<span class="name" id="myname" contenteditable="True" oninput="sendname()">[% name %]</span>[%
+        %]<span class="name me" role="button" tabindex="0" title="Change my name" onclick="edit_name()" onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); edit_name(); }">[% name %]</span>[%
     }
     _ => {
         %]???[%

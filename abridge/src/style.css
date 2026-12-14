@@ -130,6 +130,47 @@ a.button {
     width: 5em;
 }
 
+/* My own name, which opens the dialog to change it. */
+.name.me {
+    cursor: pointer;
+}
+
+.name.me::after {
+    content: ' \270e';
+    opacity: 0.55;
+}
+
+.name.me:hover::after,
+.name.me:focus-visible::after {
+    opacity: 1;
+}
+
+#name-dialog {
+    border: 1px solid #888;
+    border-radius: 0.6rem;
+    padding: 1rem;
+    max-width: calc(100vw - 2rem);
+}
+
+#name-dialog input {
+    font: inherit;
+    width: 14em;
+    max-width: 100%;
+    margin-left: 0.4rem;
+}
+
+#name-dialog p {
+    color: #b3261e;
+    margin: 0.5rem 0 0;
+}
+
+#name-dialog .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    margin-top: 1rem;
+}
+
 .alert {
     font-size: 9px;
     display: block;

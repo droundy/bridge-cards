@@ -66,7 +66,7 @@ function tile(seat, t, mine) {
   const classes = ['seattile'];
   let controls = '';
   let caption = t.caption || '';
-  let name = `<span class="name"${mine ? ' id="myname" contenteditable="true"' : ''}>${t.name}</span>`;
+  let name = `<span class="name${mine ? ' me" role="button" tabindex="0" title="Change my name' : ''}">${t.name}</span>`;
   if (t.kind === 'robot') {
     classes.push('robot');
     name = `<span class="name robot"><span class="emoji">🤖 </span>${t.name}</span>`;

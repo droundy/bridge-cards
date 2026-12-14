@@ -135,6 +135,41 @@ async fn a_name_from_the_cookie_is_used() {
     assert_eq!(g.names[Seat::North], PlayerName::Human("Ada".to_string()));
 }
 
+#[test]
+fn names_are_trimmed_and_kept_short() {
+    assert_eq!(clean_name("  Ada \n"), Some("Ada".to_string()));
+    assert_eq!(clean_name("   "), None);
+    assert_eq!(clean_name(""), None);
+    let long = "é".repeat(100);
+    assert_eq!(clean_name(&long).unwrap().chars().count(), crate::MAX_NAME);
+}
+
+#[tokio::test]
+async fn a_player_changes_their_name_but_not_to_nothing() {
+    let (addr, app) = serve().await;
+    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let mut north = connect(addr, "t/north/ws").await;
+    send(&mut north, &Action::Name("  Ada  ".to_string())).await;
+    recv(&mut north).await;
+    assert_eq!(
+        game.read().await.names[Seat::North],
+        PlayerName::Human("Ada".to_string())
+    );
+    // A blank name is not taken, and a long one is cut.
+    send(&mut north, &Action::Name("   ".to_string())).await;
+    recv(&mut north).await;
+    assert_eq!(
+        game.read().await.names[Seat::North],
+        PlayerName::Human("Ada".to_string())
+    );
+    send(&mut north, &Action::Name("x".repeat(100))).await;
+    recv(&mut north).await;
+    assert_eq!(
+        game.read().await.names[Seat::North],
+        PlayerName::Human("x".repeat(crate::MAX_NAME))
+    );
+}
+
 #[tokio::test]
 async fn random_seats_redirect_to_a_free_seat() {
     let (addr, _) = serve().await;
@@ -639,7 +674,12 @@ async fn a_websocket_takes_its_seat_with_its_name() {
 #[tokio::test]
 async fn the_robots_files_are_sent_only_when_they_change() {
     let (addr, _) = serve().await;
-    for path in ["/robot.js", "/compare-worker.js", "/video.js", "/robot-worker.js"] {
+    for path in [
+        "/robot.js",
+        "/compare-worker.js",
+        "/video.js",
+        "/robot-worker.js",
+    ] {
         let (head, body) = get(addr, path).await;
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
         assert!(!body.is_empty(), "{path}");

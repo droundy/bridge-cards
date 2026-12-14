@@ -3,7 +3,8 @@
 
 use super::relay::{self, Relay, RelayConfig};
 use super::{
-    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap, TableToJoin,
+    clean_name, clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
+    TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, RawQuery, State};
@@ -341,7 +342,8 @@ async fn table_seat(
     g.touch();
     g.names[seat] = PlayerName::Human(
         jar.get("name")
-            .map_or_else(random_name, |c| c.value().to_string()),
+            .and_then(|c| clean_name(c.value()))
+            .unwrap_or_else(random_name),
     );
     // Render while `g` is held, since the page borrows from it.
     Ok(Page(PlayerPage(Player { seat, game: &g })).into_response())
