@@ -299,6 +299,7 @@ const CELLS: usize = 4 * 5 * 70;
 impl Data {
     fn new(records: &[crate::ai::datagen::Record], seats: usize, rule: PointsRule) -> Data {
         let priors = Priors::new(records);
+        let contest: f64 = std::env::var("CONTEST").map_or(26.0, |n| n.parse().unwrap());
         let questions = records
             .par_iter()
             .enumerate()
@@ -357,16 +358,17 @@ impl Data {
                         // What partner may also have told: its key cards (a
                         // reply to Blackwood), and the side suits it controls
                         // (cue bids), or neither or both.
-                        const ALSO: [(bool, bool, f32); 4] = [(false, false, 0.55), (true, false, 0.15), (false, true, 0.15), (true, true, 0.15)];
+                        let told_share: f32 = std::env::var("TOLD").map_or(0.45, |n| n.parse().unwrap());
+                        let also: [(bool, bool, f32); 4] = [(false, false, 1.0 - told_share), (true, false, told_share / 3.0), (false, true, told_share / 3.0), (true, true, told_share / 3.0)];
                         for (g, low, high) in ranges {
                             let u = g.saturating_sub(1);
                             let mut mean: [f32; STATS] = std::array::from_fn(|s| priors.mean(s, &mine, trumps, u, low, high) as f32);
                             // Only the contested inputs are kept: where the points partner is expected to have make slam possible.
-                            if f64::from(mine.hcp) + f64::from(mean[0]) < 26.0 {
+                            if f64::from(mine.hcp) + f64::from(mean[0]) < contest {
                                 continue;
                             }
                             mean[0] = rule.estimate(f64::from(mine.hcp), u, low, high, f64::from(mean[0])) as f32;
-                            for (keycards, controls, chance) in ALSO {
+                            for (keycards, controls, chance) in also {
                                 let exact = [stat(&partner, 5, trumps) as f32 - mean[5], stat(&partner, 6, trumps) as f32 - mean[6]];
                                 let kind = if g == 0 { 0 } else if high == 40 { 1 } else if low == 0 { 3 } else { 2 };
                                 told.push(Told {
