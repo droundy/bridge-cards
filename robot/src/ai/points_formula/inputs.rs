@@ -1425,7 +1425,7 @@ fn cutoffs_of_the_final_count() {
 }
 
 /// The score of an undoubled contract: not vulnerable as [`crate::ai::knowledge::score`] has it, or vulnerable.
-fn score_by(vulnerable: bool, level: usize, strain: Option<Suit>, tricks: usize) -> i32 {
+pub(super) fn score_by(vulnerable: bool, level: usize, strain: Option<Suit>, tricks: usize) -> i32 {
     if !vulnerable {
         return crate::ai::knowledge::score(level, strain, false, tricks);
     }

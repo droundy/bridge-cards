@@ -35,6 +35,8 @@ use super::knowledge::{Declarer, Knowledge};
 use bridge_deck::{HandValuation, Suit};
 
 #[cfg(test)]
+mod convention;
+#[cfg(test)]
 mod fit;
 #[cfg(test)]
 mod inputs;

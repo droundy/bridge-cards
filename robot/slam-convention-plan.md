@@ -147,6 +147,28 @@ beside high-card points, so that its weight is fitted against theirs:
 - Against today's count for slams (`SLAM_WEIGHTS` and the `SLAM` lines) with
   partner's whole hand known, on the same cases.
 
+## A ladder of restrictions
+
+Start narrow, where the search is easy and the answer can be read, and widen
+one thing at a time, so that each rung says what one more thing is worth:
+
+1. **Notrump, points only.** Partner tells its high-card points by
+   thresholds; the seat counts only its own.  The convention is K − 1
+   integers, searched almost exhaustively, and the receiver is a probit in
+   the seat's points with a step for each message.  It says where the
+   thresholds of an optimal quantitative auction fall, what each message is
+   worth in points, and how J grows with K up to the bound of seeing
+   partner's points exactly.  Context: each hand 11 or more, any shape, then
+   both balanced.
+2. **Notrump, the seat counts more:** its length points, aces, shape; partner
+   still tells points.
+3. **Notrump, partner's statistic free:** v·y(h) with aces, length points and
+   shape beside high-card points.
+4. **A suit, points only**, in the fit context of the problem above.
+5. **A suit, everything** in x(m) and y(h), then boxes.
+
+`points_formula/convention.rs` has rung 1 (`notrump_points_convention`).
+
 ## Steps
 
 1. The cases, their counts, J for K = 1 and the two upper bounds.
