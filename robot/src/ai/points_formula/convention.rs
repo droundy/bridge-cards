@@ -5,25 +5,23 @@
 //! Partner, the sender, sees its own hand and sends one of K messages; the
 //! seat, the receiver, sees its own hand and the message and chooses game, a
 //! small slam or a grand slam.  The receiver's chances are probits with an
-//! intercept for each message, fitted on the other folds of the deals than
-//! the one it decides on, and it decides by expected IMPs.  The sender's
-//! convention is thresholds on a statistic of its hand, searched for the
-//! largest average gain over game, J.  Nothing is aggregated: J is a plain
-//! average over the cases as the deals hold them.
+//! intercept for each message and a slope for each thing it counts of its
+//! own hand, fitted on the other folds of the deals than the one it decides
+//! on, and it decides by expected IMPs.  The sender's convention is
+//! thresholds on one statistic of its hand, high-card points plus v of each
+//! other thing it may tell, searched for the largest average gain over game,
+//! J.  Nothing is aggregated: J is a plain average over the cases as the
+//! deals hold them.
 //!
-//! This first part is the narrowest restriction: notrump, partner tells only
-//! its high-card points, and the seat counts only its own.  The ignored tests
-//! need `PURE_DATA`, the deals solved from before the opening lead:
+//! The ignored tests are rungs of the plan's ladder of restrictions, and need
+//! `PURE_DATA`, the deals solved from before the opening lead:
 //! `PURE_DATA=target/slam-dd/dd-80k.jsonl cargo test -p robot --release notrump_points_convention -- --ignored --nocapture`.
 
 use super::{density, normal};
-use crate::ai::datagen::{records_in, Record, SEATS};
+use crate::ai::datagen::{records_in, Record, SEATS, STRAINS};
 use crate::Seat;
 use bridge_deck::{HandValuation, Suit};
 use rayon::prelude::*;
-
-/// The contracts that the seat chooses among: game, a small slam, a grand slam.
-const LEVELS: [usize; 3] = [3, 6, 7];
 
 /// What both partners know before slam is explored.
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +30,8 @@ struct Context {
     min_hcp: u8,
     /// Whether both hands are balanced (4-3-3-3, 4-4-3-2 or 5-3-3-2).
     balanced: bool,
+    /// The fewest trumps the two hands hold together, in a suit.
+    min_fit: u8,
     vulnerable: bool,
 }
 
@@ -41,6 +41,7 @@ impl Context {
         Context {
             min_hcp: var("MIN_HCP").map_or(11, |n| n.parse().unwrap()),
             balanced: var("BALANCED").is_some_and(|b| b != "0"),
+            min_fit: var("MIN_FIT").map_or(8, |n| n.parse().unwrap()),
             vulnerable: var("VUL").is_some_and(|v| v != "0"),
         }
     }
@@ -55,27 +56,59 @@ fn balanced(hand: &HandValuation) -> bool {
     lengths.iter().all(|&n| n >= 2) && lengths.iter().filter(|&&n| n == 2).count() <= 1
 }
 
-/// The score of our side for `level` in `strain` taking `tricks`, undoubled.
-fn score(vulnerable: bool, level: usize, strain: Option<Suit>, tricks: usize) -> i32 {
-    super::inputs::score_by(vulnerable, level, strain, tricks)
+/// The game in a strain: 3NT, four of a major or five of a minor.
+fn game(strain: Option<Suit>) -> usize {
+    match strain {
+        None => 3,
+        Some(Suit::Hearts | Suit::Spades) => 4,
+        Some(_) => 5,
+    }
 }
 
-/// One decision: the seat's hand, partner's, and what each contract gains
-/// over game, in IMPs averaged over the two declarers.
+/// What each contract (game, a small slam, a grand slam) gains over game,
+/// in IMPs, when the declarer takes `tricks`.
+fn gains(vulnerable: bool, strain: Option<Suit>, tricks: usize) -> [f64; 3] {
+    let score = |level| super::inputs::score_by(vulnerable, level, strain, tricks);
+    [game(strain), 6, 7].map(|level| f64::from(crate::ai::knowledge::imps(score(level) - score(game(strain)))))
+}
+
+/// What a player may count of a hand, or tell of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Feature {
+    Points,
+    Trumps,
+}
+
+impl Feature {
+    fn of(self, hand: &HandValuation, trumps: Option<Suit>) -> f64 {
+        match self {
+            Feature::Points => f64::from(hand.hcp),
+            Feature::Trumps => f64::from(trumps.map_or(0, |t| hand.length[t])),
+        }
+    }
+}
+
+/// One decision: the seat's hand, partner's, the strain, and what each
+/// contract gains over game, in IMPs averaged over the two declarers.
 struct Case {
     fold: usize,
     mine: HandValuation,
     partner: HandValuation,
+    trumps: Option<Suit>,
     /// Whether each declarer takes 12 tricks, and 13, as 0, ½ or 1.
     makes: [f64; 2],
     gain: [f64; 3],
+    /// What each contract gains with 11 or fewer tricks, 12 and 13, for the
+    /// seat's decision.
+    table: [[f64; 3]; 3],
 }
 
 /// The folds by seed: the published deals are 0, 2, 3 and 4 mod 5.
 const FOLDS: usize = 5;
 
-fn cases(records: &[Record], context: Context, strain: Option<Suit>) -> Vec<Case> {
-    let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
+/// The cases in notrump (`suits` false) or in each suit that the side has a
+/// fit in.
+fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
     records
         .par_iter()
         .flat_map_iter(|record| {
@@ -87,57 +120,39 @@ fn cases(records: &[Record], context: Context, strain: Option<Suit>) -> Vec<Case
                 if !context.holds(&mine) || !context.holds(&theirs) {
                     continue;
                 }
-                let tricks = [a[s] as usize, b[s] as usize];
-                let gain = LEVELS.map(|level| {
-                    tricks
-                        .iter()
-                        .map(|&t| f64::from(crate::ai::knowledge::imps(score(context.vulnerable, level, strain, t) - score(context.vulnerable, 3, strain, t))))
-                        .sum::<f64>()
-                        / 2.0
-                });
-                let makes = [12, 13].map(|need| tricks.iter().filter(|&&t| t >= need).count() as f64 / 2.0);
-                out.push(Case { fold: (record.seed % FOLDS as u64) as usize, mine, partner: theirs, makes, gain });
+                for (s, strain) in STRAINS.into_iter().enumerate() {
+                    match strain {
+                        None if suits => continue,
+                        Some(_) if !suits => continue,
+                        Some(suit) if mine.length[suit] + theirs.length[suit] < context.min_fit => continue,
+                        _ => {}
+                    }
+                    let tricks = [a[s] as usize, b[s] as usize];
+                    let by = tricks.map(|t| gains(context.vulnerable, strain, t));
+                    out.push(Case {
+                        fold: (record.seed % FOLDS as u64) as usize,
+                        mine,
+                        partner: theirs,
+                        trumps: strain,
+                        makes: [12, 13].map(|need| tricks.iter().filter(|&&t| t >= need).count() as f64 / 2.0),
+                        gain: [0, 1, 2].map(|c| (by[0][c] + by[1][c]) / 2.0),
+                        table: [11, 12, 13].map(|t| gains(context.vulnerable, strain, t)),
+                    });
+                }
             }
             out
         })
         .collect()
 }
 
-/// What the seat gains over game with `tricks`, for each contract.
-fn gains(context: Context, strain: Option<Suit>, tricks: usize) -> [f64; 3] {
-    LEVELS.map(|level| f64::from(crate::ai::knowledge::imps(score(context.vulnerable, level, strain, tricks) - score(context.vulnerable, 3, strain, tricks))))
-}
-
 /// The receiver's model of its chances.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Model {
-    /// An intercept for each message and one slope on the seat's points.
+    /// An intercept for each message and a slope for each thing the seat counts.
     Common,
-    /// An intercept and a slope for each message.
-    Separate,
-    /// No message: the seat sees partner's points, with a slope of their own.
-    Sees,
-}
-
-/// The seat's points, centred so that the intercepts are moderate.
-const CENTRE: f64 = 15.0;
-
-fn parameters(model: Model, k: usize) -> usize {
-    match model {
-        Model::Common => k + 1,
-        Model::Separate => 2 * k,
-        Model::Sees => 3,
-    }
-}
-
-/// The probit's inputs for a case that receives `message`, as (index, value).
-fn design(model: Model, k: usize, case: &Case, message: usize) -> Vec<(usize, f64)> {
-    let mine = f64::from(case.mine.hcp) - CENTRE;
-    match model {
-        Model::Common => vec![(message, 1.0), (k, mine)],
-        Model::Separate => vec![(message, 1.0), (k + message, mine)],
-        Model::Sees => vec![(0, 1.0), (1, mine), (2, f64::from(case.partner.hcp) - CENTRE)],
-    }
+    /// No message: the seat sees the first `n` things partner could tell,
+    /// each with a slope of its own.
+    Sees(usize),
 }
 
 /// A probit fitted by Fisher scoring, with a weak Gaussian prior that keeps
@@ -253,41 +268,70 @@ struct Receiver {
 }
 
 impl Receiver {
-    fn new(model: Model, k: usize, cases: &[&Case], messages: &[usize]) -> Receiver {
-        let n = parameters(model, k);
+    fn new(problem: &Problem, model: Model, k: usize, cases: &[&Case], messages: &[usize]) -> Receiver {
+        let n = problem.parameters(model, k);
         let rows = |which: usize| -> Vec<(Vec<(usize, f64)>, f64)> {
-            cases.iter().zip(messages).map(|(case, &m)| (design(model, k, case, m), case.makes[which])).collect()
+            cases.iter().zip(messages).map(|(case, &m)| (problem.design(model, k, case, m), case.makes[which])).collect()
         };
         Receiver { model, k, twelve: fit(&rows(0), n), thirteen: fit(&rows(1), n) }
     }
 
-    fn chances(&self, case: &Case, message: usize) -> (f64, f64) {
-        let row = design(self.model, self.k, case, message);
+    fn chances(&self, problem: &Problem, case: &Case, message: usize) -> (f64, f64) {
+        let row = problem.design(self.model, self.k, case, message);
         let z = |w: &[f64]| row.iter().map(|&(i, v)| w[i] * v).sum::<f64>();
         let twelve = normal(z(&self.twelve));
         (twelve, normal(z(&self.thirteen)).min(twelve))
     }
 
     /// The contract with the largest expected gain: 0 game, 1 small slam, 2 grand.
-    fn decide(&self, gains: &[[f64; 3]; 3], case: &Case, message: usize) -> usize {
-        let (twelve, thirteen) = self.chances(case, message);
+    fn decide(&self, problem: &Problem, case: &Case, message: usize) -> usize {
+        let (twelve, thirteen) = self.chances(problem, case, message);
         let chance = [1.0 - twelve, twelve - thirteen, thirteen];
-        (0..3)
-            .max_by(|&a, &b| {
-                let value = |c: usize| (0..3).map(|t| chance[t] * gains[t][c]).sum::<f64>();
-                value(a).total_cmp(&value(b))
-            })
-            .unwrap()
+        let value = |c: usize| (0..3).map(|t| chance[t] * case.table[t][c]).sum::<f64>();
+        (0..3).max_by(|&a, &b| value(a).total_cmp(&value(b))).unwrap()
     }
 }
 
-/// The cases and what the seat gains with 11, 12 and 13 tricks.
+/// The cases, what the seat counts of its own hand, and what partner may tell.
 struct Problem {
     cases: Vec<Case>,
-    gains: [[f64; 3]; 3],
+    own: Vec<Feature>,
+    told: Vec<Feature>,
+    /// The mean of each of `own` over the seats' hands, and of `told` over
+    /// partners', so that the intercepts are moderate.
+    centres: Vec<f64>,
+    vulnerable: bool,
 }
 
 impl Problem {
+    fn new(cases: Vec<Case>, own: Vec<Feature>, told: Vec<Feature>, vulnerable: bool) -> Problem {
+        let n = cases.len() as f64;
+        let mean = |f: &dyn Fn(&Case) -> f64| cases.iter().map(f).sum::<f64>() / n;
+        let mut centres: Vec<f64> = own.iter().map(|f| mean(&|c: &Case| f.of(&c.mine, c.trumps))).collect();
+        centres.extend(told.iter().map(|f| mean(&|c: &Case| f.of(&c.partner, c.trumps))));
+        Problem { cases, own, told, centres, vulnerable }
+    }
+
+    fn parameters(&self, model: Model, k: usize) -> usize {
+        match model {
+            Model::Common => k + self.own.len(),
+            Model::Sees(n) => 1 + self.own.len() + n,
+        }
+    }
+
+    /// The probit's inputs for a case that receives `message`, as (index, value).
+    fn design(&self, model: Model, k: usize, case: &Case, message: usize) -> Vec<(usize, f64)> {
+        let own = self.own.iter().enumerate().map(|(j, f)| f.of(&case.mine, case.trumps) - self.centres[j]);
+        match model {
+            Model::Common => std::iter::once((message, 1.0)).chain(own.enumerate().map(|(j, x)| (k + j, x))).collect(),
+            Model::Sees(n) => {
+                let o = self.own.len();
+                let told = self.told[..n].iter().enumerate().map(|(j, f)| (1 + o + j, f.of(&case.partner, case.trumps) - self.centres[o + j]));
+                std::iter::once((0, 1.0)).chain(own.enumerate().map(|(j, x)| (1 + j, x))).chain(told).collect()
+            }
+        }
+    }
+
     /// J, the gain over game in IMPs per case, out of fold: each fold's
     /// cases are decided by a receiver fitted on the others.
     fn value(&self, model: Model, k: usize, messages: &[usize]) -> f64 {
@@ -299,155 +343,238 @@ impl Problem {
                     return 0.0;
                 }
                 let (cases, messages): (Vec<&Case>, Vec<usize>) = train.into_iter().map(|(c, &m)| (c, m)).unzip();
-                let receiver = Receiver::new(model, k, &cases, &messages);
-                test.iter().map(|(case, &m)| case.gain[receiver.decide(&self.gains, case, m)]).sum::<f64>()
+                let receiver = Receiver::new(self, model, k, &cases, &messages);
+                test.iter().map(|(case, &m)| case.gain[receiver.decide(self, case, m)]).sum::<f64>()
             })
             .sum();
         total / self.cases.len() as f64
     }
 
-    fn messages(&self, thresholds: &[u8]) -> Vec<usize> {
-        self.cases.iter().map(|case| thresholds.iter().filter(|&&t| case.partner.hcp >= t).count()).collect()
+    /// Partner's statistic: high-card points plus `v` of each other thing it may tell.
+    fn statistic(&self, v: &[f64], case: &Case) -> f64 {
+        self.told.iter().zip(v).map(|(f, v)| v * f.of(&case.partner, case.trumps)).sum()
     }
 
-    fn by_thresholds(&self, model: Model, thresholds: &[u8]) -> f64 {
-        self.value(model, thresholds.len() + 1, &self.messages(thresholds))
-    }
-
-    /// The best thresholds for `k` messages, by coordinates from `start`.
-    fn search(&self, model: Model, start: Vec<u8>, lowest: u8, highest: u8) -> (Vec<u8>, f64) {
-        let mut best = start;
-        let mut value = self.by_thresholds(model, &best);
-        loop {
-            let mut moved = false;
-            for i in 0..best.len() {
-                let low = if i == 0 { lowest } else { best[i - 1] + 1 };
-                let high = if i + 1 == best.len() { highest } else { best[i + 1] - 1 };
-                let tries: Vec<(u8, f64)> = (low..=high)
-                    .into_par_iter()
-                    .map(|t| {
-                        let mut trial = best.clone();
-                        trial[i] = t;
-                        (t, self.by_thresholds(model, &trial))
-                    })
-                    .collect();
-                let (t, v) = tries.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
-                if v > value + 1e-12 && t != best[i] {
-                    best[i] = t;
-                    value = v;
-                    moved = true;
+    /// The best thresholds on the statistic with weights `v`, for `k`
+    /// messages, by coordinates from quantiles of the statistic and from
+    /// quantiles of its upper half.
+    fn convention(&self, v: &[f64], k: usize) -> (Vec<f64>, f64) {
+        let stats: Vec<f64> = self.cases.iter().map(|c| self.statistic(v, c)).collect();
+        let messages = |thresholds: &[f64]| -> Vec<usize> { stats.iter().map(|&s| thresholds.iter().filter(|&&t| s >= t).count()).collect() };
+        if k == 1 {
+            return (Vec::new(), self.value(Model::Common, 1, &messages(&[])));
+        }
+        let mut sorted = stats.clone();
+        sorted.sort_by(f64::total_cmp);
+        let mut candidates = sorted.clone();
+        candidates.dedup();
+        candidates.remove(0);
+        let at = |indices: &[usize]| -> Vec<f64> { indices.iter().map(|&i| candidates[i]).collect() };
+        let evaluate = |indices: &[usize]| self.value(Model::Common, k, &messages(&at(indices)));
+        let starts = [0.0, 0.5].map(|from: f64| {
+            let mut indices: Vec<usize> = (1..k)
+                .map(|i| {
+                    let q = sorted[((from + (1.0 - from) * i as f64 / k as f64) * (sorted.len() - 1) as f64) as usize];
+                    candidates.partition_point(|&c| c < q)
+                })
+                .collect();
+            for i in 1..indices.len() {
+                indices[i] = indices[i].max(indices[i - 1] + 1);
+            }
+            indices
+        });
+        let mut best: Option<(Vec<usize>, f64)> = None;
+        for start in starts {
+            if start.last().is_some_and(|&l| l >= candidates.len()) {
+                continue;
+            }
+            let mut indices = start;
+            let mut value = evaluate(&indices);
+            loop {
+                let mut moved = false;
+                for i in 0..indices.len() {
+                    let low = if i == 0 { 0 } else { indices[i - 1] + 1 };
+                    let high = if i + 1 == indices.len() { candidates.len() - 1 } else { indices[i + 1] - 1 };
+                    let (t, v) = (low..=high)
+                        .into_par_iter()
+                        .map(|t| {
+                            let mut trial = indices.clone();
+                            trial[i] = t;
+                            (t, evaluate(&trial))
+                        })
+                        .max_by(|a, b| a.1.total_cmp(&b.1))
+                        .unwrap();
+                    if v > value + 1e-12 && t != indices[i] {
+                        indices[i] = t;
+                        value = v;
+                        moved = true;
+                    }
+                }
+                if !moved {
+                    break;
                 }
             }
-            if !moved {
-                return (best, value);
+            if best.as_ref().is_none_or(|b| value > b.1) {
+                best = Some((indices, value));
             }
         }
+        let (indices, value) = best.unwrap();
+        (at(&indices), value)
+    }
+
+    fn messages(&self, v: &[f64], thresholds: &[f64]) -> Vec<usize> {
+        self.cases.iter().map(|c| thresholds.iter().filter(|&&t| self.statistic(v, c) >= t).count()).collect()
     }
 }
 
-fn problem() -> Problem {
+fn problem(suits: bool, own: Vec<Feature>, told: Vec<Feature>) -> Problem {
     let records = records_in(&std::env::var("PURE_DATA").expect("PURE_DATA names the deals, as in target/slam-dd/dd-80k.jsonl"));
     let context = Context::from_env();
     println!("ROW context {context:?}, {} deals", records.len());
-    let strain = None;
-    Problem { cases: cases(&records, context, strain), gains: [11, 12, 13].map(|t| gains(context, strain, t)) }
+    Problem::new(cases(&records, context, suits), own, told, context.vulnerable)
 }
 
-/// The convention that partner's high-card points alone make, in notrump,
-/// for each number of messages.
-#[test]
-#[ignore = "needs PURE_DATA"]
-fn notrump_points_convention() {
-    let problem = problem();
-    let cases = &problem.cases;
-    let n = cases.len() as f64;
-    println!("ROW {} cases; 12 tricks {:.4}, 13 tricks {:.4}", cases.len(), cases.iter().map(|c| c.makes[0]).sum::<f64>() / n, cases.iter().map(|c| c.makes[1]).sum::<f64>() / n);
+fn mean_of(cases: &[&Case], f: impl Fn(&Case) -> f64) -> f64 {
+    cases.iter().map(|c| f(c)).sum::<f64>() / cases.len() as f64
+}
+
+fn best_gain(case: &Case) -> f64 {
+    case.gain.iter().cloned().fold(f64::MIN, f64::max)
+}
+
+/// The cases by combined points and by fit, the bounds, and the best
+/// convention for each number of messages.
+fn run(problem: &Problem, ks: &[usize]) {
+    let cases: Vec<&Case> = problem.cases.iter().collect();
+    println!("ROW {} cases; 12 tricks {:.4}, 13 tricks {:.4}", cases.len(), mean_of(&cases, |c| c.makes[0]), mean_of(&cases, |c| c.makes[1]));
     for total in 22..=40u8 {
-        let these: Vec<&Case> = cases.iter().filter(|c| c.mine.hcp + c.partner.hcp == total).collect();
+        let these: Vec<&Case> = cases.iter().copied().filter(|c| c.mine.hcp + c.partner.hcp == total).collect();
         if !these.is_empty() {
-            let m = these.len() as f64;
             println!(
                 "ROW combined {total}: {:6} cases, 12 tricks {:.3}, 13 tricks {:.3}, best gain {:+.2}",
                 these.len(),
-                these.iter().map(|c| c.makes[0]).sum::<f64>() / m,
-                these.iter().map(|c| c.makes[1]).sum::<f64>() / m,
-                these.iter().map(|c| c.gain.iter().cloned().fold(f64::MIN, f64::max)).sum::<f64>() / m,
+                mean_of(&these, |c| c.makes[0]),
+                mean_of(&these, |c| c.makes[1]),
+                mean_of(&these, best_gain)
             );
         }
     }
-    let oracle = cases.iter().map(|c| c.gain.iter().cloned().fold(f64::MIN, f64::max)).sum::<f64>() / n;
-    let sees = problem.value(Model::Sees, 1, &vec![0; cases.len()]);
-    let every: Vec<usize> = cases.iter().map(|c| usize::from(c.partner.hcp)).collect();
-    let exact = problem.value(Model::Common, 41, &every);
-    println!("ROW bounds: best contract {oracle:+.4}, sees partner's points (probit in both) {sees:+.4}, a message for every point count {exact:+.4}");
-    let lowest = cases.iter().map(|c| c.partner.hcp).min().unwrap() + 1;
-    let highest = cases.iter().map(|c| c.partner.hcp).max().unwrap();
-    let mut sorted: Vec<u8> = cases.iter().map(|c| c.partner.hcp).collect();
-    sorted.sort_unstable();
-    for k in [1, 2, 3, 4, 6, 8, 12] {
-        for model in [Model::Common, Model::Separate] {
-            if k == 1 && model == Model::Separate {
-                continue;
-            }
-            // Start from quantiles of partner's points, and from quantiles of the upper half.
-            let starts: Vec<Vec<u8>> = [0.0, 0.5]
-                .iter()
-                .map(|&from| {
-                    let mut t: Vec<u8> = (1..k)
-                        .map(|i| sorted[((from + (1.0 - from) * i as f64 / k as f64) * (sorted.len() - 1) as f64) as usize])
-                        .collect();
-                    for i in 0..t.len() {
-                        let floor = if i == 0 { lowest } else { t[i - 1] + 1 };
-                        t[i] = t[i].max(floor);
-                    }
-                    t
-                })
-                .filter(|t| t.last().is_none_or(|&l| l <= highest))
-                .collect();
-            let (thresholds, value) = starts
-                .into_iter()
-                .map(|start| problem.search(model, start, lowest, highest))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap();
-            println!("ROW K {k:2} {model:?}: J {value:+.4} IMPs a case, partner's points from {thresholds:?}");
-            if model == Model::Common {
-                report(&problem, &thresholds);
+    if cases[0].trumps.is_some() {
+        for fit in 8..=11u8 {
+            let these: Vec<&Case> =
+                cases.iter().copied().filter(|c| c.trumps.is_some_and(|t| (c.mine.length[t] + c.partner.length[t]).min(11) == fit)).collect();
+            if !these.is_empty() {
+                println!(
+                    "ROW fit {fit}{}: {:6} cases, combined points {:.2}, 12 tricks {:.3}, 13 tricks {:.3}",
+                    if fit == 11 { "+" } else { "" },
+                    these.len(),
+                    mean_of(&these, |c| f64::from(c.mine.hcp + c.partner.hcp)),
+                    mean_of(&these, |c| c.makes[0]),
+                    mean_of(&these, |c| c.makes[1])
+                );
             }
         }
+    }
+    let zeros = vec![0; cases.len()];
+    let sees: Vec<String> =
+        (1..=problem.told.len()).map(|n| format!("sees partner's {:?} {:+.4}", &problem.told[..n], problem.value(Model::Sees(n), 1, &zeros))).collect();
+    println!("ROW bounds: best contract {:+.4}, {}", mean_of(&cases, best_gain), sees.join(", "));
+    for &k in ks {
+        let weights: Vec<Vec<f64>> = if problem.told.len() == 1 { vec![vec![1.0]] } else { (0..=8).map(|i| vec![1.0, f64::from(i) / 2.0]).collect() };
+        let mut tried: Vec<(Vec<f64>, Vec<f64>, f64)> = weights.into_iter().map(|v| { let (t, j) = problem.convention(&v, k); (v, t, j) }).collect();
+        if problem.told.len() == 2 && k > 1 {
+            let best = tried.iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap().0[1];
+            for v in [best - 0.25, best + 0.25] {
+                if v >= 0.0 {
+                    let (t, j) = problem.convention(&[1.0, v], k);
+                    tried.push((vec![1.0, v], t, j));
+                }
+            }
+            let line: Vec<String> = tried.iter().map(|(v, _, j)| format!("{}: {j:+.4}", v[1])).collect();
+            println!("ROW K {k:2}: J by v, {}", line.join(", "));
+        }
+        let (v, thresholds, value) = tried.into_iter().max_by(|a, b| a.2.total_cmp(&b.2)).unwrap();
+        let shown: Vec<String> = thresholds.iter().map(|t| format!("{t}")).collect();
+        println!("ROW K {k:2}: J {value:+.4} IMPs a case, v {v:?}, statistic from [{}]", shown.join(", "));
+        report(problem, &v, &thresholds);
     }
 }
 
 /// The receiver of a convention fitted on all the cases: what each message
-/// adds to the seat's points, and the seat's points at which it bids slam.
-fn report(problem: &Problem, thresholds: &[u8]) {
+/// adds to the seat's points, what the seat's other counts are worth in
+/// points, and the seat's points at which it bids slam.
+fn report(problem: &Problem, v: &[f64], thresholds: &[f64]) {
     let k = thresholds.len() + 1;
-    let messages = problem.messages(thresholds);
+    let messages = problem.messages(v, thresholds);
     let all: Vec<&Case> = problem.cases.iter().collect();
-    let receiver = Receiver::new(Model::Common, k, &all, &messages);
-    let slope = receiver.twelve[k];
+    let receiver = Receiver::new(problem, Model::Common, k, &all, &messages);
+    let (slope, slope13) = (receiver.twelve[k], receiver.thirteen[k]);
+    let trumps = problem.cases[0].trumps.map(|_| Suit::Spades);
+    let lengths: Vec<u8> = if problem.own.contains(&Feature::Trumps) { vec![3, 4, 5] } else { vec![0] };
     for message in 0..k {
         let these: Vec<&Case> = problem.cases.iter().zip(&messages).filter(|(_, &m)| m == message).map(|(c, _)| c).collect();
-        let mean = these.iter().map(|c| f64::from(c.partner.hcp)).sum::<f64>() / these.len() as f64;
-        // The seat's points where each contract starts to be chosen.
-        let mut starts = Vec::new();
-        let mut last = 0;
-        for mine in 0..=40u8 {
-            let mut hand = HandValuation::MIN;
-            hand.hcp = mine;
-            let case = Case { fold: 0, mine: hand, partner: hand, makes: [0.0; 2], gain: [0.0; 3] };
-            let choice = receiver.decide(&problem.gains, &case, message);
-            if choice != last {
-                starts.push(format!("{} from {mine}", ["game", "6NT", "7NT"][choice]));
-                last = choice;
+        let means: Vec<String> =
+            problem.told.iter().map(|f| format!("{:?} {:.2}", f, mean_of(&these, |c| f.of(&c.partner, c.trumps)))).collect();
+        let mut by_length = Vec::new();
+        for &n in &lengths {
+            let mut starts = Vec::new();
+            let mut last = 0;
+            for mine in 0..=40u8 {
+                let mut hand = HandValuation::MIN;
+                hand.hcp = mine;
+                if let Some(t) = trumps {
+                    hand.length[t] = n;
+                }
+                let case = Case {
+                    fold: 0,
+                    mine: hand,
+                    partner: hand,
+                    trumps,
+                    makes: [0.0; 2],
+                    gain: [0.0; 3],
+                    table: [11, 12, 13].map(|t| gains(problem.vulnerable, trumps, t)),
+                };
+                let choice = receiver.decide(problem, &case, message);
+                if choice != last {
+                    starts.push(format!("{} from {mine}", ["game", "6", "7"][choice]));
+                    last = choice;
+                }
             }
+            by_length.push(if trumps.is_some() { format!("{n} trumps: {}", starts.join(", ")) } else { starts.join(", ") });
         }
         println!(
-            "ROW   message {message}: {} cases, partner's mean {mean:.2}; adds {:+.2} points (12 tricks; 13: {:+.2}); {}",
+            "ROW   message {message}: {} cases, partner's {}; adds {:+.2} points (13 tricks {:+.2}); {}",
             these.len(),
+            means.join(", "),
             receiver.twelve[message] / slope,
-            receiver.thirteen[message] / receiver.thirteen[k],
-            starts.join(", ")
+            receiver.thirteen[message] / slope13,
+            by_length.join("; ")
         );
     }
-    println!("ROW   slopes: 12 tricks {slope:.3}, 13 tricks {:.3} a point", receiver.thirteen[k]);
+    let worth: Vec<String> = problem
+        .own
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(j, f)| format!("{f:?} {:+.2} ({:+.2})", receiver.twelve[k + j] / slope, receiver.thirteen[k + j] / slope13))
+        .collect();
+    println!("ROW   slopes on the seat's points: 12 tricks {slope:.3}, 13 tricks {slope13:.3}; in points (12; 13): {}", worth.join(", "));
+}
+
+/// Notrump, partner tells only its high-card points, and the seat counts
+/// only its own.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn notrump_points_convention() {
+    let problem = problem(false, vec![Feature::Points], vec![Feature::Points]);
+    run(&problem, &[1, 2, 3, 4, 6, 8, 12]);
+}
+
+/// A suit that the side has a fit in: partner tells its high-card points and
+/// its length in trumps as one statistic, and the seat counts both of its own.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn suit_points_and_trumps_convention() {
+    let problem = problem(true, vec![Feature::Points, Feature::Trumps], vec![Feature::Points, Feature::Trumps]);
+    run(&problem, &[1, 2, 3, 4, 6, 8]);
 }

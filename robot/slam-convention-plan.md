@@ -167,7 +167,10 @@ one thing at a time, so that each rung says what one more thing is worth:
 4. **A suit, points only**, in the fit context of the problem above.
 5. **A suit, everything** in x(m) and y(h), then boxes.
 
-`points_formula/convention.rs` has rung 1 (`notrump_points_convention`).
+`points_formula/convention.rs` has rung 1 (`notrump_points_convention`) and rung 4 with
+trump length told and counted (`suit_points_and_trumps_convention`, half an
+hour).  "Sees partner" is a probit additive in what partner holds, so a
+convention with enough messages can beat it: it is not a strict bound.
 
 ## Steps
 
