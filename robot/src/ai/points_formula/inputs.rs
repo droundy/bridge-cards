@@ -57,7 +57,7 @@ const NO: usize = OWN.len();
 /// What partner is expected to hold, beyond points, as a statistic of partner's
 /// hand given the seat's and what has been told: aces, kings, losers and
 /// length points.
-const PARTNER: [&str; 11] = [
+const PARTNER: [&str; 15] = [
     "partner's points (beyond 1 each)",
     "partner's aces",
     "partner's kings",
@@ -69,6 +69,10 @@ const PARTNER: [&str; 11] = [
     "partner's side controls, as told",
     "key cards missing beyond one (told)",
     "side controls missing beyond one (told)",
+    "partner's key cards when told (count)",
+    "partner's points when key cards are told",
+    "partner's side controls when told (count)",
+    "partner's points when controls are told",
 ];
 
 /// The weights of the count, in order: each of [`OWN`], each of [`PARTNER`],
@@ -226,7 +230,7 @@ struct Told {
     key_cards: u8,
     /// How far what partner has told of its key cards, and then of its side
     /// controls, is above the mean; 0 when not told.
-    told: [f32; 4],
+    told: [f32; 8],
 }
 
 /// One way of telling partner's trumps.
@@ -293,7 +297,7 @@ struct Data {
 const CELLS: usize = 4 * 5 * 70;
 
 impl Data {
-    fn new(records: &[crate::ai::datagen::Record], seats: usize) -> Data {
+    fn new(records: &[crate::ai::datagen::Record], seats: usize, rule: PointsRule) -> Data {
         let priors = Priors::new(records);
         let questions = records
             .par_iter()
@@ -356,11 +360,12 @@ impl Data {
                         const ALSO: [(bool, bool, f32); 4] = [(false, false, 0.55), (true, false, 0.15), (false, true, 0.15), (true, true, 0.15)];
                         for (g, low, high) in ranges {
                             let u = g.saturating_sub(1);
-                            let mean: [f32; STATS] = std::array::from_fn(|s| priors.mean(s, &mine, trumps, u, low, high) as f32);
+                            let mut mean: [f32; STATS] = std::array::from_fn(|s| priors.mean(s, &mine, trumps, u, low, high) as f32);
                             // Only the contested inputs are kept: where the points partner is expected to have make slam possible.
                             if f64::from(mine.hcp) + f64::from(mean[0]) < 26.0 {
                                 continue;
                             }
+                            mean[0] = rule.estimate(f64::from(mine.hcp), u, low, high, f64::from(mean[0])) as f32;
                             for (keycards, controls, chance) in ALSO {
                                 let exact = [stat(&partner, 5, trumps) as f32 - mean[5], stat(&partner, 6, trumps) as f32 - mean[6]];
                                 let kind = if g == 0 { 0 } else if high == 40 { 1 } else if low == 0 { 3 } else { 2 };
@@ -376,6 +381,10 @@ impl Data {
                                         if controls { exact[1] } else { 0.0 },
                                         if keycards { f32::from(4u8.saturating_sub(mine.keycards[trumps] + partner.keycards[trumps])) } else { 0.0 },
                                         if controls { f32::from(2u8.saturating_sub(side_controls(&mine, trumps) + side_controls(&partner, trumps))) } else { 0.0 },
+                                        if keycards { f32::from(partner.keycards[trumps]) } else { 0.0 },
+                                        if keycards { mean[0] } else { 0.0 },
+                                        if controls { f32::from(side_controls(&partner, trumps)) } else { 0.0 },
+                                        if controls { mean[0] } else { 0.0 },
                                     ],
                                 });
                             }
@@ -408,7 +417,7 @@ impl Data {
         for told in &q.told {
             let add = f64::from(told.mean[0])
                 + (0..STATS).map(|k| w[NO + k] * f64::from(told.mean[k])).sum::<f64>()
-                + (0..4).map(|k| w[NO + STATS + k] * f64::from(told.told[k])).sum::<f64>();
+                + (0..8).map(|k| w[NO + STATS + k] * f64::from(told.told[k])).sum::<f64>();
             for length in &q.lengths {
                 let count = base + add + w[NF - 1] * f64::from(length.beyond);
                 // A grand slam needs one more key card.
@@ -571,9 +580,14 @@ impl Data {
 
     /// The weights of `free` moved a step at a time from `w` while they
     /// lower the loss.
-    fn tune(&self, mut w: [f64; NF], free: &[usize], tricks: u8) -> ([f64; NF], f64) {
+    fn tune(&self, w: [f64; NF], free: &[usize], tricks: u8) -> ([f64; NF], f64) {
+        self.tune_to(w, free, tricks, &[1.0, 0.5, 0.25, 0.125])
+    }
+
+    /// [`Data::tune`] by the steps given.
+    fn tune_to(&self, mut w: [f64; NF], free: &[usize], tricks: u8, steps: &[f64]) -> ([f64; NF], f64) {
         let mut best = self.evaluate(&w, tricks, None);
-        for step in [1.0, 0.5, 0.25, 0.125] {
+        for &step in steps {
             loop {
                 let mut improved = false;
                 for &k in free {
@@ -602,10 +616,70 @@ fn data() -> Data {
     data
 }
 
+/// How the seat estimates partner's high-card points from a told range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PointsRule {
+    /// The mean of what partner has given the seat's points: a lookup.
+    Mean,
+    /// The middle of a closed range, the least and a bit more of an open
+    /// one, and a third of the points the seat lacks (below the top of an
+    /// upper range) when nothing is told; the told units as if they were
+    /// high-card points.
+    Plain,
+    /// [`PointsRule::Plain`], with length points taken off a range of them.
+    Adjusted,
+    /// The middle of a closed range, and the least of an open one and a
+    /// quarter of the way from there to 21 (hcp), the same with a point off
+    /// a range of length points or of short points or not.
+    Quarter,
+    QuarterPlain,
+}
+
+impl PointsRule {
+    fn estimate(self, mine: f64, unit: usize, low: usize, high: usize, mean: f64) -> f64 {
+        if self == PointsRule::Mean {
+            return mean;
+        }
+        let third = (40.0 - mine) / 3.0;
+        if matches!(self, PointsRule::Quarter | PointsRule::QuarterPlain) {
+            let shift = if self == PointsRule::Quarter && unit > 0 { 1.0 } else { 0.0 };
+            let (a, b) = (low as f64 - shift, high as f64 - shift);
+            return if low == 0 && high == 40 {
+                third
+            } else if high == 40 {
+                a + (21.0 - a) / 4.0
+            } else if low == 0 {
+                0.72 * b
+            } else {
+                (a + b) / 2.0
+            };
+        }
+        let (low, high) = (low as f64, high as f64);
+        let shift = if self == PointsRule::Adjusted && unit == 1 { 1.0 } else { 0.0 };
+        let estimate = if low == 0.0 && high == 40.0 {
+            third
+        } else if high == 40.0 {
+            (low + 1.5).max(third.min(low + 3.0))
+        } else if low == 0.0 {
+            third.min(high - 1.0)
+        } else {
+            (low + high) / 2.0
+        };
+        estimate - if high == 40.0 && low == 0.0 { 0.0 } else { shift }
+    }
+}
+
 fn unrestricted() -> Data {
     let records = records_in(&std::env::var("PURE_DATA").expect("PURE_DATA names the deals, as in target/slam-dd/dd-*.jsonl"));
     let seats = std::env::var("SEATS_PER_DEAL").map_or(1, |n| n.parse().unwrap());
-    Data::new(&records, seats)
+    let rule = match std::env::var("PTS_RULE").as_deref() {
+        Ok("plain") => PointsRule::Plain,
+        Ok("adjusted") => PointsRule::Adjusted,
+        Ok("quarter") => PointsRule::Quarter,
+        Ok("quarter-plain") => PointsRule::QuarterPlain,
+        _ => PointsRule::Mean,
+    };
+    Data::new(&records, seats, rule)
 }
 
 fn describe(w: &[f64; NF], set: &[usize]) -> String {
@@ -820,6 +894,135 @@ fn compare_slam_counts() {
                 first = first.or(Some(Imps { gain: i.gain, cutoffs: i.cutoffs, bid: i.bid, total: i.total, by_sub: i.by_sub.clone() }));
                 last = Some(i);
             }
+        }
+    }
+}
+
+/// The human-sized counts: the weights of a few parts, in halves, tuned for
+/// each slam, with the rules for key cards and controls.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn tune_human_counts() {
+    let mut data = data();
+    let rule = std::env::var("PTS_RULE").unwrap_or_else(|_| "mean".into());
+    (data.key_gate, data.control_gate) = (3, 1);
+    let parts = [
+        "partner's key cards when told (count)",
+        "partner's points when key cards are told",
+        "short points (halves)",
+        "partner's trumps beyond three",
+        "unprotected honours",
+        "partner's side controls when told (count)",
+        "partner's points when controls are told",
+        "side suits with first-round control",
+    ];
+    let free: Vec<usize> = parts.iter().map(|&n| index(n)).collect();
+    for tricks in [12u8, 13] {
+        let start = named(&[
+            ("partner's key cards when told (count)", 3.0),
+            ("partner's points when key cards are told", -0.375),
+            ("short points (halves)", 0.5),
+            ("partner's trumps beyond three", 1.0),
+            ("unprotected honours", -0.5),
+            ("partner's side controls when told (count)", 1.2),
+            ("partner's points when controls are told", -0.15),
+            ("side suits with first-round control", 0.5),
+        ]);
+        let (w, e) = data.tune_to(start, &free, tricks, &[0.5, 0.25]);
+        let (gain, (t6, t7), bid) = data.imps_of(&w);
+        println!("ROW points as {rule}; {tricks} tricks: {e:.4} bits; {gain:+.4} IMPs an input ({:.0}%, {:.0}%, slam in {:.1}%)   {}", 100.0 * t6, 100.0 * t7, 100.0 * bid, describe(&w, &free));
+    }
+}
+
+/// What partner has on average for told ranges, to find a rule a player can use.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn print_partner_points() {
+    let records = records_in(&std::env::var("PURE_DATA").unwrap());
+    let priors = Priors::new(&records);
+    let mine = |hcp: u8| {
+        let mut hand = HandValuation::MIN;
+        hand.hcp = hcp;
+        hand
+    };
+    println!("ROW partner's mean points; rows are what is told, columns are the seat's points 12 14 16 18 20");
+    for (unit, name) in [(0, "high-card points"), (1, "with length points"), (2, "with short points")] {
+        println!("ROW -- {name}");
+        for (low, high) in [(0, 40), (6, 40), (10, 40), (12, 40), (13, 40), (15, 40), (16, 40), (18, 40), (0, 7), (0, 9), (6, 9), (10, 12), (11, 13), (12, 14), (13, 15), (15, 17), (16, 18), (18, 21), (20, 21)] {
+            let cells: Vec<String> = [12u8, 14, 16, 18, 20].iter().map(|&m| format!("{:5.2}", priors.mean(0, &mine(m), Suit::Spades, unit, low, high))).collect();
+            println!("ROW {low:>2}-{high:<2} {}", cells.join(" "));
+        }
+    }
+}
+
+/// The parts of the human-sized count, in groups that go in and out together.
+const GROUPS: [(&str, &[&str]); 6] = [
+    ("key cards told", &["partner's key cards when told (count)", "partner's points when key cards are told"]),
+    ("side controls told", &["partner's side controls when told (count)", "partner's points when controls are told"]),
+    ("the seat's short points", &["short points (halves)"]),
+    ("partner's trumps beyond three", &["partner's trumps beyond three"]),
+    ("the seat's unprotected honours", &["unprotected honours"]),
+    ("the seat's side first-round controls", &["side suits with first-round control"]),
+];
+
+/// The start of the tuning of the human count.
+fn human_start() -> [f64; NF] {
+    named(&[
+        ("partner's key cards when told (count)", 3.0),
+        ("partner's points when key cards are told", -0.375),
+        ("short points (halves)", 0.5),
+        ("partner's trumps beyond three", 1.0),
+        ("unprotected honours", -0.5),
+        ("partner's side controls when told (count)", 1.2),
+        ("partner's points when controls are told", -0.15),
+        ("side suits with first-round control", 0.5),
+    ])
+}
+
+/// What each group of the count is worth: the count tuned without it, against the full count, over every input, with paired errors; and what each rule is worth.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn what_each_part_is_worth() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let all: Vec<usize> = GROUPS.iter().flat_map(|(_, names)| names.iter().map(|&n| index(n))).collect();
+    let (full, e) = data.tune_to(human_start(), &all, 12, &[0.5, 0.25]);
+    let base = data.imps_detail(&full, &|_| true);
+    println!("ROW the full count: {e:.4} bits, {:+.4} IMPs an input   {}", base.gain, describe(&full, &all));
+    for (label, names) in GROUPS {
+        let without: Vec<usize> = names.iter().map(|&n| index(n)).collect();
+        let mut start = full;
+        for &k in &without {
+            start[k] = 0.0;
+        }
+        let rest: Vec<usize> = all.iter().copied().filter(|k| !without.contains(k)).collect();
+        let (w, e2) = data.tune_to(start, &rest, 12, &[0.25]);
+        let i = data.imps_detail(&w, &|_| true);
+        println!("ROW without {label:<38} {e2:.4} bits ({:+.2}%), {} IMPs an input", 100.0 * (e2 - e) / e, i.over(&base));
+    }
+    for (label, gates) in [("without the rule for key cards", (-1, 1)), ("without the rule for controls", (3, -1)), ("without either rule", (-1, -1))] {
+        (data.key_gate, data.control_gate) = gates;
+        let (w, e2) = data.tune_to(full, &all, 12, &[0.25]);
+        let i = data.imps_detail(&w, &|_| true);
+        println!("ROW {label:<42} {e2:.4} bits ({:+.2}%), {} IMPs an input", 100.0 * (e2 - e) / e, i.over(&base));
+    }
+}
+
+/// How the rules' thresholds change the entropy and the IMPs.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn scan_the_rules() {
+    let mut data = data();
+    let all: Vec<usize> = GROUPS.iter().flat_map(|(_, names)| names.iter().map(|&n| index(n))).collect();
+    let w = {
+        let (w, _) = data.tune_to(human_start(), &all, 12, &[0.5]);
+        w
+    };
+    for key in [-1, 1, 2, 3, 4] {
+        for control in [-1, 0, 1, 2] {
+            (data.key_gate, data.control_gate) = (key, control);
+            let i = data.imps_detail(&w, &|_| true);
+            println!("ROW rules out slam at key cards <= {key}, controls <= {control}: small {:.4} grand {:.4} bits, {:+.4} IMPs an input", data.evaluate(&w, 12, None), data.evaluate(&w, 13, None), i.gain);
         }
     }
 }
