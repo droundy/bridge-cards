@@ -103,6 +103,10 @@ same cases, so most of the noise cancels; the large differences need none):
 | *dropped:* honours opposite a short suit (−1 each) | +0.012 ± 0.011 | |
 | *dropped:* the seat's unprotected honours at notrump | | +0.014 ± 0.006 |
 
+Vulnerable (`VUL=1`), where slams gain more, the count gets 1.591 in suits
+and 0.590 at notrump (ceilings 1.768 and 0.694), and the uncontrolled suits
+are worth +0.055 ± 0.013 and +0.014 ± 0.008: the part holds up.
+
 Where the parts came from:
 
 - **The ceiling and the ranking** (`suit_ceiling`, `notrump_ceiling`,
@@ -201,8 +205,8 @@ then passes.
 
 Context switches for the experiments (environment variables read by
 `convention.rs`): `MIN_HCP` (11, each hand's least points), `MIN_FIT` (8),
-`BALANCED=1` (both hands balanced), `VUL=1` (vulnerable).  A count should be
-checked vulnerable before it is believed.
+`BALANCED=1` (both hands balanced), `VUL=1` (vulnerable).  Check a change
+vulnerable too before believing it.
 
 ## The experiments
 
@@ -247,6 +251,6 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
   the auction can tell (cue bids, key-card asks) is what the box conventions
   began to measure; a second round (ask, then answer) is not built.
 - **The true ceiling** on more sides, once the redeal job has run longer.
-- **Vulnerable** and **balanced** contexts, as checks of the weights.
+- The **balanced** context, as a check of the weights.
 - The first three columns of the table at 13 tricks rest on few deals with
   6 or 7 trumps; a grand there is rare and the gate rules most out.
