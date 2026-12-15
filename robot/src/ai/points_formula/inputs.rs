@@ -293,6 +293,8 @@ struct Data {
     /// than `control_gate`.
     key_gate: i16,
     control_gate: i16,
+    /// The folds that [`Data::evaluate`] over everything counts, for tuning on some of the deals.
+    tune_folds: [bool; 4],
 }
 
 /// The cells of a table of chances: by fold, trump class and count.
@@ -419,7 +421,7 @@ impl Data {
                 out
             })
             .collect();
-        Data { questions, key_gate: -1, control_gate: -1 }
+        Data { questions, key_gate: -1, control_gate: -1, tune_folds: [true; 4] }
     }
 
     /// The count of an input.
@@ -481,7 +483,7 @@ impl Data {
         let (loss, weight) = self
             .questions
             .par_iter()
-            .filter(|q| fold.map_or(true, |f| usize::from(q.fold) == f))
+            .filter(|q| fold.map_or(self.tune_folds[usize::from(q.fold)], |f| usize::from(q.fold) == f))
             .map(|q| {
                 let made = q.taken >= tricks;
                 let (mut loss, mut total) = (0.0f64, 0.0f64);
@@ -834,11 +836,9 @@ fn pb_of(table: &[[f64; 2]], f: usize, rest: usize) -> f64 {
 #[ignore = "needs PURE_DATA"]
 fn what_the_count_leaves_out() {
     let tricks: u8 = std::env::var("TRICKS").map_or(12, |n| n.parse().unwrap());
-    let data = data();
-    let mut w = [0.0; NF];
-    for (n, x) in [("partner's key cards, as told", 3.0), ("short points (halves)", 0.38), ("partner's trumps beyond three", 1.0), ("unprotected honours", -0.5), ("partner's side controls, as told", 1.4), ("side suits with first-round control", 0.7)] {
-        w[index(n)] = x;
-    }
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let w = final_weights();
     println!("ROW the count's own entropy: {:.4} bits", data.evaluate(&w, tricks, None));
     let splits: Vec<(&str, Box<dyn Fn(&Question, &Told, &Length) -> usize + Sync>)> = vec![
         ("the way of telling points", Box::new(|_, t, _| usize::from(t.group))),
@@ -1068,15 +1068,18 @@ impl Data {
 
     /// For ten buckets of the table's chance, from the other folds: the mean
     /// chance and the share that made, and the weight.
-    fn calibration(&self, w: &[f64; NF], tricks: u8) -> Vec<[f64; 3]> {
+    fn calibration(&self, w: &[f64; NF], tricks: u8, keep: &(dyn Fn(&Told) -> bool + Sync)) -> Vec<[f64; 3]> {
         let chances = self.chances(w, tricks);
         let zero = || vec![[0.0f64; 3]; 10];
         self.questions
             .par_iter()
             .fold(zero, |mut acc, q| {
                 let made = f64::from(u8::from(q.taken >= tricks));
-                self.counts(q, w, tricks, |weight, _, length, bin| {
-                    let p = chances[usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin];
+                self.counts(q, w, tricks, |weight, told, length, bin| {
+                    if !keep(told) {
+                        return;
+                    }
+                    let p = chances[usize::from(q.fold) * 420 + usize::from(length.class) * 70 + bin];
                     let cell = &mut acc[((p * 10.0) as usize).min(9)];
                     let weight = f64::from(weight);
                     cell[0] += weight * p;
@@ -1115,7 +1118,7 @@ fn final_slam_counts() {
         let folds: Vec<String> = (0..4).map(|f| format!("{:.4}", data.evaluate(&w, tricks, Some(f)))).collect();
         println!("ROW {tricks} tricks: {loss:.4} bits an input (folds {}), {:.1}% of the {:.0}% make rate's entropy explained", folds.join(" "), 100.0 * share, 0.0);
         println!("ROW calibration of {tricks} tricks (predicted, made, weight):");
-        for c in data.calibration(&w, tricks) {
+        for c in data.calibration(&w, tricks, &|_| true) {
             if c[2] > 0.0 {
                 println!("ROW   {:.3} {:.3} {:.4}", c[0] / c[2], c[1] / c[2], c[2]);
             }
@@ -1131,6 +1134,9 @@ fn final_slam_counts() {
 
 /// The count the report gives, in the weights of [`NF`].
 fn final_weights() -> [f64; NF] {
+    if std::env::var("NOTRUMP").is_ok() {
+        return named(&[("partner's key cards when told (count)", 3.0), ("partner's points when key cards are told", -0.375), ("length points", 0.75), ("aces", 0.75)]);
+    }
     named(&[
         ("partner's key cards when told (count)", 3.0),
         ("partner's points when key cards are told", -0.375),
@@ -1200,6 +1206,7 @@ fn simpler_forms_of_the_count() {
     let forms: Vec<(&str, [f64; NF], (i16, i16))> = vec![
         ("tuned to a quarter", tuned, (3, 1)),
         ("rounded (the report's)", rounded, (3, 1)),
+        ("today's own-hand parts only (no told cards)", old_parts(), (3, 1)),
         ("without controls told and its rule", no_controls, (3, -1)),
         ("and without unprotected honours", no_unprotected, (3, -1)),
         ("and without my side first-round controls", no_own_controls, (3, -1)),
@@ -1215,4 +1222,82 @@ fn simpler_forms_of_the_count() {
             base = Some(i);
         }
     }
+}
+
+/// The count's calibration inside each way of telling, and how far the
+/// weights tuned on half of the deals do on the other half.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn checks_of_the_final_count() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let w = final_weights();
+    let groups: [(&str, Box<dyn Fn(&Told) -> bool + Sync>); 8] = [
+        ("nothing told of points", Box::new(|t| t.group == 0)),
+        ("high-card points told", Box::new(|t| t.group == 1)),
+        ("with length points told", Box::new(|t| t.group == 2)),
+        ("with short points told", Box::new(|t| t.group == 3)),
+        ("key cards told", Box::new(|t| t.key_cards != 11)),
+        ("controls told", Box::new(|t| t.control_total != 11)),
+        ("neither told", Box::new(|t| t.key_cards == 11 && t.control_total == 11)),
+        ("open range (x+)", Box::new(|t| t.kind == 1)),
+    ];
+    for tricks in [12u8, 13] {
+        println!("ROW {tricks} tricks, by way of telling: mean predicted, share made, weight");
+        for (label, keep) in &groups {
+            let cal = data.calibration(&w, tricks, keep.as_ref());
+            let (weight, predicted, made) = cal.iter().fold((0.0, 0.0, 0.0), |(n, p, m), c| (n + c[2], p + c[0], m + c[1]));
+            // The mean absolute gap between predicted and made, over the buckets, weighted.
+            let gap: f64 = cal.iter().filter(|c| c[2] > 0.0).map(|c| (c[0] / c[2] - c[1] / c[2]).abs() * c[2]).sum::<f64>() / weight;
+            println!("ROW   {label:<28} {:.4} {:.4}  mean gap in a tenth of the chances {:.4}  weight {weight:.0}", predicted / weight, made / weight, gap);
+        }
+    }
+    // Weights tuned on deals of folds 0 and 1 only, scored on folds 2 and 3, against those tuned there.
+    let all: Vec<usize> = GROUPS.iter().flat_map(|(_, names)| names.iter().map(|&n| index(n))).collect();
+    data.tune_folds = [true, true, false, false];
+    let (first, _) = data.tune_to(human_start(), &all, 12, &[0.5, 0.25]);
+    data.tune_folds = [false, false, true, true];
+    let (second, _) = data.tune_to(human_start(), &all, 12, &[0.5, 0.25]);
+    data.tune_folds = [true; 4];
+    let score = |w: &[f64; NF], folds: [usize; 2]| (data.evaluate(w, 12, Some(folds[0])) + data.evaluate(w, 12, Some(folds[1]))) / 2.0;
+    println!("ROW weights tuned on folds 0 and 1: {}", describe(&first, &all));
+    println!("ROW weights tuned on folds 2 and 3: {}", describe(&second, &all));
+    println!("ROW small slam bits on folds 2 and 3: tuned on 0 and 1 {:.4}, tuned on 2 and 3 {:.4}, the report's {:.4}", score(&first, [2, 3]), score(&second, [2, 3]), score(&w, [2, 3]));
+    println!("ROW small slam bits on folds 0 and 1: tuned on 2 and 3 {:.4}, tuned on 0 and 1 {:.4}, the report's {:.4}", score(&second, [0, 1]), score(&first, [0, 1]), score(&w, [0, 1]));
+}
+
+/// How much of the outcome's entropy each stage of the count explains.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn information_ladder() {
+    let mut data = data();
+    let final_w = final_weights();
+    let short_only = named(&[("short points (halves)", 0.5)]);
+    for tricks in [12u8, 13] {
+        let (key, control) = if tricks == 12 { (3, 1) } else { (4, 1) };
+        let _ = (key, control);
+        (data.key_gate, data.control_gate) = (-1, -1);
+        let pooled = data.pooled(&[0.0; NF], tricks);
+        let (n, m) = pooled.iter().fold((0.0, 0.0), |(n, m), c| (n + c[0], m + c[1]));
+        let p = m / n;
+        let h0 = -(p * p.log2() + (1.0 - p) * (1.0 - p).log2());
+        println!("ROW {tricks} tricks: {:.1}% of the contested inputs make; entropy with no table {h0:.4} bits", 100.0 * p);
+        let stages: [(&str, [f64; NF], (i16, i16)); 5] = [
+            ("points (own and partner's estimate) and trump class", [0.0; NF], (-1, -1)),
+            ("+ the rules for key cards and controls", [0.0; NF], (3, 1)),
+            ("+ short points", short_only, (3, 1)),
+            ("the report's count without told cards", old_parts_like(), (3, 1)),
+            ("the report's count", final_w, (3, 1)),
+        ];
+        for (label, w, gates) in stages {
+            (data.key_gate, data.control_gate) = gates;
+            let h = data.evaluate(&w, tricks, None);
+            println!("ROW   {label:<55} {h:.4} bits, {:.1}% of the entropy explained", 100.0 * (h0 - h) / h0);
+        }
+    }
+}
+
+/// The report's count with no told cards: the parts that need only the seat's own hand and the trumps.
+fn old_parts_like() -> [f64; NF] {
+    named(&[("short points (halves)", 0.5), ("partner's trumps beyond three", 1.5), ("unprotected honours", -0.5), ("side suits with first-round control", 1.0)])
 }
