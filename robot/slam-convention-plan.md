@@ -172,6 +172,15 @@ trump length told and counted (`suit_points_and_trumps_convention`, half an
 hour).  "Sees partner" is a probit additive in what partner holds, so a
 convention with enough messages can beat it: it is not a strict bound.
 
+`suit_ceiling` and `notrump_ceiling` (half a minute each) fit a probit that
+sees both hands, in levels: points and trumps; the rest of the seat's hand;
+the rest of partner's; joint features (key cards missing, side suits that
+neither hand controls, honours opposite shortness).  Out of fold it reaches
+1.50 IMPs a case in suits and 0.59 in notrump, half and two fifths of the best
+contract (3.04, 1.48).  Whether the rest is nonlinearity or the opponents'
+cards needs the true chance given both hands: redeal the opponents' cards and
+solve again, on a sample.
+
 ## Steps
 
 1. The cases, their counts, J for K = 1 and the two upper bounds.

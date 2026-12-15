@@ -101,6 +101,8 @@ struct Case {
     /// What each contract gains with 11 or fewer tricks, 12 and 13, for the
     /// seat's decision.
     table: [[f64; 3]; 3],
+    /// Everything that the ceiling may see of both hands ([`rich`]).
+    rich: Vec<f64>,
 }
 
 /// The folds by seed: the published deals are 0, 2, 3 and 4 mod 5.
@@ -137,6 +139,7 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                         makes: [12, 13].map(|need| tricks.iter().filter(|&&t| t >= need).count() as f64 / 2.0),
                         gain: [0, 1, 2].map(|c| (by[0][c] + by[1][c]) / 2.0),
                         table: [11, 12, 13].map(|t| gains(context.vulnerable, strain, t)),
+                        rich: rich(&mine, &theirs, strain).into_iter().map(|(_, x)| x).collect(),
                     });
                 }
             }
@@ -153,6 +156,70 @@ enum Model {
     /// No message: the seat sees the first `n` things partner could tell,
     /// each with a slope of its own.
     Sees(usize),
+    /// No message: the seat sees the first `n` of [`rich`] for both hands.
+    Ceiling(usize),
+}
+
+/// What one hand holds that may bear on slam, by name: its points and
+/// trumps first, then the rest.  In notrump the side suits are all four.
+fn hand_features(hand: &HandValuation, trumps: Option<Suit>) -> Vec<(&'static str, f64)> {
+    let side = || Suit::ALL.into_iter().filter(move |&s| Some(s) != trumps);
+    let sum = |f: &dyn Fn(Suit) -> u8| f64::from(side().map(f).sum::<u8>());
+    let of_trumps = |f: &dyn Fn(Suit) -> u8| f64::from(trumps.map_or(0, f));
+    vec![
+        ("points", f64::from(hand.hcp)),
+        ("trumps", of_trumps(&|t| hand.length[t])),
+        ("length points", f64::from(hand.lhcp - hand.hcp)),
+        ("shortness (3 void, 2 singleton, 1 doubleton)", sum(&|s| 3u8.saturating_sub(hand.length[s]))),
+        ("king of trumps", of_trumps(&|t| hand.king_in_suit[t])),
+        ("queen of trumps", of_trumps(&|t| hand.queen_in_suit[t])),
+        ("aces", f64::from(hand.aces)),
+        ("kings", f64::from(hand.kings)),
+        ("side first-round controls", sum(&|s| hand.first_round_control[s])),
+        ("side second-round controls", sum(&|s| hand.second_round_control[s])),
+        ("unprotected honour points", f64::from(Suit::ALL.into_iter().map(|s| hand.unprotected_in_suit[s]).sum::<u8>())),
+        ("longest side suit beyond 4", f64::from(side().map(|s| hand.length[s]).max().unwrap_or(0).saturating_sub(4))),
+        ("losers (twice the new losing trick count)", f64::from(hand.nltc2)),
+    ]
+}
+
+/// How many of [`hand_features`] each hand has.
+const HAND: usize = 13;
+
+/// What the two hands hold together that neither holds alone.
+fn joint_features(a: &HandValuation, b: &HandValuation, trumps: Option<Suit>) -> Vec<(&'static str, f64)> {
+    let side = || Suit::ALL.into_iter().filter(move |&s| Some(s) != trumps);
+    let flag = |x: bool| if x { 1.0 } else { 0.0 };
+    let keys = trumps.map_or(4 - (a.aces + b.aces).min(4), |t| 5 - (a.keycards[t] + b.keycards[t]).min(5));
+    let uncontrolled = side().filter(|&s| a.first_round_control[s] + b.first_round_control[s] == 0).count();
+    let unstopped = side().filter(|&s| a.second_round_control[s] + b.second_round_control[s] == 0).count();
+    let wasted = |x: &HandValuation, y: &HandValuation| side().filter(|&s| y.length[s] <= 1).map(|s| x.hcp_in_suit[s]).sum::<u8>();
+    let combined = f64::from(a.hcp + b.hcp) - 28.0;
+    let longest = Suit::ALL.into_iter().filter(|&s| Some(s) != trumps).map(|s| a.length[s] + b.length[s]).max().unwrap();
+    vec![
+        ("key cards missing: one or more", flag(keys >= 1)),
+        ("key cards missing: two or more", flag(keys >= 2)),
+        ("side suits with no first-round control", uncontrolled as f64),
+        ("side suits with no second-round control", unstopped as f64),
+        ("a side suit with no second-round control", flag(unstopped >= 1)),
+        ("honour points opposite shortness", f64::from(wasted(a, b) + wasted(b, a))),
+        ("ten or more trumps", flag(trumps.is_some_and(|t| a.length[t] + b.length[t] >= 10))),
+        ("longest side suit together beyond 7", f64::from(longest.saturating_sub(7))),
+        ("combined points beyond 28, squared", combined * combined),
+    ]
+}
+
+/// Everything the ceiling sees, in the order that its levels take it: both
+/// hands' points and trumps, the rest of the seat's hand, the rest of
+/// partner's, and what they hold together.
+fn rich(mine: &HandValuation, partner: &HandValuation, trumps: Option<Suit>) -> Vec<(String, f64)> {
+    let (a, b) = (hand_features(mine, trumps), hand_features(partner, trumps));
+    let named = |who: &str, (name, x): &(&str, f64)| (format!("{who} {name}"), *x);
+    let mut out: Vec<(String, f64)> = a[..2].iter().map(|f| named("my", f)).chain(b[..2].iter().map(|f| named("partner's", f))).collect();
+    out.extend(a[2..].iter().map(|f| named("my", f)));
+    out.extend(b[2..].iter().map(|f| named("partner's", f)));
+    out.extend(joint_features(mine, partner, trumps).iter().map(|f| named("together:", f)));
+    out
 }
 
 /// A probit fitted by Fisher scoring, with a weak Gaussian prior that keeps
@@ -300,6 +367,8 @@ struct Problem {
     /// The mean of each of `own` over the seats' hands, and of `told` over
     /// partners', so that the intercepts are moderate.
     centres: Vec<f64>,
+    /// The mean of each of [`rich`].
+    rich_centres: Vec<f64>,
     vulnerable: bool,
 }
 
@@ -309,13 +378,16 @@ impl Problem {
         let mean = |f: &dyn Fn(&Case) -> f64| cases.iter().map(f).sum::<f64>() / n;
         let mut centres: Vec<f64> = own.iter().map(|f| mean(&|c: &Case| f.of(&c.mine, c.trumps))).collect();
         centres.extend(told.iter().map(|f| mean(&|c: &Case| f.of(&c.partner, c.trumps))));
-        Problem { cases, own, told, centres, vulnerable }
+        let width = cases.first().map_or(0, |c| c.rich.len());
+        let rich_centres = (0..width).map(|j| mean(&|c: &Case| c.rich[j])).collect();
+        Problem { cases, own, told, centres, rich_centres, vulnerable }
     }
 
     fn parameters(&self, model: Model, k: usize) -> usize {
         match model {
             Model::Common => k + self.own.len(),
             Model::Sees(n) => 1 + self.own.len() + n,
+            Model::Ceiling(n) => 1 + n,
         }
     }
 
@@ -324,6 +396,7 @@ impl Problem {
         let own = self.own.iter().enumerate().map(|(j, f)| f.of(&case.mine, case.trumps) - self.centres[j]);
         match model {
             Model::Common => std::iter::once((message, 1.0)).chain(own.enumerate().map(|(j, x)| (k + j, x))).collect(),
+            Model::Ceiling(n) => std::iter::once((0, 1.0)).chain((0..n).map(|j| (1 + j, case.rich[j] - self.rich_centres[j]))).collect(),
             Model::Sees(n) => {
                 let o = self.own.len();
                 let told = self.told[..n].iter().enumerate().map(|(j, f)| (1 + o + j, f.of(&case.partner, case.trumps) - self.centres[o + j]));
@@ -533,6 +606,7 @@ fn report(problem: &Problem, v: &[f64], thresholds: &[f64]) {
                     makes: [0.0; 2],
                     gain: [0.0; 3],
                     table: [11, 12, 13].map(|t| gains(problem.vulnerable, trumps, t)),
+                    rich: Vec::new(),
                 };
                 let choice = receiver.decide(problem, &case, message);
                 if choice != last {
@@ -577,4 +651,45 @@ fn notrump_points_convention() {
 fn suit_points_and_trumps_convention() {
     let problem = problem(true, vec![Feature::Points, Feature::Trumps], vec![Feature::Points, Feature::Trumps]);
     run(&problem, &[1, 2, 3, 4, 6, 8]);
+}
+
+/// The ceiling: J for a seat that sees both hands, by levels: both hands'
+/// points and trumps; with the rest of its own hand; with the rest of
+/// partner's; with what they hold together.  Then the weights of the last,
+/// fitted on all the cases, in points.
+fn ceiling(problem: &Problem) {
+    let cases: Vec<&Case> = problem.cases.iter().collect();
+    let width = problem.rich_centres.len();
+    let zeros = vec![0; cases.len()];
+    println!("ROW {} cases; best contract {:+.4}", cases.len(), mean_of(&cases, best_gain));
+    for (name, n) in [
+        ("points and trumps of both hands", 4),
+        ("and the rest of my hand", 4 + HAND - 2),
+        ("and the rest of partner's", 4 + 2 * (HAND - 2)),
+        ("and what they hold together", width),
+    ] {
+        println!("ROW ceiling, {name} ({n} inputs): J {:+.4}", problem.value(Model::Ceiling(n), 1, &zeros));
+    }
+    let receiver = Receiver::new(problem, Model::Ceiling(width), 1, &cases, &zeros);
+    let names = rich(&cases[0].mine, &cases[0].partner, cases[0].trumps);
+    let (slope, slope13) = (receiver.twelve[1], receiver.thirteen[1]);
+    println!("ROW slope on my points: 12 tricks {slope:.3}, 13 tricks {slope13:.3}; each input in my points (12 tricks, 13 tricks), and its spread:");
+    for (j, (name, _)) in names.iter().enumerate() {
+        let spread = (mean_of(&cases, |c| (c.rich[j] - problem.rich_centres[j]).powi(2))).sqrt();
+        println!("ROW   {name:55} {:+6.2} {:+6.2}   sd {spread:.2}", receiver.twelve[1 + j] / slope, receiver.thirteen[1 + j] / slope13);
+    }
+}
+
+/// The ceiling in a suit that the side has a fit in.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn suit_ceiling() {
+    ceiling(&problem(true, vec![Feature::Points], vec![Feature::Points]));
+}
+
+/// The ceiling in notrump.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn notrump_ceiling() {
+    ceiling(&problem(false, vec![Feature::Points], vec![Feature::Points]));
 }
