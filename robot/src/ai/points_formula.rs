@@ -162,8 +162,6 @@ pub(crate) enum Part {
     Unprotected,
     /// Partner's high cards that are not protected.
     PartnerUnprotected,
-    /// The honours of either hand that the other could have ruffed anyway.
-    Unneeded,
     /// The suits in which neither hand holds the ace, or at a suit a void:
     /// the side suits, at a suit.  A small slam that is missing one ace can
     /// spare no other trick (more such suits are quick losers, which
@@ -172,11 +170,11 @@ pub(crate) enum Part {
 }
 
 /// How many [`Part`]s there are.
-pub(crate) const PARTS: usize = 8;
+pub(crate) const PARTS: usize = 7;
 
 impl Part {
     /// Every part, in the order of [`amounts`].
-    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Unneeded, Part::Uncontrolled];
+    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Uncontrolled];
 }
 
 /// What the [`Sheet`] has a player add when partner may hold more trumps
@@ -202,28 +200,29 @@ pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
 /// partner's trumps beyond three stand for the rest (left free to fit, a
 /// trump is worth about 1½).  The parts for slams add little here.
 pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.5, 1.0, 0.0, 0.5, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
 ];
 
-/// The [`WEIGHTS`] of the count for slams: those up to game, less the
-/// honours that are not protected, those that could have been ruffed
-/// anyway, and the suits that neither hand controls.  The last is the one
-/// thing that a count from both hands most lacked against everything that
-/// both hands hold (the ceiling of `points_formula/convention.rs`): 1½
-/// points a side suit at a suit and 1 a suit at notrump, which with the slam
-/// lines refitted bid slams best of the weights tried (`human_slam_counts`).
+/// The [`WEIGHTS`] of the count for slams: those up to game, less ½ for
+/// each honour of either hand outside trumps that is not protected, at a
+/// suit, and the suits that neither hand controls: 1½ a side suit at a suit
+/// and 1 a suit at notrump.  The suits are the one thing that a count from
+/// both hands most lacked against everything that both hands hold (the
+/// ceiling of `points_formula/convention.rs`), and these weights, with the
+/// slam lines refitted, bid slams best of those tried; each part was kept
+/// only if leaving it out and refitting cost the slams it bids
+/// (`human_slam_counts`; `robot/slam-model.md` says how).
 pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = {
     let mut weights = WEIGHTS;
     // The seat's unprotected honours count against its side's contract, and
     // so for the opponents'.
     let unprotected = Part::Unprotected as usize;
-    (weights[0][unprotected], weights[1][unprotected]) = (-0.5, -0.5);
+    weights[0][unprotected] = -0.5;
     (weights[2][unprotected], weights[3][unprotected]) = (0.5, 0.5);
     weights[0][Part::PartnerUnprotected as usize] = -0.5;
-    weights[0][Part::Unneeded as usize] = -1.0;
     (weights[0][Part::Uncontrolled as usize], weights[1][Part::Uncontrolled as usize]) = (-1.5, -1.0);
     weights
 };
@@ -248,11 +247,10 @@ pub(crate) fn count_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partne
 /// hand is read: partner's trumps beyond three; each hand's short points in
 /// its side suits, in halves ([`short_halves`]); each hand's points outside
 /// trumps that are not
-/// protected; and the kings and queens opposite the other hand's singleton or
-/// void, and the aces opposite a void.  Partner's short suits are only those
-/// in which `shown` allows partner one card at most, for the short points and
-/// for the seat's honours opposite them alike.  Elsewhere: the seat's points that are
-/// not protected, and at a suit of theirs the trumps of our stack
+/// protected; and the side suits in which neither hand has the ace or a void.
+/// Partner's short suits are only those in which `shown` allows partner one
+/// card at most.  Elsewhere: the seat's points that are not protected, the
+/// suits in which neither hand has the ace at notrump of ours, and at a suit of theirs the trumps of our stack
 /// ([`stack`]).  Every amount is 0 where no count weighs it for the kind of
 /// question.
 pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> [u8; PARTS] {
@@ -276,18 +274,11 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &Han
     amounts[Part::PartnerUnprotected as usize] = unprotected(partner) - partner.unprotected_in_suit[trumps];
     amounts[Part::PartnerTrumps as usize] = trumps_beyond_three(partner.length[trumps]);
     for suit in Suit::ALL.into_iter().filter(|&s| s != trumps) {
-        for (hand, other, short) in [(mine, partner, Part::Short), (partner, mine, Part::PartnerShort)] {
+        for (hand, short) in [(mine, Part::Short), (partner, Part::PartnerShort)] {
             if short == Part::PartnerShort && shown.length[suit] > 1 {
                 continue;
             }
             amounts[short as usize] += short_halves(usize::from(hand.length[trumps]), usize::from(hand.length[suit]));
-            // What the other hand's honours in the suit are worth opposite
-            // this one's shortness in it.
-            match hand.length[suit] {
-                0 => amounts[Part::Unneeded as usize] += other.ace_in_suit[suit] + other.king_in_suit[suit] + other.queen_in_suit[suit],
-                1 => amounts[Part::Unneeded as usize] += other.king_in_suit[suit] + other.queen_in_suit[suit],
-                _ => {}
-            }
         }
     }
     amounts
@@ -442,11 +433,11 @@ const WHOLE: Table = Table {
 const SLAM: Table<10, 10> = Table {
     suit: [
         [
-            ([15.1, 18.1, 20.9, 23.7, 26.5, 29.2, 32.0, 34.6, 37.4, 40.4], 3.77),
-            ([9.7, 12.4, 15.2, 18.0, 20.7, 23.5, 26.2, 29.0, 31.9, 35.0], 2.92),
-            ([6.0, 8.9, 11.9, 14.9, 17.9, 20.8, 23.8, 26.9, 30.2, 33.6], 3.02),
-            ([1.6, 5.0, 8.7, 12.1, 15.5, 18.8, 22.1, 25.3, 28.7, 32.3], 3.40),
-            ([-3.2, 1.0, 5.1, 9.3, 13.2, 16.8, 20.6, 24.1, 27.8, 31.7], 4.01),
+            ([15.2, 18.2, 21.1, 23.9, 26.7, 29.5, 32.3, 35.0, 37.8, 40.9], 3.82),
+            ([9.7, 12.5, 15.3, 18.1, 20.9, 23.7, 26.5, 29.4, 32.4, 35.4], 3.02),
+            ([6.0, 8.9, 12.0, 15.1, 18.1, 21.0, 24.1, 27.2, 30.6, 34.0], 3.11),
+            ([1.6, 5.1, 8.8, 12.2, 15.7, 19.0, 22.3, 25.6, 29.0, 32.7], 3.44),
+            ([-3.1, 1.1, 5.2, 9.5, 13.4, 17.1, 20.9, 24.4, 28.2, 32.1], 4.00),
         ],
         [
             ([16.7, 19.2, 21.7, 24.1, 26.4, 28.8, 31.2, 33.6, 36.0, 38.9], 3.30),
@@ -456,7 +447,7 @@ const SLAM: Table<10, 10> = Table {
             ([-2.4, 1.6, 5.4, 9.3, 12.8, 16.1, 19.6, 23.0, 26.8, 31.1], 3.78),
         ],
     ],
-    notrump: [([12.3, 14.4, 16.5, 18.7, 20.8, 23.0, 25.1, 27.3, 29.3, 31.8], 2.85), ([15.6, 17.5, 19.3, 21.2, 23.2, 25.1, 26.9, 28.7, 30.7, 33.2], 2.49)],
+    notrump: [([12.6, 14.6, 16.7, 18.9, 21.1, 23.3, 25.4, 27.6, 29.6, 32.1], 2.86), ([15.6, 17.5, 19.3, 21.2, 23.2, 25.1, 26.9, 28.7, 30.7, 33.2], 2.49)],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,

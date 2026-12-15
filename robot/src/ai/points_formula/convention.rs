@@ -1,6 +1,6 @@
 //! The slam count of an optimal convention: what partner should tell in K
 //! messages for the seat to decide on slam, and the chance of slam given the
-//! seat's hand and the message (`robot/slam-convention-plan.md`).
+//! seat's hand and the message (`robot/slam-model.md`).
 //!
 //! Partner, the sender, sees its own hand and sends one of K messages; the
 //! seat, the receiver, sees its own hand and the message and chooses game, a
@@ -963,7 +963,11 @@ fn true_ceiling(problem: &Problem, redeals: &Redeals) {
     row("the true chance given both hands, on average", &|i: usize| expected.get(&i).map_or(0.0, |e| e.iter().cloned().fold(f64::MIN, f64::max)));
     let zeros = vec![0; problem.cases.len()];
     let width = problem.rich_centres.len();
-    for (name, model) in [("probit: both hands' points and trumps", Model::Ceiling(first(4))), ("probit: everything, both hands and together", Model::Ceiling(first(width)))] {
+    for (name, model) in [
+        ("today's count for slams, seeing both hands", Model::Today),
+        ("probit: both hands' points and trumps", Model::Ceiling(first(4))),
+        ("probit: everything, both hands and together", Model::Ceiling(first(width))),
+    ] {
         let chosen = problem.choices(model, 1, &zeros);
         row(name, &|i: usize| problem.cases[i].gain[chosen[i]]);
     }
@@ -1069,6 +1073,16 @@ fn human_slam_counts() {
         let problem = problem(suits, vec![Feature::Points], vec![Feature::Points]);
         let zeros = vec![0; problem.cases.len()];
         println!("ROW {}: today's count {:+.4}; ceiling {:+.4}", if suits { "suits" } else { "notrump" }, problem.value(Model::Today, 1, &zeros), problem.value(Model::Ceiling(first(problem.rich_centres.len())), 1, &zeros));
+        // Each case's gain by today's count, to compare two versions of it
+        // case by case (a paired standard error).
+        if let Ok(path) = std::env::var("DUMP_TODAY") {
+            let chosen = problem.choices(Model::Today, 1, &zeros);
+            let lines: Vec<String> = problem.cases.iter().zip(chosen).map(|(c, k)| format!("{}", c.gain[k])).collect();
+            std::fs::write(format!("{path}-{}", if suits { "suits" } else { "notrump" }), lines.join("\n")).unwrap();
+            if std::env::var("ONLY_TODAY").is_ok() {
+                continue;
+            }
+        }
         let base = if suits { 0b111 } else { 0b1 };
         for (name, set, gate) in [
             ("today's count, lines refitted, no gate", base, false),

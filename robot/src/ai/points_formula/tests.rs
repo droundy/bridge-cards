@@ -37,9 +37,6 @@ fn each_part_counts_what_it_says() {
     // been shown.
     assert_eq!((9, 6), (of(&shown, Part::Short), of(&shown, Part::PartnerShort)));
     assert_eq!(0, of(&HandValuation::MAX, Part::PartnerShort));
-    // Partner's ace opposite my void, and once the singleton is shown, the
-    // king and queen opposite it.
-    assert_eq!((1, 3), (of(&HandValuation::MAX, Part::Unneeded), of(&shown, Part::Unneeded)));
     assert_eq!(1, of(&shown, Part::PartnerTrumps));
     assert_eq!((0, 0), (of(&shown, Part::Unprotected), of(&shown, Part::PartnerUnprotected)));
     // Hearts are the side suit with neither an ace nor a void: my void
@@ -47,11 +44,11 @@ fn each_part_counts_what_it_says() {
     assert_eq!(1, of(&shown, Part::Uncontrolled));
     // 12 and 11 high-card points, 4½ for my void and 1 for partner's fourth
     // trump, with 3 more for the singleton once shown; and for a slam, less
-    // what could have been ruffed, and 1½ for the hearts.
+    // 1½ for the hearts.
     let count = |shown| whole_count(&mine, &partner, shown, Some(Suit::Spades), true);
     assert_eq!((23.0 + 4.5 + 1.0, 23.0 + 4.5 + 1.0 + 3.0), (count(&HandValuation::MAX), count(&shown)));
     let slam = |shown| slam_count(&mine, &partner, shown, Some(Suit::Spades), true);
-    assert_eq!((23.0 + 5.5 - 1.0 - 1.5, 23.0 + 8.5 - 3.0 - 1.5), (slam(&HandValuation::MAX), slam(&shown)));
+    assert_eq!((23.0 + 5.5 - 1.5, 23.0 + 8.5 - 1.5), (slam(&HandValuation::MAX), slam(&shown)));
 }
 
 #[test]

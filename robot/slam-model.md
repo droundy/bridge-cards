@@ -1,0 +1,252 @@
+# The slam count: what it is, why, and how to refit or change it
+
+The robot's judgement, the bidding advice and the worksheet decide slams by
+one count that a player can make at the table.  This note says what that
+count is, the evidence for each of its parts, and how to refit it, change it
+or test a new idea.  The code is `robot/src/ai/points_formula.rs` (the count,
+the lines, the sheet), `losers.rs` (the quick losers),
+`points_formula/fit.rs` (the fit of the lines) and
+`points_formula/convention.rs` (test-only: the experiments that weigh a count
+by the slams it bids).
+
+## What is decided, and how
+
+A slam in a strain is weighed in three steps.
+
+1. **The gate: quick losers.**  `fewest_quick_losers` counts the tricks the
+   defence can cash at once against anything partner's calls allow.  A small
+   slam with more than one, or a grand with any, is given no chance whatever
+   the count, and is never bid.  It is kept apart from the count on purpose:
+   it is a hard fact (two cashing aces beat 6♠ however many points we hold),
+   which no smooth count expresses well, and a player can check it first.
+2. **The count** (`slam_count`, by `SLAM_WEIGHTS`), for a slam that passes the
+   gate:
+   - at a suit: the high-card points of both hands, the short-suit points
+     (`short_halves`) of the seat's hand and of any short suit partner has
+     shown, 1 for each of partner's trumps beyond three; then −½ for each
+     point of an honour outside trumps that is not protected, in either hand
+     (2 for a singleton king or queen, 1 for a singleton jack or a king, queen
+     or jack in a doubleton), and **−1½ for each side suit in which neither
+     hand holds the ace or a void**;
+   - at notrump: the high-card points of both hands, and **−1 for each suit in
+     which neither hand holds the ace**.
+3. **The line.**  The chance of 12 or 13 tricks is Φ((count − line)/width),
+   with a line for each number of trumps (6 or fewer to 10 or more) and for
+   notrump (`SLAM`, printed on the sheet as thresholds).  The judgement then
+   weighs the small slam by what it gains over game in its strain, and the
+   grand by what it gains over the small slam, in IMPs.
+
+A seat that cannot see partner's hand averages the chance over the hands
+partner may hold (`compete::DEALT` dealt hands that fit the calls).  A player
+counts partner's part from what partner has shown: a short suit only where
+shown, a suit as uncontrolled when the seat lacks its ace (and a void) and
+partner's calls have not shown one.
+
+## How good it is
+
+The yardstick is **J, the mean gain over game in IMPs a case**, when the count
+decides game, small slam or grand on deals solved double dummy from before
+the opening lead (every lead tried, so the defence is perfect).  A case is a
+deal, a side with each hand 11 or more high-card points, a strain (notrump,
+or a suit in which the side has 8 or more), and each of the two hands as the
+one deciding; not vulnerable.  It is J for a count that sees both hands, so
+it measures the count and the lines, not what the auction tells.  Run by
+`human_slam_counts` (see below), on the 80,000 published best-lead deals
+(about 46,000 suit cases and 44,500 notrump cases):
+
+| | Suits | Notrump |
+|---|---|---|
+| The count on `main` (old lines, no uncontrolled suits) | 1.257 | 0.455 |
+| **This count** | **1.356** | **0.500** |
+| A probit that sees everything in both hands (the ceiling) | 1.504 | 0.592 |
+| Always the best contract on the deal | 3.04 | 1.48 |
+
+So the new count closes two fifths of the gap to the ceiling in suits and a
+third at notrump.
+
+The last row is not reachable: it knows where the opponents' cards lie.  The
+best that knowing both hands exactly could do is found by solving each case
+again with the opponents' 26 cards redealt 20 times (`slam-redeal`, below),
+choosing by the mean over the redeals and scoring on the deal itself
+(`true_ceilings`).  On the 1,487 sides solved so far (about 3,000 cases in
+each strain, the sides with 25 or more points together, so the numbers are
+larger than above):
+
+| On the redealt cases | Suits | Notrump |
+|---|---|---|
+| Always the best contract on the deal | 3.90 | 2.21 |
+| Knowing both hands exactly (the true ceiling) | 2.47 | 1.35 |
+| A probit that sees everything in both hands | 2.03 | 0.96 |
+| **This count** | **1.78** | **0.84** |
+| A probit of both hands' points and trumps | 1.20 | 0.78 |
+
+About 60% of the best contract's value can be known from both hands; this
+count gets 72% of that in suits and 62% at notrump.  Some of the remaining gap
+is in reach of more parts, which the probit that sees everything shows, but
+most of it is in the interactions of the cards, which no additive count
+reaches.
+
+## Why these parts
+
+Every part was kept only if leaving it out, and refitting the lines without
+it, lost slams.  The differences in J are from the count with every part
+(1.368 and 0.486), paired case by case where a standard error is given (the
+same cases, so most of the noise cancels; the large differences need none):
+
+| Left out (lines refitted) | Suits | Notrump |
+|---|---|---|
+| short-suit points | −0.288 | |
+| partner's trumps beyond three | −0.091 | |
+| unprotected honours at a suit (the seat's) | −0.036 | |
+| partner's unprotected honours | −0.014 ± 0.007 | |
+| the uncontrolled suits | −0.045 | −0.009 |
+| *dropped:* honours opposite a short suit (−1 each) | +0.012 ± 0.011 | |
+| *dropped:* the seat's unprotected honours at notrump | | +0.014 ± 0.006 |
+
+Where the parts came from:
+
+- **The ceiling and the ranking** (`suit_ceiling`, `notrump_ceiling`,
+  `rank_features`).  A probit was fitted to 12 and 13 tricks on everything
+  about both hands (13 numbers a hand: points, length points, aces, kings,
+  controls, shortness, trumps…, and 9 joint ones: key cards missing,
+  honours opposite shortness, suits neither hand controls…), out of fold.
+  Adding the joint features one at a time by what each adds to J, the first
+  is the number of side suits in which neither hand has the ace or a void.
+  Nothing else adds much once it is in.
+- **Human-sized candidates** (`human_slam_counts`, the list `HUMAN`): the
+  count above as one input, then nine trumps, ten or more, the uncontrolled
+  suits, the suits with neither a king nor shortness, and two or more key
+  cards missing, each fitted with its own weight and the lines.  The fitted
+  weight of the uncontrolled suits was −1.27 points at a suit and −0.90 at
+  notrump.  Second-round control (kings, singletons) and key cards added
+  nothing beyond it (+0.000 and +0.004).
+- **Rounding.**  −1½ and −1¼ score the same at a suit (1.368), −1 a little
+  less (1.356); −1 at notrump.  Half points are what the sheet already uses.
+- **Box conventions** (`suit_control_conventions`): when partner tells only a
+  few things, telling the number of side aces or voids is worth more than
+  telling more about points (two point ranges × that count, 8 messages, give
+  0.99, against 0.92 for four point ranges).  So an auction should show
+  controls before slam, as cue bids do, and a player should count a suit as
+  uncontrolled until partner has shown its control.
+
+Two choices in the fit matter as much as the parts:
+
+- **The lines are fitted only to slams that pass the gate.**  A slam that the
+  quick losers forbid has no chance whatever its count, so fitting the lines
+  to it would only drag them down for the rest.  Fitting to every slam and
+  then gating loses 0.06 in suits (`slam_questions` in `fit.rs`).
+- **The data are solved from before the opening lead.**  After the robot's
+  own lead a quarter to two fifths of the slams that make would fail against
+  the best lead, so lines from those data bid too many.
+
+## The data
+
+All on the `tricks-data` release of the repository, downloaded once into
+`target/tricks-data` by the tests and checked by their SHA-256:
+
+- `dd-best-lead-80k.jsonl.gz`: 80,000 deals of the published data (seeds 0 to
+  99,999 but those 1 mod 5), each bid by its system and every contract solved
+  double dummy before the lead (`bid-data --resolve`).  `datagen::best_lead_records`
+  reads it.  Seeds 2, 3 and 4 mod 5 are the training deals (`is_training`):
+  the lines are fitted to those 60,000.  The experiments read the same file,
+  unzipped, through `PURE_DATA`.
+- `target/slam-redeal/redeal-20.jsonl` (not published; local, growing): for
+  sides in slam range, every strain solved 20 times with the opponents' cards
+  redealt.  Only the true-ceiling experiment reads it.
+
+## Refitting the lines
+
+When the count changes, or the data do, the lines must be refitted, and
+`the_slam_lines_are_the_fit_of_the_published_best_lead_data` fails until they
+are:
+
+```bash
+cargo test -p robot --release fit_slam_lines -- --ignored --nocapture
+```
+
+It prints the twelve rows of `SLAM` as Rust (a few seconds); paste them over
+the table in `points_formula.rs`.  The sheet, the advice and the judgement
+all read that table, so nothing else needs to change.  The ordinary test
+then passes.
+
+## Changing a weight or adding a part
+
+1. **The part.**  A part is a `Part` with an amount, a whole number from both
+   hands, worked out in `amounts` (only for `ours`; at a suit or notrump as it
+   applies).  Add the variant, raise `PARTS`, give it a name in
+   `advice.rs`'s `part_text`, and a weight in `SLAM_WEIGHTS` (row 0 our suit,
+   1 our notrump, 2 and 3 theirs).  `WEIGHTS`, the count up to game, gives it
+   0.
+2. **Refit the lines** (above).
+3. **Score it** against the count before, paired:
+
+   ```bash
+   PURE_DATA=$PWD/target/slam-dd/dd-80k.jsonl DUMP_TODAY=/tmp/gain-new ONLY_TODAY=1 \
+     cargo test -p robot --release human_slam_counts -- --ignored --nocapture
+   ```
+
+   It prints J for this count and the ceiling (`ROW suits: today's count …`),
+   and with `DUMP_TODAY` writes each case's gain to `/tmp/gain-new-suits` and
+   `-notrump`.  Do the same with the old count (`/tmp/gain-old`), and take
+   the mean and standard error of the differences, line by line.  A
+   difference under two standard errors is not worth a part a player must
+   count.  Without `ONLY_TODAY` it also fits the `HUMAN` candidates, which
+   says what weight the data would give a new part before you choose one.
+   Add it to `HUMAN` and to `human()` to see.
+4. **Update the words**: the sheet's Slams section (`sheet_body.html`), the
+   test `each_part_counts_what_it_says`, and the advice tests that name a
+   part (`advice_names_what_the_count_for_slams_takes_off`).
+5. If the smallest slam threshold changes much, check `compete::SLAM_COUNT`,
+   the quick prefilter below which the judgement does not look for a slam.
+
+Context switches for the experiments (environment variables read by
+`convention.rs`): `MIN_HCP` (11, each hand's least points), `MIN_FIT` (8),
+`BALANCED=1` (both hands balanced), `VUL=1` (vulnerable).  A count should be
+checked vulnerable before it is believed.
+
+## The experiments
+
+All ignored tests in `points_formula/convention.rs`; each needs `PURE_DATA`.
+A sender/receiver model: partner sends one of K messages by thresholds on a
+statistic of its hand, the seat decides by a probit of its own hand and the
+message, fitted out of fold (5 folds by seed), and J is the mean IMPs over
+game.  The search for thresholds is a coordinate search.
+
+| Test | What it says | Time |
+|---|---|---|
+| `notrump_points_convention` | rung 1: thresholds on partner's points, J by K | minutes |
+| `suit_points_and_trumps_convention` | rung 4: points and trumps, J by K | half an hour |
+| `suit_ceiling`, `notrump_ceiling` | J seeing both hands, in levels | half a minute |
+| `rank_features` (`ROUNDS`) | greedy order of everything in both hands | minutes |
+| `suit_control_conventions` (`RANGES`) | point ranges × controls messages | minutes |
+| `human_slam_counts` | the human-sized candidates, and today's count | a minute |
+| `true_ceilings` (`REDEAL_DATA`) | the best possible, by redealt opponents | a minute |
+
+## Heavy jobs
+
+The redeals are solved by `robot/src/bin/slam-redeal.rs`: for each side in
+slam range it solves every strain 20 times with the opponents' cards redealt,
+and appends one line a side, so that it resumes where it stopped.  The
+solver's table of bounds grows without limit within one deal, so each solve
+gets a fresh solver with `with_table_limit`.  Run it, and any long test, in a
+memory-capped scope so that it cannot take the machine down:
+
+```bash
+systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 --unit=slam-redeal \
+  target/release/slam-redeal --data target/slam-dd/dd-80k.jsonl \
+  --out target/slam-redeal/redeal-20.jsonl --sides 20000 --redeals 20 --threads 8
+```
+
+(`systemctl --user reset-failed slam-redeal.scope` first if a scope of that
+name has failed before.)  About 7 seconds a side on 8 threads, peak about
+2 GB.
+
+## What is left
+
+- **Partner's view.**  J here is for a seat that sees both hands.  How much
+  the auction can tell (cue bids, key-card asks) is what the box conventions
+  began to measure; a second round (ask, then answer) is not built.
+- **The true ceiling** on more sides, once the redeal job has run longer.
+- **Vulnerable** and **balanced** contexts, as checks of the weights.
+- The first three columns of the table at 13 tricks rest on few deals with
+  6 or 7 trumps; a grand there is rare and the gate rules most out.

@@ -81,9 +81,10 @@ const SLAM_HOPE: f64 = 0.4;
 /// The judgement looks for a slam in a strain only when its count could be at
 /// least this: the seat's own, partner's mean high-card points and trumps
 /// beyond three, and any short suit that partner has shown.  Every small
-/// slam's threshold is 30 or more, so below it none makes [`SLAM_HOPE`] of
-/// the time, and counting each of partner's hands for one is wasted.
-const SLAM_COUNT: f64 = 28.0;
+/// slam's threshold is 28 or more (with ten trumps), and a slam makes
+/// [`SLAM_HOPE`] of the time a quarter of its width below it, so below this
+/// none does, and counting each of partner's hands for one is wasted.
+const SLAM_COUNT: f64 = 27.0;
 
 /// How many of partner's hands the judgement weighs against: those dealt
 /// from the cards that the seat does not hold, or in reading a bid, those of
