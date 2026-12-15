@@ -86,6 +86,12 @@ const BEYOND: usize = NF - 2;
 const FIT_SHORT: usize = NF - 1;
 
 /// The name of the weight `k`.
+/// A way of splitting the questions, by question, telling and length.
+type Split = Box<dyn Fn(&Question, &Told, &Length) -> usize + Sync>;
+
+/// A test of what was told.
+type TellingTest = Box<dyn Fn(&Told) -> bool + Sync>;
+
 fn name(k: usize) -> &'static str {
     match k {
         k if k < NO => OWN[k],
@@ -360,8 +366,7 @@ impl Data {
                         let mut counts = [0usize; 1 + UNITS];
                         let mut ranges: Vec<(usize, usize, usize)> = vec![(0, 0, 40)];
                         counts[0] = 1;
-                        for u in 0..UNITS {
-                            let v = real[u];
+                        for (u, &v) in real.iter().enumerate().take(UNITS) {
                             let lows = LOWS.iter().map(|&l| usize::from(l)).filter(|&l| l <= v);
                             let highs: Vec<usize> = HIGHS.iter().map(|&h| usize::from(h)).filter(|&h| h >= v).collect();
                             for l in lows {
@@ -587,7 +592,7 @@ impl Data {
         let gain_at = |t6: usize, t7: usize, sub: Option<usize>| -> (f64, f64, f64) {
             let (mut gain, mut bid, mut total) = (0.0, 0.0, 0.0);
             for (i, cell) in cells.iter().enumerate() {
-                if sub.map_or(false, |s| i / (B * B) != s) {
+                if sub.is_some_and(|s| i / (B * B) != s) {
                     continue;
                 }
                 let (i12, i13) = ((i / B) % B, i % B);
@@ -761,7 +766,7 @@ fn select_slam_features() {
         let mut best: Option<(usize, [f64; NF], f64)> = None;
         for k in (0..NF).filter(|k| !set.contains(k)) {
             let (trial, e) = data.tune(w, &[k], tricks);
-            if best.as_ref().map_or(true, |b| e < b.2) {
+            if best.as_ref().is_none_or(|b| e < b.2) {
                 best = Some((k, trial, e));
             }
         }
@@ -882,7 +887,7 @@ fn what_the_count_leaves_out() {
     (data.key_gate, data.control_gate) = (3, 1);
     let w = final_weights();
     println!("ROW the count's own entropy: {:.4} bits", data.evaluate(&w, tricks, None));
-    let splits: Vec<(&str, Box<dyn Fn(&Question, &Told, &Length) -> usize + Sync>)> = vec![
+    let splits: Vec<(&str, Split)> = vec![
         ("the way of telling points", Box::new(|_, t, _| usize::from(t.group))),
         ("the kind of range", Box::new(|_, t, _| usize::from(t.kind))),
         ("least trumps told", Box::new(|_, _, l| usize::from(l.least))),
@@ -941,7 +946,7 @@ fn compare_slam_counts() {
         ("+ controls told (2.5 each)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0), ("short points (halves)", 0.5), ("unprotected honours", -0.5), ("partner's side controls, as told", 2.5)])),
         ("+ own first-round controls (1 each)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0), ("short points (halves)", 0.5), ("unprotected honours", -0.5), ("partner's side controls, as told", 2.5), ("side suits with first-round control", 1.0)])),
     ];
-    let subsets: [(&str, Box<dyn Fn(&Told) -> bool + Sync>); 3] = [
+    let subsets: [(&str, TellingTest); 3] = [
         ("every input", Box::new(|_| true)),
         ("key cards told", Box::new(|t| t.key_cards != 11)),
         ("controls told", Box::new(|t| t.control_total != 11)),
@@ -1302,7 +1307,7 @@ fn checks_of_the_final_count() {
     let mut data = data();
     (data.key_gate, data.control_gate) = (3, 1);
     let w = final_weights();
-    let groups: [(&str, Box<dyn Fn(&Told) -> bool + Sync>); 8] = [
+    let groups: [(&str, TellingTest); 8] = [
         ("nothing told of points", Box::new(|t| t.group == 0)),
         ("high-card points told", Box::new(|t| t.group == 1)),
         ("with length points told", Box::new(|t| t.group == 2)),
