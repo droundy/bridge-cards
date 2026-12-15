@@ -26,6 +26,7 @@ use super::losers::fewest_quick_losers;
 use super::*;
 use bridge_deck::HandValuation;
 use crate::ai::fitting::mean_and_error;
+use crate::Seat;
 use crate::ai::datagen::{best_lead_records, published_records, records, records_in, Record, SEATS, STRAINS};
 use rayon::prelude::*;
 use std::collections::HashMap;
@@ -366,12 +367,32 @@ fn whole_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
 
 /// [`whole_questions`] to 13 tricks, for the lines of slams.
 fn slam_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
-    whole_questions_to(record, question, |_, _| LEVELS);
+    // A slam of ours that the quick losers forbid is given no chance, so its
+    // lines are fitted to the rest.
+    for me in SEATS {
+        let (mine, partner) = (record.hands[me].values(), record.hands[me + 2].values());
+        let spare = STRAINS.map(|strain| 13 - super::losers::quick_losers(&mine, &partner, strain));
+        whole_questions_for(record, me, question, |_, _| LEVELS, |ours, s, level| !ours || level + FEWEST_TRICKS <= spare[s]);
+    }
 }
 
 /// [`whole_questions`] at each column's levels up to `levels`.
 fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), levels: impl Fn(bool, Option<usize>) -> usize) {
     for me in SEATS {
+        whole_questions_for(record, me, question, &levels, |_, _, _| true);
+    }
+}
+
+/// [`whole_questions_to`] from the seat `me`, asking only the questions that
+/// `asked(ours, strain's index, level)` allows.
+fn whole_questions_for(
+    record: &Record,
+    me: Seat,
+    question: &mut dyn FnMut(Key, bool),
+    levels: impl Fn(bool, Option<usize>) -> usize,
+    asked: impl Fn(bool, usize, usize) -> bool,
+) {
+    {
         let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
         let (mine, partner) = (knowledge.hand.values(), knowledge.partner.0);
         for (ours, declarer) in [(true, Declarer::Me), (false, Declarer::Left)] {
@@ -380,7 +401,7 @@ fn whole_questions_to(record: &Record, question: &mut dyn FnMut(Key, bool), leve
                 let fit = knowledge.trumps(strain, declarer);
                 let amounts = amounts(&mine, &partner, &HandValuation::MAX, strain, ours);
                 let Some(taken) = record.solved(declarer.seat(me)).map(|tricks| usize::from(tricks[s])) else { continue };
-                for level in 0..levels(ours, fit) {
+                for level in (0..levels(ours, fit)).filter(|&level| asked(ours, s, level)) {
                     question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
                 }
             }
@@ -589,6 +610,17 @@ fn the_slam_lines_are_the_fit_of_the_published_best_lead_data() {
     let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
     let (line, width) = most_different(&slam_lines(&training), &SLAM);
     assert!(line <= 0.05 && width <= 0.005, "the slam count's table is not its fit: a line differs by {line:.3}, a width by {width:.4}");
+}
+
+/// Prints the slam lines fitted to the training deals of the published best
+/// lead data, as Rust to paste into [`SLAM`], when
+/// [`the_slam_lines_are_the_fit_of_the_published_best_lead_data`] fails.
+#[test]
+#[ignore = "prints the fit"]
+fn fit_slam_lines() {
+    let records = best_lead_records();
+    let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
+    print_lines("the slam lines", &slam_lines(&training), &SLAM, |_, _| LEVELS);
 }
 
 /// How the whole count's lines to 13 tricks do on deals that they were not

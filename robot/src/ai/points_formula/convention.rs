@@ -106,6 +106,40 @@ struct Case {
     table: [[f64; 3]; 3],
     /// Everything that the ceiling may see of both hands ([`rich`]).
     rich: Vec<f64>,
+    /// The chances of 12 and 13 tricks by today's count for slams, with
+    /// partner's hand seen, and none when the quick losers forbid.
+    today: [f64; 2],
+    /// The tricks that the quick losers leave, with both hands seen.
+    spare: usize,
+    /// What a human-sized count may add up ([`HUMAN`]).
+    human: Vec<f64>,
+}
+
+/// The parts that a human-sized count for slams may weigh, from both hands:
+/// today's count for slams (centred on 28), the fit, and what the ceiling's
+/// ranking found that today's count lacks.
+const HUMAN: [&str; 6] = [
+    "today's count for slams",
+    "nine trumps",
+    "ten or more trumps",
+    "side suits with neither an ace nor a void",
+    "side suits with neither a king, a singleton nor better",
+    "two or more key cards missing",
+];
+
+fn human(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>) -> Vec<f64> {
+    let fit = strain.map_or(0, |t| mine.length[t] + partner.length[t]);
+    let flag = |x: bool| if x { 1.0 } else { 0.0 };
+    let side = || side_suits(strain);
+    let keys = strain.map_or(4 - (mine.aces + partner.aces).min(4), |t| 5 - (mine.keycards[t] + partner.keycards[t]).min(5));
+    vec![
+        super::slam_count(mine, partner, partner, strain, true) - 28.0,
+        flag(fit == 9),
+        flag(fit >= 10),
+        side().filter(|&s| mine.first_round_control[s] + partner.first_round_control[s] == 0).count() as f64,
+        side().filter(|&s| mine.second_round_control[s] + partner.second_round_control[s] == 0).count() as f64,
+        flag(keys >= 2),
+    ]
 }
 
 /// The folds by seed: the published deals are 0, 2, 3 and 4 mod 5.
@@ -145,6 +179,15 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                         gain: [0, 1, 2].map(|c| (by[0][c] + by[1][c]) / 2.0),
                         table: [11, 12, 13].map(|t| gains(context.vulnerable, strain, t)),
                         rich: rich(&mine, &theirs, strain).into_iter().map(|(_, x)| x).collect(),
+                        today: {
+                            // As the lines are fitted: nothing shown of partner's short suits.
+                            let count = super::slam_count(&mine, &theirs, &HandValuation::MAX, strain, true);
+                            let fit = strain.map(|t| usize::from(mine.length[t] + theirs.length[t]));
+                            let spare = 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap();
+                            [12, 13].map(|tricks| if tricks > spare { 0.0 } else { super::slam_chance_at(super::Play::DoubleDummy, true, fit, tricks, count).unwrap() })
+                        },
+                        spare: 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap(),
+                        human: human(&mine, &theirs, strain),
                     });
                 }
             }
@@ -168,6 +211,11 @@ enum Model {
     /// on what partner tells of its controls and key cards, put together
     /// with the seat's own hand ([`told_features`]).
     Boxes(Telling),
+    /// No message: today's count for slams, with both hands seen.
+    Today,
+    /// No message: a probit in the parts of [`HUMAN`] whose bits are set,
+    /// with no chance for a slam that the quick losers forbid if `gate`.
+    Human(u64, bool),
 }
 
 /// What partner tells beside its points, in a box convention.
@@ -427,13 +475,30 @@ struct Receiver {
 impl Receiver {
     fn new(problem: &Problem, model: Model, k: usize, cases: &[&Case], messages: &[usize]) -> Receiver {
         let n = problem.parameters(model, k);
+        // A gated model is fitted only to the cases its gate lets through.
+        let through = |case: &Case, which: usize| !matches!(model, Model::Human(_, true)) || case.spare >= 12 + which;
         let rows = |which: usize| -> Vec<(Vec<(usize, f64)>, f64)> {
-            cases.iter().zip(messages).map(|(case, &m)| (problem.design(model, k, case, m), case.makes[which])).collect()
+            cases.iter().zip(messages).filter(|(case, _)| through(case, which)).map(|(case, &m)| (problem.design(model, k, case, m), case.makes[which])).collect()
         };
+        if model == Model::Today {
+            return Receiver { model, k, twelve: vec![0.0], thirteen: vec![0.0] };
+        }
         Receiver { model, k, twelve: fit(&rows(0), n), thirteen: fit(&rows(1), n) }
     }
 
     fn chances(&self, problem: &Problem, case: &Case, message: usize) -> (f64, f64) {
+        match self.model {
+            Model::Today => return (case.today[0], case.today[1].min(case.today[0])),
+            Model::Human(_, true) => {
+                let (twelve, thirteen) = self.probit(problem, case, message);
+                return (if case.spare < 12 { 0.0 } else { twelve }, if case.spare < 13 { 0.0 } else { thirteen });
+            }
+            _ => {}
+        }
+        self.probit(problem, case, message)
+    }
+
+    fn probit(&self, problem: &Problem, case: &Case, message: usize) -> (f64, f64) {
         let row = problem.design(self.model, self.k, case, message);
         let z = |w: &[f64]| row.iter().map(|&(i, v)| w[i] * v).sum::<f64>();
         let twelve = normal(z(&self.twelve));
@@ -479,6 +544,8 @@ impl Problem {
             Model::Boxes(telling) => k + self.own.len() + 2 + usize::from(telling.count) + usize::from(telling.which) + usize::from(telling.second) + 2 * usize::from(telling.keys),
             Model::Sees(n) => 1 + self.own.len() + n,
             Model::Ceiling(set) => 1 + (set & first(self.rich_centres.len())).count_ones() as usize,
+            Model::Today => 1,
+            Model::Human(set, _) => 1 + (set & first(HUMAN.len())).count_ones() as usize,
         }
     }
 
@@ -489,6 +556,10 @@ impl Problem {
             Model::Common => std::iter::once((message, 1.0)).chain(own.enumerate().map(|(j, x)| (k + j, x))).collect(),
             Model::Boxes(telling) => std::iter::once((message, 1.0))
                 .chain(own.chain(own_controls(case)).chain(told_features(telling, case)).enumerate().map(|(j, x)| (k + j, x)))
+                .collect(),
+            Model::Today => vec![(0, 0.0)],
+            Model::Human(set, _) => std::iter::once((0, 1.0))
+                .chain((0..HUMAN.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.human[j])))
                 .collect(),
             Model::Ceiling(set) => std::iter::once((0, 1.0))
                 .chain((0..self.rich_centres.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.rich[j] - self.rich_centres[j])))
@@ -722,6 +793,9 @@ fn report(problem: &Problem, v: &[f64], thresholds: &[f64]) {
                     gain: [0.0; 3],
                     table: [11, 12, 13].map(|t| gains(problem.vulnerable, trumps, t)),
                     rich: Vec::new(),
+                    today: [0.0; 2],
+                    spare: 13,
+                    human: Vec::new(),
                 };
                 let choice = receiver.decide(problem, &case, message);
                 if choice != last {
@@ -982,5 +1056,47 @@ fn suit_control_conventions() {
         let slope = receiver.twelve[2];
         let weights: Vec<String> = receiver.twelve.iter().zip(&receiver.thirteen).map(|(a, b)| format!("{:+.2}/{:+.2}", a / slope, b / receiver.thirteen[2])).collect();
         println!("ROW   weights in points (12/13 tricks): ranges, my points, my trumps, my side aces or voids, my side kings or singletons, told: {}", weights.join(" "));
+    }
+}
+
+/// Today's count for slams against human-sized counts that add what the
+/// ranking found it lacks, each with lines by fit and one slope, fitted out
+/// of fold, all seeing both hands; the weights of each in points of the count.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn human_slam_counts() {
+    for suits in [true, false] {
+        let problem = problem(suits, vec![Feature::Points], vec![Feature::Points]);
+        let zeros = vec![0; problem.cases.len()];
+        println!("ROW {}: today's count {:+.4}; ceiling {:+.4}", if suits { "suits" } else { "notrump" }, problem.value(Model::Today, 1, &zeros), problem.value(Model::Ceiling(first(problem.rich_centres.len())), 1, &zeros));
+        let base = if suits { 0b111 } else { 0b1 };
+        for (name, set, gate) in [
+            ("today's count, lines refitted, no gate", base, false),
+            ("today's count, lines refitted", base, true),
+            ("+ side suits with neither an ace nor a void", base | 1 << 3, true),
+            ("+ and with neither a king nor a singleton", base | 1 << 3 | 1 << 4, true),
+            ("+ aces or voids, and two key cards missing", base | 1 << 3 | 1 << 5, true),
+            ("+ all three", base | 1 << 3 | 1 << 4 | 1 << 5, true),
+        ] {
+            let model = Model::Human(set, gate);
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let receiver = Receiver::new(&problem, model, 1, &all, &zeros);
+            let names: Vec<usize> = (0..HUMAN.len()).filter(|j| set >> j & 1 == 1).collect();
+            let weights: Vec<String> = names
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(p, &j)| format!("{} {:+.2}/{:+.2}", HUMAN[j], receiver.twelve[1 + p] / receiver.twelve[1], receiver.thirteen[1 + p] / receiver.thirteen[1]))
+                .collect();
+            println!(
+                "ROW   {name:48} J {:+.4}; slope {:.3}/{:.3}, 12 tricks at {:+.2}, 13 at {:+.2}; {}",
+                problem.value(model, 1, &zeros),
+                receiver.twelve[1],
+                receiver.thirteen[1],
+                28.0 - receiver.twelve[0] / receiver.twelve[1],
+                28.0 - receiver.thirteen[0] / receiver.thirteen[1],
+                weights.join(", ")
+            );
+        }
     }
 }

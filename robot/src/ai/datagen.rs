@@ -616,16 +616,16 @@ const PUBLISHED: &str = "https://github.com/droundy/bridge-cards/releases/downlo
 #[cfg(test)]
 const PUBLISHED_SHA256: &str = "f9e6f25a24e8a70ea0304184cd757f91876c306dfb94893644d3865670f4c0ab";
 
-/// Where 5,000 of the deals of [`PUBLISHED`] (seeds 0 to 99,999 but those 1
-/// mod 5, the first 5,000 of them) are with their tricks solved again from
+/// Where 80,000 of the deals of [`PUBLISHED`] (seeds 0 to 99,999 but those 1
+/// mod 5) are with their tricks solved again from
 /// before the opening lead, as `bid-data --resolve` writes them: best play by
 /// everyone, with no lead chosen.  The count for slams is fitted to them.
 #[cfg(test)]
-const PUBLISHED_BEST_LEAD: &str = "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-best-lead-5k.jsonl.gz";
+const PUBLISHED_BEST_LEAD: &str = "https://github.com/droundy/bridge-cards/releases/download/tricks-data/dd-best-lead-80k.jsonl.gz";
 
 /// The SHA-256 of the file at [`PUBLISHED_BEST_LEAD`].
 #[cfg(test)]
-const PUBLISHED_BEST_LEAD_SHA256: &str = "14bfe2e5d8691e66ac6decf64c99743becc20f1fb9193ad743b59ee32be13c3e";
+const PUBLISHED_BEST_LEAD_SHA256: &str = "4e588a6daeaa5a3193fafdf3c25fb57a976c7a54b07628df89d71515afdf8019";
 
 /// The deals of the published data ([`PUBLISHED`]).
 #[cfg(test)]

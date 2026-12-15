@@ -1237,6 +1237,7 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>)
         compete::Part::Unprotected => "your unprotected honours",
         compete::Part::PartnerUnprotected => "partner's unprotected honours",
         compete::Part::Unneeded => "honours opposite a short suit",
+        compete::Part::Uncontrolled => "suits that neither of you controls",
     };
     // Partner's contract is counted as ours is, so a part that adds the
     // same to both is said once.
