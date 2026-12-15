@@ -271,7 +271,7 @@ pub fn resolve_record(mut record: serde_json::Value) -> serde_json::Value {
 /// The tricks that `declarer`'s side takes with best play by everyone, the
 /// opening lead too, by a `solver` of the contract's strain, which is quicker
 /// the closer `guess` is to them.
-fn before_the_lead(hands: Seated<Cards>, declarer: Seat, guess: usize, solver: &mut bridge_solver::DoubleDummy) -> usize {
+pub fn before_the_lead(hands: Seated<Cards>, declarer: Seat, guess: usize, solver: &mut bridge_solver::DoubleDummy) -> usize {
     let leader = declarer.next();
     13 - solver.tricks_near(std::array::from_fn(|n| hands[leader + n]), 13 - guess.min(13))
 }

@@ -92,6 +92,9 @@ impl Feature {
 /// contract gains over game, in IMPs averaged over the two declarers.
 struct Case {
     fold: usize,
+    /// The deal's seed, and the first of the side's seats (South or West).
+    seed: u64,
+    side: Seat,
     mine: HandValuation,
     partner: HandValuation,
     trumps: Option<Suit>,
@@ -133,6 +136,8 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                     let by = tricks.map(|t| gains(context.vulnerable, strain, t));
                     out.push(Case {
                         fold: (record.seed % FOLDS as u64) as usize,
+                        seed: record.seed,
+                        side: if matches!(me, Seat::South | Seat::North) { Seat::South } else { Seat::West },
                         mine,
                         partner: theirs,
                         trumps: strain,
@@ -408,19 +413,31 @@ impl Problem {
     /// J, the gain over game in IMPs per case, out of fold: each fold's
     /// cases are decided by a receiver fitted on the others.
     fn value(&self, model: Model, k: usize, messages: &[usize]) -> f64 {
-        let total: f64 = (0..FOLDS)
+        let chosen = self.choices(model, k, messages);
+        self.cases.iter().zip(chosen).map(|(case, c)| case.gain[c]).sum::<f64>() / self.cases.len() as f64
+    }
+
+    /// The contract that the seat chooses in each case, by a receiver fitted
+    /// on the other folds.
+    fn choices(&self, model: Model, k: usize, messages: &[usize]) -> Vec<usize> {
+        let mut chosen = vec![0; self.cases.len()];
+        let by_fold: Vec<Vec<(usize, usize)>> = (0..FOLDS)
             .into_par_iter()
             .map(|fold| {
-                let (train, test): (Vec<_>, Vec<_>) = self.cases.iter().zip(messages).partition(|(case, _)| case.fold != fold);
+                let train: Vec<(&Case, usize)> = self.cases.iter().zip(messages).filter(|(case, _)| case.fold != fold).map(|(c, &m)| (c, m)).collect();
+                let test: Vec<usize> = (0..self.cases.len()).filter(|&i| self.cases[i].fold == fold).collect();
                 if test.is_empty() {
-                    return 0.0;
+                    return Vec::new();
                 }
-                let (cases, messages): (Vec<&Case>, Vec<usize>) = train.into_iter().map(|(c, &m)| (c, m)).unzip();
-                let receiver = Receiver::new(self, model, k, &cases, &messages);
-                test.iter().map(|(case, &m)| case.gain[receiver.decide(self, case, m)]).sum::<f64>()
+                let (cases, sent): (Vec<&Case>, Vec<usize>) = train.into_iter().unzip();
+                let receiver = Receiver::new(self, model, k, &cases, &sent);
+                test.into_iter().map(|i| (i, receiver.decide(self, &self.cases[i], messages[i]))).collect()
             })
-            .sum();
-        total / self.cases.len() as f64
+            .collect();
+        for (i, c) in by_fold.into_iter().flatten() {
+            chosen[i] = c;
+        }
+        chosen
     }
 
     /// Partner's statistic: high-card points plus `v` of each other thing it may tell.
@@ -600,6 +617,8 @@ fn report(problem: &Problem, v: &[f64], thresholds: &[f64]) {
                 }
                 let case = Case {
                     fold: 0,
+                    seed: 0,
+                    side: Seat::South,
                     mine: hand,
                     partner: hand,
                     trumps,
@@ -692,4 +711,101 @@ fn suit_ceiling() {
 #[ignore = "needs PURE_DATA"]
 fn notrump_ceiling() {
     ceiling(&problem(false, vec![Feature::Points], vec![Feature::Points]));
+}
+
+/// The tricks of each redeal of the opponents' cards, by the deal's seed,
+/// the side's first seat and the strain (as `STRAINS` numbers them): for
+/// each redeal, the tricks of the side's two declarers.
+type Redeals = std::collections::HashMap<(u64, usize, usize), Vec<[usize; 2]>>;
+
+/// The redeals that `slam-redeal` wrote to the file `REDEAL_DATA`.
+fn redeals() -> Redeals {
+    let path = std::env::var("REDEAL_DATA").expect("REDEAL_DATA names the output of slam-redeal");
+    let mut out = Redeals::new();
+    for line in std::fs::read_to_string(&path).expect("cannot read REDEAL_DATA").lines().filter(|l| !l.trim().is_empty()) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let seed = v["seed"].as_u64().unwrap();
+        let side = crate::ai::datagen::parse_seat(v["declarers"][0].as_str().unwrap()).unwrap();
+        let strains: Vec<usize> = v["strains"].as_array().unwrap().iter().map(|s| s.as_u64().unwrap() as usize).collect();
+        let tricks = v["tricks"].as_array().unwrap();
+        for (k, &s) in strains.iter().enumerate() {
+            let by: Vec<[usize; 2]> = tricks
+                .iter()
+                .map(|redeal| {
+                    let pair = &redeal[k];
+                    [pair[0].as_u64().unwrap() as usize, pair[1].as_u64().unwrap() as usize]
+                })
+                .collect();
+            out.insert((seed, side as usize, s), by);
+        }
+    }
+    out
+}
+
+/// The true ceiling: the seat that knows the chance of each number of tricks
+/// given both of the side's hands, from the redeals, against the probit
+/// ceilings and the best contract on the same cases.  The redeals cover a
+/// sample of the sides whose hands have 25 or more points together; the
+/// estimate for every case counts the cases below that as game.
+fn true_ceiling(problem: &Problem, redeals: &Redeals) {
+    let strain_index = |t: Option<Suit>| STRAINS.iter().position(|&s| s == t).unwrap();
+    let solved: Vec<(usize, &Vec<[usize; 2]>)> = problem
+        .cases
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| redeals.get(&(c.seed, c.side as usize, strain_index(c.trumps))).map(|r| (i, r)))
+        .collect();
+    let eligible = problem.cases.iter().filter(|c| c.mine.hcp + c.partner.hcp >= 25).count();
+    let n = problem.cases.len() as f64;
+    let m = solved.len() as f64;
+    let scale = eligible as f64 / m;
+    println!("ROW {} cases, {eligible} with 25 points or more together, {} of them solved again ({} redeals each)", problem.cases.len(), solved.len(), solved.first().map_or(0, |s| s.1.len()));
+    let in_sample = |gain: &dyn Fn(usize) -> f64| solved.iter().map(|&(i, _)| gain(i)).sum::<f64>() / m;
+    let whole = |gain: &dyn Fn(usize) -> f64| {
+        let below: f64 = (0..problem.cases.len()).filter(|&i| problem.cases[i].mine.hcp + problem.cases[i].partner.hcp < 25).map(gain).sum();
+        (below + scale * solved.iter().map(|&(i, _)| gain(i)).sum::<f64>()) / n
+    };
+    let row = |name: &str, gain: &dyn Fn(usize) -> f64| println!("ROW {name:55} {:+.4} on the solved cases, {:+.4} for every case", in_sample(gain), whole(gain));
+    let best = |i: usize| best_gain(&problem.cases[i]);
+    row("best contract", &best);
+    // The true chance: what each contract gains on average over the redeals.
+    let expected: std::collections::HashMap<usize, [f64; 3]> = solved
+        .iter()
+        .map(|&(i, r)| {
+            let case = &problem.cases[i];
+            let mut sum = [0.0; 3];
+            for pair in r {
+                for &t in pair {
+                    let g = gains(problem.vulnerable, case.trumps, t);
+                    (0..3).for_each(|c| sum[c] += g[c]);
+                }
+            }
+            (i, sum.map(|x| x / (2 * r.len()) as f64))
+        })
+        .collect();
+    let truth = |i: usize| {
+        expected.get(&i).map_or(0.0, |e| {
+            let c = (0..3).max_by(|&a, &b| e[a].total_cmp(&e[b])).unwrap();
+            problem.cases[i].gain[c]
+        })
+    };
+    row("the true chance given both hands, on the deal", &truth);
+    row("the true chance given both hands, on average", &|i: usize| expected.get(&i).map_or(0.0, |e| e.iter().cloned().fold(f64::MIN, f64::max)));
+    let zeros = vec![0; problem.cases.len()];
+    let width = problem.rich_centres.len();
+    for (name, model) in [("probit: both hands' points and trumps", Model::Ceiling(4)), ("probit: everything, both hands and together", Model::Ceiling(width))] {
+        let chosen = problem.choices(model, 1, &zeros);
+        row(name, &|i: usize| problem.cases[i].gain[chosen[i]]);
+    }
+}
+
+/// The true ceiling in a suit that the side has a fit in, and in notrump.
+#[test]
+#[ignore = "needs PURE_DATA and REDEAL_DATA"]
+fn true_ceilings() {
+    let redeals = redeals();
+    for suits in [true, false] {
+        println!("ROW {}", if suits { "suits" } else { "notrump" });
+        true_ceiling(&problem(suits, vec![Feature::Points], vec![Feature::Points]), &redeals);
+    }
 }
