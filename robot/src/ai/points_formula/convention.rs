@@ -163,6 +163,86 @@ enum Model {
     Sees(usize),
     /// No message: the seat sees the inputs of [`rich`] whose bits are set.
     Ceiling(u64),
+    /// A box: an intercept for each range of partner's points, a slope for
+    /// each thing the seat counts and for its own side controls, and slopes
+    /// on what partner tells of its controls and key cards, put together
+    /// with the seat's own hand ([`told_features`]).
+    Boxes(Telling),
+}
+
+/// What partner tells beside its points, in a box convention.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Telling {
+    /// How many side suits it has first-round control of (ace or void).
+    count: bool,
+    /// Which side suits it has first-round control of.
+    which: bool,
+    /// Which side suits it has second-round control of (king or singleton, or better).
+    second: bool,
+    /// How many key cards it holds.
+    keys: bool,
+}
+
+impl Telling {
+    /// How many patterns partner's hand can tell, beside its points.
+    fn patterns(self) -> usize {
+        let suits = if self.second { 27 } else if self.which { 8 } else if self.count { 4 } else { 1 };
+        suits * if self.keys { 6 } else { 1 }
+    }
+
+    fn name(self) -> String {
+        let mut parts = vec!["points"];
+        if self.count && !self.which {
+            parts.push("how many side aces or voids");
+        }
+        if self.which {
+            parts.push("which side suits have an ace or void");
+        }
+        if self.second {
+            parts.push("which have a king or singleton");
+        }
+        if self.keys {
+            parts.push("key cards");
+        }
+        parts.join(", ")
+    }
+}
+
+/// The side suits, those that are not `trumps`.
+fn side_suits(trumps: Option<Suit>) -> impl Iterator<Item = Suit> {
+    Suit::ALL.into_iter().filter(move |&s| Some(s) != trumps)
+}
+
+/// What the seat counts of its own controls in a box convention: its side
+/// suits with first-round control, and with second-round control.
+fn own_controls(case: &Case) -> [f64; 2] {
+    let hand = &case.mine;
+    [
+        side_suits(case.trumps).filter(|&s| hand.first_round_control[s] > 0).count() as f64,
+        side_suits(case.trumps).filter(|&s| hand.second_round_control[s] > 0).count() as f64,
+    ]
+}
+
+/// What the seat knows, from partner's telling and its own hand, of the
+/// controls and key cards of the two hands together.
+fn told_features(telling: Telling, case: &Case) -> Vec<f64> {
+    let (a, b, trumps) = (&case.mine, &case.partner, case.trumps);
+    let mut out = Vec::new();
+    if telling.count {
+        out.push(side_suits(trumps).filter(|&s| b.first_round_control[s] > 0).count() as f64);
+    }
+    if telling.which {
+        out.push(side_suits(trumps).filter(|&s| a.first_round_control[s] + b.first_round_control[s] == 0).count() as f64);
+    }
+    if telling.second {
+        out.push(side_suits(trumps).filter(|&s| a.second_round_control[s] + b.second_round_control[s] == 0).count() as f64);
+    }
+    if telling.keys {
+        let missing = trumps.map_or(4 - (a.aces + b.aces).min(4), |t| 5 - (a.keycards[t] + b.keycards[t]).min(5));
+        out.push(f64::from(u8::from(missing >= 1)));
+        out.push(f64::from(u8::from(missing >= 2)));
+    }
+    out
 }
 
 /// The first `n` inputs of [`rich`], for [`Model::Ceiling`].
@@ -396,6 +476,7 @@ impl Problem {
     fn parameters(&self, model: Model, k: usize) -> usize {
         match model {
             Model::Common => k + self.own.len(),
+            Model::Boxes(telling) => k + self.own.len() + 2 + usize::from(telling.count) + usize::from(telling.which) + usize::from(telling.second) + 2 * usize::from(telling.keys),
             Model::Sees(n) => 1 + self.own.len() + n,
             Model::Ceiling(set) => 1 + (set & first(self.rich_centres.len())).count_ones() as usize,
         }
@@ -406,6 +487,9 @@ impl Problem {
         let own = self.own.iter().enumerate().map(|(j, f)| f.of(&case.mine, case.trumps) - self.centres[j]);
         match model {
             Model::Common => std::iter::once((message, 1.0)).chain(own.enumerate().map(|(j, x)| (k + j, x))).collect(),
+            Model::Boxes(telling) => std::iter::once((message, 1.0))
+                .chain(own.chain(own_controls(case)).chain(told_features(telling, case)).enumerate().map(|(j, x)| (k + j, x)))
+                .collect(),
             Model::Ceiling(set) => std::iter::once((0, 1.0))
                 .chain((0..self.rich_centres.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.rich[j] - self.rich_centres[j])))
                 .collect(),
@@ -456,10 +540,15 @@ impl Problem {
     /// messages, by coordinates from quantiles of the statistic and from
     /// quantiles of its upper half.
     fn convention(&self, v: &[f64], k: usize) -> (Vec<f64>, f64) {
+        self.convention_by(Model::Common, v, k)
+    }
+
+    /// [`Problem::convention`], with the receiver's `model`.
+    fn convention_by(&self, model: Model, v: &[f64], k: usize) -> (Vec<f64>, f64) {
         let stats: Vec<f64> = self.cases.iter().map(|c| self.statistic(v, c)).collect();
         let messages = |thresholds: &[f64]| -> Vec<usize> { stats.iter().map(|&s| thresholds.iter().filter(|&&t| s >= t).count()).collect() };
         if k == 1 {
-            return (Vec::new(), self.value(Model::Common, 1, &messages(&[])));
+            return (Vec::new(), self.value(model, 1, &messages(&[])));
         }
         let mut sorted = stats.clone();
         sorted.sort_by(f64::total_cmp);
@@ -467,7 +556,7 @@ impl Problem {
         candidates.dedup();
         candidates.remove(0);
         let at = |indices: &[usize]| -> Vec<f64> { indices.iter().map(|&i| candidates[i]).collect() };
-        let evaluate = |indices: &[usize]| self.value(Model::Common, k, &messages(&at(indices)));
+        let evaluate = |indices: &[usize]| self.value(model, k, &messages(&at(indices)));
         let starts = [0.0, 0.5].map(|from: f64| {
             let mut indices: Vec<usize> = (1..k)
                 .map(|i| {
@@ -855,5 +944,43 @@ fn rank_features() {
     for suits in [true, false] {
         println!("ROW {}", if suits { "suits" } else { "notrump" });
         rank(&problem(suits, vec![Feature::Points], vec![Feature::Points]));
+    }
+}
+
+/// Box conventions in a suit that the side has a fit in: partner tells a
+/// range of its points plus trumps, and with it some of its controls and key
+/// cards; the seat counts its own points, trumps and side controls.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn suit_control_conventions() {
+    let problem = problem(true, vec![Feature::Points, Feature::Trumps], vec![Feature::Points, Feature::Trumps]);
+    let no = Telling { count: false, which: false, second: false, keys: false };
+    let tellings = [
+        no,
+        Telling { count: true, ..no },
+        Telling { which: true, ..no },
+        Telling { which: true, second: true, ..no },
+        Telling { which: true, keys: true, ..no },
+        Telling { which: true, second: true, keys: true, ..no },
+    ];
+    let v = [1.0, 1.0];
+    let ranges: Vec<usize> = std::env::var("RANGES").map_or(vec![1, 2, 3, 4], |r| r.split(',').map(|n| n.parse().unwrap()).collect());
+    for telling in tellings {
+        for &k in &ranges {
+            let (thresholds, value) = problem.convention_by(Model::Boxes(telling), &v, k);
+            println!(
+                "ROW {:62} {k} ranges, {:4} messages: J {value:+.4}, points plus trumps from {thresholds:?}",
+                telling.name(),
+                k * telling.patterns()
+            );
+        }
+        // The receiver's weights for two ranges, in the seat's points.
+        let (thresholds, _) = problem.convention_by(Model::Boxes(telling), &v, 2);
+        let messages = problem.messages(&v, &thresholds);
+        let all: Vec<&Case> = problem.cases.iter().collect();
+        let receiver = Receiver::new(&problem, Model::Boxes(telling), 2, &all, &messages);
+        let slope = receiver.twelve[2];
+        let weights: Vec<String> = receiver.twelve.iter().zip(&receiver.thirteen).map(|(a, b)| format!("{:+.2}/{:+.2}", a / slope, b / receiver.thirteen[2])).collect();
+        println!("ROW   weights in points (12/13 tricks): ranges, my points, my trumps, my side aces or voids, my side kings or singletons, told: {}", weights.join(" "));
     }
 }
