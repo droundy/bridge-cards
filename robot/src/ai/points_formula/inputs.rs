@@ -77,14 +77,18 @@ const PARTNER: [&str; 15] = [
 
 /// The weights of the count, in order: each of [`OWN`], each of [`PARTNER`],
 /// and partner's trumps beyond three.
-const NF: usize = NO + PARTNER.len() + 1;
+const NF: usize = NO + PARTNER.len() + 2;
+/// The weight on partner's trumps beyond three, and on the seat's short points when the two hands have an eight-card fit.
+const BEYOND: usize = NF - 2;
+const FIT_SHORT: usize = NF - 1;
 
 /// The name of the weight `k`.
 fn name(k: usize) -> &'static str {
     match k {
         k if k < NO => OWN[k],
-        k if k < NF - 1 => PARTNER[k - NO],
-        _ => "partner's trumps beyond three",
+        k if k < BEYOND => PARTNER[k - NO],
+        BEYOND => "partner's trumps beyond three",
+        _ => "short points with an eight-card fit",
     }
 }
 
@@ -298,6 +302,8 @@ struct Data {
     control_gate: i16,
     /// The folds that [`Data::evaluate`] over everything counts, for tuning on some of the deals.
     tune_folds: [bool; 4],
+    /// Whether the side is vulnerable when the contracts are scored.
+    vulnerable: bool,
 }
 
 /// The cells of a table of chances: by fold, trump class and count.
@@ -424,7 +430,7 @@ impl Data {
                 out
             })
             .collect();
-        Data { questions, key_gate: -1, control_gate: -1, tune_folds: [true; 4] }
+        Data { questions, key_gate: -1, control_gate: -1, tune_folds: [true; 4], vulnerable: false }
     }
 
     /// The count of an input.
@@ -435,7 +441,7 @@ impl Data {
                 + (0..STATS).map(|k| w[NO + k] * f64::from(told.mean[k])).sum::<f64>()
                 + (0..8).map(|k| w[NO + STATS + k] * f64::from(told.told[k])).sum::<f64>();
             for length in &q.lengths {
-                let count = base + add + w[NF - 1] * f64::from(length.beyond);
+                let count = base + add + w[BEYOND] * f64::from(length.beyond) + if length.class >= 2 && length.class < 5 { w[FIT_SHORT] * f64::from(q.own[3]) } else { 0.0 };
                 // A grand slam needs one more key card.
                 // At notrump the key cards are the four aces, and there are four suits to control.
                 let nt = i16::from(q.strain.is_none());
@@ -506,7 +512,9 @@ impl Data {
     /// and a grand slam (the chances at or above which to bid them), over the
     /// inputs that `keep` allows; for each twentieth of the deals.
     fn imps_detail(&self, w: &[f64; NF], keep: &(dyn Fn(&Told) -> bool + Sync)) -> Imps {
-        use crate::ai::knowledge::{imps, score};
+        use crate::ai::knowledge::imps;
+        let vulnerable = self.vulnerable;
+        let score = move |level: usize, strain: Option<Suit>, _doubled: bool, tricks: usize| score_by(vulnerable, level, strain, tricks);
         let (c12, c13) = (self.chances(w, 12), self.chances(w, 13));
         const B: usize = 20;
         let bucket = |p: f64| ((p * B as f64) as usize).min(B - 1);
@@ -636,6 +644,7 @@ fn data() -> Data {
     let mut data = unrestricted();
     data.key_gate = std::env::var("KEY_GATE").map_or(-1, |n| n.parse().unwrap());
     data.control_gate = std::env::var("CONTROL_GATE").map_or(-1, |n| n.parse().unwrap());
+    data.vulnerable = std::env::var("VUL").is_ok();
     data
 }
 
@@ -667,14 +676,15 @@ impl PointsRule {
         if matches!(self, PointsRule::Quarter | PointsRule::QuarterPlain) {
             let shift = if self == PointsRule::Quarter && unit > 0 { 1.0 } else { 0.0 };
             let (a, b) = (low as f64 - shift, high as f64 - shift);
+            let tune = |name: &str, default: f64| std::env::var(name).map_or(default, |n| n.parse().unwrap());
             return if low == 0 && high == 40 {
-                third
+                third + tune("NONE_ADD", 0.0)
             } else if high == 40 {
-                a + (21.0 - a) / 4.0
+                a + (21.0 - a) / tune("OPEN_K", 4.0)
             } else if low == 0 {
-                0.72 * b
+                tune("UPPER_F", 0.72) * b
             } else {
-                (a + b) / 2.0
+                (a + b) / 2.0 + tune("CLOSED_ADD", 0.0)
             };
         }
         let (low, high) = (low as f64, high as f64);
@@ -747,7 +757,7 @@ fn index(wanted: &str) -> usize {
 /// terms of the input: short points, unprotected honours, partner's trumps.
 fn old_parts() -> [f64; NF] {
     let mut w = [0.0; NF];
-    (w[index("short points (halves)")], w[index("unprotected honours")], w[NF - 1]) = (0.5, -0.5, 0.62);
+    (w[index("short points (halves)")], w[index("unprotected honours")], w[BEYOND]) = (0.5, -0.5, 0.62);
     w
 }
 
@@ -932,6 +942,7 @@ fn tune_human_counts() {
         "partner's points when key cards are told",
         "short points (halves)",
         "partner's trumps beyond three",
+        "short points with an eight-card fit",
         "unprotected honours",
         "partner's side controls when told (count)",
         "partner's points when controls are told",
@@ -1359,4 +1370,18 @@ fn cutoffs_of_the_final_count() {
     println!("ROW best: {:+.4} IMPs an input, small slam at {:.0}% and grand at {:.0}%, a slam in {:.1}% of inputs", i.gain, 100.0 * i.cutoffs.0, 100.0 * i.cutoffs.1, 100.0 * i.bid);
     println!("ROW small slam bid at least at (chance, IMPs an input; no grand): {}", i.curve6.iter().enumerate().map(|(t, g)| format!("{}%: {g:+.4}", t * 5)).collect::<Vec<_>>().join(", "));
     println!("ROW grand slam bid at least at (chance, IMPs an input): {}", i.curve7.iter().enumerate().map(|(t, g)| format!("{}%: {g:+.4}", t * 5)).collect::<Vec<_>>().join(", "));
+}
+
+/// The score of an undoubled contract: not vulnerable as [`crate::ai::knowledge::score`] has it, or vulnerable.
+fn score_by(vulnerable: bool, level: usize, strain: Option<Suit>, tricks: usize) -> i32 {
+    if !vulnerable {
+        return crate::ai::knowledge::score(level, strain, false, tricks);
+    }
+    let need = level + 6;
+    if tricks < need {
+        return -100 * (need - tricks) as i32;
+    }
+    let per = if matches!(strain, None | Some(Suit::Hearts | Suit::Spades)) { 30 } else { 20 };
+    let contracted = per * level as i32 + if strain.is_none() { 10 } else { 0 };
+    contracted + (tricks - need) as i32 * per + if contracted >= 100 { 500 } else { 50 } + match level { 6 => 750, 7 => 1500, _ => 0 }
 }

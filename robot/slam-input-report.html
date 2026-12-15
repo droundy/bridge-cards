@@ -97,6 +97,24 @@ ol.terms { padding-left: 1.2rem; } ol.terms li { margin: .3rem 0; }
 <p class="k">Provisional. Each part moves the entropy by 0.5–2%, but the IMP differences point both ways (see the limits below).</p>
 </div>
 
+<div class="card">
+<h3>A worked example</h3>
+<p>I hold ♠AKJ952 ♥K4 ♦AQ63 ♣3: 17 points, six trumps. Partner opened 1♠: 12 or more points, at least five spades.</p>
+<table>
+<tr><th>Part</th><th class="n">Count</th></tr>
+<tr><td>My points</td><td class="n">17</td></tr>
+<tr><td>Partner's points: 12+ is 12 plus a quarter of the way to 21</td><td class="n">14¼</td></tr>
+<tr><td>Short points: singleton club 3, doubleton heart 1½</td><td class="n">4½</td></tr>
+<tr><td>Partner's trumps: "five or more" about 5¼, so 2¼ beyond three, at 1½ each</td><td class="n">3½</td></tr>
+<tr><td>My side-suit aces: the ♦A</td><td class="n">1</td></tr>
+<tr><td>Unprotected honour: the doubleton ♥K</td><td class="n">−½</td></tr>
+<tr><td><b>Count</b></td><td class="n"><b>about 39¾</b></td></tr>
+</table>
+<p>The hands hold about eleven trumps, so the table gives a small slam about <b>80%</b>. I bid 4NT.</p>
+<p>If partner shows <b>one key card</b>: the hands hold 4 of 5. Add 3 for it and count partner's points at ⅝ (14¼ becomes about 8⅞). The count falls to about <b>37½</b>, a small slam of about 70%. If partner shows <b>none</b>, the hands hold 3 of 5 and the rule says stop in game. If partner shows <b>two</b>, the count is about 40¼, a grand slam of about half, not enough to bid it.</p>
+<p class="k">Figures read from the table to the nearest 5%; the example is mine, not from the data.</p>
+</div>
+
 <h2>What the count predicts</h2>
 <p>The chance of a small slam by count, for each number of trumps the two hands hold. The curves rise and never fall (adjacent counts that broke the rise are pooled), and they stop where fewer than three weighted inputs are left. Hover for values.</p>
 <div class="legend" id="legend12"></div>
@@ -120,14 +138,20 @@ ol.terms { padding-left: 1.2rem; } ol.terms li { margin: .3rem 0; }
 <tr><td>Notrump</td><td class="n">36</td><td class="n">38</td><td class="n">39</td><td class="n">40</td><td class="n">40</td><td class="n">–</td></tr>
 </table></div>
 <h3>When to bid</h3>
-<p>Scored in IMPs, not vulnerable, against stopping in game, a small slam pays at a <b>40% chance</b> (+0.223 IMPs an input) and stays within 0.01 of that up to 50%. A <b>grand slam never added anything</b> over the small slam in these inputs: bid at any chance up to about 80% it loses IMPs (at 50%, 0.015 an input), and above that too few inputs reach it to show a gain. A failed grand slam throws away the small slam that would have made.</p>
+<p>Scored in IMPs, not vulnerable, against stopping in game, a small slam pays at a <b>40% chance</b> (+0.223 IMPs an input) and stays within 0.01 of that up to 50%. A <b>grand slam never added anything</b> over the small slam in these inputs: bid at any chance up to about 80% it loses IMPs (at 50%, 0.015 an input), and above that too few inputs reach it to show a gain. A failed grand slam throws away the small slam that would have made. Vulnerable the answer is the same: a small slam at 40% (+0.254 IMPs an input), flat to 50%, and no gain from a grand slam.</p>
 
 <details><summary>The table by count, as figures</summary>
 <div class="scroll"><table id="rawtable"></table></div></details>
 
 <h2>Why the table can be trusted</h2>
 <p>An <b>input</b> is everything the bidder has (and "an input" in the IMP figures means one deal, one seat, one trump suit and one true way of telling, each deal weighted equally): my hand, exactly, and what the bidding has told of partner's: a points range in one unit (high-card, with length, with short points), possibly partner's key cards and controls, and the least number of trumps. The count is any function of the input. The table for the count needs no deal of partner's hand: it is how often slam made over every deal under every input that is true of it, among the inputs that have that count. A deal in which partner holds 14 points counts under "13+", "12+", "13–15" and so on, and each in its own cell, so each cell is a plain frequency and none is biased by the others.</p>
-<p>What the count has to earn is that inputs sharing a count share a chance. That is measured, not assumed: by the entropy of the outcome given the count (lower is better), by how much a table split by something else would still gain (should be nothing), and by IMPs, which is what the bidder is paid in.</p>
+<p>What the count has to earn is that inputs sharing a count share a chance. That is measured, not assumed, by four tests:</p>
+<ol>
+<li><b>Information.</b> How much of the outcome's entropy the table of the count removes. This is also the objective the weights are tuned to: coordinate descent in steps of a quarter point, on the entropy of the table.</li>
+<li><b>Sufficiency.</b> A table split further by anything else the input holds should gain nothing. A part belongs in the count when that gain is large, and the count is finished when it is not.</li>
+<li><b>Worth.</b> Each part must pay in IMPs, with an error taken between twentieths of the deals, because a bit and an IMP are different currencies.</li>
+<li><b>Stability.</b> Weights must survive a change of folds, seats, population and mix of what is told.</li>
+</ol>
 <p>Every number is out of sample: the table for a deal comes from the three folds of deals that do not hold it.</p>
 
 <h3>Where the information is</h3>
@@ -186,6 +210,9 @@ ol.terms { padding-left: 1.2rem; } ol.terms li { margin: .3rem 0; }
 <tr><td>Weights tuned on half of the deals, scored on the other</td><td>Identical weights; 0.4849 bits both ways</td></tr>
 <tr><td>Rule thresholds: key cards at most 3 (grand 4), controls at most 1</td><td>Best of 20 pairs tried: key cards ≤ 2 or ≤ 4 and controls ≤ 0 or ≤ 2 are all worse</td></tr>
 <tr><td>Weights rounded to halves and eighths</td><td>+0.2228 IMPs against +0.2221 for the tuned</td></tr>
+<tr><td>Eleven variations of the partner-points rule (how far up an open range sits, a bonus for nothing told, a shift for closed ranges, the factor for upper ranges)</td><td>None better than 0.001 bits or 0.003 IMPs: the rule is on a plateau</td></tr>
+<tr><td>A further part: short points counted only with an eight-card fit</td><td>Tuned weight stays 0</td></tr>
+<tr><td>Vulnerable scoring in place of not vulnerable</td><td>The same cutoff, 40%; +0.254 IMPs an input</td></tr>
 </table></div>
 
 <h2>What this does not show</h2>
@@ -222,14 +249,18 @@ function el(tag, attrs, parent, text) { const e = document.createElementNS(NS, t
   for (let c = X0; c <= X1; c += 1) if (c % 2 === 1) el("text", { x: x(c), y: H - B + 18, "text-anchor": "middle", "font-size": 11 }, svg, c);
   el("text", { x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle", "font-size": 12 }, svg, "Count");
   const lg = document.getElementById("legend12");
-  const lines = [];
+  const lines = [], ends = [];
   for (let k = 0; k < 5; k++) {
     const d = DATA.suit12[k]; const pts = Object.keys(d).map(Number).filter(c => c >= X0 && c <= X1).sort((a, b) => a - b).map(c => [c, d[c]]);
     lines.push(pts);
     el("path", { d: pts.map((q, i) => (i ? "L" : "M") + x(q[0]).toFixed(1) + " " + y(q[1]).toFixed(1)).join(""), fill: "none", stroke: COL[k], "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
-    const last = pts[pts.length - 1]; if (last) el("text", { x: x(last[0]) + 6, y: y(last[1]) + 4, "font-size": 11 }, svg, CLS[k]);
+    const last = pts[pts.length - 1]; if (last) ends.push({ k, x: x(last[0]) + 6, y: y(last[1]) + 4 });
     lg.insertAdjacentHTML("beforeend", '<span><i style="background:' + COL[k] + '"></i>' + CLS[k] + " trumps</span>");
   }
+  // Direct labels at the line ends, pushed apart where they would touch.
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 13) ends[i].y = ends[i - 1].y + 13;
+  ends.forEach(e => el("text", { x: e.x, y: e.y, "font-size": 11 }, svg, CLS[e.k]));
   const cross = el("line", { y1: T, y2: H - B, stroke: "var(--muted)", "stroke-width": 1, visibility: "hidden" }, svg);
   const wrap = svg.parentNode.parentNode;
   svg.addEventListener("pointermove", e => {
