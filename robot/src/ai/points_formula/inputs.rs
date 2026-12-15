@@ -57,7 +57,19 @@ const NO: usize = OWN.len();
 /// What partner is expected to hold, beyond points, as a statistic of partner's
 /// hand given the seat's and what has been told: aces, kings, losers and
 /// length points.
-const PARTNER: [&str; 5] = ["partner's points (beyond 1 each)", "partner's aces", "partner's kings", "partner's losers", "partner's length points"];
+const PARTNER: [&str; 11] = [
+    "partner's points (beyond 1 each)",
+    "partner's aces",
+    "partner's kings",
+    "partner's losers",
+    "partner's length points",
+    "partner's key cards (mean)",
+    "partner's side controls (mean)",
+    "partner's key cards, as told",
+    "partner's side controls, as told",
+    "key cards missing beyond one (told)",
+    "side controls missing beyond one (told)",
+];
 
 /// The weights of the count, in order: each of [`OWN`], each of [`PARTNER`],
 /// and partner's trumps beyond three.
@@ -83,29 +95,40 @@ const LENGTHS: [u8; 5] = [0, 3, 4, 5, 6];
 /// points, with short points.
 const UNITS: usize = 3;
 const KEYS: usize = 41;
-const STATS: usize = 5;
+const STATS: usize = 7;
 const VALUES: usize = 42;
 
 fn units_of(hand: &HandValuation) -> [usize; UNITS] {
     [hand.hcp, hand.lhcp, hand.shcp].map(|v| usize::from(v).min(40))
 }
 
-/// A statistic of partner's hand, and the key of the seat's hand it is
-/// conditioned on.
-fn stat(partner: &HandValuation, s: usize) -> f64 {
+/// The side suits, those that are not `trumps`, in which the hand has
+/// first-round control.
+fn side_controls(hand: &HandValuation, trumps: Suit) -> u8 {
+    Suit::ALL.into_iter().filter(|&suit| suit != trumps && hand.first_round_control[suit] > 0).count() as u8
+}
+
+/// A statistic of partner's hand: points, aces, kings, losers, length points,
+/// key cards in `trumps`, and side suits with first-round control.
+fn stat(partner: &HandValuation, s: usize, trumps: Suit) -> f64 {
     match s {
         0 => f64::from(partner.hcp),
         1 => f64::from(partner.aces),
         2 => f64::from(partner.kings),
         3 => f64::from(partner.nltc2),
-        _ => f64::from(partner.lhcp - partner.hcp),
+        4 => f64::from(partner.lhcp - partner.hcp),
+        5 => f64::from(partner.keycards[trumps]),
+        _ => f64::from(side_controls(partner, trumps)),
     }
 }
 
-fn key(mine: &HandValuation, s: usize) -> usize {
+/// What the seat's hand is, as far as it says what partner has of statistic `s`.
+fn key(mine: &HandValuation, s: usize, trumps: Suit) -> usize {
     usize::from(match s {
         1 => mine.aces,
         2 => mine.kings,
+        5 => mine.keycards[trumps],
+        6 => side_controls(mine, trumps),
         _ => mine.hcp,
     })
 }
@@ -132,13 +155,16 @@ impl Priors {
                 let (mine, partner) = (record.hands[me].values(), record.hands[me + 2].values());
                 let units = units_of(&partner);
                 for s in 0..STATS {
-                    let (k, x) = (key(&mine, s), stat(&partner, s));
-                    prior[s * KEYS + k].0 += 1.0;
-                    prior[s * KEYS + k].1 += x;
-                    for (u, &v) in units.iter().enumerate() {
-                        let cell = &mut cells[((s * KEYS + k) * UNITS + u) * VALUES + v + 1];
-                        cell.0 += 1.0;
-                        cell.1 += x;
+                    // The statistics of a suit are taken for each of the four.
+                    for trumps in if s >= 5 { Suit::ALL.to_vec() } else { vec![Suit::Clubs] } {
+                        let (k, x) = (key(&mine, s, trumps), stat(&partner, s, trumps));
+                        prior[s * KEYS + k].0 += 1.0;
+                        prior[s * KEYS + k].1 += x;
+                        for (u, &v) in units.iter().enumerate() {
+                            let cell = &mut cells[((s * KEYS + k) * UNITS + u) * VALUES + v + 1];
+                            cell.0 += 1.0;
+                            cell.1 += x;
+                        }
                     }
                 }
                 for suit in Suit::ALL {
@@ -163,8 +189,8 @@ impl Priors {
 
     /// The mean of statistic `s` of partner's hand, when partner's points in
     /// `unit` are between `low` and `high`, given the seat's `mine`.
-    fn mean(&self, s: usize, mine: &HandValuation, unit: usize, low: usize, high: usize) -> f64 {
-        let k = key(mine, s);
+    fn mean(&self, s: usize, mine: &HandValuation, trumps: Suit, unit: usize, low: usize, high: usize) -> f64 {
+        let k = key(mine, s, trumps);
         let base = ((s * KEYS + k) * UNITS + unit) * VALUES;
         let ((n1, x1), (n0, x0)) = (self.prefix[base + high + 1], self.prefix[base + low]);
         if n1 - n0 >= 30.0 {
@@ -189,11 +215,25 @@ struct Told {
     weight: f32,
     /// The mean of partner's points, and then of each of [`PARTNER`].
     mean: [f32; STATS],
+    /// The way of telling points (0 nothing, then a unit), the kind of range
+    /// (0 none, 1 open, 2 closed, 3 upper), and the key cards that partner and
+    /// the seat hold together when partner has told its own, or 11.
+    group: u8,
+    kind: u8,
+    /// The side suits that the seat and partner control together, when
+    /// partner has told its own, or 11.
+    control_total: u8,
+    key_cards: u8,
+    /// How far what partner has told of its key cards, and then of its side
+    /// controls, is above the mean; 0 when not told.
+    told: [f32; 4],
 }
 
 /// One way of telling partner's trumps.
 struct Length {
     weight: f32,
+    /// The least length told, as an index of [`LENGTHS`].
+    least: u8,
     /// The trump class, 0 to 4 for 6 to 10 trumps together.
     class: u8,
     /// Partner's mean trumps beyond three.
@@ -204,16 +244,49 @@ struct Length {
 /// its side takes there, and every input that is true of the deal.
 struct Question {
     suit: Suit,
+    /// The seat's losers (half-losing tricks, 0 to 28) and trump length.
+    losers: u8,
+    trumps: u8,
     points: f32,
     own: [f32; NO],
     taken: u8,
     fold: u8,
+    /// One of 20 parts of the deals, for the errors of the IMPs.
+    sub: u8,
     told: Vec<Told>,
     lengths: Vec<Length>,
 }
 
+/// The twentieths of the deals that the errors of the IMPs are taken from.
+const SUBS: usize = 20;
+
+/// What [`Data::imps_detail`] finds.
+struct Imps {
+    gain: f64,
+    cutoffs: (f64, f64),
+    bid: f64,
+    total: f64,
+    by_sub: Vec<f64>,
+}
+
+impl Imps {
+    /// The IMPs an input gains over `other`'s count (on the same inputs), and the error of that.
+    fn over(&self, other: &Imps) -> String {
+        let d: Vec<f64> = self.by_sub.iter().zip(&other.by_sub).map(|(a, b)| a - b).collect();
+        let mean = d.iter().sum::<f64>() / d.len() as f64;
+        let var = d.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (d.len() as f64 - 1.0);
+        format!("{:+.4} ± {:.4}", mean * d.len() as f64 / self.total, (var / d.len() as f64).sqrt() * d.len() as f64 / self.total)
+    }
+}
+
 struct Data {
     questions: Vec<Question>,
+    /// A slam is ruled out, and counted as the lowest count, when partner has
+    /// told its key cards and the sides hold no more than `key_gate` of them
+    /// (-1: never), or has told its side controls and the sides have no more
+    /// than `control_gate`.
+    key_gate: i16,
+    control_gate: i16,
 }
 
 /// The cells of a table of chances: by fold, trump class and count.
@@ -277,44 +350,71 @@ impl Data {
                             counts[g] += 1;
                         }
                         counts[0] = 1;
+                        // What partner may also have told: its key cards (a
+                        // reply to Blackwood), and the side suits it controls
+                        // (cue bids), or neither or both.
+                        const ALSO: [(bool, bool, f32); 4] = [(false, false, 0.55), (true, false, 0.15), (false, true, 0.15), (true, true, 0.15)];
                         for (g, low, high) in ranges {
                             let u = g.saturating_sub(1);
-                            let mean = std::array::from_fn(|s| priors.mean(s, &mine, u, low, high) as f32);
+                            let mean: [f32; STATS] = std::array::from_fn(|s| priors.mean(s, &mine, trumps, u, low, high) as f32);
                             // Only the contested inputs are kept: where the points partner is expected to have make slam possible.
                             if f64::from(mine.hcp) + f64::from(mean[0]) < 26.0 {
                                 continue;
                             }
-                            told.push(Told { weight: 1.0 / (4.0 * counts[g] as f32), mean });
+                            for (keycards, controls, chance) in ALSO {
+                                let exact = [stat(&partner, 5, trumps) as f32 - mean[5], stat(&partner, 6, trumps) as f32 - mean[6]];
+                                let kind = if g == 0 { 0 } else if high == 40 { 1 } else if low == 0 { 3 } else { 2 };
+                                told.push(Told {
+                                    group: g as u8,
+                                    kind,
+                                    control_total: if controls { side_controls(&mine, trumps) + side_controls(&partner, trumps) } else { 11 },
+                                    key_cards: if keycards { mine.keycards[trumps] + partner.keycards[trumps] } else { 11 },
+                                    weight: chance / (4.0 * counts[g] as f32),
+                                    mean,
+                                    told: [
+                                        if keycards { exact[0] } else { 0.0 },
+                                        if controls { exact[1] } else { 0.0 },
+                                        if keycards { f32::from(4u8.saturating_sub(mine.keycards[trumps] + partner.keycards[trumps])) } else { 0.0 },
+                                        if controls { f32::from(2u8.saturating_sub(side_controls(&mine, trumps) + side_controls(&partner, trumps))) } else { 0.0 },
+                                    ],
+                                });
+                            }
                         }
                         let lengths: Vec<Length> = {
                             let ok: Vec<u8> = LENGTHS.iter().copied().filter(|&c| c <= partner.length[trumps]).collect();
                             ok.iter()
-                                .map(|&c| {
+                                .enumerate()
+                                .map(|(i, &c)| {
                                     let l = priors.trumps(n, c);
-                                    Length { weight: 1.0 / ok.len() as f32, class: ((f64::from(n) + l).round().clamp(6.0, 10.0) as u8) - 6, beyond: (l - 3.0).max(0.0) as f32 }
+                                    Length { weight: 1.0 / ok.len() as f32, least: i as u8, class: ((f64::from(n) + l).round().clamp(6.0, 10.0) as u8) - 6, beyond: (l - 3.0).max(0.0) as f32 }
                                 })
                                 .collect()
                         };
                         if told.is_empty() {
                             continue;
                         }
-                        out.push(Question { suit: trumps, points: f32::from(mine.hcp), own, taken: taken[s], fold: (index % 4) as u8, told, lengths });
+                        out.push(Question { suit: trumps, losers: mine.nltc2, trumps: n, points: f32::from(mine.hcp), own, taken: taken[s], fold: (index % 4) as u8, sub: (index % 20) as u8, told, lengths });
                     }
                 }
                 out
             })
             .collect();
-        Data { questions }
+        Data { questions, key_gate: -1, control_gate: -1 }
     }
 
     /// The count of an input.
-    fn counts(q: &Question, w: &[f64; NF], mut each: impl FnMut(f32, &Told, &Length, usize)) {
+    fn counts(&self, q: &Question, w: &[f64; NF], tricks: u8, mut each: impl FnMut(f32, &Told, &Length, usize)) {
         let base = f64::from(q.points) + (0..NO).map(|k| w[k] * f64::from(q.own[k])).sum::<f64>();
         for told in &q.told {
-            let add = f64::from(told.mean[0]) + (0..PARTNER.len()).map(|k| w[NO + k] * f64::from(told.mean[k])).sum::<f64>();
+            let add = f64::from(told.mean[0])
+                + (0..STATS).map(|k| w[NO + k] * f64::from(told.mean[k])).sum::<f64>()
+                + (0..4).map(|k| w[NO + STATS + k] * f64::from(told.told[k])).sum::<f64>();
             for length in &q.lengths {
                 let count = base + add + w[NF - 1] * f64::from(length.beyond);
-                each(told.weight * length.weight, told, length, count.round().clamp(0.0, 69.0) as usize);
+                // A grand slam needs one more key card.
+                let key_gate = if self.key_gate >= 0 && tricks == 13 { self.key_gate + 1 } else { self.key_gate };
+                let ruled_out = i16::from(told.key_cards) <= key_gate || i16::from(told.control_total) <= self.control_gate;
+                each(told.weight * length.weight, told, length, if ruled_out { 0 } else { count.round().clamp(1.0, 69.0) as usize });
             }
         }
     }
@@ -328,7 +428,7 @@ impl Data {
             .par_iter()
             .fold(zero, |mut acc, q| {
                 let made = f64::from(u8::from(q.taken >= tricks));
-                Data::counts(q, w, |weight, _, length, bin| {
+                self.counts(q, w, tricks, |weight, _, length, bin| {
                     let cell = &mut acc[usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin];
                     cell[0] += f64::from(weight);
                     cell[1] += f64::from(weight) * made;
@@ -362,7 +462,7 @@ impl Data {
             .map(|q| {
                 let made = q.taken >= tricks;
                 let (mut loss, mut total) = (0.0f64, 0.0f64);
-                Data::counts(q, w, |weight, _, length, bin| {
+                self.counts(q, w, tricks, |weight, _, length, bin| {
                     let p = chances[usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin];
                     loss -= f64::from(weight) * if made { p.ln() } else { (1.0 - p).ln() };
                     total += f64::from(weight);
@@ -373,29 +473,39 @@ impl Data {
         loss / weight / std::f64::consts::LN_2
     }
 
-    /// The IMPs a deal gains from bidding slam by the chances of the count
-    /// `w`, over stopping in game: the best the chances' cutoffs for bidding
-    /// a small slam and a grand slam do, with the cutoffs, and how often a
-    /// slam is bid.
-    fn imps_of(&self, w: &[f64; NF]) -> (f64, (f64, f64), f64) {
+    /// The IMPs gained from bidding slam by the chances of the count `w`,
+    /// over stopping in game, at the best cutoffs for bidding a small slam
+    /// and a grand slam (the chances at or above which to bid them), over the
+    /// inputs that `keep` allows; for each twentieth of the deals.
+    fn imps_detail(&self, w: &[f64; NF], keep: &(dyn Fn(&Told) -> bool + Sync)) -> Imps {
         use crate::ai::knowledge::{imps, score};
         let (c12, c13) = (self.chances(w, 12), self.chances(w, 13));
         const B: usize = 20;
         let bucket = |p: f64| ((p * B as f64) as usize).min(B - 1);
-        // By the buckets of the chances of 12 and of 13 tricks: the weight and the IMPs that a small and a grand slam gain over game.
+        // By part of the deals and the buckets of the chances of 12 and of 13 tricks: the weight and the IMPs that a small and a grand slam gain over game.
         let cells = self
             .questions
             .par_iter()
             .fold(
-                || vec![[0.0f64; 3]; B * B],
+                || vec![[0.0f64; 3]; SUBS * B * B],
                 |mut acc, q| {
                     let game = if matches!(q.suit, Suit::Hearts | Suit::Spades) { 4 } else { 5 };
                     let taken = usize::from(q.taken);
                     let base = score(game, Some(q.suit), false, taken);
                     let (g6, g7) = (f64::from(imps(score(6, Some(q.suit), false, taken) - base)), f64::from(imps(score(7, Some(q.suit), false, taken) - base)));
-                    Data::counts(q, w, |weight, _, length, bin| {
-                        let i = (usize::from(q.fold) * 350 + usize::from(length.class) * 70) + bin;
-                        let cell = &mut acc[bucket(c12[i]) * B + bucket(c13[i])];
+                    // The count may be ruled out differently for a grand
+                    // slam, so each slam's chance is read at its own count.
+                    let mut small = Vec::new();
+                    self.counts(q, w, 12, |weight, _, length, bin| small.push((weight, length.class, bin)));
+                    let mut at = 0;
+                    self.counts(q, w, 13, |_, told, _, bin13| {
+                        let (weight, class, bin12) = small[at];
+                        at += 1;
+                        if !keep(told) {
+                            return;
+                        }
+                        let base_cell = usize::from(q.fold) * 350 + usize::from(class) * 70;
+                        let cell = &mut acc[usize::from(q.sub) * B * B + bucket(c12[base_cell + bin12]) * B + bucket(c13[base_cell + bin13])];
                         let weight = f64::from(weight);
                         cell[0] += weight;
                         cell[1] += weight * g6;
@@ -405,7 +515,7 @@ impl Data {
                 },
             )
             .reduce(
-                || vec![[0.0f64; 3]; B * B],
+                || vec![[0.0f64; 3]; SUBS * B * B],
                 |mut a, b| {
                     for (x, y) in a.iter_mut().zip(&b) {
                         for k in 0..3 {
@@ -415,27 +525,48 @@ impl Data {
                     a
                 },
             );
-        let total: f64 = cells.iter().map(|c| c[0]).sum();
-        let mut best = (f64::MIN, (0.0, 0.0), 0.0);
+        // What the cutoffs gain in each part of the deals.
+        let gain_at = |t6: usize, t7: usize, sub: Option<usize>| -> (f64, f64, f64) {
+            let (mut gain, mut bid, mut total) = (0.0, 0.0, 0.0);
+            for (i, cell) in cells.iter().enumerate() {
+                if sub.map_or(false, |s| i / (B * B) != s) {
+                    continue;
+                }
+                let (i12, i13) = ((i / B) % B, i % B);
+                total += cell[0];
+                if i13 >= t7 && t7 < B {
+                    gain += cell[2];
+                    bid += cell[0];
+                } else if i12 >= t6 && t6 < B {
+                    gain += cell[1];
+                    bid += cell[0];
+                }
+            }
+            (gain, bid, total)
+        };
+        let mut best = (f64::MIN, 0, 0);
         for t6 in 0..=B {
             for t7 in 0..=B {
-                let (mut gain, mut bid) = (0.0, 0.0);
-                for (i, cell) in cells.iter().enumerate() {
-                    let (i12, i13) = (i / B, i % B);
-                    if i13 >= t7 && t7 < B {
-                        gain += cell[2];
-                        bid += cell[0];
-                    } else if i12 >= t6 && t6 < B {
-                        gain += cell[1];
-                        bid += cell[0];
-                    }
-                }
+                let gain = gain_at(t6, t7, None).0;
                 if gain > best.0 {
-                    best = (gain, (t6 as f64 / B as f64, t7 as f64 / B as f64), bid);
+                    best = (gain, t6, t7);
                 }
             }
         }
-        (best.0 / total, best.1, best.2 / total)
+        let (gain, bid, total) = gain_at(best.1, best.2, None);
+        Imps {
+            gain: gain / total,
+            cutoffs: (best.1 as f64 / B as f64, best.2 as f64 / B as f64),
+            bid: bid / total,
+            total,
+            by_sub: (0..SUBS).map(|sub| { let (g, _, _) = gain_at(best.1, best.2, Some(sub)); g }).collect(),
+        }
+    }
+
+    /// [`Data::imps_detail`] over every input: the IMPs an input gains, the cutoffs, and how often a slam is bid.
+    fn imps_of(&self, w: &[f64; NF]) -> (f64, (f64, f64), f64) {
+        let i = self.imps_detail(w, &|_| true);
+        (i.gain, i.cutoffs, i.bid)
     }
 
     /// The weights of `free` moved a step at a time from `w` while they
@@ -465,6 +596,13 @@ impl Data {
 }
 
 fn data() -> Data {
+    let mut data = unrestricted();
+    data.key_gate = std::env::var("KEY_GATE").map_or(-1, |n| n.parse().unwrap());
+    data.control_gate = std::env::var("CONTROL_GATE").map_or(-1, |n| n.parse().unwrap());
+    data
+}
+
+fn unrestricted() -> Data {
     let records = records_in(&std::env::var("PURE_DATA").expect("PURE_DATA names the deals, as in target/slam-dd/dd-*.jsonl"));
     let seats = std::env::var("SEATS_PER_DEAL").map_or(1, |n| n.parse().unwrap());
     Data::new(&records, seats)
@@ -531,5 +669,157 @@ fn weigh_slam_counts() {
     for (label, w) in [("points alone", [0.0; NF]), ("short, unprotected, partner's trumps", old_parts()), ("selected", selected)] {
         let (gain, (t6, t7), bid) = data.imps_of(&w);
         println!("ROW {label:<40} small slam {:.4} bits, grand {:.4} bits;  {gain:+.4} IMPs an input over game, bidding a small slam at {:.0}% and a grand at {:.0}%, slam in {:.1}% of inputs", data.evaluate(&w, 12, None), data.evaluate(&w, 13, None), 100.0 * t6, 100.0 * t7, 100.0 * bid);
+    }
+}
+
+/// How much more the table of chances tells when it is also split by what
+/// `split` says of an input (0 to 11), as a share of the entropy of the table
+/// of the count alone, out of sample: what the count has left out.
+fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &Told, &Length) -> usize + Sync)) -> f64 {
+    const V: usize = 12;
+    let zero = || vec![[0.0f64; 2]; CELLS * V];
+    let table = data
+        .questions
+        .par_iter()
+        .fold(zero, |mut acc, q| {
+            let made = f64::from(u8::from(q.taken >= tricks));
+            data.counts(q, w, tricks, |weight, told, length, bin| {
+                let cell = &mut acc[(usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin) * V + split(q, told, length).min(V - 1)];
+                cell[0] += f64::from(weight);
+                cell[1] += f64::from(weight) * made;
+            });
+            acc
+        })
+        .reduce(zero, |mut a, b| {
+            for (x, y) in a.iter_mut().zip(&b) {
+                x[0] += y[0];
+                x[1] += y[1];
+            }
+            a
+        });
+    // The chance of a cell of the count alone, and of the cell split, from the other folds.
+    let others = |f: usize, rest: usize, v: Option<usize>| -> f64 {
+        let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| {
+            let range = match v {
+                Some(v) => v..v + 1,
+                None => 0..V,
+            };
+            range.fold((n, m), |(n, m), v| (n + table[(g * 350 + rest) * V + v][0], m + table[(g * 350 + rest) * V + v][1]))
+        });
+        // A split cell falls back on the count's own chance when it has little data.
+        ((m + 0.0005) / (n + 0.001)).clamp(0.001, 0.999)
+    };
+    let both = data
+        .questions
+        .par_iter()
+        .map(|q| {
+            let made = q.taken >= tricks;
+            let (mut base, mut split_loss) = (0.0f64, 0.0f64);
+            data.counts(q, w, tricks, |weight, told, length, bin| {
+                let rest = usize::from(length.class) * 70 + bin;
+                let f = usize::from(q.fold);
+                let v = split(q, told, length).min(V - 1);
+                let (pb, ps) = (others(f, rest, None), {
+                    // Shrink the split cell toward the count's chance by 50 weight units.
+                    let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (n + table[(g * 350 + rest) * V + v][0], m + table[(g * 350 + rest) * V + v][1]));
+                    ((m + 50.0 * pb_of(&table, f, rest)) / (n + 50.0)).clamp(0.001, 0.999)
+                });
+                let weight = f64::from(weight);
+                base -= weight * if made { pb.ln() } else { (1.0 - pb).ln() };
+                split_loss -= weight * if made { ps.ln() } else { (1.0 - ps).ln() };
+            });
+            (base, split_loss)
+        })
+        .reduce(|| (0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+    100.0 * (both.0 - both.1) / both.0
+}
+
+/// The chance of a cell of the count alone, over every value of the split, from the folds other than `f`.
+fn pb_of(table: &[[f64; 2]], f: usize, rest: usize) -> f64 {
+    const V: usize = 12;
+    let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (0..V).fold((n, m), |(n, m), v| (n + table[(g * 350 + rest) * V + v][0], m + table[(g * 350 + rest) * V + v][1])));
+    ((m + 0.0005) / (n + 0.001)).clamp(0.001, 0.999)
+}
+
+/// What each thing left out of the count would tell if the table were also split by it.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn what_the_count_leaves_out() {
+    let tricks: u8 = std::env::var("TRICKS").map_or(12, |n| n.parse().unwrap());
+    let data = data();
+    let mut w = [0.0; NF];
+    for (n, x) in [("partner's key cards, as told", 3.0), ("short points (halves)", 0.38), ("partner's trumps beyond three", 1.0), ("unprotected honours", -0.5), ("partner's side controls, as told", 1.4), ("side suits with first-round control", 0.7)] {
+        w[index(n)] = x;
+    }
+    println!("ROW the count's own entropy: {:.4} bits", data.evaluate(&w, tricks, None));
+    let splits: Vec<(&str, Box<dyn Fn(&Question, &Told, &Length) -> usize + Sync>)> = vec![
+        ("the way of telling points", Box::new(|_, t, _| usize::from(t.group))),
+        ("the kind of range", Box::new(|_, t, _| usize::from(t.kind))),
+        ("least trumps told", Box::new(|_, _, l| usize::from(l.least))),
+        ("key cards the sides hold, if told", Box::new(|_, t, _| usize::from(t.key_cards))),
+        ("the seat's key cards", Box::new(|q, _, _| q.own[index("key cards")] as usize)),
+        ("the seat's aces", Box::new(|q, _, _| q.own[index("aces")] as usize)),
+        ("the seat's kings", Box::new(|q, _, _| q.own[index("kings")] as usize)),
+        ("the seat's losers", Box::new(|q, _, _| usize::from(q.losers) / 2)),
+        ("the seat's trump length", Box::new(|q, _, _| usize::from(q.trumps))),
+        ("the seat's trump honours", Box::new(|q, _, _| q.own[index("trump honours (A K Q)")] as usize)),
+        ("the seat's own points", Box::new(|q, _, _| (q.points as usize).saturating_sub(10))),
+        ("the seat's side first-round controls", Box::new(|q, _, _| q.own[index("side suits with first-round control")] as usize)),
+        ("the seat's side second-round controls", Box::new(|q, _, _| q.own[index("side suits with second-round control")] as usize)),
+        ("the seat's short points", Box::new(|q, _, _| q.own[index("short points (halves)")] as usize)),
+    ];
+    for (label, split) in &splits {
+        println!("ROW {label:<42} {:+.2}% of the entropy", residual(&data, &w, tricks, split.as_ref()));
+    }
+}
+
+/// Candidate counts, from the weights they give to named parts.
+fn named(weights: &[(&str, f64)]) -> [f64; NF] {
+    let mut w = [0.0; NF];
+    for &(n, x) in weights {
+        w[index(n)] = x;
+    }
+    w
+}
+
+/// Several counts, for both slams, with rules for key cards and controls.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn compare_slam_counts() {
+    let mut data = unrestricted();
+    let candidates: Vec<(&str, [f64; NF])> = vec![
+        ("points", named(&[])),
+        ("+ key cards told (3 each)", named(&[("partner's key cards, as told", 3.0)])),
+        ("+ trumps beyond three (1 each)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0)])),
+        ("+ short points (half)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0), ("short points (halves)", 0.5)])),
+        ("+ unprotected honours (-1/2)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0), ("short points (halves)", 0.5), ("unprotected honours", -0.5)])),
+        ("+ controls told (2.5 each)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0), ("short points (halves)", 0.5), ("unprotected honours", -0.5), ("partner's side controls, as told", 2.5)])),
+        ("+ own first-round controls (1 each)", named(&[("partner's key cards, as told", 3.0), ("partner's trumps beyond three", 1.0), ("short points (halves)", 0.5), ("unprotected honours", -0.5), ("partner's side controls, as told", 2.5), ("side suits with first-round control", 1.0)])),
+    ];
+    let subsets: [(&str, Box<dyn Fn(&Told) -> bool + Sync>); 3] = [
+        ("every input", Box::new(|_| true)),
+        ("key cards told", Box::new(|t| t.key_cards != 11)),
+        ("controls told", Box::new(|t| t.control_total != 11)),
+    ];
+    for (gates, label) in [((-1, -1), "no rules"), ((3, 1), "rules")] {
+        (data.key_gate, data.control_gate) = gates;
+        for (subset, keep) in &subsets {
+            let mut first: Option<Imps> = None;
+            let mut last: Option<Imps> = None;
+            for (name, w) in &candidates {
+                let i = data.imps_detail(w, keep.as_ref());
+                println!(
+                    "ROW {label:<8} {subset:<15} {name:<38} {:+.4} IMPs an input (vs points {}; vs the last {}), small at {:.0}%, grand at {:.0}%, slam in {:.1}%",
+                    i.gain,
+                    first.as_ref().map_or("-".to_string(), |f| i.over(f)),
+                    last.as_ref().map_or("-".to_string(), |l| i.over(l)),
+                    100.0 * i.cutoffs.0,
+                    100.0 * i.cutoffs.1,
+                    100.0 * i.bid
+                );
+                first = first.or(Some(Imps { gain: i.gain, cutoffs: i.cutoffs, bid: i.bid, total: i.total, by_sub: i.by_sub.clone() }));
+                last = Some(i);
+            }
+        }
     }
 }
