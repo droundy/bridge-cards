@@ -703,7 +703,10 @@ impl PointsRule {
 }
 
 fn unrestricted() -> Data {
-    let records = records_in(&std::env::var("PURE_DATA").expect("PURE_DATA names the deals, as in target/slam-dd/dd-*.jsonl"));
+    let mut records = records_in(&std::env::var("PURE_DATA").expect("PURE_DATA names the deals, as in target/slam-dd/dd-*.jsonl"));
+    if let Ok(n) = std::env::var("DEALS") {
+        records.truncate(n.parse().unwrap());
+    }
     let seats = std::env::var("SEATS_PER_DEAL").map_or(1, |n| n.parse().unwrap());
     let rule = match std::env::var("PTS_RULE").as_deref() {
         Ok("plain") => PointsRule::Plain,
@@ -783,7 +786,7 @@ fn weigh_slam_counts() {
 /// `split` says of an input (0 to 11), as a share of the entropy of the table
 /// of the count alone, out of sample: what the count has left out.
 fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &Told, &Length) -> usize + Sync)) -> f64 {
-    const V: usize = 12;
+    const V: usize = 256;
     let zero = || vec![[0.0f64; 2]; CELLS * V];
     let table = data
         .questions
@@ -843,7 +846,7 @@ fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &
 
 /// The chance of a cell of the count alone, over every value of the split, from the folds other than `f`.
 fn pb_of(table: &[[f64; 2]], f: usize, rest: usize) -> f64 {
-    const V: usize = 12;
+    const V: usize = 256;
     let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (0..V).fold((n, m), |(n, m), v| (n + table[(g * 420 + rest) * V + v][0], m + table[(g * 420 + rest) * V + v][1])));
     ((m + 0.0005) / (n + 0.001)).clamp(0.001, 0.999)
 }
@@ -872,6 +875,21 @@ fn what_the_count_leaves_out() {
         ("the seat's side first-round controls", Box::new(|q, _, _| q.own[index("side suits with first-round control")] as usize)),
         ("the seat's side second-round controls", Box::new(|q, _, _| q.own[index("side suits with second-round control")] as usize)),
         ("the seat's short points", Box::new(|q, _, _| q.own[index("short points (halves)")] as usize)),
+        (
+            "key cards, kind of range, way of telling and my trump length together",
+            Box::new(|q, t, _| {
+                let keys = match t.key_cards { 11 => 0, 0..=3 => 1, 4 => 2, _ => 3 };
+                ((keys * 4 + usize::from(t.kind)) * 4 + usize::from(t.group)) * 4 + usize::from(q.trumps).saturating_sub(3).min(3)
+            }),
+        ),
+        (
+            "all of those and my losers and short points",
+            Box::new(|q, t, _| {
+                let keys = match t.key_cards { 11 => 0, 0..=3 => 1, 4 => 2, _ => 3 };
+                let own = (usize::from(q.losers) / 7).min(3) * 2 + (q.own[index("short points (halves)")] as usize / 5).min(1);
+                (((keys * 4 + usize::from(t.kind)) * 4 + usize::from(t.group)) * 4 + usize::from(q.trumps).saturating_sub(3).min(3)) * 8 + own
+            }),
+        ),
     ];
     for (label, split) in &splits {
         println!("ROW {label:<42} {:+.2}% of the entropy", residual(&data, &w, tricks, split.as_ref()));

@@ -183,8 +183,9 @@ ol.terms { padding-left: 1.2rem; } ol.terms li { margin: .3rem 0; }
 <tr><td>My own points</td><td class="n">0.12%</td><td class="n">0.18%</td></tr>
 <tr><td>My side first-round controls</td><td class="n">0.10%</td><td class="n">0.46%</td></tr>
 <tr><td>My key cards, aces, kings, trump honours, second-round controls</td><td class="n">≤ 0.06%</td><td class="n">≤ 0.19%</td></tr>
+<tr><td><b>The four largest together</b> (key cards held, kind of range, way of telling, my trump length)</td><td class="n">0.66%</td><td class="n">1.61%</td></tr>
 </table></div>
-<p>Everything is at or below 0.6% for a small slam. The grand slam still has 1.7% in the key cards the two sides hold, because it needs all of them and the count adds them.</p>
+<p>Everything is at or below 0.6% for a small slam, and the four largest together are worth 0.66%. A split into so many cells loses some of its gain to noise, so the sum is a floor. The grand slam still has 1.6–1.7% in the key cards the two sides hold, because it needs all of them and the count adds them.</p>
 
 <h3>Where the count is off</h3>
 <p>Overall calibration is exact, ten buckets from 5% to 95% with the share made within 0.2 points of the prediction. Inside a way of being told it is not:</p>
@@ -212,6 +213,7 @@ ol.terms { padding-left: 1.2rem; } ol.terms li { margin: .3rem 0; }
 <tr><td>Weights rounded to halves and eighths</td><td>+0.2228 IMPs against +0.2221 for the tuned</td></tr>
 <tr><td>Eleven variations of the partner-points rule (how far up an open range sits, a bonus for nothing told, a shift for closed ranges, the factor for upper ranges)</td><td>None better than 0.001 bits or 0.003 IMPs: the rule is on a plateau</td></tr>
 <tr><td>A further part: short points counted only with an eight-card fit</td><td>Tuned weight stays 0</td></tr>
+<tr><td>Fewer deals: 10,000, 20,000, 40,000 and 80,000</td><td>0.488, 0.492, 0.485 and 0.485 bits; the four folds differ by ±0.02 at 10,000 deals and ±0.003 at 80,000, so the table is not limited by data from 40,000 on</td></tr>
 <tr><td>Vulnerable scoring in place of not vulnerable</td><td>The same cutoff, 40%; +0.254 IMPs an input</td></tr>
 </table></div>
 
