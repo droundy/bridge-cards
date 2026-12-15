@@ -57,7 +57,7 @@ const NO: usize = OWN.len();
 /// What partner is expected to hold, beyond points, as a statistic of partner's
 /// hand given the seat's and what has been told: aces, kings, losers and
 /// length points.
-const PARTNER: [&str; 15] = [
+const PARTNER: [&str; 18] = [
     "partner's points (beyond 1 each)",
     "partner's aces",
     "partner's kings",
@@ -73,6 +73,9 @@ const PARTNER: [&str; 15] = [
     "partner's points when key cards are told",
     "partner's side controls when told (count)",
     "partner's points when controls are told",
+    "partner's short points when shown (halves)",
+    "my honours opposite partner's shown shortness",
+    "a splinter is shown",
 ];
 
 /// The weights of the count, in order: each of [`OWN`], each of [`PARTNER`],
@@ -236,7 +239,7 @@ struct Told {
     key_cards: u8,
     /// How far what partner has told of its key cards, and then of its side
     /// controls, is above the mean; 0 when not told.
-    told: [f32; 8],
+    told: [f32; 11],
 }
 
 /// One way of telling partner's trumps.
@@ -386,7 +389,19 @@ impl Data {
                                 continue;
                             }
                             mean[0] = rule.estimate(f64::from(mine.hcp), u, low, high, f64::from(mean[0])) as f32;
-                            for (keycards, controls, chance) in also {
+                            // A splinter: partner shows a singleton or void in a side suit, with four trumps or more.
+                            let short = trumps.and_then(|t| Suit::ALL.into_iter().filter(|&suit| suit != t && partner.length[suit] <= 1 && partner.hcp_in_suit[suit] <= 1).min_by_key(|&suit| partner.length[suit]));
+                            let splinter_share: f32 = if short.is_some() { std::env::var("SPLINTER").map_or(0.3, |n| n.parse().unwrap()) } else { 0.0 };
+                            for ((keycards, controls, chance), splinter) in also.iter().flat_map(|&a| [(a, false), (a, true)]).filter(|&(_, splinter)| !splinter || short.is_some()) {
+                                let chance = chance * if splinter { splinter_share } else { 1.0 - splinter_share };
+                                let (shortness, wasted) = match (splinter, short) {
+                                    (true, Some(suit)) => {
+                                        let length = usize::from(partner.length[suit]);
+                                        let honours = if length == 0 { mine.ace_in_suit[suit] + mine.king_in_suit[suit] + mine.queen_in_suit[suit] } else { mine.king_in_suit[suit] + mine.queen_in_suit[suit] };
+                                        (f32::from(short_halves(4, length)), f32::from(honours))
+                                    }
+                                    _ => (0.0, 0.0),
+                                };
                                 let exact = [stat(&partner, 5, trumps) as f32 - mean[5], stat(&partner, 6, trumps) as f32 - mean[6]];
                                 let kind = if g == 0 { 0 } else if high == 40 { 1 } else if low == 0 { 3 } else { 2 };
                                 told.push(Told {
@@ -405,6 +420,9 @@ impl Data {
                                         if keycards { mean[0] } else { 0.0 },
                                         if controls { f32::from(side_controls(&partner, trumps)) } else { 0.0 },
                                         if controls { mean[0] } else { 0.0 },
+                                        shortness,
+                                        wasted,
+                                        if splinter { 1.0 } else { 0.0 },
                                     ],
                                 });
                             }
@@ -439,8 +457,12 @@ impl Data {
         for told in &q.told {
             let add = f64::from(told.mean[0])
                 + (0..STATS).map(|k| w[NO + k] * f64::from(told.mean[k])).sum::<f64>()
-                + (0..8).map(|k| w[NO + STATS + k] * f64::from(told.told[k])).sum::<f64>();
+                + (0..11).map(|k| w[NO + STATS + k] * f64::from(told.told[k])).sum::<f64>();
             for length in &q.lengths {
+                // A splinter shows four trumps or more.
+                if told.told[10] > 0.5 && length.least < 2 {
+                    continue;
+                }
                 let count = base + add + w[BEYOND] * f64::from(length.beyond) + if length.class >= 2 && length.class < 5 { w[FIT_SHORT] * f64::from(q.own[3]) } else { 0.0 };
                 // A grand slam needs one more key card.
                 // At notrump the key cards are the four aces, and there are four suits to control.
@@ -965,6 +987,9 @@ fn tune_human_counts() {
         "partner's side controls when told (count)",
         "partner's points when controls are told",
         "side suits with first-round control",
+        "partner's short points when shown (halves)",
+        "my honours opposite partner's shown shortness",
+        "a splinter is shown",
     ];
     let free: Vec<usize> = parts.iter().map(|&n| index(n)).collect();
     for tricks in [12u8, 13] {
@@ -977,6 +1002,8 @@ fn tune_human_counts() {
             ("partner's side controls when told (count)", 1.2),
             ("partner's points when controls are told", -0.15),
             ("side suits with first-round control", 0.5),
+            ("partner's short points when shown (halves)", 0.25),
+            ("my honours opposite partner's shown shortness", -0.5),
         ]);
         let (w, e) = data.tune_to(start, &free, tricks, &[0.5, 0.25]);
         let (gain, (t6, t7), bid) = data.imps_of(&w);
@@ -1006,13 +1033,14 @@ fn print_partner_points() {
 }
 
 /// The parts of the human-sized count, in groups that go in and out together.
-const GROUPS: [(&str, &[&str]); 6] = [
+const GROUPS: [(&str, &[&str]); 7] = [
     ("key cards told", &["partner's key cards when told (count)", "partner's points when key cards are told"]),
     ("side controls told", &["partner's side controls when told (count)", "partner's points when controls are told"]),
     ("the seat's short points", &["short points (halves)"]),
     ("partner's trumps beyond three", &["partner's trumps beyond three"]),
     ("the seat's unprotected honours", &["unprotected honours"]),
     ("the seat's side first-round controls", &["side suits with first-round control"]),
+    ("a splinter shown", &["partner's short points when shown (halves)", "my honours opposite partner's shown shortness", "a splinter is shown"]),
 ];
 
 /// The start of the tuning of the human count.
@@ -1026,6 +1054,8 @@ fn human_start() -> [f64; NF] {
         ("partner's side controls when told (count)", 1.2),
         ("partner's points when controls are told", -0.15),
         ("side suits with first-round control", 0.5),
+        ("partner's short points when shown (halves)", 0.25),
+        ("my honours opposite partner's shown shortness", -0.5),
     ])
 }
 
@@ -1049,6 +1079,10 @@ fn what_each_part_is_worth() {
         let (w, e2) = data.tune_to(start, &rest, 12, &[0.25]);
         let i = data.imps_detail(&w, &|_| true);
         println!("ROW without {label:<38} {e2:.4} bits ({:+.2}%), {} IMPs an input", 100.0 * (e2 - e) / e, i.over(&base));
+        if label == "a splinter shown" {
+            let splinter = |t: &Told| t.told[10] > 0.5;
+            println!("ROW   on the inputs where a splinter is shown: {} IMPs an input without it (the count with it gains {:+.4})", data.imps_detail(&w, &splinter).over(&data.imps_detail(&full, &splinter)), data.imps_detail(&full, &splinter).gain);
+        }
     }
     for (label, gates) in [("without the rule for key cards", (-1, 1)), ("without the rule for controls", (3, -1)), ("without either rule", (-1, -1))] {
         (data.key_gate, data.control_gate) = gates;
