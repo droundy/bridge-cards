@@ -161,8 +161,13 @@ enum Model {
     /// No message: the seat sees the first `n` things partner could tell,
     /// each with a slope of its own.
     Sees(usize),
-    /// No message: the seat sees the first `n` of [`rich`] for both hands.
-    Ceiling(usize),
+    /// No message: the seat sees the inputs of [`rich`] whose bits are set.
+    Ceiling(u64),
+}
+
+/// The first `n` inputs of [`rich`], for [`Model::Ceiling`].
+fn first(n: usize) -> u64 {
+    if n >= 64 { u64::MAX } else { (1 << n) - 1 }
 }
 
 /// What one hand holds that may bear on slam, by name: its points and
@@ -392,7 +397,7 @@ impl Problem {
         match model {
             Model::Common => k + self.own.len(),
             Model::Sees(n) => 1 + self.own.len() + n,
-            Model::Ceiling(n) => 1 + n,
+            Model::Ceiling(set) => 1 + (set & first(self.rich_centres.len())).count_ones() as usize,
         }
     }
 
@@ -401,7 +406,9 @@ impl Problem {
         let own = self.own.iter().enumerate().map(|(j, f)| f.of(&case.mine, case.trumps) - self.centres[j]);
         match model {
             Model::Common => std::iter::once((message, 1.0)).chain(own.enumerate().map(|(j, x)| (k + j, x))).collect(),
-            Model::Ceiling(n) => std::iter::once((0, 1.0)).chain((0..n).map(|j| (1 + j, case.rich[j] - self.rich_centres[j]))).collect(),
+            Model::Ceiling(set) => std::iter::once((0, 1.0))
+                .chain((0..self.rich_centres.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.rich[j] - self.rich_centres[j])))
+                .collect(),
             Model::Sees(n) => {
                 let o = self.own.len();
                 let told = self.told[..n].iter().enumerate().map(|(j, f)| (1 + o + j, f.of(&case.partner, case.trumps) - self.centres[o + j]));
@@ -687,9 +694,9 @@ fn ceiling(problem: &Problem) {
         ("and the rest of partner's", 4 + 2 * (HAND - 2)),
         ("and what they hold together", width),
     ] {
-        println!("ROW ceiling, {name} ({n} inputs): J {:+.4}", problem.value(Model::Ceiling(n), 1, &zeros));
+        println!("ROW ceiling, {name} ({n} inputs): J {:+.4}", problem.value(Model::Ceiling(first(n)), 1, &zeros));
     }
-    let receiver = Receiver::new(problem, Model::Ceiling(width), 1, &cases, &zeros);
+    let receiver = Receiver::new(problem, Model::Ceiling(first(width)), 1, &cases, &zeros);
     let names = rich(&cases[0].mine, &cases[0].partner, cases[0].trumps);
     let (slope, slope13) = (receiver.twelve[1], receiver.thirteen[1]);
     println!("ROW slope on my points: 12 tricks {slope:.3}, 13 tricks {slope13:.3}; each input in my points (12 tricks, 13 tricks), and its spread:");
@@ -793,7 +800,7 @@ fn true_ceiling(problem: &Problem, redeals: &Redeals) {
     row("the true chance given both hands, on average", &|i: usize| expected.get(&i).map_or(0.0, |e| e.iter().cloned().fold(f64::MIN, f64::max)));
     let zeros = vec![0; problem.cases.len()];
     let width = problem.rich_centres.len();
-    for (name, model) in [("probit: both hands' points and trumps", Model::Ceiling(4)), ("probit: everything, both hands and together", Model::Ceiling(width))] {
+    for (name, model) in [("probit: both hands' points and trumps", Model::Ceiling(first(4))), ("probit: everything, both hands and together", Model::Ceiling(first(width)))] {
         let chosen = problem.choices(model, 1, &zeros);
         row(name, &|i: usize| problem.cases[i].gain[chosen[i]]);
     }
@@ -807,5 +814,46 @@ fn true_ceilings() {
     for suits in [true, false] {
         println!("ROW {}", if suits { "suits" } else { "notrump" });
         true_ceiling(&problem(suits, vec![Feature::Points], vec![Feature::Points]), &redeals);
+    }
+}
+
+/// Adds the inputs of [`rich`] to both hands' points and trumps one at a
+/// time, each time the one that raises J most, out of fold, and prints what
+/// each candidate would have added.  `ROUNDS` limits the rounds (12).
+fn rank(problem: &Problem) {
+    let zeros = vec![0; problem.cases.len()];
+    let names: Vec<String> = rich(&problem.cases[0].mine, &problem.cases[0].partner, problem.cases[0].trumps).into_iter().map(|(n, _)| n).collect();
+    let rounds: usize = std::env::var("ROUNDS").map_or(12, |n| n.parse().unwrap());
+    // Inputs that never vary (trumps in notrump) are left out.
+    let varies = |j: usize| problem.cases.iter().any(|c| (c.rich[j] - problem.rich_centres[j]).abs() > 1e-9);
+    let mut set = first(4);
+    let mut value = problem.value(Model::Ceiling(set), 1, &zeros);
+    println!("ROW start, both hands' points and trumps: J {value:+.4}; everything: {:+.4}", problem.value(Model::Ceiling(first(names.len())), 1, &zeros));
+    for round in 1..=rounds {
+        let mut tries: Vec<(usize, f64)> = (0..names.len())
+            .filter(|&j| set >> j & 1 == 0 && varies(j))
+            .map(|j| (j, problem.value(Model::Ceiling(set | 1 << j), 1, &zeros)))
+            .collect();
+        if tries.is_empty() {
+            break;
+        }
+        tries.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let (j, best) = tries[0];
+        println!("ROW round {round}: add {} -> J {best:+.4} ({:+.4})", names[j], best - value);
+        for (k, v) in tries.iter().skip(1).take(6) {
+            println!("ROW            then {:55} {:+.4}", names[*k], v - value);
+        }
+        set |= 1 << j;
+        value = best;
+    }
+}
+
+/// [`rank`] in a suit that the side has a fit in, and in notrump.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn rank_features() {
+    for suits in [true, false] {
+        println!("ROW {}", if suits { "suits" } else { "notrump" });
+        rank(&problem(suits, vec![Feature::Points], vec![Feature::Points]));
     }
 }
