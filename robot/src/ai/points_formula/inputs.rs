@@ -108,30 +108,30 @@ fn units_of(hand: &HandValuation) -> [usize; UNITS] {
 
 /// The side suits, those that are not `trumps`, in which the hand has
 /// first-round control.
-fn side_controls(hand: &HandValuation, trumps: Suit) -> u8 {
-    Suit::ALL.into_iter().filter(|&suit| suit != trumps && hand.first_round_control[suit] > 0).count() as u8
+fn side_controls(hand: &HandValuation, trumps: Option<Suit>) -> u8 {
+    Suit::ALL.into_iter().filter(|&suit| Some(suit) != trumps && hand.first_round_control[suit] > 0).count() as u8
 }
 
 /// A statistic of partner's hand: points, aces, kings, losers, length points,
 /// key cards in `trumps`, and side suits with first-round control.
-fn stat(partner: &HandValuation, s: usize, trumps: Suit) -> f64 {
+fn stat(partner: &HandValuation, s: usize, trumps: Option<Suit>) -> f64 {
     match s {
         0 => f64::from(partner.hcp),
         1 => f64::from(partner.aces),
         2 => f64::from(partner.kings),
         3 => f64::from(partner.nltc2),
         4 => f64::from(partner.lhcp - partner.hcp),
-        5 => f64::from(partner.keycards[trumps]),
+        5 => trumps.map_or(f64::from(partner.aces), |t| f64::from(partner.keycards[t])),
         _ => f64::from(side_controls(partner, trumps)),
     }
 }
 
 /// What the seat's hand is, as far as it says what partner has of statistic `s`.
-fn key(mine: &HandValuation, s: usize, trumps: Suit) -> usize {
+fn key(mine: &HandValuation, s: usize, trumps: Option<Suit>) -> usize {
     usize::from(match s {
         1 => mine.aces,
         2 => mine.kings,
-        5 => mine.keycards[trumps],
+        5 => trumps.map_or(mine.aces, |t| mine.keycards[t]),
         6 => side_controls(mine, trumps),
         _ => mine.hcp,
     })
@@ -151,8 +151,8 @@ struct Priors {
 
 impl Priors {
     fn new(records: &[crate::ai::datagen::Record]) -> Priors {
-        let mut cells = vec![(0.0f64, 0.0f64); STATS * KEYS * UNITS * VALUES];
-        let mut prior = vec![(0.0f64, 0.0f64); STATS * KEYS];
+        let mut cells = vec![(0.0f64, 0.0f64); 2 * STATS * KEYS * UNITS * VALUES];
+        let mut prior = vec![(0.0f64, 0.0f64); 2 * STATS * KEYS];
         let mut lengths = vec![[0.0f64; 14]; 14];
         for record in records {
             for me in SEATS {
@@ -160,12 +160,13 @@ impl Priors {
                 let units = units_of(&partner);
                 for s in 0..STATS {
                     // The statistics of a suit are taken for each of the four.
-                    for trumps in if s >= 5 { Suit::ALL.to_vec() } else { vec![Suit::Clubs] } {
+                    for trumps in if s >= 5 { vec![Some(Suit::Clubs), Some(Suit::Diamonds), Some(Suit::Hearts), Some(Suit::Spades), None] } else { vec![None] } {
                         let (k, x) = (key(&mine, s, trumps), stat(&partner, s, trumps));
-                        prior[s * KEYS + k].0 += 1.0;
-                        prior[s * KEYS + k].1 += x;
+                        let slot = if s >= 5 && trumps.is_none() { s + STATS } else { s };
+                        prior[slot * KEYS + k].0 += 1.0;
+                        prior[slot * KEYS + k].1 += x;
                         for (u, &v) in units.iter().enumerate() {
-                            let cell = &mut cells[((s * KEYS + k) * UNITS + u) * VALUES + v + 1];
+                            let cell = &mut cells[((slot * KEYS + k) * UNITS + u) * VALUES + v + 1];
                             cell.0 += 1.0;
                             cell.1 += x;
                         }
@@ -193,16 +194,17 @@ impl Priors {
 
     /// The mean of statistic `s` of partner's hand, when partner's points in
     /// `unit` are between `low` and `high`, given the seat's `mine`.
-    fn mean(&self, s: usize, mine: &HandValuation, trumps: Suit, unit: usize, low: usize, high: usize) -> f64 {
+    fn mean(&self, s: usize, mine: &HandValuation, trumps: Option<Suit>, unit: usize, low: usize, high: usize) -> f64 {
         let k = key(mine, s, trumps);
-        let base = ((s * KEYS + k) * UNITS + unit) * VALUES;
+        let slot = if s >= 5 && trumps.is_none() { s + STATS } else { s };
+        let base = ((slot * KEYS + k) * UNITS + unit) * VALUES;
         let ((n1, x1), (n0, x0)) = (self.prefix[base + high + 1], self.prefix[base + low]);
         if n1 - n0 >= 30.0 {
             (x1 - x0) / (n1 - n0)
         } else if s == 0 {
             self.prior[k].max(low as f64)
         } else {
-            self.prior[s * KEYS + k]
+            self.prior[slot * KEYS + k]
         }
     }
 
@@ -247,7 +249,7 @@ struct Length {
 /// A deal, a seat and a trump suit: the seat's own features, the tricks that
 /// its side takes there, and every input that is true of the deal.
 struct Question {
-    suit: Suit,
+    strain: Option<Suit>,
     /// The seat's losers (half-losing tricks, 0 to 28) and trump length.
     losers: u8,
     trumps: u8,
@@ -294,10 +296,10 @@ struct Data {
 }
 
 /// The cells of a table of chances: by fold, trump class and count.
-const CELLS: usize = 4 * 5 * 70;
+const CELLS: usize = 4 * 6 * 70;
 
 impl Data {
-    fn new(records: &[crate::ai::datagen::Record], seats: usize, rule: PointsRule) -> Data {
+    fn new(records: &[crate::ai::datagen::Record], seats: usize, rule: PointsRule, notrump: bool) -> Data {
         let priors = Priors::new(records);
         let contest: f64 = std::env::var("CONTEST").map_or(26.0, |n| n.parse().unwrap());
         let questions = records
@@ -310,12 +312,15 @@ impl Data {
                     let Some(taken) = record.solved(me) else { continue };
                     let (mine, partner) = (record.hands[me].values(), record.hands[me + 2].values());
                     for (s, strain) in STRAINS.into_iter().enumerate() {
-                        let Some(trumps) = strain else { continue };
+                        if strain.is_some() == notrump {
+                            continue;
+                        }
+                        let trumps = strain;
                         let amounts = amounts(&mine, &mine, &HandValuation::MAX, strain, true);
-                        let n = mine.length[trumps];
+                        let n = trumps.map_or(0, |t| mine.length[t]);
                         let length_points = f32::from(mine.lhcp - mine.hcp);
                         let in_trumps = f32::from(n.saturating_sub(4));
-                        let side = || Suit::ALL.into_iter().filter(move |&suit| suit != trumps);
+                        let side = || Suit::ALL.into_iter().filter(move |&suit| Some(suit) != trumps);
                         let own = [
                             length_points,
                             in_trumps,
@@ -327,9 +332,9 @@ impl Data {
                             side().filter(|&suit| mine.first_round_control[suit] > 0).count() as f32,
                             side().filter(|&suit| mine.second_round_control[suit] > 0).count() as f32,
                             f32::from(mine.nltc2),
-                            f32::from(mine.keycards[trumps]),
-                            f32::from(mine.ace_in_suit[trumps] + mine.king_in_suit[trumps] + mine.queen_in_suit[trumps]),
-                            f32::from(mine.hcp_in_suit[trumps]),
+                            f32::from(trumps.map_or(mine.aces, |t| mine.keycards[t])),
+                            f32::from(trumps.map_or(0, |t| mine.ace_in_suit[t] + mine.king_in_suit[t] + mine.queen_in_suit[t])),
+                            f32::from(trumps.map_or(0, |t| mine.hcp_in_suit[t])),
                             f32::from(n),
                             f32::from(mine.hcp),
                         ];
@@ -355,6 +360,8 @@ impl Data {
                             counts[g] += 1;
                         }
                         counts[0] = 1;
+                        let own_key = trumps.map_or(mine.aces, |t| mine.keycards[t]);
+                        let partner_key = trumps.map_or(partner.aces, |t| partner.keycards[t]);
                         // What partner may also have told: its key cards (a
                         // reply to Blackwood), and the side suits it controls
                         // (cue bids), or neither or both.
@@ -375,15 +382,15 @@ impl Data {
                                     group: g as u8,
                                     kind,
                                     control_total: if controls { side_controls(&mine, trumps) + side_controls(&partner, trumps) } else { 11 },
-                                    key_cards: if keycards { mine.keycards[trumps] + partner.keycards[trumps] } else { 11 },
+                                    key_cards: if keycards { own_key + partner_key } else { 11 },
                                     weight: chance / (4.0 * counts[g] as f32),
                                     mean,
                                     told: [
                                         if keycards { exact[0] } else { 0.0 },
                                         if controls { exact[1] } else { 0.0 },
-                                        if keycards { f32::from(4u8.saturating_sub(mine.keycards[trumps] + partner.keycards[trumps])) } else { 0.0 },
+                                        if keycards { f32::from(4u8.saturating_sub(own_key + partner_key)) } else { 0.0 },
                                         if controls { f32::from(2u8.saturating_sub(side_controls(&mine, trumps) + side_controls(&partner, trumps))) } else { 0.0 },
-                                        if keycards { f32::from(partner.keycards[trumps]) } else { 0.0 },
+                                        if keycards { f32::from(partner_key) } else { 0.0 },
                                         if keycards { mean[0] } else { 0.0 },
                                         if controls { f32::from(side_controls(&partner, trumps)) } else { 0.0 },
                                         if controls { mean[0] } else { 0.0 },
@@ -391,7 +398,7 @@ impl Data {
                                 });
                             }
                         }
-                        let lengths: Vec<Length> = {
+                        let lengths: Vec<Length> = if let Some(trumps) = trumps {
                             let ok: Vec<u8> = LENGTHS.iter().copied().filter(|&c| c <= partner.length[trumps]).collect();
                             ok.iter()
                                 .enumerate()
@@ -400,11 +407,13 @@ impl Data {
                                     Length { weight: 1.0 / ok.len() as f32, least: i as u8, class: ((f64::from(n) + l).round().clamp(6.0, 10.0) as u8) - 6, beyond: (l - 3.0).max(0.0) as f32 }
                                 })
                                 .collect()
+                        } else {
+                            vec![Length { weight: 1.0, least: 0, class: 5, beyond: 0.0 }]
                         };
                         if told.is_empty() {
                             continue;
                         }
-                        out.push(Question { suit: trumps, losers: mine.nltc2, trumps: n, points: f32::from(mine.hcp), own, taken: taken[s], fold: (index % 4) as u8, sub: (index % 20) as u8, told, lengths });
+                        out.push(Question { strain: trumps, losers: mine.nltc2, trumps: n, points: f32::from(mine.hcp), own, taken: taken[s], fold: (index % 4) as u8, sub: (index % 20) as u8, told, lengths });
                     }
                 }
                 out
@@ -423,8 +432,11 @@ impl Data {
             for length in &q.lengths {
                 let count = base + add + w[NF - 1] * f64::from(length.beyond);
                 // A grand slam needs one more key card.
-                let key_gate = if self.key_gate >= 0 && tricks == 13 { self.key_gate + 1 } else { self.key_gate };
-                let ruled_out = i16::from(told.key_cards) <= key_gate || i16::from(told.control_total) <= self.control_gate;
+                // At notrump the key cards are the four aces, and there are four suits to control.
+                let nt = i16::from(q.strain.is_none());
+                let key_gate = if self.key_gate >= 0 { self.key_gate + i16::from(tricks == 13) - nt } else { -1 };
+                let control_gate = if self.control_gate >= 0 { self.control_gate + nt } else { -1 };
+                let ruled_out = i16::from(told.key_cards) <= key_gate || i16::from(told.control_total) <= control_gate;
                 each(told.weight * length.weight, told, length, if ruled_out { 0 } else { count.round().clamp(1.0, 69.0) as usize });
             }
         }
@@ -440,7 +452,7 @@ impl Data {
             .fold(zero, |mut acc, q| {
                 let made = f64::from(u8::from(q.taken >= tricks));
                 self.counts(q, w, tricks, |weight, _, length, bin| {
-                    let cell = &mut acc[usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin];
+                    let cell = &mut acc[usize::from(q.fold) * 420 + usize::from(length.class) * 70 + bin];
                     cell[0] += f64::from(weight);
                     cell[1] += f64::from(weight) * made;
                 });
@@ -455,8 +467,8 @@ impl Data {
             });
         (0..CELLS)
             .map(|i| {
-                let (f, rest) = (i / 350, i % 350);
-                let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (n + table[g * 350 + rest][0], m + table[g * 350 + rest][1]));
+                let (f, rest) = (i / 420, i % 420);
+                let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (n + table[g * 420 + rest][0], m + table[g * 420 + rest][1]));
                 ((m + 0.0005) / (n + 0.001)).clamp(0.001, 0.999)
             })
             .collect()
@@ -474,7 +486,7 @@ impl Data {
                 let made = q.taken >= tricks;
                 let (mut loss, mut total) = (0.0f64, 0.0f64);
                 self.counts(q, w, tricks, |weight, _, length, bin| {
-                    let p = chances[usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin];
+                    let p = chances[usize::from(q.fold) * 420 + usize::from(length.class) * 70 + bin];
                     loss -= f64::from(weight) * if made { p.ln() } else { (1.0 - p).ln() };
                     total += f64::from(weight);
                 });
@@ -500,10 +512,10 @@ impl Data {
             .fold(
                 || vec![[0.0f64; 3]; SUBS * B * B],
                 |mut acc, q| {
-                    let game = if matches!(q.suit, Suit::Hearts | Suit::Spades) { 4 } else { 5 };
+                    let game = match q.strain { None => 3, Some(Suit::Hearts | Suit::Spades) => 4, _ => 5 };
                     let taken = usize::from(q.taken);
-                    let base = score(game, Some(q.suit), false, taken);
-                    let (g6, g7) = (f64::from(imps(score(6, Some(q.suit), false, taken) - base)), f64::from(imps(score(7, Some(q.suit), false, taken) - base)));
+                    let base = score(game, q.strain, false, taken);
+                    let (g6, g7) = (f64::from(imps(score(6, q.strain, false, taken) - base)), f64::from(imps(score(7, q.strain, false, taken) - base)));
                     // The count may be ruled out differently for a grand
                     // slam, so each slam's chance is read at its own count.
                     let mut small = Vec::new();
@@ -515,7 +527,7 @@ impl Data {
                         if !keep(told) {
                             return;
                         }
-                        let base_cell = usize::from(q.fold) * 350 + usize::from(class) * 70;
+                        let base_cell = usize::from(q.fold) * 420 + usize::from(class) * 70;
                         let cell = &mut acc[usize::from(q.sub) * B * B + bucket(c12[base_cell + bin12]) * B + bucket(c13[base_cell + bin13])];
                         let weight = f64::from(weight);
                         cell[0] += weight;
@@ -681,7 +693,7 @@ fn unrestricted() -> Data {
         Ok("quarter-plain") => PointsRule::QuarterPlain,
         _ => PointsRule::Mean,
     };
-    Data::new(&records, seats, rule)
+    Data::new(&records, seats, rule, std::env::var("NOTRUMP").is_ok())
 }
 
 fn describe(w: &[f64; NF], set: &[usize]) -> String {
@@ -760,7 +772,7 @@ fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &
         .fold(zero, |mut acc, q| {
             let made = f64::from(u8::from(q.taken >= tricks));
             data.counts(q, w, tricks, |weight, told, length, bin| {
-                let cell = &mut acc[(usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin) * V + split(q, told, length).min(V - 1)];
+                let cell = &mut acc[(usize::from(q.fold) * 420 + usize::from(length.class) * 70 + bin) * V + split(q, told, length).min(V - 1)];
                 cell[0] += f64::from(weight);
                 cell[1] += f64::from(weight) * made;
             });
@@ -780,7 +792,7 @@ fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &
                 Some(v) => v..v + 1,
                 None => 0..V,
             };
-            range.fold((n, m), |(n, m), v| (n + table[(g * 350 + rest) * V + v][0], m + table[(g * 350 + rest) * V + v][1]))
+            range.fold((n, m), |(n, m), v| (n + table[(g * 420 + rest) * V + v][0], m + table[(g * 420 + rest) * V + v][1]))
         });
         // A split cell falls back on the count's own chance when it has little data.
         ((m + 0.0005) / (n + 0.001)).clamp(0.001, 0.999)
@@ -797,7 +809,7 @@ fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &
                 let v = split(q, told, length).min(V - 1);
                 let (pb, ps) = (others(f, rest, None), {
                     // Shrink the split cell toward the count's chance by 50 weight units.
-                    let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (n + table[(g * 350 + rest) * V + v][0], m + table[(g * 350 + rest) * V + v][1]));
+                    let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (n + table[(g * 420 + rest) * V + v][0], m + table[(g * 420 + rest) * V + v][1]));
                     ((m + 50.0 * pb_of(&table, f, rest)) / (n + 50.0)).clamp(0.001, 0.999)
                 });
                 let weight = f64::from(weight);
@@ -813,7 +825,7 @@ fn residual(data: &Data, w: &[f64; NF], tricks: u8, split: &(dyn Fn(&Question, &
 /// The chance of a cell of the count alone, over every value of the split, from the folds other than `f`.
 fn pb_of(table: &[[f64; 2]], f: usize, rest: usize) -> f64 {
     const V: usize = 12;
-    let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (0..V).fold((n, m), |(n, m), v| (n + table[(g * 350 + rest) * V + v][0], m + table[(g * 350 + rest) * V + v][1])));
+    let (n, m) = (0..4).filter(|&g| g != f).fold((0.0, 0.0), |(n, m), g| (0..V).fold((n, m), |(n, m), v| (n + table[(g * 420 + rest) * V + v][0], m + table[(g * 420 + rest) * V + v][1])));
     ((m + 0.0005) / (n + 0.001)).clamp(0.001, 0.999)
 }
 
@@ -951,7 +963,7 @@ fn print_partner_points() {
     for (unit, name) in [(0, "high-card points"), (1, "with length points"), (2, "with short points")] {
         println!("ROW -- {name}");
         for (low, high) in [(0, 40), (6, 40), (10, 40), (12, 40), (13, 40), (15, 40), (16, 40), (18, 40), (0, 7), (0, 9), (6, 9), (10, 12), (11, 13), (12, 14), (13, 15), (15, 17), (16, 18), (18, 21), (20, 21)] {
-            let cells: Vec<String> = [12u8, 14, 16, 18, 20].iter().map(|&m| format!("{:5.2}", priors.mean(0, &mine(m), Suit::Spades, unit, low, high))).collect();
+            let cells: Vec<String> = [12u8, 14, 16, 18, 20].iter().map(|&m| format!("{:5.2}", priors.mean(0, &mine(m), Some(Suit::Spades), unit, low, high))).collect();
             println!("ROW {low:>2}-{high:<2} {}", cells.join(" "));
         }
     }
@@ -1025,6 +1037,182 @@ fn scan_the_rules() {
             (data.key_gate, data.control_gate) = (key, control);
             let i = data.imps_detail(&w, &|_| true);
             println!("ROW rules out slam at key cards <= {key}, controls <= {control}: small {:.4} grand {:.4} bits, {:+.4} IMPs an input", data.evaluate(&w, 12, None), data.evaluate(&w, 13, None), i.gain);
+        }
+    }
+}
+
+impl Data {
+    /// The weight and the weight of those that made `tricks`, over every
+    /// input of the count `w`, by trump class and count.
+    fn pooled(&self, w: &[f64; NF], tricks: u8) -> Vec<[f64; 2]> {
+        let zero = || vec![[0.0f64; 2]; 6 * 70];
+        self.questions
+            .par_iter()
+            .fold(zero, |mut acc, q| {
+                let made = f64::from(u8::from(q.taken >= tricks));
+                self.counts(q, w, tricks, |weight, _, length, bin| {
+                    let cell = &mut acc[usize::from(length.class) * 70 + bin];
+                    cell[0] += f64::from(weight);
+                    cell[1] += f64::from(weight) * made;
+                });
+                acc
+            })
+            .reduce(zero, |mut a, b| {
+                for (x, y) in a.iter_mut().zip(&b) {
+                    x[0] += y[0];
+                    x[1] += y[1];
+                }
+                a
+            })
+    }
+
+    /// For ten buckets of the table's chance, from the other folds: the mean
+    /// chance and the share that made, and the weight.
+    fn calibration(&self, w: &[f64; NF], tricks: u8) -> Vec<[f64; 3]> {
+        let chances = self.chances(w, tricks);
+        let zero = || vec![[0.0f64; 3]; 10];
+        self.questions
+            .par_iter()
+            .fold(zero, |mut acc, q| {
+                let made = f64::from(u8::from(q.taken >= tricks));
+                self.counts(q, w, tricks, |weight, _, length, bin| {
+                    let p = chances[usize::from(q.fold) * 350 + usize::from(length.class) * 70 + bin];
+                    let cell = &mut acc[((p * 10.0) as usize).min(9)];
+                    let weight = f64::from(weight);
+                    cell[0] += weight * p;
+                    cell[1] += weight * made;
+                    cell[2] += weight;
+                });
+                acc
+            })
+            .reduce(zero, |mut a, b| {
+                for (x, y) in a.iter_mut().zip(&b) {
+                    for k in 0..3 {
+                        x[k] += y[k];
+                    }
+                }
+                a
+            })
+    }
+}
+
+/// The final counts: their tables, calibration, stability and information.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn final_slam_counts() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let w = final_weights();
+    for tricks in [12u8, 13] {
+        let (loss, share) = {
+            let pooled = data.pooled(&w, tricks);
+            let (n, m) = pooled.iter().fold((0.0, 0.0), |(n, m), c| (n + c[0], m + c[1]));
+            let p = m / n;
+            let h0 = -(p * p.log2() + (1.0 - p) * (1.0 - p).log2());
+            let h = data.evaluate(&w, tricks, None);
+            (h, (h0 - h) / h0)
+        };
+        let folds: Vec<String> = (0..4).map(|f| format!("{:.4}", data.evaluate(&w, tricks, Some(f)))).collect();
+        println!("ROW {tricks} tricks: {loss:.4} bits an input (folds {}), {:.1}% of the {:.0}% make rate's entropy explained", folds.join(" "), 100.0 * share, 0.0);
+        println!("ROW calibration of {tricks} tricks (predicted, made, weight):");
+        for c in data.calibration(&w, tricks) {
+            if c[2] > 0.0 {
+                println!("ROW   {:.3} {:.3} {:.4}", c[0] / c[2], c[1] / c[2], c[2]);
+            }
+        }
+        let pooled = data.pooled(&w, tricks);
+        println!("ROW chance of {tricks} tricks by count (columns: 6 or fewer, 7, 8, 9, 10 or more trumps together)");
+        for bin in (20..50).rev() {
+            let cells: Vec<String> = (0..6).map(|class| { let c = pooled[class * 70 + bin]; if c[0] > 0.002 { format!("{:4.0}%", 100.0 * c[1] / c[0]) } else { "    -".into() } }).collect();
+            println!("ROW {bin:>3} {}", cells.join(" "));
+        }
+    }
+}
+
+/// The count the report gives, in the weights of [`NF`].
+fn final_weights() -> [f64; NF] {
+    named(&[
+        ("partner's key cards when told (count)", 3.0),
+        ("partner's points when key cards are told", -0.375),
+        ("short points (halves)", 0.5),
+        ("partner's trumps beyond three", 1.5),
+        ("unprotected honours", -0.5),
+        ("partner's side controls when told (count)", 1.5),
+        ("partner's points when controls are told", -0.125),
+        ("side suits with first-round control", 1.0),
+    ])
+}
+
+/// The human-sized count at notrump, tuned for each slam.
+#[test]
+#[ignore = "needs PURE_DATA and NOTRUMP"]
+fn tune_notrump_counts() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let groups: [(&str, &[&str]); 5] = [
+        ("key cards (aces) told", &["partner's key cards when told (count)", "partner's points when key cards are told"]),
+        ("the seat's length points", &["length points"]),
+        ("the seat's aces", &["aces"]),
+        ("side controls told", &["partner's side controls when told (count)", "partner's points when controls are told"]),
+        ("the seat's unprotected honours", &["unprotected honours"]),
+    ];
+    let all: Vec<usize> = groups.iter().flat_map(|(_, names)| names.iter().map(|&n| index(n))).collect();
+    let start = named(&[("partner's key cards when told (count)", 3.0), ("partner's points when key cards are told", -0.375), ("length points", 0.75), ("aces", 1.0), ("partner's side controls when told (count)", 1.5), ("partner's points when controls are told", -0.1), ("unprotected honours", -0.25)]);
+    for tricks in [12u8, 13] {
+        let (full, e) = data.tune_to(start, &all, tricks, &[0.5, 0.25]);
+        let base = data.imps_detail(&full, &|_| true);
+        println!("ROW notrump {tricks} tricks, full count: {e:.4} bits, {:+.4} IMPs an input   {}", base.gain, describe(&full, &all));
+        for (label, names) in groups {
+            let without: Vec<usize> = names.iter().map(|&n| index(n)).collect();
+            let mut st = full;
+            for &k in &without {
+                st[k] = 0.0;
+            }
+            let rest: Vec<usize> = all.iter().copied().filter(|k| !without.contains(k)).collect();
+            let (w, e2) = data.tune_to(st, &rest, tricks, &[0.25]);
+            println!("ROW   without {label:<34} {e2:.4} bits ({:+.2}%), {} IMPs an input", 100.0 * (e2 - e) / e, data.imps_detail(&w, &|_| true).over(&base));
+        }
+    }
+}
+
+/// Simpler forms of the suit count against the full one, on every input.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn simpler_forms_of_the_count() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let all: Vec<usize> = GROUPS.iter().flat_map(|(_, names)| names.iter().map(|&n| index(n))).collect();
+    let (tuned, _) = data.tune_to(final_weights(), &all, 12, &[0.25]);
+    let rounded = final_weights();
+    let drop = |from: &[f64; NF], names: &[&str]| -> [f64; NF] {
+        let mut w = *from;
+        for &n in names {
+            w[index(n)] = 0.0;
+        }
+        w
+    };
+    let controls = ["partner's side controls when told (count)", "partner's points when controls are told"];
+    let no_controls = drop(&rounded, &controls);
+    let no_unprotected = drop(&no_controls, &["unprotected honours"]);
+    let no_own_controls = drop(&no_unprotected, &["side suits with first-round control"]);
+    let no_trumps = drop(&no_own_controls, &["partner's trumps beyond three"]);
+    let no_keys = drop(&no_trumps, &["partner's key cards when told (count)", "partner's points when key cards are told"]);
+    let forms: Vec<(&str, [f64; NF], (i16, i16))> = vec![
+        ("tuned to a quarter", tuned, (3, 1)),
+        ("rounded (the report's)", rounded, (3, 1)),
+        ("without controls told and its rule", no_controls, (3, -1)),
+        ("and without unprotected honours", no_unprotected, (3, -1)),
+        ("and without my side first-round controls", no_own_controls, (3, -1)),
+        ("and without partner's trumps beyond three", no_trumps, (3, -1)),
+        ("and without key cards (points and short points)", no_keys, (3, -1)),
+    ];
+    let mut base: Option<Imps> = None;
+    for (label, w, gates) in forms {
+        (data.key_gate, data.control_gate) = gates;
+        let i = data.imps_detail(&w, &|_| true);
+        println!("ROW {label:<50} small {:.4} grand {:.4} bits, {:+.4} IMPs an input ({} vs the report's)", data.evaluate(&w, 12, None), data.evaluate(&w, 13, None), i.gain, base.as_ref().map_or("-".into(), |b| i.over(b)));
+        if label.starts_with("rounded") {
+            base = Some(i);
         }
     }
 }
