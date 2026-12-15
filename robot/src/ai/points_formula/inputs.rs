@@ -273,6 +273,9 @@ struct Imps {
     bid: f64,
     total: f64,
     by_sub: Vec<f64>,
+    /// The IMPs an input gains from a small slam bid at each twentieth of chance (no grand slam), and from a grand slam bid at each at the best small-slam cutoff.
+    curve6: Vec<f64>,
+    curve7: Vec<f64>,
 }
 
 impl Imps {
@@ -579,7 +582,11 @@ impl Data {
             }
         }
         let (gain, bid, total) = gain_at(best.1, best.2, None);
+        let curve6 = (0..=B).map(|t| gain_at(t, B, None).0 / total).collect();
+        let curve7 = (0..=B).map(|t| gain_at(best.1, t, None).0 / total).collect();
         Imps {
+            curve6,
+            curve7,
             gain: gain / total,
             cutoffs: (best.1 as f64 / B as f64, best.2 as f64 / B as f64),
             bid: bid / total,
@@ -905,7 +912,7 @@ fn compare_slam_counts() {
                     100.0 * i.cutoffs.1,
                     100.0 * i.bid
                 );
-                first = first.or(Some(Imps { gain: i.gain, cutoffs: i.cutoffs, bid: i.bid, total: i.total, by_sub: i.by_sub.clone() }));
+                first = first.or(Some(Imps { gain: i.gain, cutoffs: i.cutoffs, bid: i.bid, total: i.total, by_sub: i.by_sub.clone(), curve6: Vec::new(), curve7: Vec::new() }));
                 last = Some(i);
             }
         }
@@ -1300,4 +1307,56 @@ fn information_ladder() {
 /// The report's count with no told cards: the parts that need only the seat's own hand and the trumps.
 fn old_parts_like() -> [f64; NF] {
     named(&[("short points (halves)", 0.5), ("partner's trumps beyond three", 1.5), ("unprotected honours", -0.5), ("side suits with first-round control", 1.0)])
+}
+
+/// The tables of the count, as a rise that never falls with the count (pooling adjacent counts that break it), one line for each cell.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn export_tables() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let w = final_weights();
+    for tricks in [12u8, 13] {
+        let pooled = data.pooled(&w, tricks);
+        for class in 0..6 {
+            // Pool adjacent violators over the counts that have any weight.
+            let mut blocks: Vec<(f64, f64, usize, usize)> = Vec::new();
+            for bin in 1..70 {
+                let [n, m] = pooled[class * 70 + bin];
+                if n <= 0.0 {
+                    continue;
+                }
+                blocks.push((n, m, bin, bin));
+                while blocks.len() > 1 {
+                    let (b, a) = (blocks[blocks.len() - 1], blocks[blocks.len() - 2]);
+                    if a.1 / a.0 > b.1 / b.0 {
+                        blocks.truncate(blocks.len() - 2);
+                        blocks.push((a.0 + b.0, a.1 + b.1, a.2, b.3));
+                    } else {
+                        break;
+                    }
+                }
+            }
+            for (n, m, lo, hi) in blocks {
+                for bin in lo..=hi {
+                    let cell = pooled[class * 70 + bin];
+                    if cell[0] > 0.0 {
+                        println!("ROW TAB {tricks} {class} {bin} {:.4} {:.1} {:.4}", m / n, cell[0], cell[1] / cell[0]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the cutoffs for bidding slams are worth in IMPs, for the report's count.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn cutoffs_of_the_final_count() {
+    let mut data = data();
+    (data.key_gate, data.control_gate) = (3, 1);
+    let i = data.imps_detail(&final_weights(), &|_| true);
+    println!("ROW best: {:+.4} IMPs an input, small slam at {:.0}% and grand at {:.0}%, a slam in {:.1}% of inputs", i.gain, 100.0 * i.cutoffs.0, 100.0 * i.cutoffs.1, 100.0 * i.bid);
+    println!("ROW small slam bid at least at (chance, IMPs an input; no grand): {}", i.curve6.iter().enumerate().map(|(t, g)| format!("{}%: {g:+.4}", t * 5)).collect::<Vec<_>>().join(", "));
+    println!("ROW grand slam bid at least at (chance, IMPs an input): {}", i.curve7.iter().enumerate().map(|(t, g)| format!("{}%: {g:+.4}", t * 5)).collect::<Vec<_>>().join(", "));
 }
