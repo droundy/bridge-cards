@@ -1077,8 +1077,21 @@ fn human_slam_counts() {
         // case by case (a paired standard error).
         if let Ok(path) = std::env::var("DUMP_TODAY") {
             let chosen = problem.choices(Model::Today, 1, &zeros);
-            let lines: Vec<String> = problem.cases.iter().zip(chosen).map(|(c, k)| format!("{}", c.gain[k])).collect();
+            let lines: Vec<String> = problem.cases.iter().zip(&chosen).map(|(c, &k)| format!("{}", c.gain[k])).collect();
             std::fs::write(format!("{path}-{}", if suits { "suits" } else { "notrump" }), lines.join("\n")).unwrap();
+            // With the redeals, also what the choice gains on average over
+            // them, which is far less noisy than the deal itself ("-" for a
+            // case that was not solved again).
+            if std::env::var("REDEAL_DATA").is_ok() {
+                let redeals = redeals();
+                let lines: Vec<String> = problem
+                    .cases
+                    .iter()
+                    .zip(&chosen)
+                    .map(|(c, &k)| averaged_gains(c, &redeals, problem.vulnerable).map_or("-".to_string(), |g| format!("{}", g[k])))
+                    .collect();
+                std::fs::write(format!("{path}-{}-averaged", if suits { "suits" } else { "notrump" }), lines.join("\n")).unwrap();
+            }
             if std::env::var("ONLY_TODAY").is_ok() {
                 continue;
             }
@@ -1112,5 +1125,107 @@ fn human_slam_counts() {
                 weights.join(", ")
             );
         }
+    }
+}
+
+/// What each contract (game, small slam, grand) gains for `case` on average
+/// over its redeals, if it was solved again.
+fn averaged_gains(case: &Case, redeals: &Redeals, vulnerable: bool) -> Option<[f64; 3]> {
+    let strain = STRAINS.iter().position(|&s| s == case.trumps).unwrap();
+    let r = redeals.get(&(case.seed, case.side as usize, strain))?;
+    let mut sum = [0.0; 3];
+    for &t in r.iter().flatten() {
+        let g = gains(vulnerable, case.trumps, t);
+        (0..3).for_each(|c| sum[c] += g[c]);
+    }
+    Some(sum.map(|x| x / (2 * r.len()) as f64))
+}
+
+/// The share of the redeals and declarers of `case` that take at least
+/// `tricks`, if it was solved again.
+fn averaged_making(case: &Case, redeals: &Redeals, tricks: usize) -> Option<f64> {
+    let strain = STRAINS.iter().position(|&s| s == case.trumps).unwrap();
+    let r = redeals.get(&(case.seed, case.side as usize, strain))?;
+    Some(r.iter().flatten().filter(|&&t| t >= tricks).count() as f64 / (2 * r.len()) as f64)
+}
+
+/// How well the slam lines fit the cases that were solved again, column by
+/// column, for 12 and 13 tricks: the mean chance by the lines against the
+/// share of the redeals that make, and the shift of the line (in points) and
+/// the scale of its width that fit the redeals best, by likelihood with the
+/// shares as soft answers.  The same fit to the deals' own results (half
+/// for each declarer) says whether a difference is the labels or the sample,
+/// which is only sides with 25 points or more together.  Slams that the
+/// quick losers forbid are left out, as the lines' fit leaves them out.
+fn calibration(problem: &Problem, redeals: &Redeals) {
+    use super::{line, normal, SLAM};
+    let columns: [(&str, Option<usize>); 4] = [("8 trumps", Some(8)), ("9 trumps", Some(9)), ("10 or more", Some(10)), ("notrump", None)];
+    for (name, column) in columns {
+        for (which, tricks) in [12usize, 13].into_iter().enumerate() {
+            let Some((at, width, _)) = line(&SLAM, true, column, tricks) else { continue };
+            // (count, the redeals' share, the deal's own result)
+            let points: Vec<(f64, f64, f64)> = problem
+                .cases
+                .iter()
+                .filter(|c| c.spare >= tricks)
+                .filter(|c| c.trumps.map(|t| usize::from(c.mine.length[t] + c.partner.length[t]).min(10)) == column)
+                .filter_map(|c| {
+                    let count = super::slam_count(&c.mine, &c.partner, &HandValuation::MAX, c.trumps, true);
+                    averaged_making(c, redeals, tricks).map(|p| (count, p, c.makes[which]))
+                })
+                .collect();
+            if points.len() < 50 {
+                continue;
+            }
+            let loss = |shift: f64, scale: f64, label: &dyn Fn(&(f64, f64, f64)) -> f64| -> f64 {
+                points
+                    .iter()
+                    .map(|x| {
+                        let q = normal((x.0 - at - shift) / (width * scale)).clamp(1e-9, 1.0 - 1e-9);
+                        let p = label(x);
+                        -(p * q.ln() + (1.0 - p) * (1.0 - q).ln())
+                    })
+                    .sum::<f64>()
+                    / points.len() as f64
+            };
+            let best = |label: &dyn Fn(&(f64, f64, f64)) -> f64| -> (f64, f64, f64) {
+                let mut best = (0.0, 1.0, f64::MAX);
+                for i in -60..=60 {
+                    for j in 0..=50 {
+                        let (shift, scale) = (0.05 * f64::from(i), 0.6 + 0.02 * f64::from(j));
+                        let l = loss(shift, scale, label);
+                        if l < best.2 {
+                            best = (shift, scale, l);
+                        }
+                    }
+                }
+                best
+            };
+            let mean = |f: &dyn Fn(&(f64, f64, f64)) -> f64| points.iter().map(f).sum::<f64>() / points.len() as f64;
+            let by_lines = mean(&|x| normal((x.0 - at) / width));
+            let (soft, own) = (best(&|x| x.1), best(&|x| x.2));
+            println!(
+                "ROW {name:10} {tricks} tricks, {:5} cases, line {at:.1} width {width:.2}: chance by the lines {by_lines:.3}, redeals {:.3}, deals {:.3}; best fit to the redeals: line {:+.2}, width x{:.2} (loss {:.4} against {:.4}); to the deals: line {:+.2}, width x{:.2}",
+                points.len(),
+                mean(&|x| x.1),
+                mean(&|x| x.2),
+                soft.0,
+                soft.1,
+                soft.2,
+                loss(0.0, 1.0, &|x| x.1),
+                own.0,
+                own.1,
+            );
+        }
+    }
+}
+
+/// [`calibration`] in suits and notrump.
+#[test]
+#[ignore = "needs PURE_DATA and REDEAL_DATA"]
+fn slam_lines_against_the_redeals() {
+    let redeals = redeals();
+    for suits in [true, false] {
+        calibration(&problem(suits, vec![Feature::Points], vec![Feature::Points]), &redeals);
     }
 }
