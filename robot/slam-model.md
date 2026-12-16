@@ -181,7 +181,8 @@ Partner's hand is known only as the bidding tells it:
 
 At a suit of ours, the count is
 
-- your high-card points, plus the **midpoint** of partner's range, less 1
+- your high-card points, plus the **midpoint** of partner's range (or its
+  **minimum plus 2** if partner has shown only a minimum, as 13+), less 1
   if the range was in lhcp;
 - plus your short points (a doubleton 1½, a singleton 3, a void 4½, less 1
   for each trump short of four);
@@ -235,6 +236,23 @@ value told equally often, in hcp and in lhcp):
   with 8 trumps at 30.3 for ranges of 2 and 3 points, 30.5 for 5), and the
   low end's move (29.8, 29.3, 28.5).  Partner's mean in its range, given
   your hand, does no better than the midpoint.
+- **A wide range still counts its midpoint**: for ranges of 5 points the
+  midpoint's line is where it is for narrow ones.  **An open-ended range**
+  (partner told only as at least 10, 12, 13, 15 or 16, `OPEN_RANGES`) puts
+  the lines at 28.2 and 32.5 by the minimum, so its minimum plus 2 meets 30
+  and 34: J 1.085 at a suit and 0.258 at notrump, against 1.043 and 0.249 for
+  the minimum plus 1 and 0.907 and 0.188 for the minimum itself.  How much
+  partner has beyond a minimum depends on what it would have bid with more,
+  so the 2 is the least sure number of the count (here both hands have at
+  least 11).
+- **Against the old count**, on the same cases (J at a suit / at notrump):
+  the old count seeing partner's whole hand 1.356 / 0.500; this count with
+  partner's exact points 1.414 / 0.525, with ranges of 2 points 1.37 / 0.50,
+  of 3 points 1.359 / 0.489, of 5 points 1.26 / 0.42, and with only a
+  minimum 1.085 / 0.258; the old weights with ranges of 3 points 1.298.
+  Splinters, which the old count never sees, are worth 0.08 at a suit, so
+  where partner has not splintered this count told in ranges of 3 points is
+  about 0.08 below the old count seeing everything.
 - **A point for each trump beyond eight** does what lines by fit did: fitted
   by fit after it, the lines are flat (30.4, 30.2, 30.3 for 8, 9 and 10+),
   and round lines below the fitted ones (30.3, 34.3) cost nothing, while

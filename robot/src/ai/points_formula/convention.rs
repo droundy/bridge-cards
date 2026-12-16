@@ -1529,9 +1529,17 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
                 let told_fit = if case.trumps.is_some() { my_trumps + least } else { 0 };
                 let trumps_mean = case.trumps.map_or(0.0, |_| (mean(trumps[&(my_trumps, least)]) - 3.0).max(0.0));
                 let mut told = case.clone();
+                // With `OPEN_RANGES`, the points are told only as at least
+                // one of the minimums that bids commonly show, picked by the
+                // case among those that partner's points reach, and the
+                // midpoint is that minimum.
+                let open = std::env::var("OPEN_RANGES").is_ok().then(|| {
+                    let lows: Vec<u8> = [10, 12, 13, 15, 16].into_iter().filter(|&l| l <= p).collect();
+                    lows[(case.seed.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11).wrapping_add(copy as u64) as usize % lows.len()]
+                });
                 told.parts = vec![
                     mine + f64::from(case.partner.hcp) - 28.0,
-                    mine + f64::from(low) + f64::from(width - 1) / 2.0 - 28.0,
+                    mine + open.map_or(f64::from(low) + f64::from(width - 1) / 2.0, f64::from) - 28.0,
                     mine + f64::from(low) - 28.0,
                     mine + mean(points[&(u, case.mine.hcp, low)]) - 28.0,
                     a[Part::Short as usize] / 2.0,
@@ -1799,7 +1807,7 @@ fn score_round_slam_lines() {
         fitted(1 | 1 << 14 | 1 << 15);
         fitted(1);
         if beyond > 0.0 {
-            for lines in [[30.0, 34.0], [30.5, 34.5], [31.0, 35.0], [30.0, 34.5], [30.33, 34.32]] {
+            for lines in [[30.0, 34.0], [30.5, 34.5], [31.0, 35.0], [30.0, 34.5], [30.33, 34.32], [29.0, 33.0], [28.5, 32.5], [28.0, 32.0]] {
                 println!("ROW 1 trumps beyond eight, lines fixed at {lines:?}: J {:+.4}", problem.value(Model::Lines(lines, [3.75, 4.25]), 1, &zeros));
             }
         }
@@ -1835,7 +1843,7 @@ fn score_round_notrump_lines() {
         1.0 / r.twelve[1],
         1.0 / r.thirteen[1]
     );
-    for bonus in [0.0, 0.5, 1.0, 1.5] {
+    for bonus in [0.0, 0.5, 1.0, 1.5, 2.0] {
         let lines = [30.0 - bonus, 34.0 - bonus];
         println!("ROW +{bonus} for notrump, lines 30 and 34: J {:+.4}", problem.value(Model::Lines(lines, [3.0, 3.75]), 1, &zeros));
     }
