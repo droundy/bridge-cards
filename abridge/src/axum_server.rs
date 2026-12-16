@@ -1,8 +1,10 @@
 //! The routes of the site, and serving them, with the certificate for
 //! `--domain` obtained and renewed by `rustls-acme`.
 
+use super::relay::{self, Relay, RelayConfig};
 use super::{
-    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap, TableToJoin,
+    clean_name, clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
+    TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, RawQuery, State};
@@ -46,6 +48,60 @@ pub struct Config {
     /// The address to listen on
     #[arg(long, default_value_t = IpAddr::V4(Ipv4Addr::UNSPECIFIED))]
     bind: IpAddr,
+    /// The address that the relay for video is reached at.  With `--domain`
+    /// it is the domain's address; without either there is no relay, and
+    /// video works only between browsers that can reach each other.  Giving
+    /// a private address lets the relay send to private addresses, which is
+    /// for trying it out.
+    #[arg(long)]
+    relay_ip: Option<Ipv4Addr>,
+}
+
+/// The public IPv4 address that `domain` has, if it has one.
+async fn public_address(domain: &str) -> Option<Ipv4Addr> {
+    let mut found = tokio::net::lookup_host((domain, 0)).await.ok()?;
+    found.find_map(|address| match address.ip() {
+        IpAddr::V4(ip) if relay::is_public(ip) => Some(ip),
+        _ => None,
+    })
+}
+
+/// Starts the STUN and TURN server for video, if we know where we are.  The
+/// game goes on without it.
+async fn start_relay(config: &Config) -> Option<Arc<Relay>> {
+    let (public_ip, allow_private) = match (config.relay_ip, &config.domain) {
+        (Some(ip), _) => (ip, !relay::is_public(ip)),
+        (None, Some(domain)) => {
+            let Some(ip) = public_address(domain).await else {
+                eprintln!("No video relay: {domain} has no public address here; use --relay-ip.");
+                return None;
+            };
+            (ip, false)
+        }
+        (None, None) => return None,
+    };
+    let url_host = config
+        .domain
+        .clone()
+        .unwrap_or_else(|| public_ip.to_string());
+    let started = Relay::start(RelayConfig {
+        bind: config.bind,
+        public_ip,
+        url_host,
+        port: relay::PORT,
+        allow_private,
+    })
+    .await;
+    match started {
+        Ok(relay) => {
+            println!("Relaying video at {public_ip}, UDP port {}", relay::PORT);
+            Some(Arc::new(relay))
+        }
+        Err(e) => {
+            eprintln!("No video relay: {e}");
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -55,6 +111,7 @@ mod tests;
 struct AppState {
     tables: TableMap,
     table_updates: Sender<()>,
+    relay: Option<Arc<Relay>>,
 }
 
 /// A page that is rendered as html when it is returned from a handler.
@@ -135,6 +192,7 @@ fn router(app: AppState) -> Router {
         .route("/robot.js", get(robot_js))
         .route("/robot_bg.wasm", get(robot_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
+        .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
@@ -230,6 +288,12 @@ async fn compare_worker_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
+async fn video_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("video.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
 async fn robot_worker_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
     let file = include_bytes!("robot-worker.js");
@@ -276,10 +340,7 @@ async fn table_seat(
     let game = Arc::clone(&app.tables.entry(table));
     let mut g = game.write().await;
     g.touch();
-    g.names[seat] = PlayerName::Human(
-        jar.get("name")
-            .map_or_else(random_name, |c| c.value().to_string()),
-    );
+    g.names[seat] = PlayerName::Human(cookie_name(&jar).unwrap_or_else(random_name));
     // Render while `g` is held, since the page borrows from it.
     Ok(Page(PlayerPage(Player { seat, game: &g })).into_response())
 }
@@ -309,6 +370,11 @@ async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String
     }
 }
 
+/// The name a player's cookie gives them, if it gives one.
+fn cookie_name(jar: &CookieJar) -> Option<String> {
+    jar.get("name").and_then(|c| clean_name(c.value()))
+}
+
 async fn table_sock(
     State(app): State<AppState>,
     Path((table, seat)): Path<(String, String)>,
@@ -317,12 +383,10 @@ async fn table_sock(
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
-    let name = jar.get("name").map(|c| c.value().to_string());
-    Ok(
-        ws.on_upgrade(move |socket| {
-            ws_connected(Some(seat), name, socket, game, app.table_updates)
-        }),
-    )
+    let name = cookie_name(&jar);
+    Ok(ws.on_upgrade(move |socket| {
+        ws_connected(Some(seat), name, socket, game, app.table_updates, app.relay)
+    }))
 }
 
 async fn table_robot_sock(
@@ -332,7 +396,9 @@ async fn table_robot_sock(
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
-    Ok(ws.on_upgrade(move |socket| ws_connected(None, None, socket, game, app.table_updates)))
+    Ok(ws.on_upgrade(move |socket| {
+        ws_connected(None, None, socket, game, app.table_updates, app.relay)
+    }))
 }
 
 /// Sends everything on port 80 to the same path on `domain` over https.
@@ -358,6 +424,7 @@ pub async fn serve_abridge(config: Config) {
     let app = router(AppState {
         tables,
         table_updates,
+        relay: start_relay(&config).await,
     });
 
     let Some(domain) = config.domain else {

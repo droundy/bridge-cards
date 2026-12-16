@@ -251,6 +251,19 @@ impl PlayerName {
     pub fn not_human(&self) -> bool {
         !matches!(self, PlayerName::Human(_))
     }
+
+    /// Whether this is a robot's name.
+    pub fn is_robot(&self) -> bool {
+        matches!(self, PlayerName::Robot(_))
+    }
+
+    /// The name of a human player.
+    pub fn human_name(&self) -> Option<&str> {
+        match self {
+            PlayerName::Human(name) => Some(name),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -884,6 +897,9 @@ impl std::ops::Sub for Seat {
     }
 }
 impl Seat {
+    /// Every seat, in the order of their numbers.
+    pub const ALL: [Seat; 4] = [Seat::South, Seat::West, Seat::North, Seat::East];
+
     pub fn next(self) -> Self {
         self + 1
     }

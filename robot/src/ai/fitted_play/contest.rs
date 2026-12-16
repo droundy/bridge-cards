@@ -116,7 +116,7 @@ pub fn scramble(game: &GameState<()>, rng: &mut StdRng) -> GameState<()> {
     let led = !game.played.is_empty() || !game.tricks.is_empty();
     let dummy = game.dummy().filter(|_| led);
     let hidden: Vec<Seat> =
-        [Seat::South, Seat::West, Seat::North, Seat::East].into_iter().filter(|&s| s != viewer && Some(s) != dummy).collect();
+        Seat::ALL.into_iter().filter(|&s| s != viewer && Some(s) != dummy).collect();
     let mut unseen: Vec<Card> = hidden.iter().flat_map(|&s| game.hands[s]).collect();
     unseen.shuffle(rng);
     let mut room: Vec<usize> = hidden.iter().map(|&s| game.hands[s].len()).collect();
@@ -178,7 +178,7 @@ mod tests {
                 let viewer = game.turn().unwrap();
                 let seen = scramble(&game, &mut rng);
                 let dummy = game.dummy().filter(|_| moves > 0);
-                for seat in [Seat::South, Seat::West, Seat::North, Seat::East] {
+                for seat in Seat::ALL {
                     assert_eq!(seen.hands[seat].len(), game.hands[seat].len());
                     assert!((seen.hands[seat] & seen.shown_out[seat]).is_empty());
                     assert_eq!(seen.original_hands[seat] - seen.hands[seat], game.original_hands[seat] - game.hands[seat]);
