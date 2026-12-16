@@ -2060,7 +2060,8 @@ fn score_a_point_for_a_missing_control() {
             0.0
         }
     };
-    let variants: [(&str, &dyn Fn(&Case) -> f64); 4] = [
+    type Controls<'a> = &'a dyn Fn(&Case) -> f64;
+    let variants: [(&str, Controls); 4] = [
         ("1½ a side suit (as now)", &|c: &Case| -1.5 * c.parts[11]),
         ("1 a side suit", &|c: &Case| -c.parts[11]),
         ("1 if a side suit is missing", &|c: &Case| if c.parts[11] > 0.0 { -1.0 } else { 0.0 }),
