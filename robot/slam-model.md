@@ -277,6 +277,81 @@ value told equally often, in hcp and in lhcp):
   kept, as in the count above.  At notrump −1, −1¼ and −1½ score alike.
 - At notrump the same count scores 0.490 (0.503 seeing partner's hand).
 
+## Putting the count for people into the bidder
+
+A design, not built yet.  The robot is to bid slams by the count for
+people, read from what the auction shows, as a player would: no dealing of
+partner's hand for slams.  Dealing stays where it is good, in reading what a
+judged bid means.
+
+**What a judged bid shows.**  Today a judged bid shows the hull of the
+high-card points of the hands with which the judgement makes it in the
+auction's deals ([`Situation::band`]), and the judgement keeps to it.  Over
+the judged bids of 2,000 test deals (`spread_of_judged_bids`, 1,380 bids,
+about 250 making hands each), that hull is 7½ points wide on average, while
+the middle two thirds of those hands span about 3½ points and the middle
+80% about 4½, whichever count is used:
+
+| Count | Hull | Middle 80% | Middle ⅔ | SD |
+|---|---|---|---|---|
+| hcp | 7.53 | 4.64 | 3.56 | 1.78 |
+| lhcp | 7.17 | 4.51 | 3.54 | 1.73 |
+| shcp | 8.00 | 4.57 | 3.52 | 1.78 |
+| own AP (hcp and short suits, at the bid's strain) | 6.83 | 4.41 | 3.46 | 1.67 |
+| own ASP (the same, less ½ per unprotected point) | 7.11 | 4.39 | 3.43 | 1.68 |
+
+So a **probable range** (the middle two thirds, say) is as narrow as the
+3-point ranges that the count was tuned on, and no count is much tighter
+than another, except for games in a suit, where the own AP's middle 80%
+spans 3.5 points and hcp 4.4.  (At notrump, own AP and ASP are hcp.)  The
+hull would stay the hard bound that the judgement keeps to and that hands
+are dealt by; the probable range would be what the booklet, the hover text
+and the advice say a judged bid shows, and its midpoint what the count
+reads.
+
+**Which unit partner's range should be in.**  Told in ranges of 3 points in
+each unit in turn (`fit_told_units`, every part fitted freely, J at a suit
+with splinters / without them, and at notrump):
+
+| Partner told in | Suits | Suits, no splinters | Notrump | Lines at a suit (12 / 13 tricks) |
+|---|---|---|---|---|
+| hcp | 1.347 | 1.211 | 0.472 | 29.9 / 33.7 |
+| lhcp | 1.392 | 1.324 | 0.508 | 30.8 / 34.4 |
+| shcp | 1.378 | 1.330 | | 30.5 / 34.1 |
+| own AP | 1.380 | 1.363 | 0.472 | 31.6 / 35.3 |
+| own ASP | 1.389 | 1.369 | 0.472 | 31.2 / 34.9 |
+
+A range in partner's own AP or ASP carries its short suits, which an hcp
+range tells only when partner splinters: where partner has not, it is worth
+0.15 at a suit, almost all that splinters are worth.  A range in ASP needs
+the same 1 off as one in lhcp (its lines are 1.3 higher), and one in AP
+1½ (1.6 higher); with a range in either, partner's splinters are worth only
+a third as much as with one in hcp, since the range has already counted
+them.  Partner's told points are worth slightly less than the seat's own
+(−0.06 to −0.13 a point, fitted apart), too little to count.
+
+**What the robot would count.**  For each slam, from the seat's hand and
+what partner's calls show (`Knowledge`, and the probable range of a judged
+bid): the count for people above, through the normal curve with widths 3¾
+and 4¼, behind the quick-loser gate, against the game in its strain as
+today.  The narrowest range that partner's calls show, after the unit's
+shift, gives the midpoint; an open-ended one its minimum plus 2.  A side
+suit counts as controlled by partner only once partner has shown it (a cue
+bid, a key-card answer).
+
+**Open questions.**
+
+- Whether judged bids should show their range in own AP (the unit of the
+  game count and the invitations), in own ASP (the better fit, and the same
+  1 off as lhcp), or in hcp (one unit for everything, losing 0.15 where
+  nobody splinters).
+- Whether the judgement should keep to its range in that unit, rather than
+  in hcp: `HandValuation` has no AP, and AP depends on the strain, so it
+  would need a field by suit, as `keycards` has.
+- How much is lost when partner's controls are not known, and whether the
+  robot should then cue bid or ask before a slam, which tables have entries
+  for in a few auctions only.
+
 ## The data
 
 All on the `tricks-data` release of the repository, downloaded once into
@@ -373,6 +448,7 @@ game.  The search for thresholds is a coordinate search.
 | `score_told_human_counts` (`RANGE_WIDTH`, `SPLINTERS`) | partner told in ranges: round counts, lines fitted | a few minutes |
 | `score_round_slam_lines` | the count for people against round lines, a point a trump beyond eight | a few minutes |
 | `score_round_notrump_lines` | the same at notrump, and a bonus for notrump | a few minutes |
+| `fit_told_units` (`RANGE_WIDTH`, `TOLD_UNITS`) | partner told in hcp, lhcp, shcp, own AP or own ASP, parts fitted freely | ten minutes |
 
 ## Heavy jobs
 
@@ -395,10 +471,9 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 
 ## What is left
 
-- **Bring the robot to the count for people**: its judgement deals partner's
-  hand and counts it whole; the sheet and the advice should print the
-  count from ranges, and the lines be refitted (`fit.rs`) on inputs told
-  as the bidding tells them.
+- **Bring the robot to the count for people**, as designed in "Putting the
+  count for people into the bidder"; the sheet and the advice should print
+  the count from ranges.
 - **Partner's view.**  J here is for a seat that sees both hands.  How much
   the auction can tell (cue bids, key-card asks) is what the box conventions
   began to measure; a second round (ask, then answer) is not built.

@@ -1450,7 +1450,7 @@ fn fit_slam_parts() {
 /// The parts of a count for slams when partner's hand is told only as the
 /// bidding tells it ([`told_cases`]), with what the seat could not know
 /// beside them, for reference.
-const TOLD: [&str; 22] = [
+const TOLD: [&str; 23] = [
     "points, partner's exact high-card points (reference)",
     "points, the midpoint of partner's range",
     "points, the low end of partner's range",
@@ -1473,6 +1473,7 @@ const TOLD: [&str; 22] = [
     "the seat's high-card points in partner's singletons and voids, but aces",
     "partner has a side singleton or void (a splinter)",
     "trumps beyond eight, by the least told",
+    "the midpoint of partner's range alone, beyond what it counts in the points",
 ];
 
 /// Every case told each way the bidding might tell partner's hand: its
@@ -1484,9 +1485,35 @@ const TOLD: [&str; 22] = [
 /// [`TOLD`].  Means are over all the cases, the seat's points and the range
 /// alike (for points) and the seat's trumps and the least alike (for trumps).
 fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
+    told_cases_in(cases, width, &[0, 1])
+}
+
+/// The units in which [`told_cases_in`] may tell partner's points.
+const UNITS: [&str; 5] = ["hcp", "lhcp", "shcp", "own AP", "own ASP"];
+
+/// Partner's points in one of [`UNITS`], rounded down: its high-card points,
+/// lhcp, shcp, its own abridge points at `strain` ([`super::own_count`]), or
+/// its own abridge slam points (high-card points, short suits and unprotected
+/// honours, as [`super::SLAM_WEIGHTS`] counts them).
+fn in_unit(hand: &HandValuation, strain: Option<Suit>, unit: usize) -> u8 {
+    use super::Part;
+    match unit {
+        0 => hand.hcp,
+        1 => hand.lhcp,
+        2 => hand.shcp,
+        3 => super::own_count(hand, strain).floor() as u8,
+        _ => {
+            let (_, slam) = super::parts_by(&super::SLAM_WEIGHTS, hand, hand, hand, strain, true);
+            (f64::from(hand.hcp) + slam[Part::Short as usize] + slam[Part::Unprotected as usize]).floor() as u8
+        }
+    }
+}
+
+/// [`told_cases`], with partner's points told in each of `units` (indices of
+/// [`UNITS`]); the lhcp flag (16) marks lhcp alone.
+fn told_cases_in(cases: &[Case], width: u8, units: &[usize]) -> Vec<Case> {
     use super::Part;
     use std::collections::HashMap;
-    let unit = |hand: &HandValuation, u: usize| if u == 0 { hand.hcp } else { hand.lhcp };
     let least_of = |case: &Case, copy: usize| -> u8 {
         let n = case.trumps.map_or(0, |t| case.partner.length[t]);
         let from = n.min(3);
@@ -1496,8 +1523,8 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
     let mut points: HashMap<(usize, u8, u8), (f64, f64)> = HashMap::new();
     let mut trumps: HashMap<(u8, u8), (f64, f64)> = HashMap::new();
     for case in cases {
-        for u in 0..2 {
-            let p = unit(&case.partner, u);
+        for &u in units {
+            let p = in_unit(&case.partner, case.trumps, u);
             for low in p.saturating_sub(width - 1)..=p {
                 let e = points.entry((u, case.mine.hcp, low)).or_default();
                 (e.0, e.1) = (e.0 + f64::from(p), e.1 + 1.0);
@@ -1520,8 +1547,8 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
         let flag = |x: bool| if x { 1.0 } else { 0.0 };
         let short: Vec<Suit> = case.trumps.map_or(Vec::new(), |t| side_suits(Some(t)).filter(|&s| case.partner.length[s] <= 1).collect());
         let mut copy = 0;
-        for u in 0..2 {
-            let p = unit(&case.partner, u);
+        for &u in units {
+            let p = in_unit(&case.partner, case.trumps, u);
             for low in p.saturating_sub(width - 1)..=p {
                 let least = least_of(case, copy);
                 copy += 1;
@@ -1560,6 +1587,7 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
                     short.iter().map(|&s| f64::from(case.mine.hcp_in_suit[s]) - 4.0 * f64::from(case.mine.ace_in_suit[s])).sum(),
                     flag(!short.is_empty()),
                     f64::from(told_fit.saturating_sub(8)),
+                    open.map_or(f64::from(low) + f64::from(width - 1) / 2.0, f64::from) - 14.0,
                 ];
                 out.push(told);
             }
@@ -1865,4 +1893,61 @@ fn averaged_value(problem: &Problem, model: Model, redeals: Option<&Redeals>) ->
     let chosen = problem.choices(model, 1, &zeros);
     let gains: Vec<f64> = problem.cases.iter().zip(&chosen).filter_map(|(c, &k)| averaged_gains(c, redeals, problem.vulnerable).map(|g| g[k])).collect();
     format!("; averaged over redeals {:+.4} ({} cases)", gains.iter().sum::<f64>() / gains.len().max(1) as f64, gains.len())
+}
+
+/// The count for slams fitted freely with partner's points told in each of
+/// [`UNITS`] ([`told_cases_in`]), one unit at a time, J out of fold, with
+/// each part's weight in points of the count (12 tricks / 13 tricks).  The
+/// last part of some sets (22) weighs partner's told points apart from the
+/// seat's own high-card points, as a number that holds short suits may be
+/// worth less or more.  `RANGE_WIDTH` (3) is how many points a range spans,
+/// and `TOLD_UNITS` which units, as indices of [`UNITS`] (all).
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn fit_told_units() {
+    let width: u8 = std::env::var("RANGE_WIDTH").map_or(3, |w| w.parse().unwrap());
+    let units: Vec<usize> = std::env::var("TOLD_UNITS").map_or((0..UNITS.len()).collect(), |u| u.split(',').map(|x| x.parse().unwrap()).collect());
+    let bits = |parts: &[usize]| parts.iter().fold(0u64, |set, &j| set | 1 << j);
+    for suits in [true, false] {
+        let base = problem(suits, Vec::new(), Vec::new());
+        let vulnerable = base.vulnerable;
+        for &unit in &units {
+            if !suits && unit == 2 {
+                continue;
+            }
+            let problem = Problem::new(told_cases_in(&base.cases, width, &[unit]), Vec::new(), Vec::new(), vulnerable);
+            let zeros = vec![0; problem.cases.len()];
+            println!("ROW {} told in {}, ranges of {width}", if suits { "suits" } else { "notrump" }, UNITS[unit]);
+            let sets: Vec<(&str, Vec<usize>)> = if suits {
+                vec![
+                    ("the count's parts", vec![1, 4, 8, 9, 11, 19, 21]),
+                    ("the count's parts, partner apart", vec![1, 4, 8, 9, 11, 19, 21, 22]),
+                    ("no splinters", vec![1, 4, 9, 11, 21]),
+                    ("no splinters, partner apart", vec![1, 4, 9, 11, 21, 22]),
+                ]
+            } else {
+                vec![("the count's parts", vec![1, 11]), ("partner apart", vec![1, 11, 22])]
+            };
+            for (name, set) in sets {
+                let model = Model::Parts(bits(&set));
+                let all: Vec<&Case> = problem.cases.iter().collect();
+                let receiver = Receiver::new(&problem, model, 1, &all, &zeros);
+                let weights: Vec<String> = set
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .map(|(p, &j)| format!("{} {:+.2}/{:+.2}", TOLD[j], receiver.twelve[1 + p] / receiver.twelve[1], receiver.thirteen[1 + p] / receiver.thirteen[1]))
+                    .collect();
+                println!(
+                    "ROW   {name:36} J {:+.4}; slope {:.3}/{:.3}; 12 tricks at {:+.2}, 13 at {:+.2}; {}",
+                    problem.value(model, 1, &zeros),
+                    receiver.twelve[1],
+                    receiver.thirteen[1],
+                    28.0 - receiver.twelve[0] / receiver.twelve[1],
+                    28.0 - receiver.thirteen[0] / receiver.thirteen[1],
+                    weights.join(", ")
+                );
+            }
+        }
+    }
 }

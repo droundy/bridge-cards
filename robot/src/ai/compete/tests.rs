@@ -515,3 +515,123 @@ fn read_judged_bids() {
         }
     }
 }
+
+/// How widely each count spreads among the hands that make a judged bid
+/// ([`Situation::making`]), over the judged bids of the test deals, at most
+/// `COMPETE_DEALS` of them: for each of high-card points, lhcp, shcp, the
+/// bidder's own abridge points at the bid's strain ([`own_count`]) and its
+/// own abridge slam points (high-card points, short suits and unprotected
+/// honours, as [`SLAM_WEIGHTS`] counts them), the mean width of the hull of
+/// those hands (the band that the bid shows today), of their middle 80% and
+/// middle two thirds, and their standard deviation; how often each count's
+/// middle 80% is the narrowest; and how often the hand that made the bid lies
+/// in the middle 80% of each.
+#[test]
+#[ignore = "bids thousands of deals"]
+fn spread_of_judged_bids() {
+    const COUNTS: [&str; 5] = ["hcp", "lhcp", "shcp", "own AP", "own ASP"];
+    fn counts(hand: &HandValuation, strain: Option<Suit>) -> [f64; 5] {
+        let (_, slam) = parts_by(&SLAM_WEIGHTS, hand, hand, hand, strain, true);
+        let own_slam = f64::from(hand.hcp) + slam[Part::Short as usize] + slam[Part::Unprotected as usize];
+        [f64::from(hand.hcp), f64::from(hand.lhcp), f64::from(hand.shcp), own_count(hand, strain), own_slam]
+    }
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(2000, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
+    #[derive(Default, Clone)]
+    struct Spread {
+        bids: usize,
+        hands: usize,
+        hull: [f64; 5],
+        eighty: [f64; 5],
+        two_thirds: [f64; 5],
+        sd: [f64; 5],
+        narrowest: [f64; 5],
+        inside: [usize; 5],
+    }
+    let quantile = |sorted: &[f64], q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
+    let spreads: Vec<HashMap<String, Spread>> = records
+        .par_iter()
+        .map(|record| {
+            let mut out: HashMap<String, Spread> = HashMap::new();
+            let table = record.system.table();
+            let mut bids: Vec<Bid> = Vec::new();
+            while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                let seat = record.dealer + bids.len();
+                let hand = Hand::from(record.hands[seat]);
+                let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hand) };
+                bids.push(bid);
+                let Some(Convention::Judging { situation, call, .. }) = table.refine(&bids) else { continue };
+                if situation.responding_to().is_some() || call == Bid::Pass || situation.band(call).is_none() {
+                    continue;
+                }
+                let strain = trump(call);
+                let making: Vec<[f64; 5]> = situation.making(call).map(|h| counts(h, strain)).collect();
+                if making.len() < 5 {
+                    continue;
+                }
+                let made = counts(&hand, strain);
+                let kind = format!("{}{}", if is_game(call) { "game " } else { "below game " }, if strain.is_some() { "suit" } else { "notrump" });
+                let mut eighty = [0.0; 5];
+                for key in [kind, "all".to_string()] {
+                    let spread = out.entry(key).or_default();
+                    spread.bids += 1;
+                    spread.hands += making.len();
+                    for c in 0..5 {
+                        let mut v: Vec<f64> = making.iter().map(|m| m[c]).collect();
+                        v.sort_by(f64::total_cmp);
+                        let mean = v.iter().sum::<f64>() / v.len() as f64;
+                        spread.hull[c] += v[v.len() - 1] - v[0];
+                        eighty[c] = quantile(&v, 0.9) - quantile(&v, 0.1);
+                        spread.eighty[c] += eighty[c];
+                        spread.two_thirds[c] += quantile(&v, 5.0 / 6.0) - quantile(&v, 1.0 / 6.0);
+                        spread.sd[c] += (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+                        spread.inside[c] += usize::from((quantile(&v, 0.1)..=quantile(&v, 0.9)).contains(&made[c]));
+                    }
+                    let least = eighty.iter().copied().fold(f64::INFINITY, f64::min);
+                    let ties = eighty.iter().filter(|&&e| e == least).count() as f64;
+                    for c in 0..5 {
+                        if eighty[c] == least {
+                            spread.narrowest[c] += 1.0 / ties;
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    let mut total: HashMap<String, Spread> = HashMap::new();
+    for s in spreads {
+        for (kind, x) in s {
+            let t = total.entry(kind).or_default();
+            t.bids += x.bids;
+            t.hands += x.hands;
+            for c in 0..5 {
+                t.hull[c] += x.hull[c];
+                t.eighty[c] += x.eighty[c];
+                t.two_thirds[c] += x.two_thirds[c];
+                t.sd[c] += x.sd[c];
+                t.narrowest[c] += x.narrowest[c];
+                t.inside[c] += x.inside[c];
+            }
+        }
+    }
+    let mut kinds: Vec<&String> = total.keys().collect();
+    kinds.sort();
+    for kind in kinds {
+        let t = &total[kind];
+        let n = t.bids as f64;
+        println!("ROW {kind}: {} judged bids, {:.0} hands making each", t.bids, t.hands as f64 / n);
+        for c in 0..5 {
+            println!(
+                "ROW   {:8} hull {:5.2}  middle 80% {:5.2}  middle 2/3 {:5.2}  sd {:5.2}  narrowest {:4.1}%  made inside 80% {:4.1}%",
+                COUNTS[c],
+                t.hull[c] / n,
+                t.eighty[c] / n,
+                t.two_thirds[c] / n,
+                t.sd[c] / n,
+                100.0 * t.narrowest[c] / n,
+                100.0 * t.inside[c] as f64 / n
+            );
+        }
+    }
+}
