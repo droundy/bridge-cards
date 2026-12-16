@@ -389,18 +389,32 @@ it):
 - The ½ off your honours opposite a splinter is not tested at game: the
   game fit never sees a shown short suit.
 
+**Decided: one count of a hand, with trumps counted when totalling.**  A
+hand's own points are the same for game and for slams: its high-card
+points, its short points (at a suit: a doubleton 1½, a singleton 3, a void
+4½, less 1 for each trump short of four) and ½ off each point of its
+unprotected honours; at notrump, its high-card points.  The trumps are no
+property of one hand, so they are added when the two hands are totalled:
+for game, a point for each of partner's trumps beyond three, by AP's lines
+by fit; for slams, a point for each trump of the two hands beyond eight, by
+the flat lines of 30 and 34.  This is AP with the ½ off for unprotected
+honours, which the game count's fit prefers (−0.54 left free), and ASP's
+own part as told in `fit_told_units` ("own ASP", 1 off as for lhcp).  So a
+judged bid shows a range of its own points, which serve the game count and
+the slam count alike.
+
 **Open questions.**
 
-- Whether judged bids should show their range in own AP (the unit of the
-  game count and the invitations), in own ASP (the better fit, and the same
-  1 off as lhcp), or in hcp (one unit for everything, losing 0.15 where
-  nobody splinters).
-- Whether the judgement should keep to its range in that unit, rather than
-  in hcp: `HandValuation` has no AP, and AP depends on the strain, so it
-  would need a field by suit, as `keycards` has.
-- How much is lost when partner's controls are not known, and whether the
-  robot should then cue bid or ask before a slam, which tables have entries
-  for in a few auctions only.
+- Whether controls stay in the count (1½ off, or said as "31½ with one
+  missing" after the ask) or are left to the quick losers, at 31.
+- Whether the judgement should keep to its range in own points, rather than
+  in hcp: `HandValuation` has no such count, and it depends on the strain,
+  so it would need a field by suit, as `keycards` has.  A judged bid's own
+  points are at its own strain; where the contract ends in another, its
+  short points differ.
+- Whether the robot should cue bid or ask before a slam where partner's
+  controls are not known, which tables have entries for in a few auctions
+  only.
 
 ## The data
 
