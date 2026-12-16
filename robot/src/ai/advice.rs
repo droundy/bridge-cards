@@ -1399,9 +1399,11 @@ fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation
 
 /// The suit our side most likely plays in, as far as `hand` and what
 /// partner has promised, `partner`, tell: the one with the most cards
-/// between them, then the one with the most in the hand, then the higher.
+/// between them, then a major, then the one with the most in the hand, then
+/// the higher.
 fn likely_trumps(hand: &HandValuation, partner: &HandValuation) -> Suit {
-    Suit::ALL.into_iter().max_by_key(|&suit| (hand.length[suit] + partner.length[suit], hand.length[suit], suit as u8)).unwrap()
+    let major = |suit: Suit| matches!(suit, Suit::Hearts | Suit::Spades);
+    Suit::ALL.into_iter().max_by_key(|&suit| (hand.length[suit] + partner.length[suit], major(suit), hand.length[suit], suit as u8)).unwrap()
 }
 
 /// The hand's point counts and shape, with its suit high card points in the

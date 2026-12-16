@@ -405,8 +405,8 @@ impl<C> GameState<C> {
 
     /// The suit high card points of `cards`, the hand of `seat`, as "14 SHCP
     /// in ♥", in the suit its side most likely plays in: the trumps once its
-    /// side has the contract in a suit, and otherwise its longest suit (the
-    /// higher of two as long).
+    /// side has the contract in a suit, and otherwise its longest suit (a
+    /// major, or the higher, of two as long).
     pub fn shcp_text(&self, seat: Seat, cards: Cards) -> display_as::FormattedString<HTML> {
         let values = cards.values();
         let ours = self.find_declarer().is_some_and(|declarer| declarer == seat || declarer == seat.next().next());
