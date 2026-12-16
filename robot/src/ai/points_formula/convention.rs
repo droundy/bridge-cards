@@ -1501,7 +1501,7 @@ fn in_unit(hand: &HandValuation, strain: Option<Suit>, unit: usize) -> u8 {
     match unit {
         0 => hand.hcp,
         1 => hand.lhcp,
-        2 => hand.shcp,
+        2 => hand.shcp2 / 2,
         3 => super::own_count(hand, strain).floor() as u8,
         5 => {
             let unprotected: u8 = Suit::ALL.into_iter().map(|s| hand.unprotected_in_suit[s]).sum();

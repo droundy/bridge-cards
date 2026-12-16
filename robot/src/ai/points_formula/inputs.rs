@@ -116,7 +116,7 @@ const STATS: usize = 7;
 const VALUES: usize = 42;
 
 fn units_of(hand: &HandValuation) -> [usize; UNITS] {
-    [hand.hcp, hand.lhcp, hand.shcp].map(|v| usize::from(v).min(40))
+    [hand.hcp, hand.lhcp, hand.shcp2 / 2].map(|v| usize::from(v).min(40))
 }
 
 /// The side suits, those that are not `trumps`, in which the hand has

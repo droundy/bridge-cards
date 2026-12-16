@@ -844,13 +844,19 @@ pub struct PlayableHand {
 #[with_template("[%" "%]" "hand.html")]
 impl DisplayAs<HTML> for PlayableHand {}
 
+/// The short-suit points of `cards` (`HandValuation::shcp2` halved), rounded
+/// down to whole points, as players count them.
+pub fn shcp_text(cards: Cards) -> String {
+    (cards.values().shcp2 / 2).to_string()
+}
+
 impl PlayableHand {
     pub fn hcp(&self) -> usize {
         (self.hand + self.played_already).high_card_points()
     }
-    pub fn shcp(&self) -> usize {
-        (self.hand + self.played_already).protected_high_card_points()
-            + (self.hand + self.played_already).short_card_points()
+    /// The short-suit points, rounded down to whole points.
+    pub fn shcp(&self) -> String {
+        shcp_text(self.hand + self.played_already)
     }
     pub fn lhcp(&self) -> usize {
         (self.hand + self.played_already).high_card_points()

@@ -8,16 +8,17 @@ use rand::Rng;
 
 /// The counts of `values` that stay the same whichever suit is which.
 fn whole_counts(values: &HandValuation) -> [u8; 6] {
-    [values.hcp, values.lhcp, values.shcp, values.nltc2, values.aces, values.kings]
+    [values.hcp, values.lhcp, values.shcp2, values.nltc2, values.aces, values.kings]
 }
 
 /// The counts of `values` in `suit`, which go with its cards to whichever
 /// suit they are moved to.  Key cards are one of them although they count
 /// the hand's aces too, since the hand's aces stay the same and the suit's
 /// king goes with the suit.
-fn suit_counts(values: &HandValuation, suit: Suit) -> [u8; 10] {
+fn suit_counts(values: &HandValuation, suit: Suit) -> [u8; 11] {
     [
         values.length[suit],
+        values.dummy[suit],
         values.hcp_in_suit[suit],
         values.hcp_outside_suit[suit],
         values.unprotected_in_suit[suit],
@@ -58,6 +59,7 @@ fn moved(values: &HandValuation, to: &[usize; 4]) -> HandValuation {
     for (from, &to) in Suit::ALL.into_iter().zip(to) {
         let to = Suit::ALL[to];
         moved.length[to] = values.length[from];
+        moved.dummy[to] = values.dummy[from];
         moved.hcp_in_suit[to] = values.hcp_in_suit[from];
         moved.hcp_outside_suit[to] = values.hcp_outside_suit[from];
         moved.unprotected_in_suit[to] = values.unprotected_in_suit[from];

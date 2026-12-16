@@ -533,7 +533,7 @@ fn spread_of_judged_bids() {
     fn counts(hand: &HandValuation, strain: Option<Suit>) -> [f64; 5] {
         let (_, slam) = parts_by(&SLAM_WEIGHTS, hand, hand, hand, strain, true);
         let own_slam = f64::from(hand.hcp) + slam[Part::Short as usize] + slam[Part::Unprotected as usize];
-        [f64::from(hand.hcp), f64::from(hand.lhcp), f64::from(hand.shcp), own_count(hand, strain), own_slam]
+        [f64::from(hand.hcp), f64::from(hand.lhcp), hand.shcp(), own_count(hand, strain), own_slam]
     }
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(2000, |d| d.parse().unwrap());
     let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();

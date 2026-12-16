@@ -765,7 +765,7 @@ impl Fit {
         }
         format_as!(HTML,
             ValueRange::new(self.min.hcp, self.max.hcp, HandValuation::MAX.hcp, "hcp") ""
-            ValueRange::new(self.min.shcp, self.max.shcp, HandValuation::MAX.lhcp, "shcp") ""
+            ValueRange::new(self.min.shcp2 / 2, self.max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp") ""
             ValueRange::new(self.min.lhcp, self.max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
             ValueRange::new(self.min.aces, self.max.aces, HandValuation::MAX.aces, "aces") ""
             ValueRange::new(self.min.kings, self.max.kings, HandValuation::MAX.kings, "kings") ""
@@ -960,13 +960,14 @@ impl ValueRange {
     }
 }
 
-/// The length, hcp in suit, hcp outside suit, control and key card ranges for
-/// every suit.
+/// The length, dummy points, hcp in suit, hcp outside suit, control and key
+/// card ranges for every suit.
 fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
     // The counts of a suit, in the order that they are written.
     let counts = |v: &HandValuation, s: Suit| {
         [
             v.length[s],
+            v.dummy[s],
             v.hcp_in_suit[s],
             v.hcp_outside_suit[s],
             v.first_round_control[s],
@@ -978,8 +979,9 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
         ]
     };
     // The most of each, and what its name says before and after the suit.
-    const NAMES: [(u8, &str, &str); 9] = [
+    const NAMES: [(u8, &str, &str); 10] = [
         (13, "", ""),
+        (40, "dummy points supporting ", ""),
         (10, "hcp in ", ""),
         (30, "hcp outside", ""),
         (1, "first-round control of ", ""),
@@ -1550,7 +1552,7 @@ impl Convention {
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
                 ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                ValueRange::new(min.shcp, max.shcp, HandValuation::MAX.lhcp, "shcp") ""
+                ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp") ""
                 ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
                 suit_ranges(min, max)
                 ""
@@ -1624,7 +1626,7 @@ impl Convention {
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
                     ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                    ValueRange::new(min.shcp, max.shcp, HandValuation::MAX.lhcp, "shcp") ""
+                    ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp") ""
                     ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
                     suit_ranges(&min, &max) ""
                     reason.text()
@@ -3166,7 +3168,7 @@ impl Convention {
                 auctions: Auctions::new([&format!("^(P )*1{:?} [PX] 2N$", opening)]).unwrap(),
                 the_description: format_as!(HTML, ""),
                 max,
-                min: min_jacoby.with_shcp(13),
+                min: min_jacoby.with_dummy(opening, 13),
                 forcing: Forcing::GameForcing,
             });
             // Likewise, opener bids game over Jacoby 2NT.
@@ -4055,9 +4057,9 @@ fn sayc_raises_a_major_as_the_booklet_says() {
         // Twelve dummy points with three trumps is too strong for SAYC's
         // limit raise, but not for two over one's.
         ("S KJ4 H 432 D AK3 C J543", Suit(2, Clubs), Suit(3, Spades)),
-        // Raises count dummy points, so a doubleton makes twelve high card
-        // points into thirteen, a game force in both.
-        ("S KJ4 H 32 D AK3 C J5432", Suit(2, Clubs), Suit(2, Clubs)),
+        // Raises count dummy points, but with three trumps a doubleton adds
+        // only ½, so twelve high card points stay twelve.
+        ("S KJ4 H 32 D AK3 C J5432", Suit(2, Clubs), Suit(3, Spades)),
     ] {
         assert_eq!(sayc, system_bid(BiddingSystem::Sayc, &auction, hand));
         assert_eq!(
@@ -5043,16 +5045,19 @@ fn sayc_jumps_to_three_and_four_of_a_major_as_the_booklet_says() {
             (&[NT(1), Pass], "S 32 H AKJ432 D A32 C K2", Suit(3, Hearts)),
             (&[NT(1), Pass], "S AKJ432 H K2 D Q32 C 32", Suit(2, Hearts)),
             // Opener bids the slam that is sure opposite 16, and otherwise
-            // game, after which responder bids the slam that is sure.
+            // game, after which responder bids the slam that is sure.  With
+            // two trumps, a doubleton queen among them, opener has more high
+            // card points than dummy points, so the slam is in notrump.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass],
                 "S Q2 H AQ3 D KJ54 C AJ43",
-                Suit(6, Spades),
+                NT(6),
             ),
+            // Here notrump invites the slam, which a suit cannot.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass],
                 "S Q2 H AQ3 D KJ54 C K543",
-                Suit(4, Spades),
+                NT(4),
             ),
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass, Suit(4, Spades), Pass],
@@ -5170,11 +5175,12 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
                 "S AKQ H A3 D AKJ4 C KQJ2",
                 Suit(4, Spades),
             ),
-            // A fit found by Stayman, and slam when it is sure.
+            // A fit found by Stayman, and slam when it is sure: 8 dummy
+            // points, with the doubleton club, opposite 25.
             (
                 &[NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
                 "S Q432 H K432 D 432 C Q2",
-                Pass,
+                Suit(6, Hearts),
             ),
             (
                 &[NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
@@ -5263,14 +5269,14 @@ fn sayc_jump_shifts_and_explores_in_a_game_force() {
                 Suit(4, Hearts),
             ),
             // With a slam sure, Blackwood checks the aces.
-            (&then(Suit(3, Hearts)), "S A2 H K2 D A32 C AKJ432", NT(4)),
+            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", NT(4)),
             (&then(Suit(3, Spades)), "S A2 H 32 D K32 C AKQJ32", NT(3)),
             (
                 &then(Suit(4, Clubs)),
                 "S A2 H 32 D K32 C AKQJ32",
                 Suit(5, Clubs),
             ),
-            (&then(Suit(4, Clubs)), "S A2 H K2 D A32 C AKJ432", NT(4)),
+            (&then(Suit(4, Clubs)), "S A2 H K32 D A2 C AKJ432", NT(4)),
             (&then(NT(3)), "S A2 H 32 D K32 C AKQJ32", Pass),
         ] {
             assert_eq!(
@@ -5450,8 +5456,8 @@ fn sayc_asks_for_aces_and_kings_as_the_booklet_says() {
     let no_ace_hand = "S Q6 H KQJ1086 D KJ9 C 96";
     let one_ace_hand = "S A6 H KQJ1086 D KJ9 C 96";
     // Three aces, and two.
-    let asker = "S A2 H K2 D A32 C AKJ432";
-    let short = "S K2 H K2 D AQ2 C AKJ432";
+    let asker = "S A2 H K32 D A2 C AKJ432";
+    let short = "S 2 H KQ2 D AQ2 C AKJ432";
     for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
         for (auction, hand, bid) in [
             // Blackwood, answered in steps.
@@ -5870,3 +5876,4 @@ fn sayc_slam_asks_need_the_cards_to_ask_with() {
         assert_eq!((0, 1), (min.aces, min.kings));
     }
 }
+
