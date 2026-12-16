@@ -68,20 +68,20 @@ The last row is not reachable: it knows where the opponents' cards lie.  The
 best that knowing both hands exactly could do is found by solving each case
 again with the opponents' 26 cards redealt 20 times (`slam-redeal`, below),
 choosing by the mean over the redeals and scoring on the deal itself
-(`true_ceilings`).  On the 1,487 sides solved so far (about 3,000 cases in
-each strain, the sides with 25 or more points together, so the numbers are
-larger than above):
+(`true_ceilings`).  On 5,033 sides (about 10,000 cases in each strain, the
+sides with 25 or more points together, so the numbers are larger than
+above):
 
 | On the redealt cases | Suits | Notrump |
 |---|---|---|
-| Always the best contract on the deal | 3.90 | 2.21 |
-| Knowing both hands exactly (the true ceiling) | 2.47 | 1.35 |
-| A probit that sees everything in both hands | 2.03 | 0.96 |
-| **This count** | **1.78** | **0.84** |
-| A probit of both hands' points and trumps | 1.20 | 0.78 |
+| Always the best contract on the deal | 4.04 | 2.15 |
+| Knowing both hands exactly (the true ceiling) | 2.61 | 1.30 |
+| A probit that sees everything in both hands | 2.11 | 0.90 |
+| **This count** | **1.89** | **0.75** |
+| A probit of both hands' points and trumps | 1.29 | 0.69 |
 
-About 60% of the best contract's value can be known from both hands; this
-count gets 72% of that in suits and 62% at notrump.  Some of the remaining gap
+About 60–65% of the best contract's value can be known from both hands; this
+count gets 72% of that in suits and 58% at notrump.  Some of the remaining gap
 is in reach of more parts, which the probit that sees everything shows, but
 most of it is in the interactions of the cards, which no additive count
 reaches.
@@ -253,6 +253,13 @@ value told equally often, in hcp and in lhcp):
   Splinters, which the old count never sees, are worth 0.08 at a suit, so
   where partner has not splintered this count told in ranges of 3 points is
   about 0.08 below the old count seeing everything.
+- **The redeals agree with the lines of 30 and 34.**  Scored by each
+  case's gains averaged over its 20 redeals (on the 5,033 sides, about
+  10,000 cases a strain), far less noisy than the deal: 30 and 34 get 2.051
+  at a suit, against 2.040 for 30½ and 34½, 2.035 for 29½ and 33½, 1.983 for
+  31 and 35, and 2.038 for lines fitted by fit (34½ for the grand alone,
+  2.057, is within noise); at notrump 0.752, against 0.754 fitted, 0.753 for
+  a bonus of ½ and 0.632 for a bonus of 1.
 - **A point for each trump beyond eight** does what lines by fit did: fitted
   by fit after it, the lines are flat (30.4, 30.2, 30.3 for 8, 9 and 10+),
   and round lines below the fitted ones (30.3, 34.3) cost nothing, while
@@ -299,6 +306,15 @@ It prints the twelve rows of `SLAM` as Rust (a few seconds); paste them over
 the table in `points_formula.rs`.  The sheet, the advice and the judgement
 all read that table, so nothing else needs to change.  The ordinary test
 then passes.
+
+Check them against the redeals with `slam_lines_against_the_redeals`
+(`REDEAL_DATA`), which fits a shift of each line and a scale of its width to
+the share of each case's redeals that make.  On 5,033 sides the 12-trick
+lines are within 0.3 points (8 trumps −0.10 on 4,600 cases, notrump −0.30 on
+6,456), and the 13-trick lines at a suit look about ½ point low (+0.45 with
+8 trumps, +0.60 with 9, on 2,000 and 850 cases), with wider widths; the log
+loss gains at most 1.6%.  They were not refitted, since the robot is to move
+to the count for people.
 
 ## Changing a weight or adding a part
 
@@ -386,7 +402,8 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 - **Partner's view.**  J here is for a seat that sees both hands.  How much
   the auction can tell (cue bids, key-card asks) is what the box conventions
   began to measure; a second round (ask, then answer) is not built.
-- **The true ceiling** on more sides, once the redeal job has run longer.
+- **The true ceiling** on more sides, once the redeal job has run longer
+  (5,033 of the 15,344 sides in range are solved).
 - The **balanced** context, as a check of the weights.
 - The first three columns of the table at 13 tricks rest on few deals with
   6 or 7 trumps; a grand there is rare and the gate rules most out.

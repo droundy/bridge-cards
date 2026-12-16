@@ -1776,6 +1776,7 @@ fn score_round_slam_lines() {
         let w = [(1, 1.0), (4, 1.0), (9, -0.5), (11, -1.5), (8, 1.0), (19, -0.5), (16, -1.0), (21, beyond)];
         w.iter().map(|&(j, w)| w * c.parts[j]).sum()
     };
+    let redeals = std::env::var("REDEAL_DATA").is_ok().then(redeals);
     for beyond in [0.0, 1.0] {
         let cases: Vec<Case> = told
             .iter()
@@ -1794,21 +1795,23 @@ fn score_round_slam_lines() {
             let line = |w: &[f64], extra: f64| 28.0 - (w[0] + extra) / w[1];
             let lines = |w: &[f64]| if w.len() > 2 { format!("{:.2} {:.2} {:.2}", line(w, 0.0), line(w, w[2]), line(w, w[3])) } else { format!("{:.2}", line(w, 0.0)) };
             println!(
-                "ROW {} trumps beyond eight, lines fitted{}: J {:+.4}; 12 tricks at {}, 13 at {}; widths {:.2}/{:.2}",
+                "ROW {} trumps beyond eight, lines fitted{}: J {:+.4}; 12 tricks at {}, 13 at {}; widths {:.2}/{:.2}{}",
                 beyond,
                 if set == 1 { "" } else { " by 8, 9, 10+" },
                 problem.value(model, 1, &zeros),
                 lines(&r.twelve),
                 lines(&r.thirteen),
                 1.0 / r.twelve[1],
-                1.0 / r.thirteen[1]
+                1.0 / r.thirteen[1],
+                averaged_value(&problem, model, redeals.as_ref())
             );
         };
         fitted(1 | 1 << 14 | 1 << 15);
         fitted(1);
         if beyond > 0.0 {
-            for lines in [[30.0, 34.0], [30.5, 34.5], [31.0, 35.0], [30.0, 34.5], [30.33, 34.32], [29.0, 33.0], [28.5, 32.5], [28.0, 32.0]] {
-                println!("ROW 1 trumps beyond eight, lines fixed at {lines:?}: J {:+.4}", problem.value(Model::Lines(lines, [3.75, 4.25]), 1, &zeros));
+            for lines in [[29.5, 33.5], [30.0, 34.0], [30.5, 34.5], [31.0, 35.0], [30.0, 34.5], [30.0, 33.5], [29.0, 33.0], [28.5, 32.5], [28.0, 32.0]] {
+                let model = Model::Lines(lines, [3.75, 4.25]);
+                println!("ROW 1 trumps beyond eight, lines fixed at {lines:?}: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
             }
         }
     }
@@ -1843,9 +1846,23 @@ fn score_round_notrump_lines() {
         1.0 / r.twelve[1],
         1.0 / r.thirteen[1]
     );
-    for bonus in [0.0, 0.5, 1.0, 1.5, 2.0] {
+    let redeals = std::env::var("REDEAL_DATA").is_ok().then(redeals);
+    println!("ROW   fitted lines{}", averaged_value(&problem, model, redeals.as_ref()));
+    for bonus in [-0.5, 0.0, 0.5, 1.0, 1.5, 2.0] {
         let lines = [30.0 - bonus, 34.0 - bonus];
-        println!("ROW +{bonus} for notrump, lines 30 and 34: J {:+.4}", problem.value(Model::Lines(lines, [3.0, 3.75]), 1, &zeros));
+        let model = Model::Lines(lines, [3.0, 3.75]);
+        println!("ROW +{bonus} for notrump, lines 30 and 34: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
     }
     println!("ROW lines 29.5 and 33: J {:+.4}", problem.value(Model::Lines([29.5, 33.0], [3.0, 3.75]), 1, &zeros));
+}
+
+/// With `REDEAL_DATA`, J by the gains averaged over each case's redeals, on
+/// the cases that were solved again, and how many there are: far less noisy
+/// than the deal itself.  Empty without it.
+fn averaged_value(problem: &Problem, model: Model, redeals: Option<&Redeals>) -> String {
+    let Some(redeals) = redeals else { return String::new() };
+    let zeros = vec![0; problem.cases.len()];
+    let chosen = problem.choices(model, 1, &zeros);
+    let gains: Vec<f64> = problem.cases.iter().zip(&chosen).filter_map(|(c, &k)| averaged_gains(c, redeals, problem.vulnerable).map(|g| g[k])).collect();
+    format!("; averaged over redeals {:+.4} ({} cases)", gains.iter().sum::<f64>() / gains.len().max(1) as f64, gains.len())
 }
