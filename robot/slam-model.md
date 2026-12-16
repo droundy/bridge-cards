@@ -181,7 +181,8 @@ Partner's hand is known only as the bidding tells it:
 
 At a suit of ours, the count is
 
-- your high-card points, plus the **midpoint** of partner's range;
+- your high-card points, plus the **midpoint** of partner's range, less 1
+  if the range was in lhcp;
 - plus your short points (a doubleton 1½, a singleton 3, a void 4½, less 1
   for each trump short of four);
 - plus partner's splinter at the same rates, and **half** of your kings,
@@ -201,13 +202,14 @@ moves by about a standard deviation for each 3¾ points at 12 tricks, and
 | 12 tricks | 30½ | 29 | 28 |
 | 13 tricks | 34½ | 33 | 32 |
 
-At notrump, count your high-card points and the midpoint of partner's range,
-less 1 for each suit in which neither of you has the ace: 12 tricks half the
+At notrump, count your high-card points and the midpoint of partner's range
+(less 1 if it was in lhcp), less 1 for each suit in which neither of you has the ace: 12 tricks half the
 time at 29½ and 13 at 33 (a standard deviation for 3 and 3¾ points).
 
-**When partner's range was in lhcp, every line is one point higher** (1.1 at
-a suit, 1.0 at notrump, the same for any width of range): its length points
-are mostly trumps, which the fit already counts.
+**Why 1 less for an lhcp range:** fitted, the lines for a range in lhcp are
+1.1 points higher at a suit and 1.0 at notrump, the same for any width of
+range, which is the same as counting partner's midpoint 1 lower.  Its length
+points are mostly trumps, which the fit already counts.
 
 The evidence (`fit_told_slam_parts` fits every part freely,
 `score_told_human_counts` scores round versions with only the lines fitted;
@@ -217,10 +219,10 @@ value told equally often, in hcp and in lhcp):
 | At a suit | J |
 |---|---|
 | seeing partner's whole hand (the count above, parts refitted) | 1.43 |
-| this count, lhcp lines | **1.356** |
+| this count | **1.356** |
 | the same, splinters at ¾ and nothing taken off | 1.342 |
-| the same, one set of lines for hcp and lhcp | 1.331 |
-| today's weights (partner's trumps beyond three, no discount), lhcp lines | 1.298 |
+| the same, nothing taken off for an lhcp range | 1.341 |
+| today's weights (partner's trumps beyond three, no discount) | 1.298 |
 | your points in the splinter suit not counted at all, lines of their own | 1.197 |
 | no splinters | 1.256 |
 | no controls | 1.278 |
