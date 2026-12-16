@@ -113,6 +113,41 @@ struct Case {
     spare: usize,
     /// What a human-sized count may add up ([`HUMAN`]).
     human: Vec<f64>,
+    /// The count for slams split by who can see it ([`split`]).
+    split: Split,
+}
+
+/// The count for slams split by who can see each part, for conventions in
+/// which partner tells a range of its own part.
+#[derive(Clone, Copy, Debug)]
+struct Split {
+    /// The seat's high-card points, short suits and unprotected honours.
+    own: f64,
+    /// Partner's high-card points, trumps beyond three, short suits and
+    /// unprotected honours.
+    partner: f64,
+    /// The suits the count may take off that the seat does not control.
+    own_uncontrolled: f64,
+    /// The suits the count may take off that partner controls.
+    partner_controls: f64,
+    /// The suits the count takes off: neither hand controls them.
+    uncontrolled: f64,
+}
+
+fn split(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>) -> Split {
+    use super::Part;
+    let (_, parts) = super::parts_by(&super::SLAM_WEIGHTS, mine, partner, partner, strain, true);
+    let part = |p: Part| parts[p as usize];
+    // At notrump a void stops nothing, as in the count.
+    let controls = |hand: &HandValuation, suit: Suit| if strain.is_some() { hand.first_round_control[suit] > 0 } else { hand.ace_in_suit[suit] > 0 };
+    let count = |f: &dyn Fn(Suit) -> bool| side_suits(strain).filter(|&s| f(s)).count() as f64;
+    Split {
+        own: f64::from(mine.hcp) + part(Part::Short) + part(Part::Unprotected),
+        partner: f64::from(partner.hcp) + part(Part::PartnerTrumps) + part(Part::PartnerShort) + part(Part::PartnerUnprotected),
+        own_uncontrolled: count(&|s| !controls(mine, s)),
+        partner_controls: count(&|s| controls(partner, s)),
+        uncontrolled: count(&|s| !controls(mine, s) && !controls(partner, s)),
+    }
 }
 
 /// The parts that a human-sized count for slams may weigh, from both hands:
@@ -188,6 +223,7 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                         },
                         spare: 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap(),
                         human: human(&mine, &theirs, strain),
+                        split: split(&mine, &theirs, strain),
                     });
                 }
             }
@@ -216,6 +252,43 @@ enum Model {
     /// No message: a probit in the parts of [`HUMAN`] whose bits are set,
     /// with no chance for a slam that the quick losers forbid if `gate`.
     Human(u64, bool),
+    /// A range of partner's part of the count for slams ([`Split`]) and
+    /// what partner tells of its controls: an intercept for each range, and
+    /// slopes for the seat's own part, its trumps, and the controls, as the
+    /// seat can count them.
+    Counted(Controls),
+}
+
+/// What partner tells of its controls, beside a range of its part of the
+/// count, in [`Model::Counted`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Controls {
+    /// Nothing: the seat counts the suits it does not control.
+    Nothing,
+    /// How many side suits it controls, which the seat counts beside its own.
+    HowMany,
+    /// Which side suits it controls: the seat counts those neither controls.
+    Which,
+}
+
+impl Controls {
+    fn patterns(self, suits: bool) -> usize {
+        match (self, suits) {
+            (Controls::Nothing, _) => 1,
+            (Controls::HowMany, true) => 4,
+            (Controls::HowMany, false) => 5,
+            (Controls::Which, true) => 8,
+            (Controls::Which, false) => 16,
+        }
+    }
+
+    fn features(self, s: &Split) -> Vec<f64> {
+        match self {
+            Controls::Nothing => vec![s.own_uncontrolled],
+            Controls::HowMany => vec![s.own_uncontrolled, s.partner_controls],
+            Controls::Which => vec![s.uncontrolled],
+        }
+    }
 }
 
 /// What partner tells beside its points, in a box convention.
@@ -546,6 +619,7 @@ impl Problem {
             Model::Ceiling(set) => 1 + (set & first(self.rich_centres.len())).count_ones() as usize,
             Model::Today => 1,
             Model::Human(set, _) => 1 + (set & first(HUMAN.len())).count_ones() as usize,
+            Model::Counted(controls) => k + 1 + self.own.len() + controls.features(&self.cases[0].split).len(),
         }
     }
 
@@ -558,6 +632,9 @@ impl Problem {
                 .chain(own.chain(own_controls(case)).chain(told_features(telling, case)).enumerate().map(|(j, x)| (k + j, x)))
                 .collect(),
             Model::Today => vec![(0, 0.0)],
+            Model::Counted(controls) => std::iter::once((message, 1.0))
+                .chain(std::iter::once(case.split.own - 16.0).chain(own).chain(controls.features(&case.split)).enumerate().map(|(j, x)| (k + j, x)))
+                .collect(),
             Model::Human(set, _) => std::iter::once((0, 1.0))
                 .chain((0..HUMAN.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.human[j])))
                 .collect(),
@@ -616,7 +693,12 @@ impl Problem {
 
     /// [`Problem::convention`], with the receiver's `model`.
     fn convention_by(&self, model: Model, v: &[f64], k: usize) -> (Vec<f64>, f64) {
-        let stats: Vec<f64> = self.cases.iter().map(|c| self.statistic(v, c)).collect();
+        self.convention_on(model, self.cases.iter().map(|c| self.statistic(v, c)).collect(), k)
+    }
+
+    /// The best thresholds on partner's statistic `stats`, one for each case,
+    /// for `k` messages, with the receiver's `model`.
+    fn convention_on(&self, model: Model, stats: Vec<f64>, k: usize) -> (Vec<f64>, f64) {
         let messages = |thresholds: &[f64]| -> Vec<usize> { stats.iter().map(|&s| thresholds.iter().filter(|&&t| s >= t).count()).collect() };
         if k == 1 {
             return (Vec::new(), self.value(model, 1, &messages(&[])));
@@ -796,6 +878,7 @@ fn report(problem: &Problem, v: &[f64], thresholds: &[f64]) {
                     today: [0.0; 2],
                     spare: 13,
                     human: Vec::new(),
+                    split: split(&hand, &hand, trumps),
                 };
                 let choice = receiver.decide(problem, &case, message);
                 if choice != last {
@@ -1227,5 +1310,28 @@ fn slam_lines_against_the_redeals() {
     let redeals = redeals();
     for suits in [true, false] {
         calibration(&problem(suits, vec![Feature::Points], vec![Feature::Points]), &redeals);
+    }
+}
+
+/// Conventions from the count for slams: partner tells a range of its part
+/// of the count (its points, trumps beyond three, short suits and
+/// unprotected honours) and something of its controls; the seat adds its own
+/// part and counts the uncontrolled suits as far as it can.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn count_conventions() {
+    let ranges: Vec<usize> = std::env::var("RANGES").map_or(vec![1, 2, 3, 4], |r| r.split(',').map(|n| n.parse().unwrap()).collect());
+    for suits in [true, false] {
+        let own = if suits { vec![Feature::Trumps] } else { Vec::new() };
+        let problem = problem(suits, own, Vec::new());
+        let zeros = vec![0; problem.cases.len()];
+        println!("ROW {}: {} cases; the count seeing partner's hand {:+.4}", if suits { "suits" } else { "notrump" }, problem.cases.len(), problem.value(Model::Today, 1, &zeros));
+        let stats: Vec<f64> = problem.cases.iter().map(|c| c.split.partner).collect();
+        for controls in [Controls::Nothing, Controls::HowMany, Controls::Which] {
+            for &k in &ranges {
+                let (thresholds, value) = problem.convention_on(Model::Counted(controls), stats.clone(), k);
+                println!("ROW {controls:?}: {k} ranges, {:3} messages: J {value:+.4}, partner's part from {thresholds:?}", k * controls.patterns(suits));
+            }
+        }
     }
 }

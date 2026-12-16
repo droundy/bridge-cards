@@ -132,6 +132,29 @@ Where the parts came from:
   0.99, against 0.92 for four point ranges).  So an auction should show
   controls before slam, as cue bids do, and a player should count a suit as
   uncontrolled until partner has shown its control.
+- **What the auction should tell for this count** (`count_conventions`).
+  Partner tells a range of its own part of the count (its high-card points,
+  trumps beyond three, short suits and unprotected honours) and something of
+  its controls; the seat adds its own part, its trumps, and the uncontrolled
+  suits as far as it can count them.  J, out of fold, not vulnerable:
+
+  | partner tells, beside its part | suits: 1, 2, 3, 4 ranges | notrump: 1, 2, 3, 4 ranges |
+  |---|---|---|
+  | nothing | 0.47, 0.84, 0.96, 1.03 | 0.12, 0.28, 0.37, 0.41 |
+  | how many suits it controls | 0.73, 1.00, 1.08, 1.15 | 0.20, 0.35, 0.42, 0.45 |
+  | which suits it controls | 0.77, 1.08, 1.16, 1.23 | 0.16, 0.35, 0.42, 0.45 |
+  | *(seeing partner's hand)* | 1.36 | 0.50 |
+
+  At a suit, a range of partner's part does better than a range of points
+  plus trumps at every size (four ranges: 1.03 against 0.92), and four
+  ranges with which suits partner controls (32 messages, split at 14, 17½
+  and 20½) reach 1.23, more than the box conventions' 648 messages (1.20)
+  and nine tenths of what the count gets seeing partner's whole hand.  At
+  notrump four ranges with the number of aces (20 messages, split at 13, 15
+  and 18) get 0.45 of the 0.50.  So the bidding information that goes with
+  the count is partner's part in a few ranges and its controls: which suits
+  at a suit, how many aces at notrump.  (Not paired with the box runs, so
+  differences under about 0.03 are not to be read.)
 
 Two choices in the fit matter as much as the parts:
 
@@ -223,6 +246,7 @@ game.  The search for thresholds is a coordinate search.
 | `suit_ceiling`, `notrump_ceiling` | J seeing both hands, in levels | half a minute |
 | `rank_features` (`ROUNDS`) | greedy order of everything in both hands | minutes |
 | `suit_control_conventions` (`RANGES`) | point ranges × controls messages | minutes |
+| `count_conventions` (`RANGES`) | ranges of partner's part of the count × controls, suits and notrump | minutes |
 | `human_slam_counts` | the human-sized candidates, and today's count | a minute |
 | `true_ceilings` (`REDEAL_DATA`) | the best possible, by redealt opponents | a minute |
 
