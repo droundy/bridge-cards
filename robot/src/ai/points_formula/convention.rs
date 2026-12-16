@@ -1442,7 +1442,7 @@ fn fit_slam_parts() {
 /// The parts of a count for slams when partner's hand is told only as the
 /// bidding tells it ([`told_cases`]), with what the seat could not know
 /// beside them, for reference.
-const TOLD: [&str; 18] = [
+const TOLD: [&str; 21] = [
     "points, partner's exact high-card points (reference)",
     "points, the midpoint of partner's range",
     "points, the low end of partner's range",
@@ -1461,6 +1461,9 @@ const TOLD: [&str; 18] = [
     "ten or more trumps, by the least told",
     "points told in lhcp",
     "partner's trumps beyond three (least told), when told in lhcp",
+    "the seat's high-card points in partner's singletons and voids",
+    "the seat's high-card points in partner's singletons and voids, but aces",
+    "partner has a side singleton or void (a splinter)",
 ];
 
 /// Every case told each way the bidding might tell partner's hand: its
@@ -1506,6 +1509,7 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
         let mine = f64::from(case.mine.hcp);
         let fit = case.trumps.map_or(0, |t| case.mine.length[t] + case.partner.length[t]);
         let flag = |x: bool| if x { 1.0 } else { 0.0 };
+        let short: Vec<Suit> = case.trumps.map_or(Vec::new(), |t| side_suits(Some(t)).filter(|&s| case.partner.length[s] <= 1).collect());
         let mut copy = 0;
         for u in 0..2 {
             let p = unit(&case.partner, u);
@@ -1535,6 +1539,9 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
                     flag(told_fit >= 10),
                     flag(u == 1),
                     if u == 1 && case.trumps.is_some() { f64::from(least.saturating_sub(3)) } else { 0.0 },
+                    short.iter().map(|&s| f64::from(case.mine.hcp_in_suit[s])).sum(),
+                    short.iter().map(|&s| f64::from(case.mine.hcp_in_suit[s]) - 4.0 * f64::from(case.mine.ace_in_suit[s])).sum(),
+                    flag(!short.is_empty()),
                 ];
                 out.push(told);
             }
@@ -1577,6 +1584,10 @@ fn fit_told_slam_parts() {
                 ("midpoint, least trumps, lhcp flag", vec![1, 4, 6, 8, 9, 11, 14, 15, 16]),
                 ("midpoint, least trumps, lhcp flag and its trumps", vec![1, 4, 6, 8, 9, 11, 14, 15, 16, 17]),
                 ("midpoint, least trumps, no splinters", vec![1, 4, 6, 9, 11, 14, 15]),
+                ("midpoint, lhcp, splinters, + my points there, free", vec![1, 4, 6, 8, 9, 11, 14, 15, 16, 18]),
+                ("midpoint, lhcp, splinters, + my points there but aces, free", vec![1, 4, 6, 8, 9, 11, 14, 15, 16, 19]),
+                ("midpoint, lhcp, splinter flag, my points there but aces, free", vec![1, 4, 6, 9, 11, 14, 15, 16, 19, 20]),
+                ("midpoint, lhcp, splinter flag, my points there, free", vec![1, 4, 6, 9, 11, 14, 15, 16, 18, 20]),
                 ("midpoint, least trumps, no controls", vec![1, 4, 6, 8, 9, 14, 15]),
             ]
         } else {
@@ -1608,6 +1619,128 @@ fn fit_told_slam_parts() {
                 28.0 - receiver.thirteen[0] / receiver.thirteen[1],
                 weights.join(", ")
             );
+        }
+    }
+}
+
+/// Human counts for slams with partner told in ranges ([`told_cases`]): each
+/// is a sum of the parts of [`TOLD`] with round weights, and only its lines
+/// are fitted (by the fit that the seat knows, its trumps and partner's least,
+/// with lines of their own for a range told in lhcp), J out of fold.  The
+/// lines are printed as the count that gives 50%, by 8, 9 and 10 trumps (or
+/// notrump), for 12 and 13 tricks; the lhcp row is how much higher those
+/// lines are when the range was in lhcp.  `RANGE_WIDTH` as for
+/// [`fit_told_slam_parts`].
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_told_human_counts() {
+    let width: u8 = std::env::var("RANGE_WIDTH").map_or(3, |w| w.parse().unwrap());
+    for suits in [true, false] {
+        let base = problem(suits, Vec::new(), Vec::new());
+        let told = told_cases(&base.cases, width);
+        // (name, weights by index of TOLD)
+        let candidates: Vec<(&str, Vec<(usize, f64)>)> = if suits && std::env::var("SPLINTERS").is_ok() {
+            let core = |extra: &[(usize, f64)]| -> Vec<(usize, f64)> { [&[(1, 1.0), (4, 1.0), (9, -0.5), (11, -1.5)], extra].concat() };
+            vec![
+                ("splinters 3/4", core(&[(8, 0.75)])),
+                ("no splinter points", core(&[])),
+                ("less my points in partner's short suits", core(&[(18, -1.0)])),
+                ("less my points but aces there", core(&[(19, -1.0)])),
+                ("splinters 3/4, less my points there", core(&[(8, 0.75), (18, -1.0)])),
+                ("splinters 3/4, less my points but aces there", core(&[(8, 0.75), (19, -1.0)])),
+                ("splinters 1/2, less my points but aces there", core(&[(8, 0.5), (19, -1.0)])),
+                ("splinters 1, less half my points but aces there", core(&[(8, 1.0), (19, -0.5)])),
+                ("splinters 1, less a quarter of my points but aces there", core(&[(8, 1.0), (19, -0.25)])),
+                ("splinters 3/4, less a quarter of my points but aces there", core(&[(8, 0.75), (19, -0.25)])),
+                ("splinters 1, less a quarter of all my points there", core(&[(8, 1.0), (18, -0.25)])),
+            ]
+        } else if suits {
+            let core = |points: usize, splinter: f64, uncontrolled: f64, trumps: f64| -> Vec<(usize, f64)> {
+                vec![(points, 1.0), (4, 1.0), (8, splinter), (9, -0.5), (11, uncontrolled), (6, trumps)]
+            };
+            vec![
+                ("midpoint, splinters 3/4, uncontrolled -1 3/4", core(1, 0.75, -1.75, 0.0)),
+                ("midpoint, splinters 1, uncontrolled -1 3/4", core(1, 1.0, -1.75, 0.0)),
+                ("midpoint, splinters 1/2, uncontrolled -1 3/4", core(1, 0.5, -1.75, 0.0)),
+                ("midpoint, splinters 3/4, uncontrolled -1 1/2", core(1, 0.75, -1.5, 0.0)),
+                ("midpoint, splinters 3/4, uncontrolled -2", core(1, 0.75, -2.0, 0.0)),
+                ("midpoint, splinters 1, uncontrolled -2", core(1, 1.0, -2.0, 0.0)),
+                ("midpoint, + trumps beyond three 1/2", core(1, 0.75, -1.75, 0.5)),
+                ("low end, splinters 3/4, uncontrolled -1 3/4", core(2, 0.75, -1.75, 0.0)),
+                ("today's weights, midpoint (splinters 1, -1 1/2, trumps 1)", core(1, 1.0, -1.5, 1.0)),
+            ]
+        } else {
+            vec![
+                ("midpoint, no aces -1", vec![(1, 1.0), (11, -1.0)]),
+                ("midpoint, no aces -1 1/4", vec![(1, 1.0), (11, -1.25)]),
+                ("midpoint, no aces -1 1/2", vec![(1, 1.0), (11, -1.5)]),
+                ("low end, no aces -1 1/4", vec![(2, 1.0), (11, -1.25)]),
+            ]
+        };
+        println!("ROW {}: ranges of {width}", if suits { "suits" } else { "notrump" });
+        for (name, weights) in candidates {
+            let cases: Vec<Case> = told
+                .iter()
+                .map(|c| {
+                    let mut c = c.clone();
+                    let count = weights.iter().map(|&(j, w)| w * c.parts[j]).sum::<f64>();
+                    // In place of the reference points, which no count here uses.
+                    c.parts[0] = count;
+                    c
+                })
+                .collect();
+            let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+            let zeros = vec![0; problem.cases.len()];
+            let splinters = suits && std::env::var("SPLINTERS").is_ok();
+            for (lhcp, splinter_lines) in [(false, false), (true, false), (true, true)].into_iter().filter(|&(_, s)| splinters || !s) {
+                let mut set = 1u64;
+                if suits {
+                    set |= 1 << 14 | 1 << 15;
+                }
+                if lhcp {
+                    set |= 1 << 16;
+                }
+                if splinter_lines {
+                    set |= 1 << 20;
+                }
+                let model = Model::Parts(set);
+                let all: Vec<&Case> = problem.cases.iter().collect();
+                let receiver = Receiver::new(&problem, model, 1, &all, &zeros);
+                let line = |w: &[f64], extra: f64| 28.0 - (w[0] + extra) / w[1];
+                let lines = |w: &[f64]| -> String {
+                    if suits {
+                        format!("{:.1} {:.1} {:.1}", line(w, 0.0), line(w, w[2]), line(w, w[3]))
+                    } else {
+                        format!("{:.1}", line(w, 0.0))
+                    }
+                };
+                let shift = |w: &[f64]| {
+                    let n = w.len() - 1 - usize::from(splinter_lines);
+                    let mut out = if lhcp { format!(", lhcp +{:.2}", -w[n] / w[1]) } else { String::new() };
+                    if splinter_lines {
+                        out += &format!(", splinter {:+.2}", -w[n + 1] / w[1]);
+                    }
+                    out
+                };
+                let chosen = problem.choices(model, 1, &zeros);
+                let splintered: Vec<f64> = problem.cases.iter().zip(&chosen).filter(|(c, _)| c.parts[20] > 0.0).map(|(c, &k)| c.gain[k]).collect();
+                let on_splinters = format!("; on splinters J {:+.4} ({} cases)", splintered.iter().sum::<f64>() / splintered.len().max(1) as f64, splintered.len());
+                println!(
+                    "ROW   {name:58} {} J {:+.4}; 12 tricks at {}{}; 13 at {}{}; widths {:.2}/{:.2}{on_splinters}",
+                    match (lhcp, splinter_lines) {
+                        (_, true) => "lhcp and splinter lines",
+                        (true, false) => "lhcp lines",
+                        _ => "one set   ",
+                    },
+                    problem.value(model, 1, &zeros),
+                    lines(&receiver.twelve),
+                    shift(&receiver.twelve),
+                    lines(&receiver.thirteen),
+                    shift(&receiver.thirteen),
+                    1.0 / receiver.twelve[1],
+                    1.0 / receiver.thirteen[1]
+                );
+            }
         }
     }
 }

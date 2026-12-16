@@ -166,6 +166,83 @@ Two choices in the fit matter as much as the parts:
   own lead a quarter to two fifths of the slams that make would fail against
   the best lead, so lines from those data bid too many.
 
+## A count for people, with partner told in ranges
+
+The count above reads partner's whole hand, which the robot can deal and a
+player cannot see.  This is the design for a player, to which the robot is
+to be brought later; nothing in the robot or the sheet uses it yet.
+Partner's hand is known only as the bidding tells it:
+
+- its points as a **range**, in high-card points or with length points
+  (lhcp), whichever the bids it made are in;
+- its trumps as a **least length**;
+- which side suits it **controls** (an ace or a void), by cue bids;
+- its singletons and voids where it has **splintered**.
+
+At a suit of ours, the count is
+
+- your high-card points, plus the **midpoint** of partner's range;
+- plus your short points (a doubleton 1½, a singleton 3, a void 4½, less 1
+  for each trump short of four);
+- plus partner's splinter at the same rates, and **half** of your kings,
+  queens and jacks in that suit taken off (your ace there counts in full);
+- less ½ for each point of your honours outside trumps that is not
+  protected;
+- less 1½ for each side suit that neither of you controls (count it as
+  uncontrolled until partner has shown its control).
+
+It makes a small or a grand slam half the time at these counts, by the fit
+that you know (your trumps and the least that partner has shown); the chance
+moves by about a standard deviation for each 3¾ points at 12 tricks, and
+4¼ at 13:
+
+| | 8 trumps | 9 trumps | 10 or more |
+|---|---|---|---|
+| 12 tricks | 30½ | 29 | 28 |
+| 13 tricks | 34½ | 33 | 32 |
+
+At notrump, count your high-card points and the midpoint of partner's range,
+less 1 for each suit in which neither of you has the ace: 12 tricks half the
+time at 29½ and 13 at 33 (a standard deviation for 3 and 3¾ points).
+
+**When partner's range was in lhcp, every line is one point higher** (1.1 at
+a suit, 1.0 at notrump, the same for any width of range): its length points
+are mostly trumps, which the fit already counts.
+
+The evidence (`fit_told_slam_parts` fits every part freely,
+`score_told_human_counts` scores round versions with only the lines fitted;
+J out of fold, not vulnerable, every 3-point range that holds partner's
+value told equally often, in hcp and in lhcp):
+
+| At a suit | J |
+|---|---|
+| seeing partner's whole hand (the count above, parts refitted) | 1.43 |
+| this count, lhcp lines | **1.356** |
+| the same, splinters at ¾ and nothing taken off | 1.342 |
+| the same, one set of lines for hcp and lhcp | 1.331 |
+| today's weights (partner's trumps beyond three, no discount), lhcp lines | 1.298 |
+| your points in the splinter suit not counted at all, lines of their own | 1.197 |
+| no splinters | 1.256 |
+| no controls | 1.278 |
+
+- **The midpoint, not the low end.**  Both score the same at one width of
+  range, but the midpoint's lines stay where they are as ranges widen (six
+  with 8 trumps at 30.3 for ranges of 2 and 3 points, 30.5 for 5), and the
+  low end's move (29.8, 29.3, 28.5).  Partner's mean in its range, given
+  your hand, does no better than the midpoint.
+- **Partner's trumps beyond three** add nothing once the lines go by the fit
+  that you know (+0.14 a trump freely fitted, +0.002 at ½).
+- **Opposite a splinter**, your honours in the suit are worth less, but by
+  double dummy much less than all of them: freely fitted, ⅓ of a point is
+  lost for each point of kings, queens and jacks there, and the splinter's
+  shortness is worth its full rate.  Not counting those points at all, with
+  lines of their own for a splinter, loses 0.16.  Double dummy plays such
+  honours better than people do, so the true discount is probably larger
+  than this; ½ is a round number on the side of people.
+- **The uncontrolled suits** at −1½, −1¾ and −2 score within 0.003; −1½ is
+  kept, as in the count above.  At notrump −1, −1¼ and −1½ score alike.
+- At notrump the same count scores 0.490 (0.503 seeing partner's hand).
+
 ## The data
 
 All on the `tricks-data` release of the repository, downloaded once into
@@ -249,6 +326,8 @@ game.  The search for thresholds is a coordinate search.
 | `count_conventions` (`RANGES`) | ranges of partner's part of the count × controls, suits and notrump | minutes |
 | `human_slam_counts` | the human-sized candidates, and today's count | a minute |
 | `true_ceilings` (`REDEAL_DATA`) | the best possible, by redealt opponents | a minute |
+| `fit_told_slam_parts` | partner told in ranges: every part fitted freely | a few minutes |
+| `score_told_human_counts` (`RANGE_WIDTH`, `SPLINTERS`) | partner told in ranges: round counts, lines fitted | a few minutes |
 
 ## Heavy jobs
 
@@ -271,6 +350,10 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 
 ## What is left
 
+- **Bring the robot to the count for people**: its judgement deals partner's
+  hand and counts it whole; the sheet and the advice should print the
+  count from ranges, and the lines be refitted (`fit.rs`) on inputs told
+  as the bidding tells them.
 - **Partner's view.**  J here is for a seat that sees both hands.  How much
   the auction can tell (cue bids, key-card asks) is what the box conventions
   began to measure; a second round (ask, then answer) is not built.
