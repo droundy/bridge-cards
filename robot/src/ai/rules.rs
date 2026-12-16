@@ -28,9 +28,8 @@
 //! Part-scores come from the table, or a pass.
 //!
 //! Each hand counts the points that suit its part: high card points in
-//! notrump, dummy points (`dummy`, the short-suit points counted for those
-//! trumps) in a suit partner has shown, and long points (`lhcp`) in a suit
-//! of its own.  Partner counts whichever they
+//! notrump, suit high card points (`shcp_in`) in a suit partner has shown,
+//! and long points (`lhcp`) in a suit of its own.  Partner counts whichever they
 //! promised.  When the rules would bid in more than one strain, the hand
 //! picks the one with the most points to spare, then the one whose points
 //! are all of the proper kind, then a major, notrump and a minor in turn.
@@ -173,31 +172,31 @@ pub enum Points {
     Hcp,
     /// High card points and long points, for a suit of one's own.
     Lhcp,
-    /// Dummy points, for supporting partner's suit, the trumps.
-    Dummy(Suit),
+    /// Suit high card points in the trumps, for supporting partner's suit.
+    Shcp(Suit),
 }
 
 impl Points {
     const ALL: [Points; 6] = [
         Points::Hcp,
         Points::Lhcp,
-        Points::Dummy(Suit::Clubs),
-        Points::Dummy(Suit::Diamonds),
-        Points::Dummy(Suit::Hearts),
-        Points::Dummy(Suit::Spades),
+        Points::Shcp(Suit::Clubs),
+        Points::Shcp(Suit::Diamonds),
+        Points::Shcp(Suit::Hearts),
+        Points::Shcp(Suit::Spades),
     ];
     pub(crate) fn of(self, v: &HandValuation) -> u8 {
         match self {
             Points::Hcp => v.hcp,
             Points::Lhcp => v.lhcp,
-            Points::Dummy(trumps) => v.dummy[trumps],
+            Points::Shcp(trumps) => v.shcp_in[trumps],
         }
     }
     fn set(self, v: &mut HandValuation, points: u8) {
         match self {
             Points::Hcp => v.hcp = points,
             Points::Lhcp => v.lhcp = points,
-            Points::Dummy(trumps) => v.dummy[trumps] = points,
+            Points::Shcp(trumps) => v.shcp_in[trumps] = points,
         }
     }
     /// The points a range describes: the way of counting it bounds most
@@ -213,7 +212,7 @@ impl Points {
         match self {
             Points::Hcp => "high card points",
             Points::Lhcp => "points",
-            Points::Dummy(_) => "dummy points",
+            Points::Shcp(_) => "suit high card points",
         }
     }
 }
@@ -341,7 +340,7 @@ pub struct Reason {
 
 impl Reason {
     /// What the bid is for, in words that are the same in every auction, as
-    /// in "Invites a game, which needs 25 dummy points between you".
+    /// in "Invites a game, which needs 25 suit high card points between you".
     pub(crate) fn aim(&self) -> Text {
         let does = match self.rule {
             Rule::Invite => "Invites a",
@@ -631,7 +630,8 @@ pub struct Exploration {
     /// bid instead.
     cheaper_past_notrump: Vec<(Suit, u8, Points)>,
     /// The points with which a slam is possible, within `reach`, counted as
-    /// dummy points for a raise and long points for a suit of one's own.
+    /// suit high card points for a raise and long points for a suit of one's
+    /// own.
     slam: u8,
     /// What the rules would place instead, which a hand that fits them
     /// bids rather than explore.
@@ -642,7 +642,7 @@ impl Explore {
     /// How a hand counts its points for a slam in `suit`.
     fn points(self, suit: Suit) -> Points {
         match self {
-            Explore::Raise => Points::Dummy(suit),
+            Explore::Raise => Points::Shcp(suit),
             _ => Points::Lhcp,
         }
     }
@@ -1122,7 +1122,7 @@ impl Convention {
         };
         let points_for = |strain: Option<Suit>| match strain {
             None => Points::Hcp,
-            Some(suit) if shown(suit) => Points::Dummy(suit),
+            Some(suit) if shown(suit) => Points::Shcp(suit),
             Some(_) => Points::Lhcp,
         };
         let points = points_for(strain.strain);
@@ -1208,7 +1208,7 @@ impl Convention {
             let theirs = match s {
                 None => Points::Hcp,
                 Some(suit) if shown(suit) => Points::Lhcp,
-                Some(suit) => Points::Dummy(suit),
+                Some(suit) => Points::Shcp(suit),
             };
             let proper =
                 theirs.of(&partner.min) >= lo || (theirs == Points::Lhcp && partner.min.hcp >= lo);
@@ -1273,7 +1273,7 @@ impl Convention {
 
         // The bid's name says what it does, unless the table names it.
         let the_name = match (the_name, rule, Kind::of(contract)) {
-            ("Natural" | "", Rule::Invite, Kind::Game) if matches!(points, Points::Dummy(_)) => "Limit raise",
+            ("Natural" | "", Rule::Invite, Kind::Game) if matches!(points, Points::Shcp(_)) => "Limit raise",
             ("Natural" | "", Rule::Invite, Kind::Game) => "Game invite",
             ("Natural" | "", Rule::Invite, _) => "Slam invite",
             ("Natural" | "", _, Kind::Game) => "Game",

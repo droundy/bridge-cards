@@ -24,7 +24,8 @@
 //! the new suit responses to a major, which explore.  So SAYC's limit raise
 //! of a major and its natural notrump responses are not written here, and
 //! the single raise is a limit bid, whose most points the rules derive.
-//! Raises count dummy points (`shcp`), as the booklet does.
+//! Raises count suit high card points in the raised suit (`shcp_in`), as
+//! the booklet does.
 //!
 //! Where the table still differs from the booklet:
 //!
@@ -928,12 +929,12 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                 &format!("{after}2N$"),
                 "4+ card support",
                 Forcing::GameForcing,
-                [fit(MIN.with_dummy(opening, 13).min_len(opening, 4), MAX)],
+                [fit(MIN.with_shcp_in(opening, 13).min_len(opening, 4), MAX)],
             );
             // The booklet's 4M is "usually" five trumps and a singleton or
             // void with fewer than 10 HCP; here it is always that, and short
-            // of Jacoby's dummy points.
-            let preempt = MAX.with_hcp(9).with_dummy(opening, 12);
+            // of Jacoby's suit high card points.
+            let preempt = MAX.with_hcp(9).with_shcp_in(opening, 12);
             s.add(
                 "Preemptive raise",
                 &format!("{after}4{o}$"),
@@ -961,8 +962,8 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                     "3+ card support",
                     Forcing::Passable,
                     [fit(
-                        MIN.with_dummy(opening, 10).min_len(opening, 3),
-                        MAX.with_dummy(opening, 12),
+                        MIN.with_shcp_in(opening, 10).min_len(opening, 3),
+                        MAX.with_shcp_in(opening, 12),
                     )],
                 );
             }
@@ -976,7 +977,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                 &format!("{after}2{o}$"),
                 "3+ card support",
                 Forcing::Passable,
-                [fit(MIN.with_dummy(opening, 6).min_len(opening, 3), MAX).limit()],
+                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, 3), MAX).limit()],
             );
             // It denies four spades, which bid 1S over 1H.  Two over one's
             // forcing 1NT explores, after the new suits, as before.
@@ -1034,8 +1035,8 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                 shown,
                 Forcing::Passable,
                 [fit(
-                    MIN.with_dummy(opening, 10).min_len(opening, support),
-                    MAX.with_dummy(opening, 12),
+                    MIN.with_shcp_in(opening, 10).min_len(opening, support),
+                    MAX.with_shcp_in(opening, 12),
                 )],
             );
             s.add(
@@ -1043,7 +1044,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                 &format!("{after}2{o}$"),
                 shown,
                 Forcing::Passable,
-                [fit(MIN.with_dummy(opening, 6).min_len(opening, support), MAX).limit()],
+                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, support), MAX).limit()],
             );
             // Up to the strength of a new suit at the two level, which in
             // two over one is a game force.
@@ -1147,10 +1148,10 @@ fn after_takeout_double(s: &mut Sheet) {
                 &format!("{after}2N$"),
                 shown,
                 Forcing::Forcing,
-                [fit(MIN.with_dummy(opening, 10).min_len(opening, support), MAX)],
+                [fit(MIN.with_shcp_in(opening, 10).min_len(opening, support), MAX)],
             );
             if is_major(opening) {
-                let preempt = MAX.with_hcp(9).with_dummy(opening, 12);
+                let preempt = MAX.with_hcp(9).with_shcp_in(opening, 12);
                 s.add(
                     "Preemptive raise",
                     &format!("{after}4{o}$"),
@@ -1165,7 +1166,7 @@ fn after_takeout_double(s: &mut Sheet) {
                 &format!("{after}3{o}$"),
                 more,
                 Forcing::Passable,
-                [fit(MIN.min_len(opening, support + 1), MAX.with_dummy(opening, 9))],
+                [fit(MIN.min_len(opening, support + 1), MAX.with_shcp_in(opening, 9))],
             );
         };
         let single_raise = |s: &mut Sheet| {
@@ -1174,7 +1175,7 @@ fn after_takeout_double(s: &mut Sheet) {
                 &format!("{after}2{o}$"),
                 shown,
                 Forcing::Passable,
-                [fit(MIN.with_dummy(opening, 6).min_len(opening, support), MAX).limit()],
+                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, support), MAX).limit()],
             );
         };
         // As without the double, a major is raised before a new suit, but a

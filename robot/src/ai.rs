@@ -765,7 +765,7 @@ impl Fit {
         }
         format_as!(HTML,
             ValueRange::new(self.min.hcp, self.max.hcp, HandValuation::MAX.hcp, "hcp") ""
-            ValueRange::new(self.min.shcp2 / 2, self.max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp") ""
+            ValueRange::new(self.min.shcp2 / 2, self.max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp in the longest suit") ""
             ValueRange::new(self.min.lhcp, self.max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
             ValueRange::new(self.min.aces, self.max.aces, HandValuation::MAX.aces, "aces") ""
             ValueRange::new(self.min.kings, self.max.kings, HandValuation::MAX.kings, "kings") ""
@@ -960,14 +960,14 @@ impl ValueRange {
     }
 }
 
-/// The length, dummy points, hcp in suit, hcp outside suit, control and key
+/// The length, suit high card points, hcp in suit, hcp outside suit, control and key
 /// card ranges for every suit.
 fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
     // The counts of a suit, in the order that they are written.
     let counts = |v: &HandValuation, s: Suit| {
         [
             v.length[s],
-            v.dummy[s],
+            v.shcp_in[s],
             v.hcp_in_suit[s],
             v.hcp_outside_suit[s],
             v.first_round_control[s],
@@ -981,7 +981,7 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
     // The most of each, and what its name says before and after the suit.
     const NAMES: [(u8, &str, &str); 10] = [
         (13, "", ""),
-        (40, "dummy points supporting ", ""),
+        (40, "shcp in ", ""),
         (10, "hcp in ", ""),
         (30, "hcp outside", ""),
         (1, "first-round control of ", ""),
@@ -1552,7 +1552,7 @@ impl Convention {
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
                 ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp") ""
+                ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp in the longest suit") ""
                 ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
                 suit_ranges(min, max)
                 ""
@@ -1626,7 +1626,7 @@ impl Convention {
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
                     ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                    ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp") ""
+                    ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp in the longest suit") ""
                     ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
                     suit_ranges(&min, &max) ""
                     reason.text()
@@ -3130,7 +3130,7 @@ impl Convention {
                 // Partner has forced to game, so opener may not pass.  The
                 // natural game bids would ask opener for 26 points of their
                 // own, since they count only the high card points that a
-                // raise has shown, and this one shows dummy points.
+                // raise has shown, and this one shows suit high card points.
                 sheets.add(Convention::Simple {
                     the_name: "Game after a splinter",
                     auctions: Auctions::new([&format!(
@@ -3168,7 +3168,7 @@ impl Convention {
                 auctions: Auctions::new([&format!("^(P )*1{:?} [PX] 2N$", opening)]).unwrap(),
                 the_description: format_as!(HTML, ""),
                 max,
-                min: min_jacoby.with_dummy(opening, 13),
+                min: min_jacoby.with_shcp_in(opening, 13),
                 forcing: Forcing::GameForcing,
             });
             // Likewise, opener bids game over Jacoby 2NT.
@@ -4054,10 +4054,10 @@ fn sayc_raises_a_major_as_the_booklet_says() {
             Suit(2, Diamonds),
         ),
         ("S KJ43 H 32 D AK3 C Q432", NT(2), NT(2)),
-        // Twelve dummy points with three trumps is too strong for SAYC's
+        // Twelve suit high card points with three trumps is too strong for SAYC's
         // limit raise, but not for two over one's.
         ("S KJ4 H 432 D AK3 C J543", Suit(2, Clubs), Suit(3, Spades)),
-        // Raises count dummy points, but with three trumps a doubleton adds
+        // Raises count suit high card points, so with three trumps a doubleton adds
         // only ½, so twelve high card points stay twelve.
         ("S KJ4 H 32 D AK3 C J5432", Suit(2, Clubs), Suit(3, Spades)),
     ] {
@@ -5047,7 +5047,8 @@ fn sayc_jumps_to_three_and_four_of_a_major_as_the_booklet_says() {
             // Opener bids the slam that is sure opposite 16, and otherwise
             // game, after which responder bids the slam that is sure.  With
             // two trumps, a doubleton queen among them, opener has more high
-            // card points than dummy points, so the slam is in notrump.
+            // card points than suit high card points in spades, so the slam is in
+            // notrump.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass],
                 "S Q2 H AQ3 D KJ54 C AJ43",

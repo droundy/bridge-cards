@@ -18,7 +18,7 @@ fn whole_counts(values: &HandValuation) -> [u8; 6] {
 fn suit_counts(values: &HandValuation, suit: Suit) -> [u8; 11] {
     [
         values.length[suit],
-        values.dummy[suit],
+        values.shcp_in[suit],
         values.hcp_in_suit[suit],
         values.hcp_outside_suit[suit],
         values.unprotected_in_suit[suit],
@@ -59,7 +59,7 @@ fn moved(values: &HandValuation, to: &[usize; 4]) -> HandValuation {
     for (from, &to) in Suit::ALL.into_iter().zip(to) {
         let to = Suit::ALL[to];
         moved.length[to] = values.length[from];
-        moved.dummy[to] = values.dummy[from];
+        moved.shcp_in[to] = values.shcp_in[from];
         moved.hcp_in_suit[to] = values.hcp_in_suit[from];
         moved.hcp_outside_suit[to] = values.hcp_outside_suit[from];
         moved.unprotected_in_suit[to] = values.unprotected_in_suit[from];

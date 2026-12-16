@@ -403,6 +403,19 @@ impl<C> GameState<C> {
         }
     }
 
+    /// The suit high card points of `cards`, the hand of `seat`, as "14 SHCP
+    /// in ♥", in the suit its side most likely plays in: the trumps once its
+    /// side has the contract in a suit, and otherwise its longest suit (the
+    /// higher of two as long).
+    pub fn shcp_text(&self, seat: Seat, cards: Cards) -> display_as::FormattedString<HTML> {
+        let values = cards.values();
+        let ours = self.find_declarer().is_some_and(|declarer| declarer == seat || declarer == seat.next().next());
+        let suit = self.trump().filter(|_| ours).unwrap_or_else(|| {
+            bridge_deck::Suit::ALL.into_iter().max_by_key(|&suit| (values.length[suit], suit as u8)).unwrap()
+        });
+        display_as::format_as!(HTML, values.shcp_in[suit] " SHCP in " suit)
+    }
+
     /// The trump suit of the contract, if there is one.
     pub fn trump(&self) -> Option<bridge_deck::Suit> {
         match self.highest_contract_bid() {
@@ -844,19 +857,13 @@ pub struct PlayableHand {
 #[with_template("[%" "%]" "hand.html")]
 impl DisplayAs<HTML> for PlayableHand {}
 
-/// The short-suit points of `cards` (`HandValuation::shcp2` halved), rounded
-/// down to whole points, as players count them.
-pub fn shcp_text(cards: Cards) -> String {
-    (cards.values().shcp2 / 2).to_string()
-}
-
 impl PlayableHand {
+    /// The cards the hand was dealt, as far as the viewer counts them.
+    pub fn cards(&self) -> Cards {
+        self.hand + self.played_already
+    }
     pub fn hcp(&self) -> usize {
         (self.hand + self.played_already).high_card_points()
-    }
-    /// The short-suit points, rounded down to whole points.
-    pub fn shcp(&self) -> String {
-        shcp_text(self.hand + self.played_already)
     }
     pub fn lhcp(&self) -> usize {
         (self.hand + self.played_already).high_card_points()

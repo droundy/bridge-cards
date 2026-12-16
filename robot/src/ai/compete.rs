@@ -459,7 +459,7 @@ impl Situation {
         for &what in held {
             match what {
                 Held::Points => {
-                    let none = min.hcp == 0 && min.lhcp == 0 && min.shcp2 == 0 && Suit::ALL.iter().all(|&suit| min.dummy[suit] == 0);
+                    let none = min.hcp == 0 && min.lhcp == 0 && min.shcp2 == 0 && Suit::ALL.iter().all(|&suit| min.shcp_in[suit] == 0);
                     let counts = [(min.hcp, &mut max.hcp), (min.lhcp, &mut max.lhcp), (min.shcp2, &mut max.shcp2)];
                     for (promised, most) in counts {
                         if promised > 0 {
@@ -467,8 +467,8 @@ impl Situation {
                         }
                     }
                     for suit in Suit::ALL {
-                        if min.dummy[suit] > 0 {
-                            max.dummy[suit] = min.dummy[suit];
+                        if min.shcp_in[suit] > 0 {
+                            max.shcp_in[suit] = min.shcp_in[suit];
                         }
                     }
                     if none {
@@ -1083,7 +1083,7 @@ impl Situation {
     /// number of points of any count.  Only then does the judgement expect
     /// them to double a game of ours that fails.
     fn opponents_have_shown_strength(&self) -> bool {
-        [&self.shown[0], &self.shown[2]].iter().any(|(min, _)| min.hcp > 0 || min.lhcp > 0 || min.shcp2 > 0 || Suit::ALL.iter().any(|&suit| min.dummy[suit] > 0))
+        [&self.shown[0], &self.shown[2]].iter().any(|(min, _)| min.hcp > 0 || min.lhcp > 0 || min.shcp2 > 0 || Suit::ALL.iter().any(|&suit| min.shcp_in[suit] > 0))
     }
 
     /// The fewest cards with which the judgement bids `suit`: six, or enough

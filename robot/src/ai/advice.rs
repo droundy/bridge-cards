@@ -32,8 +32,7 @@ mod contracts;
 
 const HCP: Word = Word::noun("high card point", "high card points");
 const LHCP: Word = Word::noun("long high card point", "long high card points");
-const SHCP: Word = Word::noun("short high card point", "short high card points");
-const DUMMY: Word = Word::noun("dummy point", "dummy points");
+const SHCP: Word = Word::noun("suit high card point", "suit high card points");
 const LOSER: Word = Word::noun("loser", "losers");
 const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
@@ -174,7 +173,7 @@ impl Convention {
             .iter()
             .filter_map(|&(who, offset)| self.what_was_shown(history, who, offset))
             .collect();
-        situation.push(hand_summary(&hand));
+        situation.push(hand_summary(&hand, &partner.min));
         situation.extend(contracts::together(&hand, &partner));
 
         let mut bids = history.to_vec();
@@ -440,12 +439,12 @@ struct Shown {
 
 impl Shown {
     /// The range partner has shown on `m`.  Points count whichever kind they
-    /// promised, long or dummy points too, as the contract rules do.
+    /// promised, long or suit high card points too, as the contract rules do.
     fn range(&self, m: Measure) -> (u8, u8) {
         match m {
             Measure::Hcp => (
                 most_points(&self.min).0,
-                Suit::ALL.into_iter().fold(self.max.hcp.min(self.max.lhcp).min(self.max.shcp2 / 2), |most, suit| most.min(self.max.dummy[suit])),
+                Suit::ALL.into_iter().fold(self.max.hcp.min(self.max.lhcp).min(self.max.shcp2 / 2), |most, suit| most.min(self.max.shcp_in[suit])),
             ),
             _ => (m.of(&self.min), m.of(&self.max)),
         }
@@ -693,8 +692,8 @@ pub(super) enum Measure {
     Hcp,
     Lhcp,
     Shcp,
-    /// Dummy points, with the suit as trumps.
-    Dummy(Suit),
+    /// Suit high card points in the suit.
+    ShcpIn(Suit),
     Losers,
     Aces,
     Kings,
@@ -729,7 +728,7 @@ impl Measure {
                 .iter()
                 .copied(),
             )
-            .chain(suits().map(Measure::Dummy))
+            .chain(suits().map(Measure::ShcpIn))
             .chain(suits().map(Measure::HcpIn))
             .chain(suits().map(Measure::HcpOutside))
             .chain(suits().map(Measure::FirstRound))
@@ -746,7 +745,7 @@ impl Measure {
             Measure::Lhcp => v.lhcp,
             // Whole points, rounded down, as bounds compare them.
             Measure::Shcp => v.shcp2 / 2,
-            Measure::Dummy(suit) => v.dummy[suit],
+            Measure::ShcpIn(suit) => v.shcp_in[suit],
             Measure::Losers => v.nltc2,
             Measure::Aces => v.aces,
             Measure::Kings => v.kings,
@@ -792,8 +791,8 @@ impl Measure {
             },
             Measure::Hcp => HCP.into(),
             Measure::Lhcp => LHCP.into(),
-            Measure::Shcp => SHCP.into(),
-            Measure::Dummy(s) => Text::from(DUMMY) + "supporting" + suit(s),
+            Measure::Shcp => Text::from(SHCP) + "in the longest suit",
+            Measure::ShcpIn(s) => Text::from(SHCP) + "in" + suit(s),
             Measure::Losers => LOSER.into(),
             Measure::Aces => ACE.into(),
             Measure::Kings => KING.into(),
@@ -818,7 +817,7 @@ impl Measure {
     }
     /// Is this one of the ways of counting the strength of the whole hand?
     fn is_points(self) -> bool {
-        matches!(self, Measure::Hcp | Measure::Lhcp | Measure::Shcp | Measure::Dummy(_))
+        matches!(self, Measure::Hcp | Measure::Lhcp | Measure::Shcp | Measure::ShcpIn(_))
     }
     /// How much one card or point of this measure counts when looking for
     /// the bid that the hand comes closest to.
@@ -1218,8 +1217,8 @@ fn partner_holds(situation: &compete::Situation, hand: &super::Hand, call: Bid) 
 /// The most points that `least` promises in any count, and that count: plain
 /// high card points where two promise as many.
 fn most_points(least: &HandValuation) -> (u8, Measure) {
-    let dummy = Suit::ALL.into_iter().rev().map(Measure::Dummy);
-    dummy
+    let in_suits = Suit::ALL.into_iter().rev().map(Measure::ShcpIn);
+    in_suits
         .chain([Measure::Shcp, Measure::Lhcp, Measure::Hcp])
         .map(|count| (count.of(least), count))
         .max_by_key(|&(points, _)| points)
@@ -1379,10 +1378,10 @@ impl Need {
 /// Where the hand sits in the range of the first point count the bounds
 /// limit on both sides, when it is near one end.
 fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation) -> Option<Text> {
-    let dummy = Suit::ALL.into_iter().rev().map(Measure::Dummy);
+    let in_suits = Suit::ALL.into_iter().rev().map(Measure::ShcpIn);
     let m = [Measure::Hcp, Measure::Lhcp, Measure::Shcp]
         .into_iter()
-        .chain(dummy)
+        .chain(in_suits)
         .find(|m| m.of(min) > 0 && m.of(max) < m.limit())?;
     let (lo, hi, have) = (m.of(min), m.of(max), m.of(hand));
     let third = hi.saturating_sub(lo) / 3;
@@ -1398,17 +1397,28 @@ fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation
     )
 }
 
-/// The hand's point counts and shape.
-fn hand_summary(hand: &HandValuation) -> Text {
+/// The suit our side most likely plays in, as far as `hand` and what
+/// partner has promised, `partner`, tell: the one with the most cards
+/// between them, then the one with the most in the hand, then the higher.
+fn likely_trumps(hand: &HandValuation, partner: &HandValuation) -> Suit {
+    Suit::ALL.into_iter().max_by_key(|&suit| (hand.length[suit] + partner.length[suit], hand.length[suit], suit as u8)).unwrap()
+}
+
+/// The hand's point counts and shape, with its suit high card points in the
+/// suit we most likely play in.
+fn hand_summary(hand: &HandValuation, partner: &HandValuation) -> Text {
     let s = |suit: Suit| Text::from(Length(hand.length[suit], suit));
+    let trumps = likely_trumps(hand, partner);
     use Suit::*;
     Text::from("Your hand:")
         + hand.hcp
         + "HCP,"
         + hand.lhcp
         + "LHCP and"
-        + hand.shcp2 / 2
-        + "SHCP, with"
+        + hand.shcp_in[trumps]
+        + "SHCP in"
+        + trumps
+        + ", with"
         + s(Spades)
         + s(Hearts)
         + s(Diamonds)
@@ -1443,13 +1453,13 @@ fn advice_after_a_one_spade_opening() {
         "S Q32 H KJ4 D J543 C 654",
         expect![[r#"
             Partner opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 7 HCP, 7 LHCP and 7 SHCP, with 3♠ 3♥ 4♦ 3♣.
+            Your hand: 7 HCP, 7 LHCP and 7 SHCP in spades, with 3♠ 3♥ 4♦ 3♣.
             Together you have 20–28 high card points and 8+ spades.
             You should bid, since a pass would show at most 5 high card points (you have 7).
-            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–9 dummy points supporting spades. Your 7 dummy points supporting spades are near the bottom of that range.
+            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–9 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 3+ spades and 6+ high card points, so they can bid it with 19+ high card points.
-            ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ dummy points supporting spades (you have 7).
-            ♠ 3♠ Limit raise (invites 4♠): needs 10–11 dummy points supporting spades (you have 7).
+            ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ suit high card points in spades (you have 7).
+            ♠ 3♠ Limit raise (invites 4♠): needs 10–11 suit high card points in spades (you have 7).
             ♦ 2♦ Two-level response (New suit): needs 10+ high card points (you have 7).
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 6+ high card points, so they can bid it with 19+ high card points.
             NT 1NT Response (No fit and no suit to bid): also fits, but the system prefers 2♠.
@@ -1460,11 +1470,11 @@ fn advice_after_a_one_spade_opening() {
         "S 32 H 5432 D 432 C 5432",
         expect![[r#"
             Partner opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 0 HCP, 0 LHCP and 1 SHCP, with 2♠ 4♥ 3♦ 4♣.
+            Your hand: 0 HCP, 0 LHCP and 0 SHCP in spades, with 2♠ 4♥ 3♦ 4♣.
             Together you have 13–21 high card points.
             Suggested: Pass Response pass. It shows at most 5 high card points.
-            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–9 dummy points supporting spades (you have 0).
-            ♠ 3♠ Limit raise (invites 4♠): needs 3+ spades (you have 2) and 10–11 dummy points supporting spades (you have 0).
+            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–9 suit high card points in spades (you have 0).
+            ♠ 3♠ Limit raise (invites 4♠): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
             ♥ 2♥ Two-level response (New suit): needs 5+ hearts (you have 4) and 10+ high card points (you have 0).
             NT 1NT Response (No fit and no suit to bid): needs 6–9 high card points (you have 0).
             Other 2♣ Two-level response: needs 10+ high card points (you have 0)."#]],
@@ -1480,7 +1490,7 @@ fn advice_after_one_notrump() {
         "S KJ32 H Q432 D 32 C 432",
         expect![[r#"
             Partner opened 1NT, showing a balanced hand and 15–17 high card points.
-            Your hand: 6 HCP, 6 LHCP and 7 SHCP, with 4♠ 4♥ 2♦ 3♣.
+            Your hand: 6 HCP, 6 LHCP and 7 SHCP in spades, with 4♠ 4♥ 2♦ 3♣.
             Together you have 21–23 high card points.
             Suggested: Pass Response pass (Too weak to invite). It shows at most 7 high card points.
             ♠ 2♥ Jacoby transfer (5+ spades): needs 5+ spades (you have 4).
@@ -1527,7 +1537,7 @@ fn advice_on_a_rebid_after_one_notrump() {
         expect![[r#"
             Partner bid 1NT, showing at most 3 spades and 6–9 high card points.
             You opened 1♥, showing 5+ hearts and 13–21 long high card points.
-            Your hand: 19 HCP, 20 LHCP and 20 SHCP, with 2♠ 5♥ 3♦ 3♣.
+            Your hand: 19 HCP, 20 LHCP and 20 SHCP in hearts, with 2♠ 5♥ 3♦ 3♣.
             Together you have 25–28 high card points.
             Suggested: 2NT Rebid (Balanced, 18-19 hcp). It shows a balanced hand and 18–19 high card points. Your 19 high card points are near the top of that range.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 3+ hearts. Bidding 2NT shows more than you have so far: partner then knows you have 5+ hearts and 18+ high card points, so they can bid it with 3+ hearts and 7+ high card points.
@@ -1553,7 +1563,7 @@ fn advice_in_competition() {
         expect![[r#"
             Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
-            Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
+            Your hand: 7 HCP, 7 LHCP and 8 SHCP in hearts, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
             Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
@@ -1620,14 +1630,14 @@ fn advice_names_four_of_a_major_as_the_game() {
         "S A32 H KQ54 D AQ3 C K32",
         expect![[r#"
             Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
-            Your hand: 18 HCP, 18 LHCP and 18 SHCP, with 3♠ 4♥ 3♦ 3♣.
+            Your hand: 18 HCP, 18 LHCP and 18 SHCP in hearts, with 3♠ 4♥ 3♦ 3♣.
             Together you have 31+ high card points and 9+ hearts.
             You should bid, since a pass would show at most 5 high card points (you have 18).
-            Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ dummy points supporting hearts. It commits you both to game.
+            Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ suit high card points in hearts. It commits you both to game.
             ♠ 1♠ Response (4+ spades): needs 4+ spades (you have 3).
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; you have that between you.
             ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 4+ hearts and 13+ high card points, so they can bid it with 20+ high card points.
-            ♥ 3♥ Limit raise (invites 4♥): needs 10–11 dummy points supporting hearts (you have 18).
+            ♥ 3♥ Limit raise (invites 4♥): needs 10–11 suit high card points in hearts (you have 18).
             ♦ 2♦ Two-level response (New suit): needs 4+ diamonds (you have 3).
             NT 3NT game: needs 25+ high card points between you; you have that between you.
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 13+ high card points, so they can bid it with 20+ high card points.
@@ -1718,7 +1728,7 @@ fn advice_on_a_judged_raise() {
         expect![[r#"
             Partner bid 3♥, showing 6+ hearts and 7–14 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 14 HCP, 15 LHCP and 16 SHCP, with 5♠ 4♥ 3♦ 1♣.
+            Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
             Together you have 21–28 high card points and 10+ hearts.
             You should bid: if you passed, partner's 3♥ would make about 99%.
             Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
@@ -1780,7 +1790,7 @@ fn advice_on_a_judged_notrump() {
         expect![[r#"
             Partner opened 1♦, showing at most 4 spades, at most 4 hearts, 3+ diamonds and 13–21 long high card points.
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
-            Your hand: 13 HCP, 14 LHCP and 14 SHCP, with 5♠ 2♥ 3♦ 3♣.
+            Your hand: 13 HCP, 14 LHCP and 13 SHCP in diamonds, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
             Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%.

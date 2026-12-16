@@ -742,12 +742,12 @@ impl Cards {
         let void = lanes_at_least(lengths, 1) ^ LANES;
         let singleton = lanes_at_least(lengths, 1) & (lanes_at_least(lengths, 2) ^ LANES);
         let first = aces | void;
-        // The dummy points supporting a suit: those of `shcp2` with no short
-        // points in it, and each side suit's 1 less for each trump fewer than
-        // four.
+        // The suit high card points in a suit: those of `shcp2` with no
+        // short points in it, and each other suit's 1 less for each card
+        // fewer than four in it.
         let (base, short) = (hcp as usize + sum_lanes(protected), shortage_lanes(lengths, 3));
         let lane = |lanes: u64, k: usize| ((lanes >> (16 * k)) & 0xffff) as usize;
-        let dummy = |trumps: usize| {
+        let in_suit = |trumps: usize| {
             let fewer = 2 * 4usize.saturating_sub(lane(lengths, trumps));
             let side: usize = (0..4).filter(|&k| k != trumps).map(|k| (3 * lane(short, k)).saturating_sub(fewer)).sum();
             ((base + side) / 2) as u8
@@ -755,7 +755,7 @@ impl Cards {
         HandValuation {
             hcp,
             shcp2: (hcp as usize + sum_lanes(protected) + 3 * sum_lanes(shortage_lanes(lengths, 3))) as u8,
-            dummy: PerSuit::new([dummy(0), dummy(1), dummy(2), dummy(3)]),
+            shcp_in: PerSuit::new([in_suit(0), in_suit(1), in_suit(2), in_suit(3)]),
             nltc2: self.new_losing_trick_count2(lengths) as u8,
             aces: sum_lanes(aces) as u8,
             kings: sum_lanes(kings) as u8,
@@ -830,7 +830,7 @@ fn values_by_definition(cards: Cards) -> HandValuation {
             .filter(|&suit| suit != trumps)
             .map(|suit| (3 * 3u8.saturating_sub(v.length[suit])).saturating_sub(fewer))
             .sum();
-        v.dummy[trumps] = (v.hcp + protected + side) / 2;
+        v.shcp_in[trumps] = (v.hcp + protected + side) / 2;
     }
     v.nltc2 = nltc2;
     v
@@ -841,6 +841,12 @@ fn check_point_counts(cards: Cards) {
     let want = values_by_definition(cards);
     assert_eq!(want, cards.values(), "{cards:?}");
     assert_eq!(want.hcp as usize, cards.high_card_points(), "{cards:?}");
+    // In the longest suit of a hand, which has four or more, nothing is
+    // taken off.
+    if cards.len() == 13 {
+        let longest = Suit::ALL.into_iter().max_by_key(|&suit| want.length[suit]).unwrap();
+        assert_eq!(want.shcp2 / 2, want.shcp_in[longest], "{cards:?}");
+    }
     assert_eq!(
         want.shcp2 as usize,
         cards.high_card_points() + cards.protected_high_card_points() + 3 * cards.short_card_points(),
@@ -1274,20 +1280,23 @@ pub struct HandValuation {
     pub hcp: u8,
     /// The high card points + long card points
     pub lhcp: u8,
-    /// Twice the short-suit points: the high card points, less half of
-    /// those that are not protected (`unprotected_in_suit`), and 1½ for each
-    /// card short of three in a suit (a doubleton 1½, a singleton 3, a void
-    /// 4½).  Doubled so that it is a whole number, as `nltc2` is; bounds
-    /// compare it, and players count it, rounded down to whole points.  More than
-    /// the usual dummy points for short suits, and half the usual discount
-    /// for unprotected honours, as the points formula's own points of a hand
-    /// count them.
+    /// Twice the suit high card points in the longest suit (`shcp_in`, with
+    /// the half kept): the high card points, less half of those that are not
+    /// protected (`unprotected_in_suit`), and 1½ for each card short of three
+    /// in a suit (a doubleton 1½, a singleton 3, a void 4½).  A suit of four
+    /// or more takes nothing off, so this is the same in any such suit.
+    /// Doubled so that it is a whole number, as `nltc2` is; bounds compare
+    /// it, and players count it, rounded down to whole points.
     pub shcp2: u8,
-    /// The dummy points supporting each suit, with it as trumps: the
-    /// short-suit points (`shcp2`) with no short points in that suit, and
-    /// those of each side suit 1 less for each trump fewer than four, never
-    /// below none; in whole points, rounded down.
-    pub dummy: PerSuit<u8>,
+    /// The suit high card points (SHCP) in each suit, for playing with it as
+    /// trumps, as dummy or declarer: the high card points, less half of those
+    /// that are not protected, and for each other suit 1½ for each card short
+    /// of three, less 1 for each card fewer than four in this suit, never
+    /// below none (`shcp2` counts them all).  More than the usual dummy points
+    /// for short suits, and half the usual discount for unprotected honours,
+    /// as the points formula's own points of a hand count them.  In whole
+    /// points, rounded down.
+    pub shcp_in: PerSuit<u8>,
     /// Twice the New Losing Trick Count
     pub nltc2: u8,
     /// The number of aces
@@ -1330,7 +1339,7 @@ impl HandValuation {
         hcp: 37,
         lhcp: 37,
         shcp2: 80,
-        dummy: PerSuit { internal: [40; 4] },
+        shcp_in: PerSuit { internal: [40; 4] },
         nltc2: 28,
         aces: 4,
         kings: 4,
@@ -1350,7 +1359,7 @@ impl HandValuation {
         hcp: 0,
         lhcp: 0,
         shcp2: 0,
-        dummy: PerSuit { internal: [0; 4] },
+        shcp_in: PerSuit { internal: [0; 4] },
         nltc2: 0,
         aces: 0,
         kings: 0,
@@ -1371,14 +1380,14 @@ impl HandValuation {
     pub fn within(self, min: HandValuation, max: HandValuation) -> bool {
         !self.exceeds(max) && !min.exceeds(self)
     }
-    /// Am I greater than or equal on any parameter?  The short-suit points
-    /// compare as whole points, rounded down, so that a bound of 12 holds 12½.
+    /// Am I greater than or equal on any parameter?  The suit high card
+    /// points in the longest suit compare as whole points, rounded down, so that a bound of 12 holds 12½.
     #[inline]
     pub fn exceeds(self, upper: HandValuation) -> bool {
         self.hcp > upper.hcp
             || self.lhcp > upper.lhcp
             || self.shcp2 / 2 > upper.shcp2 / 2
-            || self.dummy.exceeds(upper.dummy)
+            || self.shcp_in.exceeds(upper.shcp_in)
             || self.nltc2 > upper.nltc2
             || self.aces > upper.aces
             || self.kings > upper.kings
@@ -1401,7 +1410,7 @@ impl HandValuation {
             hcp: min(self.hcp, other.hcp),
             lhcp: min(self.lhcp, other.lhcp),
             shcp2: min(self.shcp2, other.shcp2),
-            dummy: self.dummy.min_with(other.dummy),
+            shcp_in: self.shcp_in.min_with(other.shcp_in),
             nltc2: min(self.nltc2, other.nltc2),
             aces: min(self.aces, other.aces),
             kings: min(self.kings, other.kings),
@@ -1425,7 +1434,7 @@ impl HandValuation {
             hcp: max(self.hcp, other.hcp),
             lhcp: max(self.lhcp, other.lhcp),
             shcp2: max(self.shcp2, other.shcp2),
-            dummy: self.dummy.max_with(other.dummy),
+            shcp_in: self.shcp_in.max_with(other.shcp_in),
             nltc2: max(self.nltc2, other.nltc2),
             aces: max(self.aces, other.aces),
             kings: max(self.kings, other.kings),
@@ -1446,19 +1455,20 @@ impl HandValuation {
         self.hcp = hcp;
         self
     }
-    /// Modify self to have `shcp` short-suit points, a whole number of
-    /// them (`shcp2` is twice that)
+    /// Modify self to have `shcp` suit high card points in the longest suit,
+    /// a whole number of them (`shcp2` is twice that)
     pub fn with_shcp(mut self, shcp: u8) -> Self {
         self.shcp2 = 2 * shcp;
         self
     }
 
-    /// Modify self to have `points` dummy points supporting `trumps`
-    pub fn with_dummy(mut self, trumps: Suit, points: u8) -> Self {
-        self.dummy[trumps] = points;
+    /// Modify self to have `points` suit high card points in `trumps`
+    pub fn with_shcp_in(mut self, trumps: Suit, points: u8) -> Self {
+        self.shcp_in[trumps] = points;
         self
     }
-    /// The short-suit points, which may end in a half: `shcp2` halved
+    /// The suit high card points in the longest suit, which may end in a
+    /// half: `shcp2` halved
     pub fn shcp(self) -> f64 {
         f64::from(self.shcp2) / 2.0
     }
@@ -1630,19 +1640,19 @@ fn short_suit_points_count_short_suits_at_one_and_a_half_and_half_of_unprotected
 }
 
 #[test]
-fn dummy_points_count_no_short_points_in_trumps_and_fewer_with_fewer_trumps() {
+fn suit_high_card_points_count_no_short_points_in_trumps_and_fewer_with_fewer_trumps() {
     // 17 high card points, all protected, with doubletons in spades and hearts.
     let hand: Cards = "S A2 H 32 D K32 C AKQJ32".parse().unwrap();
     let v = hand.values();
     assert_eq!(20.0, v.shcp());
-    // Supporting hearts with two trumps, the spade doubleton counts 1½ less 2.
-    assert_eq!(17, v.dummy[Suit::Hearts]);
-    // Supporting clubs with six, both doubletons count.
-    assert_eq!(20, v.dummy[Suit::Clubs]);
-    // Supporting diamonds with three, each doubleton counts ½: 18.
-    assert_eq!(18, v.dummy[Suit::Diamonds]);
-    assert!(!v.exceeds(HandValuation::MAX.with_dummy(Suit::Hearts, 17)));
-    assert!(v.exceeds(HandValuation::MAX.with_dummy(Suit::Hearts, 16)));
+    // In hearts, with two of them, the spade doubleton counts 1½ less 2.
+    assert_eq!(17, v.shcp_in[Suit::Hearts]);
+    // In clubs, the longest suit, both doubletons count.
+    assert_eq!(20, v.shcp_in[Suit::Clubs]);
+    // In diamonds, with three, each doubleton counts ½: 18.
+    assert_eq!(18, v.shcp_in[Suit::Diamonds]);
+    assert!(!v.exceeds(HandValuation::MAX.with_shcp_in(Suit::Hearts, 17)));
+    assert!(v.exceeds(HandValuation::MAX.with_shcp_in(Suit::Hearts, 16)));
 }
 
 #[test]
