@@ -333,6 +333,14 @@ a third as much as with one in hcp, since the range has already counted
 them.  Partner's told points are worth slightly less than the seat's own
 (−0.06 to −0.13 a point, fitted apart), too little to count.
 
+**lhcp less ½ an unprotected point**, as AP takes it off (`fit_told_units`,
+`TOLD_UNITS=5`): at a suit it tells the count as much as lhcp (1.3925
+against 1.3922; 1.332 against 1.324 with no splinters), and its lines are
+0.6 lower, 30.2 and 33.8, so a range in it would need about ½ off rather
+than 1.  At notrump it tells less (0.484 against 0.508), as unprotected
+honours cost nothing at notrump double dummy, where the count does not take
+them off.  It would also change which hands open, which is not measured.
+
 **What the robot would count.**  For each slam, from the seat's hand and
 what partner's calls show (`Knowledge`, and the probable range of a judged
 bid): the count for people above, through the normal curve with widths 3¾

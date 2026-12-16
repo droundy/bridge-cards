@@ -1489,12 +1489,13 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
 }
 
 /// The units in which [`told_cases_in`] may tell partner's points.
-const UNITS: [&str; 5] = ["hcp", "lhcp", "shcp", "own AP", "own ASP"];
+const UNITS: [&str; 6] = ["hcp", "lhcp", "shcp", "own AP", "own ASP", "lhcp less half the unprotected"];
 
 /// Partner's points in one of [`UNITS`], rounded down: its high-card points,
 /// lhcp, shcp, its own abridge points at `strain` ([`super::own_count`]), or
 /// its own abridge slam points (high-card points, short suits and unprotected
-/// honours, as [`super::SLAM_WEIGHTS`] counts them).
+/// honours, as [`super::SLAM_WEIGHTS`] counts them), or its lhcp less ½ for
+/// each point of its unprotected honours.
 fn in_unit(hand: &HandValuation, strain: Option<Suit>, unit: usize) -> u8 {
     use super::Part;
     match unit {
@@ -1502,6 +1503,10 @@ fn in_unit(hand: &HandValuation, strain: Option<Suit>, unit: usize) -> u8 {
         1 => hand.lhcp,
         2 => hand.shcp,
         3 => super::own_count(hand, strain).floor() as u8,
+        5 => {
+            let unprotected: u8 = Suit::ALL.into_iter().map(|s| hand.unprotected_in_suit[s]).sum();
+            (f64::from(hand.lhcp) - f64::from(unprotected) / 2.0).floor() as u8
+        }
         _ => {
             let (_, slam) = super::parts_by(&super::SLAM_WEIGHTS, hand, hand, hand, strain, true);
             (f64::from(hand.hcp) + slam[Part::Short as usize] + slam[Part::Unprotected as usize]).floor() as u8
