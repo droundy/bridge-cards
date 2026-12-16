@@ -190,17 +190,13 @@ At a suit of ours, the count is
 - less ½ for each point of your honours outside trumps that is not
   protected;
 - less 1½ for each side suit that neither of you controls (count it as
-  uncontrolled until partner has shown its control).
+  uncontrolled until partner has shown its control);
+- plus 1 for each trump beyond eight that you know of (your trumps and the
+  least that partner has shown).
 
-It makes a small or a grand slam half the time at these counts, by the fit
-that you know (your trumps and the least that partner has shown); the chance
-moves by about a standard deviation for each 3¾ points at 12 tricks, and
-4¼ at 13:
-
-| | 8 trumps | 9 trumps | 10 or more |
-|---|---|---|---|
-| 12 tricks | 30½ | 29 | 28 |
-| 13 tricks | 34½ | 33 | 32 |
+A small slam makes half the time at **30**, and a grand at **34**; the
+chance moves by about a standard deviation for each 3¾ points at 12 tricks,
+and 4¼ at 13.
 
 At notrump, count your high-card points and the midpoint of partner's range
 (less 1 if it was in lhcp), less 1 for each suit in which neither of you has the ace: 12 tricks half the
@@ -219,7 +215,10 @@ value told equally often, in hcp and in lhcp):
 | At a suit | J |
 |---|---|
 | seeing partner's whole hand (the count above, parts refitted) | 1.43 |
-| this count | **1.356** |
+| this count, lines fixed at 30 and 34 | **1.359** |
+| the same, lines fitted by 8, 9 and 10+ trumps instead of a point a trump (30.4, 29.2, 28.2; 34.4, 33.1, 32.1) | 1.357 |
+| the same, lines fixed at 30½ and 34½ | 1.356 |
+| the same, lines fixed at 31 and 35 | 1.318 |
 | the same, splinters at ¾ and nothing taken off | 1.342 |
 | the same, nothing taken off for an lhcp range | 1.341 |
 | today's weights (partner's trumps beyond three, no discount) | 1.298 |
@@ -232,6 +231,10 @@ value told equally often, in hcp and in lhcp):
   with 8 trumps at 30.3 for ranges of 2 and 3 points, 30.5 for 5), and the
   low end's move (29.8, 29.3, 28.5).  Partner's mean in its range, given
   your hand, does no better than the midpoint.
+- **A point for each trump beyond eight** does what lines by fit did: fitted
+  by fit after it, the lines are flat (30.4, 30.2, 30.3 for 8, 9 and 10+),
+  and round lines below the fitted ones (30.3, 34.3) cost nothing, while
+  above them they cost (`score_round_slam_lines`).
 - **Partner's trumps beyond three** add nothing once the lines go by the fit
   that you know (+0.14 a trump freely fitted, +0.002 at ½).
 - **Opposite a splinter**, your honours in the suit are worth less, but by
@@ -330,6 +333,7 @@ game.  The search for thresholds is a coordinate search.
 | `true_ceilings` (`REDEAL_DATA`) | the best possible, by redealt opponents | a minute |
 | `fit_told_slam_parts` | partner told in ranges: every part fitted freely | a few minutes |
 | `score_told_human_counts` (`RANGE_WIDTH`, `SPLINTERS`) | partner told in ranges: round counts, lines fitted | a few minutes |
+| `score_round_slam_lines` | the count for people against round lines, a point a trump beyond eight | a few minutes |
 
 ## Heavy jobs
 

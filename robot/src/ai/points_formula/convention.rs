@@ -301,6 +301,10 @@ enum Model {
     /// No message: a probit in the parts of [`PARTS`] whose bits are set,
     /// with no chance for a slam that the quick losers forbid.
     Parts(u64),
+    /// No message: [`Case::parts`]' first, a count less 28, against fixed lines
+    /// for 12 and 13 tricks, with fixed widths, and no chance for a slam
+    /// that the quick losers forbid.
+    Lines([f64; 2], [f64; 2]),
 }
 
 /// What partner tells of its controls, beside a range of its part of the
@@ -597,7 +601,7 @@ impl Receiver {
         let rows = |which: usize| -> Vec<(Vec<(usize, f64)>, f64)> {
             cases.iter().zip(messages).filter(|(case, _)| through(case, which)).map(|(case, &m)| (problem.design(model, k, case, m), case.makes[which])).collect()
         };
-        if model == Model::Today {
+        if matches!(model, Model::Today | Model::Lines(..)) {
             return Receiver { model, k, twelve: vec![0.0], thirteen: vec![0.0] };
         }
         Receiver { model, k, twelve: fit(&rows(0), n), thirteen: fit(&rows(1), n) }
@@ -606,6 +610,10 @@ impl Receiver {
     fn chances(&self, problem: &Problem, case: &Case, message: usize) -> (f64, f64) {
         match self.model {
             Model::Today => return (case.today[0], case.today[1].min(case.today[0])),
+            Model::Lines(lines, widths) => {
+                let chance = |t: usize| if case.spare < 12 + t { 0.0 } else { normal((case.parts[0] + 28.0 - lines[t]) / widths[t]) };
+                return (chance(0), chance(1).min(chance(0)));
+            }
             Model::Human(_, true) | Model::Parts(_) => {
                 let (twelve, thirteen) = self.probit(problem, case, message);
                 return (if case.spare < 12 { 0.0 } else { twelve }, if case.spare < 13 { 0.0 } else { thirteen });
@@ -661,7 +669,7 @@ impl Problem {
             Model::Boxes(telling) => k + self.own.len() + 2 + usize::from(telling.count) + usize::from(telling.which) + usize::from(telling.second) + 2 * usize::from(telling.keys),
             Model::Sees(n) => 1 + self.own.len() + n,
             Model::Ceiling(set) => 1 + (set & first(self.rich_centres.len())).count_ones() as usize,
-            Model::Today => 1,
+            Model::Today | Model::Lines(..) => 1,
             Model::Human(set, _) => 1 + (set & first(HUMAN.len())).count_ones() as usize,
             Model::Parts(set) => 1 + set.count_ones() as usize,
             Model::Counted(controls) => k + 1 + self.own.len() + controls.features(&self.cases[0].split).len(),
@@ -676,7 +684,7 @@ impl Problem {
             Model::Boxes(telling) => std::iter::once((message, 1.0))
                 .chain(own.chain(own_controls(case)).chain(told_features(telling, case)).enumerate().map(|(j, x)| (k + j, x)))
                 .collect(),
-            Model::Today => vec![(0, 0.0)],
+            Model::Today | Model::Lines(..) => vec![(0, 0.0)],
             Model::Counted(controls) => std::iter::once((message, 1.0))
                 .chain(std::iter::once(case.split.own - 16.0).chain(own).chain(controls.features(&case.split)).enumerate().map(|(j, x)| (k + j, x)))
                 .collect(),
@@ -1442,7 +1450,7 @@ fn fit_slam_parts() {
 /// The parts of a count for slams when partner's hand is told only as the
 /// bidding tells it ([`told_cases`]), with what the seat could not know
 /// beside them, for reference.
-const TOLD: [&str; 21] = [
+const TOLD: [&str; 22] = [
     "points, partner's exact high-card points (reference)",
     "points, the midpoint of partner's range",
     "points, the low end of partner's range",
@@ -1464,6 +1472,7 @@ const TOLD: [&str; 21] = [
     "the seat's high-card points in partner's singletons and voids",
     "the seat's high-card points in partner's singletons and voids, but aces",
     "partner has a side singleton or void (a splinter)",
+    "trumps beyond eight, by the least told",
 ];
 
 /// Every case told each way the bidding might tell partner's hand: its
@@ -1542,6 +1551,7 @@ fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
                     short.iter().map(|&s| f64::from(case.mine.hcp_in_suit[s])).sum(),
                     short.iter().map(|&s| f64::from(case.mine.hcp_in_suit[s]) - 4.0 * f64::from(case.mine.ace_in_suit[s])).sum(),
                     flag(!short.is_empty()),
+                    f64::from(told_fit.saturating_sub(8)),
                 ];
                 out.push(told);
             }
@@ -1740,6 +1750,57 @@ fn score_told_human_counts() {
                     1.0 / receiver.twelve[1],
                     1.0 / receiver.thirteen[1]
                 );
+            }
+        }
+    }
+}
+
+/// The human count at a suit ([`score_told_human_counts`]: splinters at
+/// full rate less half the seat's honours but aces there, an lhcp range
+/// counted 1 lower) against round lines: fitted by the fit as the seat knows
+/// it, or with a point added for each trump beyond eight and the lines fixed.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_round_slam_lines() {
+    let base = problem(true, Vec::new(), Vec::new());
+    let told = told_cases(&base.cases, std::env::var("RANGE_WIDTH").map_or(3, |w| w.parse().unwrap()));
+    let count = |c: &Case, beyond: f64| -> f64 {
+        let w = [(1, 1.0), (4, 1.0), (9, -0.5), (11, -1.5), (8, 1.0), (19, -0.5), (16, -1.0), (21, beyond)];
+        w.iter().map(|&(j, w)| w * c.parts[j]).sum()
+    };
+    for beyond in [0.0, 1.0] {
+        let cases: Vec<Case> = told
+            .iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.parts[0] = count(&c, beyond);
+                c
+            })
+            .collect();
+        let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+        let zeros = vec![0; problem.cases.len()];
+        let fitted = |set: u64| {
+            let model = Model::Parts(set);
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let r = Receiver::new(&problem, model, 1, &all, &zeros);
+            let line = |w: &[f64], extra: f64| 28.0 - (w[0] + extra) / w[1];
+            let lines = |w: &[f64]| if w.len() > 2 { format!("{:.2} {:.2} {:.2}", line(w, 0.0), line(w, w[2]), line(w, w[3])) } else { format!("{:.2}", line(w, 0.0)) };
+            println!(
+                "ROW {} trumps beyond eight, lines fitted{}: J {:+.4}; 12 tricks at {}, 13 at {}; widths {:.2}/{:.2}",
+                beyond,
+                if set == 1 { "" } else { " by 8, 9, 10+" },
+                problem.value(model, 1, &zeros),
+                lines(&r.twelve),
+                lines(&r.thirteen),
+                1.0 / r.twelve[1],
+                1.0 / r.thirteen[1]
+            );
+        };
+        fitted(1 | 1 << 14 | 1 << 15);
+        fitted(1);
+        if beyond > 0.0 {
+            for lines in [[30.0, 34.0], [30.5, 34.5], [31.0, 35.0], [30.0, 34.5], [30.33, 34.32]] {
+                println!("ROW 1 trumps beyond eight, lines fixed at {lines:?}: J {:+.4}", problem.value(Model::Lines(lines, [3.75, 4.25]), 1, &zeros));
             }
         }
     }
