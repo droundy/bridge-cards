@@ -1951,3 +1951,91 @@ fn fit_told_units() {
         }
     }
 }
+
+/// The count for people at a suit with less or nothing taken off for the side
+/// suits that neither hand controls, leaving them to the quick losers (as
+/// players find them by key-card asks and cue bids once the count says that
+/// the strength is there), against lines fitted and round ones; and at
+/// notrump with and without the suits with no ace.  `REDEAL_DATA` adds the
+/// gains averaged over redeals.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_counts_without_controls() {
+    let redeals = std::env::var("REDEAL_DATA").is_ok().then(redeals);
+    for suits in [true, false] {
+        let base = problem(suits, Vec::new(), Vec::new());
+        let told = told_cases(&base.cases, std::env::var("RANGE_WIDTH").map_or(3, |w| w.parse().unwrap()));
+        let gated = told.iter().filter(|c| c.spare < 12).count();
+        println!("ROW {}: {} cases, {:.1}% with too many quick losers for a small slam", if suits { "suits" } else { "notrump" }, told.len(), 100.0 * gated as f64 / told.len() as f64);
+        let weights: Vec<f64> = if suits { vec![-1.5, -0.75, 0.0] } else { vec![-1.0, -0.5, 0.0] };
+        for u in weights {
+            let cases: Vec<Case> = told
+                .iter()
+                .map(|c| {
+                    let mut c = c.clone();
+                    c.parts[0] = if suits {
+                        [(1, 1.0), (4, 1.0), (9, -0.5), (11, u), (8, 1.0), (19, -0.5), (16, -1.0), (21, 1.0)].iter().map(|&(j, w)| w * c.parts[j]).sum()
+                    } else {
+                        c.parts[1] - c.parts[16] + u * c.parts[11]
+                    };
+                    c
+                })
+                .collect();
+            let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+            let zeros = vec![0; problem.cases.len()];
+            let model = Model::Parts(1);
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let r = Receiver::new(&problem, model, 1, &all, &zeros);
+            println!(
+                "ROW   {u:+.2} a suit, lines fitted: J {:+.4}; 12 tricks at {:.2}, 13 at {:.2}; widths {:.2}/{:.2}{}",
+                problem.value(model, 1, &zeros),
+                28.0 - r.twelve[0] / r.twelve[1],
+                28.0 - r.thirteen[0] / r.thirteen[1],
+                1.0 / r.twelve[1],
+                1.0 / r.thirteen[1],
+                averaged_value(&problem, model, redeals.as_ref())
+            );
+            let widths = if suits { [3.75, 4.25] } else { [3.0, 3.75] };
+            for lines in [[28.0, 34.0], [29.0, 34.0], [30.0, 34.0], [31.0, 34.0], [32.0, 34.0], [30.0, 35.0], [31.0, 35.0]] {
+                let model = Model::Lines(lines, widths);
+                println!("ROW   {u:+.2} a suit, lines fixed at {lines:?}: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
+            }
+        }
+    }
+}
+
+/// The count for people at a suit with AP's trumps (a point for each of
+/// partner's trumps beyond three, the least it has shown) in place of a point
+/// for each trump beyond eight: with lines fitted, flat or by the fit as the
+/// seat knows it (as AP's table is by fit), and round.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_slam_count_with_aps_trumps() {
+    let redeals = std::env::var("REDEAL_DATA").is_ok().then(redeals);
+    let base = problem(true, Vec::new(), Vec::new());
+    let told = told_cases(&base.cases, 3);
+    for (name, trumps) in [("a point a trump beyond eight", 21), ("partner's trumps beyond three", 6)] {
+        let cases: Vec<Case> = told
+            .iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.parts[0] = [(1, 1.0), (4, 1.0), (9, -0.5), (11, -1.5), (8, 1.0), (19, -0.5), (16, -1.0), (trumps, 1.0)].iter().map(|&(j, w)| w * c.parts[j]).sum();
+                c
+            })
+            .collect();
+        let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+        let zeros = vec![0; problem.cases.len()];
+        for (lines, set) in [("flat", 1u64), ("by 8, 9, 10+", 1 | 1 << 14 | 1 << 15)] {
+            let model = Model::Parts(set);
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let r = Receiver::new(&problem, model, 1, &all, &zeros);
+            let line = |w: &[f64], extra: f64| 28.0 - (w[0] + extra) / w[1];
+            let at = |w: &[f64]| if w.len() > 2 { format!("{:.2} {:.2} {:.2}", line(w, 0.0), line(w, w[2]), line(w, w[3])) } else { format!("{:.2}", line(w, 0.0)) };
+            println!("ROW {name}, lines fitted {lines}: J {:+.4}; 12 tricks at {}, 13 at {}{}", problem.value(model, 1, &zeros), at(&r.twelve), at(&r.thirteen), averaged_value(&problem, model, redeals.as_ref()));
+        }
+        for lines in [[29.0, 33.0], [30.0, 34.0], [31.0, 35.0], [32.0, 36.0]] {
+            let model = Model::Lines(lines, [3.75, 4.25]);
+            println!("ROW {name}, lines fixed at {lines:?}: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
+        }
+    }
+}

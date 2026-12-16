@@ -922,3 +922,49 @@ fn score_slam_signals() {
         }
     }
 }
+
+/// Whether the count up to game ([`WEIGHTS`], AP) could be the count for
+/// slams that people make (ASP, `robot/slam-model.md`): the log loss a
+/// question of the whole count's questions, with its lines refitted, as each
+/// of ASP's parts is added to it or put in place of AP's, beside what the
+/// parts that AP has are worth.  ASP takes ½ off for each point of the seat's
+/// honours that are not protected, at a suit; 1½ for each side suit that
+/// neither hand controls (1 a suit with no ace at notrump); and counts the
+/// fit by a point for each trump beyond eight in place of partner's trumps
+/// beyond three, which within a column of the table (a fit) is no part at
+/// all, since the lines are by fit.
+#[test]
+#[ignore = "prints the fit"]
+fn ap_as_asp() {
+    let records = records();
+    let training: Vec<&Record> = records.iter().filter(|r| r.is_training()).collect();
+    let groups = grouped(&training, &whole_questions);
+    let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
+    let base = fit(&groups, start.clone(), FIXED);
+    println!("ROW AP as it is: log loss {:.5} a question", base.loss());
+    let (short, trumps, unprotected, uncontrolled) = (Part::Short as usize, Part::PartnerTrumps as usize, Part::Unprotected as usize, Part::Uncontrolled as usize);
+    let with = |name: &str, change: &dyn Fn(&mut [[f64; PARTS]; 4])| {
+        let mut weights = WEIGHTS;
+        change(&mut weights);
+        let fitted = fit(&groups, Fitted { weights, ..base.clone() }, FIXED);
+        println!("ROW {name:60} {:+.5}", fitted.loss() - base.loss());
+    };
+    with("without the seat's short suits (what they are worth)", &|w| w[0][short] = 0.0);
+    with("ASP's trumps: none of partner's beyond three", &|w| w[0][trumps] = 0.0);
+    with("ASP's unprotected honours, -1/2 at a suit", &|w| w[0][unprotected] = -0.5);
+    with("ASP's uncontrolled suits, -1 1/2 at a suit and -1 at notrump", &|w| (w[0][uncontrolled], w[1][uncontrolled]) = (-1.5, -1.0));
+    with("ASP's trumps and unprotected honours", &|w| (w[0][trumps], w[0][unprotected]) = (0.0, -0.5));
+    with("all three of ASP's", &|w| (w[0][trumps], w[0][unprotected], w[0][uncontrolled], w[1][uncontrolled]) = (0.0, -0.5, -1.5, -1.0));
+    let mut free = FIXED;
+    free[0][unprotected] = true;
+    free[0][uncontrolled] = true;
+    free[1][uncontrolled] = true;
+    let freed = fit(&groups, base.clone(), free);
+    println!(
+        "ROW unprotected and uncontrolled left free: {:+.5}; unprotected {:+.3} at a suit, uncontrolled {:+.3} at a suit and {:+.3} at notrump",
+        freed.loss() - base.loss(),
+        freed.weights[0][unprotected],
+        freed.weights[0][uncontrolled],
+        freed.weights[1][uncontrolled]
+    );
+}

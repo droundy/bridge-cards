@@ -339,6 +339,56 @@ shift, gives the midpoint; an open-ended one its minimum plus 2.  A side
 suit counts as controlled by partner only once partner has shown it (a cue
 bid, a key-card answer).
 
+**Controls, after the strength.**  Players find the strength for a slam
+first and then ask for the controls (key cards, cue bids).  The quick
+losers are that check, and rule out a small slam in 38% of the cases at a
+suit (48% at notrump), and every grand that misses a control: the 1½ a side
+suit that neither hand controls already weighs nothing at 13 tricks.  What
+the 1½ adds is for one missing control, which the gate allows
+(`score_counts_without_controls`, J / averaged over the redeals of 9,700
+sides):
+
+| At a suit | Lines | J | Redeals |
+|---|---|---|---|
+| 1½ off a side suit that neither controls | 30, 34 | 1.359 | 2.034 |
+| ¾ off | 30, 34 | 1.345 | 2.025 |
+| nothing off, the quick losers alone | 31, 34 | 1.321 | 1.978 |
+| nothing off | 30, 34 | 1.254 | 1.934 |
+
+| At notrump | Lines | J | Redeals |
+|---|---|---|---|
+| 1 off a suit with no ace (or ½: the count is whole, so the same) | 30, 34 | 0.489 | 0.748 |
+| nothing off | 31, 34 | 0.456 | 0.696 |
+
+So leaving the controls to the check costs about 0.05, or 3% of what the
+count gains, and puts the small slam at 31.  The same rule can be said in
+the order that players bid: count without controls, look for a slam at 30,
+and after the ask, stop with two missing, and with one missing (an ace, or
+at a suit a side suit with neither an ace nor a void) go on only at 31½ (31
+at notrump).  That is the count above, unchanged.  Stopping after the ask
+is at the five level, which these data do not score (they lump 11 tricks
+with fewer).
+
+**AP as ASP.**  The game count's short suits are already ASP's.  Of ASP's
+other parts, refitted on the game count's questions (`ap_as_asp`, log loss a
+question against AP's 0.23347; the seat's short suits are worth 0.00633 to
+it):
+
+- ½ off each unprotected point helps AP a little (−0.00079); left free its
+  weight is −0.54, ASP's ½.
+- The uncontrolled suits help a little too (−0.00044; free, −0.59 at a suit
+  and −0.91 at notrump), and drop out of both if controls are left to the
+  check.
+- **Trumps disagree.**  AP without partner's trumps beyond three, which is
+  ASP's rule within AP's lines by fit, loses 0.00646, as much as the short
+  suits are worth.  And ASP with AP's trumps in place of a point a trump
+  beyond eight loses 0.04 (1.320 at its best round lines, 31 and 35; 1.338
+  with lines by fit; redeals 1.986 against 2.034;
+  `score_slam_count_with_aps_trumps`).  At game it matters which hand holds
+  the trumps of a fit; at a slam only how many there are.
+- The ½ off your honours opposite a splinter is not tested at game: the
+  game fit never sees a shown short suit.
+
 **Open questions.**
 
 - Whether judged bids should show their range in own AP (the unit of the
@@ -449,6 +499,8 @@ game.  The search for thresholds is a coordinate search.
 | `score_round_slam_lines` | the count for people against round lines, a point a trump beyond eight | a few minutes |
 | `score_round_notrump_lines` | the same at notrump, and a bonus for notrump | a few minutes |
 | `fit_told_units` (`RANGE_WIDTH`, `TOLD_UNITS`) | partner told in hcp, lhcp, shcp, own AP or own ASP, parts fitted freely | ten minutes |
+| `score_counts_without_controls` (`REDEAL_DATA`) | the count for people with less or nothing off for controls, the quick losers alone | a minute |
+| `score_slam_count_with_aps_trumps` (`REDEAL_DATA`) | the count for people with AP's trumps in place of a point a trump beyond eight | a minute |
 
 ## Heavy jobs
 
