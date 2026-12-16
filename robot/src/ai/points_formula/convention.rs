@@ -90,6 +90,7 @@ impl Feature {
 
 /// One decision: the seat's hand, partner's, the strain, and what each
 /// contract gains over game, in IMPs averaged over the two declarers.
+#[derive(Clone)]
 struct Case {
     fold: usize,
     /// The deal's seed, and the first of the side's seats (South or West).
@@ -115,6 +116,45 @@ struct Case {
     human: Vec<f64>,
     /// The count for slams split by who can see it ([`split`]).
     split: Split,
+    /// The parts that a count for slams may weigh, one by one ([`PARTS`]).
+    parts: Vec<f64>,
+}
+
+/// The parts of a count for slams, each in points (or a count of suits, or a
+/// flag), that [`Model::Parts`] weighs one by one.
+const PARTS: [&str; 11] = [
+    "high-card points of both hands",
+    "partner's long points (lhcp less hcp)",
+    "the seat's short points",
+    "partner's trumps beyond three",
+    "partner's singletons and voids (splinters)",
+    "the seat's unprotected honours",
+    "partner's unprotected honours",
+    "side suits with neither an ace nor a void",
+    "nine trumps",
+    "ten or more trumps",
+    "the seat's long points",
+];
+
+fn parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>) -> Vec<f64> {
+    use super::Part;
+    // Partner's short suits as a splinter would show them: those of one card or none.
+    let a = super::amounts(mine, partner, partner, strain, true).map(f64::from);
+    let fit = strain.map_or(0, |t| mine.length[t] + partner.length[t]);
+    let flag = |x: bool| if x { 1.0 } else { 0.0 };
+    vec![
+        f64::from(mine.hcp) + f64::from(partner.hcp) - 28.0,
+        f64::from(partner.lhcp) - f64::from(partner.hcp),
+        a[Part::Short as usize] / 2.0,
+        a[Part::PartnerTrumps as usize],
+        a[Part::PartnerShort as usize] / 2.0,
+        a[Part::Unprotected as usize],
+        a[Part::PartnerUnprotected as usize],
+        a[Part::Uncontrolled as usize],
+        flag(fit == 9),
+        flag(fit >= 10),
+        f64::from(mine.lhcp) - f64::from(mine.hcp),
+    ]
 }
 
 /// The count for slams split by who can see each part, for conventions in
@@ -224,6 +264,7 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                         spare: 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap(),
                         human: human(&mine, &theirs, strain),
                         split: split(&mine, &theirs, strain),
+                        parts: parts(&mine, &theirs, strain),
                     });
                 }
             }
@@ -257,6 +298,9 @@ enum Model {
     /// slopes for the seat's own part, its trumps, and the controls, as the
     /// seat can count them.
     Counted(Controls),
+    /// No message: a probit in the parts of [`PARTS`] whose bits are set,
+    /// with no chance for a slam that the quick losers forbid.
+    Parts(u64),
 }
 
 /// What partner tells of its controls, beside a range of its part of the
@@ -549,7 +593,7 @@ impl Receiver {
     fn new(problem: &Problem, model: Model, k: usize, cases: &[&Case], messages: &[usize]) -> Receiver {
         let n = problem.parameters(model, k);
         // A gated model is fitted only to the cases its gate lets through.
-        let through = |case: &Case, which: usize| !matches!(model, Model::Human(_, true)) || case.spare >= 12 + which;
+        let through = |case: &Case, which: usize| !matches!(model, Model::Human(_, true) | Model::Parts(_)) || case.spare >= 12 + which;
         let rows = |which: usize| -> Vec<(Vec<(usize, f64)>, f64)> {
             cases.iter().zip(messages).filter(|(case, _)| through(case, which)).map(|(case, &m)| (problem.design(model, k, case, m), case.makes[which])).collect()
         };
@@ -562,7 +606,7 @@ impl Receiver {
     fn chances(&self, problem: &Problem, case: &Case, message: usize) -> (f64, f64) {
         match self.model {
             Model::Today => return (case.today[0], case.today[1].min(case.today[0])),
-            Model::Human(_, true) => {
+            Model::Human(_, true) | Model::Parts(_) => {
                 let (twelve, thirteen) = self.probit(problem, case, message);
                 return (if case.spare < 12 { 0.0 } else { twelve }, if case.spare < 13 { 0.0 } else { thirteen });
             }
@@ -619,6 +663,7 @@ impl Problem {
             Model::Ceiling(set) => 1 + (set & first(self.rich_centres.len())).count_ones() as usize,
             Model::Today => 1,
             Model::Human(set, _) => 1 + (set & first(HUMAN.len())).count_ones() as usize,
+            Model::Parts(set) => 1 + set.count_ones() as usize,
             Model::Counted(controls) => k + 1 + self.own.len() + controls.features(&self.cases[0].split).len(),
         }
     }
@@ -634,6 +679,9 @@ impl Problem {
             Model::Today => vec![(0, 0.0)],
             Model::Counted(controls) => std::iter::once((message, 1.0))
                 .chain(std::iter::once(case.split.own - 16.0).chain(own).chain(controls.features(&case.split)).enumerate().map(|(j, x)| (k + j, x)))
+                .collect(),
+            Model::Parts(set) => std::iter::once((0, 1.0))
+                .chain((0..case.parts.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.parts[j])))
                 .collect(),
             Model::Human(set, _) => std::iter::once((0, 1.0))
                 .chain((0..HUMAN.len()).filter(|j| set >> j & 1 == 1).enumerate().map(|(p, j)| (1 + p, case.human[j])))
@@ -879,6 +927,7 @@ fn report(problem: &Problem, v: &[f64], thresholds: &[f64]) {
                     spare: 13,
                     human: Vec::new(),
                     split: split(&hand, &hand, trumps),
+                    parts: Vec::new(),
                 };
                 let choice = receiver.decide(problem, &case, message);
                 if choice != last {
@@ -1332,6 +1381,233 @@ fn count_conventions() {
                 let (thresholds, value) = problem.convention_on(Model::Counted(controls), stats.clone(), k);
                 println!("ROW {controls:?}: {k} ranges, {:3} messages: J {value:+.4}, partner's part from {thresholds:?}", k * controls.patterns(suits));
             }
+        }
+    }
+}
+
+/// The weights of a count for slams fitted freely, with the parts of partner's
+/// hand limited to what the bidding shows: its points (high-card, or with
+/// length), its trumps, its controls (by cue bids, or Blackwood or Gerber)
+/// and, where it splinters, its short suits.  Each set is fitted out of fold
+/// for J, then on all the deals for the weights, in points of the count
+/// (12 tricks / 13 tricks).
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn fit_slam_parts() {
+    let bits = |parts: &[usize]| parts.iter().fold(0u64, |set, &j| set | 1 << j);
+    for suits in [true, false] {
+        let problem = problem(suits, Vec::new(), Vec::new());
+        let zeros = vec![0; problem.cases.len()];
+        println!("ROW {}: {} cases; today's count {:+.4}", if suits { "suits" } else { "notrump" }, problem.cases.len(), problem.value(Model::Today, 1, &zeros));
+        let sets: Vec<(&str, Vec<usize>)> = if suits {
+            vec![
+                ("everything, as today", vec![0, 2, 3, 4, 5, 6, 7, 8, 9]),
+                ("shown only: no partner's unprotected honours", vec![0, 2, 3, 4, 5, 7, 8, 9]),
+                ("shown only, no splinters", vec![0, 2, 3, 5, 7, 8, 9]),
+                ("shown only, + partner's long points", vec![0, 1, 2, 3, 4, 5, 7, 8, 9]),
+                ("shown only, + the seat's long points", vec![0, 2, 3, 4, 5, 7, 8, 9, 10]),
+                ("shown only, + both long points", vec![0, 1, 2, 3, 4, 5, 7, 8, 9, 10]),
+                ("shown only, no controls", vec![0, 2, 3, 4, 5, 8, 9]),
+            ]
+        } else {
+            vec![
+                ("everything, as today", vec![0, 7]),
+                ("+ the seat's unprotected honours", vec![0, 5, 7]),
+                ("+ partner's long points", vec![0, 1, 7]),
+                ("+ both long points", vec![0, 1, 7, 10]),
+                ("no controls", vec![0]),
+            ]
+        };
+        for (name, set) in sets {
+            let model = Model::Parts(bits(&set));
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let receiver = Receiver::new(&problem, model, 1, &all, &zeros);
+            let weights: Vec<String> = set
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(p, &j)| format!("{} {:+.2}/{:+.2}", PARTS[j], receiver.twelve[1 + p] / receiver.twelve[1], receiver.thirteen[1 + p] / receiver.thirteen[1]))
+                .collect();
+            println!(
+                "ROW   {name:50} J {:+.4}; 12 tricks at {:+.2}, 13 at {:+.2}; {}",
+                problem.value(model, 1, &zeros),
+                28.0 - receiver.twelve[0] / receiver.twelve[1],
+                28.0 - receiver.thirteen[0] / receiver.thirteen[1],
+                weights.join(", ")
+            );
+        }
+    }
+}
+
+/// The parts of a count for slams when partner's hand is told only as the
+/// bidding tells it ([`told_cases`]), with what the seat could not know
+/// beside them, for reference.
+const TOLD: [&str; 18] = [
+    "points, partner's exact high-card points (reference)",
+    "points, the midpoint of partner's range",
+    "points, the low end of partner's range",
+    "points, partner's mean in its range",
+    "the seat's short points",
+    "partner's trumps beyond three, exact (reference)",
+    "partner's trumps beyond three, the least told",
+    "partner's trumps beyond three, the mean given the least",
+    "partner's singletons and voids (splinters)",
+    "the seat's unprotected honours",
+    "partner's unprotected honours (reference)",
+    "side suits that neither hand controls (cue bids)",
+    "nine trumps (reference)",
+    "ten or more trumps (reference)",
+    "nine trumps, by the least told",
+    "ten or more trumps, by the least told",
+    "points told in lhcp",
+    "partner's trumps beyond three (least told), when told in lhcp",
+];
+
+/// Every case told each way the bidding might tell partner's hand: its
+/// points as a range of `width` in high-card points, or with length points,
+/// placed in each of the `width` ways that hold partner's value, and its
+/// trumps as a least length, one of those from three (or its length, if
+/// fewer) to its length, picked by the case; its controls, by cue bids, are
+/// known suit by suit.  The parts go in [`Case::parts`], in the order of
+/// [`TOLD`].  Means are over all the cases, the seat's points and the range
+/// alike (for points) and the seat's trumps and the least alike (for trumps).
+fn told_cases(cases: &[Case], width: u8) -> Vec<Case> {
+    use super::Part;
+    use std::collections::HashMap;
+    let unit = |hand: &HandValuation, u: usize| if u == 0 { hand.hcp } else { hand.lhcp };
+    let least_of = |case: &Case, copy: usize| -> u8 {
+        let n = case.trumps.map_or(0, |t| case.partner.length[t]);
+        let from = n.min(3);
+        let pick = (case.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 7).wrapping_add(copy as u64 * 7 + case.side as u64) % u64::from(n - from + 1);
+        from + pick as u8
+    };
+    let mut points: HashMap<(usize, u8, u8), (f64, f64)> = HashMap::new();
+    let mut trumps: HashMap<(u8, u8), (f64, f64)> = HashMap::new();
+    for case in cases {
+        for u in 0..2 {
+            let p = unit(&case.partner, u);
+            for low in p.saturating_sub(width - 1)..=p {
+                let e = points.entry((u, case.mine.hcp, low)).or_default();
+                (e.0, e.1) = (e.0 + f64::from(p), e.1 + 1.0);
+            }
+        }
+        if let Some(t) = case.trumps {
+            let n = case.partner.length[t];
+            for least in n.min(3)..=n {
+                let e = trumps.entry((case.mine.length[t], least)).or_default();
+                (e.0, e.1) = (e.0 + f64::from(n), e.1 + 1.0);
+            }
+        }
+    }
+    let mean = |(sum, n): (f64, f64)| sum / n;
+    let mut out = Vec::new();
+    for case in cases {
+        let a = super::amounts(&case.mine, &case.partner, &case.partner, case.trumps, true).map(f64::from);
+        let mine = f64::from(case.mine.hcp);
+        let fit = case.trumps.map_or(0, |t| case.mine.length[t] + case.partner.length[t]);
+        let flag = |x: bool| if x { 1.0 } else { 0.0 };
+        let mut copy = 0;
+        for u in 0..2 {
+            let p = unit(&case.partner, u);
+            for low in p.saturating_sub(width - 1)..=p {
+                let least = least_of(case, copy);
+                copy += 1;
+                let my_trumps = case.trumps.map_or(0, |t| case.mine.length[t]);
+                let told_fit = if case.trumps.is_some() { my_trumps + least } else { 0 };
+                let trumps_mean = case.trumps.map_or(0.0, |_| (mean(trumps[&(my_trumps, least)]) - 3.0).max(0.0));
+                let mut told = case.clone();
+                told.parts = vec![
+                    mine + f64::from(case.partner.hcp) - 28.0,
+                    mine + f64::from(low) + f64::from(width - 1) / 2.0 - 28.0,
+                    mine + f64::from(low) - 28.0,
+                    mine + mean(points[&(u, case.mine.hcp, low)]) - 28.0,
+                    a[Part::Short as usize] / 2.0,
+                    a[Part::PartnerTrumps as usize],
+                    if case.trumps.is_some() { f64::from(least.saturating_sub(3)) } else { 0.0 },
+                    trumps_mean,
+                    a[Part::PartnerShort as usize] / 2.0,
+                    a[Part::Unprotected as usize],
+                    a[Part::PartnerUnprotected as usize],
+                    a[Part::Uncontrolled as usize],
+                    flag(fit == 9),
+                    flag(fit >= 10),
+                    flag(told_fit == 9),
+                    flag(told_fit >= 10),
+                    flag(u == 1),
+                    if u == 1 && case.trumps.is_some() { f64::from(least.saturating_sub(3)) } else { 0.0 },
+                ];
+                out.push(told);
+            }
+        }
+    }
+    out
+}
+
+/// The count for slams fitted freely with partner's hand told only as the
+/// bidding tells it ([`told_cases`]): which of the low end, the midpoint and
+/// the mean of partner's range to count, and what each part is worth, in
+/// points of the count (12 tricks / 13 tricks), J out of fold.
+/// `RANGE_WIDTH` (3) is how many points a told range spans.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn fit_told_slam_parts() {
+    let width: u8 = std::env::var("RANGE_WIDTH").map_or(3, |w| w.parse().unwrap());
+    let bits = |parts: &[usize]| parts.iter().fold(0u64, |set, &j| set | 1 << j);
+    for suits in [true, false] {
+        let base = problem(suits, Vec::new(), Vec::new());
+        let vulnerable = base.vulnerable;
+        let problem = Problem::new(told_cases(&base.cases, width), Vec::new(), Vec::new(), vulnerable);
+        let zeros = vec![0; problem.cases.len()];
+        println!(
+            "ROW {}: {} cases told {} ways each, ranges of {width}; today's count, seeing partner's hand, {:+.4}",
+            if suits { "suits" } else { "notrump" },
+            base.cases.len(),
+            problem.cases.len() / base.cases.len().max(1),
+            problem.value(Model::Today, 1, &zeros)
+        );
+        let sets: Vec<(&str, Vec<usize>)> = if suits {
+            vec![
+                ("seeing partner's hand, no partner's unprotected", vec![0, 4, 5, 8, 9, 11, 12, 13]),
+                ("seeing partner's hand, as today", vec![0, 4, 5, 8, 9, 10, 11, 12, 13]),
+                ("midpoint, least trumps", vec![1, 4, 6, 8, 9, 11, 14, 15]),
+                ("low end, least trumps", vec![2, 4, 6, 8, 9, 11, 14, 15]),
+                ("mean, least trumps", vec![3, 4, 6, 8, 9, 11, 14, 15]),
+                ("mean, mean trumps", vec![3, 4, 7, 8, 9, 11, 14, 15]),
+                ("midpoint, mean trumps", vec![1, 4, 7, 8, 9, 11, 14, 15]),
+                ("midpoint, least trumps, lhcp flag", vec![1, 4, 6, 8, 9, 11, 14, 15, 16]),
+                ("midpoint, least trumps, lhcp flag and its trumps", vec![1, 4, 6, 8, 9, 11, 14, 15, 16, 17]),
+                ("midpoint, least trumps, no splinters", vec![1, 4, 6, 9, 11, 14, 15]),
+                ("midpoint, least trumps, no controls", vec![1, 4, 6, 8, 9, 14, 15]),
+            ]
+        } else {
+            vec![
+                ("seeing partner's hand", vec![0, 11]),
+                ("midpoint", vec![1, 11]),
+                ("low end", vec![2, 11]),
+                ("mean", vec![3, 11]),
+                ("midpoint, lhcp flag", vec![1, 11, 16]),
+                ("midpoint, no controls", vec![1]),
+            ]
+        };
+        for (name, set) in sets {
+            let model = Model::Parts(bits(&set));
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let receiver = Receiver::new(&problem, model, 1, &all, &zeros);
+            let weights: Vec<String> = set
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(p, &j)| format!("{} {:+.2}/{:+.2}", TOLD[j], receiver.twelve[1 + p] / receiver.twelve[1], receiver.thirteen[1 + p] / receiver.thirteen[1]))
+                .collect();
+            println!(
+                "ROW   {name:50} J {:+.4}; slope {:.3}/{:.3}; 12 tricks at {:+.2}, 13 at {:+.2}; {}",
+                problem.value(model, 1, &zeros),
+                receiver.twelve[1],
+                receiver.thirteen[1],
+                28.0 - receiver.twelve[0] / receiver.twelve[1],
+                28.0 - receiver.thirteen[0] / receiver.thirteen[1],
+                weights.join(", ")
+            );
         }
     }
 }
