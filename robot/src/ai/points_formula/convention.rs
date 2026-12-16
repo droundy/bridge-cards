@@ -2039,3 +2039,57 @@ fn score_slam_count_with_aps_trumps() {
         }
     }
 }
+
+/// The count for people at a suit with a single point off when a first-round
+/// control is missing, in place of 1½ for each side suit that neither hand
+/// controls: a point for each such side suit, or one point if any suit,
+/// trumps too, has neither an ace nor (outside trumps) a void in either hand,
+/// as a key-card ask finds; against round lines.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_a_point_for_a_missing_control() {
+    let redeals = std::env::var("REDEAL_DATA").is_ok().then(redeals);
+    let base = problem(true, Vec::new(), Vec::new());
+    let told = told_cases(&base.cases, 3);
+    let missing_any = |c: &Case| -> f64 {
+        let t = c.trumps.expect("a suit");
+        let trump_ace = c.mine.ace_in_suit[t] + c.partner.ace_in_suit[t] > 0;
+        if c.parts[11] > 0.0 || !trump_ace {
+            1.0
+        } else {
+            0.0
+        }
+    };
+    let variants: [(&str, &dyn Fn(&Case) -> f64); 4] = [
+        ("1½ a side suit (as now)", &|c: &Case| -1.5 * c.parts[11]),
+        ("1 a side suit", &|c: &Case| -c.parts[11]),
+        ("1 if a side suit is missing", &|c: &Case| if c.parts[11] > 0.0 { -1.0 } else { 0.0 }),
+        ("1 if any suit is missing, trumps too", &|c: &Case| -missing_any(c)),
+    ];
+    for (name, controls) in variants {
+        let cases: Vec<Case> = told
+            .iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.parts[0] = [(1, 1.0), (4, 1.0), (9, -0.5), (8, 1.0), (19, -0.5), (16, -1.0), (21, 1.0)].iter().map(|&(j, w)| w * c.parts[j]).sum::<f64>() + controls(&c);
+                c
+            })
+            .collect();
+        let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+        let zeros = vec![0; problem.cases.len()];
+        let model = Model::Parts(1);
+        let all: Vec<&Case> = problem.cases.iter().collect();
+        let r = Receiver::new(&problem, model, 1, &all, &zeros);
+        println!(
+            "ROW {name}, lines fitted: J {:+.4}; 12 tricks at {:.2}, 13 at {:.2}{}",
+            problem.value(model, 1, &zeros),
+            28.0 - r.twelve[0] / r.twelve[1],
+            28.0 - r.thirteen[0] / r.thirteen[1],
+            averaged_value(&problem, model, redeals.as_ref())
+        );
+        for lines in [[29.5, 34.0], [30.0, 34.0], [30.5, 34.0]] {
+            let model = Model::Lines(lines, [3.75, 4.25]);
+            println!("ROW {name}, lines fixed at {lines:?}: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
+        }
+    }
+}

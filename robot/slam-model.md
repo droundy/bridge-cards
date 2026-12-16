@@ -190,8 +190,9 @@ At a suit of ours, the count is
   queens and jacks in that suit taken off (your ace there counts in full);
 - less ½ for each point of your honours outside trumps that is not
   protected;
-- less 1½ for each side suit that neither of you controls (count it as
-  uncontrolled until partner has shown its control);
+- less 1 if a first-round control is missing: the ace of trumps, or a
+  side suit in which neither of you has the ace or a void (two missing are
+  too many quick losers for a small slam, so this is at most 1);
 - plus 1 for each trump beyond eight that you know of (your trumps and the
   least that partner has shown).
 
@@ -273,8 +274,10 @@ value told equally often, in hcp and in lhcp):
   lines of their own for a splinter, loses 0.16.  Double dummy plays such
   honours better than people do, so the true discount is probably larger
   than this; ½ is a round number on the side of people.
-- **The uncontrolled suits** at −1½, −1¾ and −2 score within 0.003; −1½ is
-  kept, as in the count above.  At notrump −1, −1¼ and −1½ score alike.
+- **The uncontrolled suits** at −1½, −1¾ and −2 a suit score within 0.003,
+  and a single point off when any first-round control is missing, the ace
+  of trumps too, does as well (see "Controls, after the strength" below),
+  which is the rule above.  At notrump −1, −1¼ and −1½ score alike.
 - At notrump the same count scores 0.490 (0.503 seeing partner's hand).
 
 ## Putting the count for people into the bidder
@@ -361,13 +364,27 @@ sides):
 | nothing off | 31, 34 | 0.456 | 0.696 |
 
 So leaving the controls to the check costs about 0.05, or 3% of what the
-count gains, and puts the small slam at 31.  The same rule can be said in
-the order that players bid: count without controls, look for a slam at 30,
-and after the ask, stop with two missing, and with one missing (an ace, or
-at a suit a side suit with neither an ace nor a void) go on only at 31½ (31
-at notrump).  That is the count above, unchanged.  Stopping after the ask
-is at the five level, which these data do not score (they lump 11 tricks
-with fewer).
+count gains, and puts the small slam at 31.  But **a single point when a
+first-round control is missing** does as well as the 1½ a suit, or a little
+better, so long as the ace of trumps counts too, as a key-card ask finds it
+(`score_a_point_for_a_missing_control`):
+
+| At a suit | Lines | J | Redeals |
+|---|---|---|---|
+| 1½ off a side suit that neither controls | 30, 34 | 1.359 | 2.034 |
+| 1 off a side suit that neither controls | 30, 34 | 1.345 | 2.025 |
+| 1 off a side suit that neither controls | 30½, 34 | 1.354 | 2.016 |
+| **1 off if any control is missing, the ace of trumps too** | **30, 34** | **1.362** | **2.045** |
+| the same | 30½, 34 | 1.364 | 2.026 |
+
+(One point a side suit and one point if any side suit is missing score the
+same: two missing are always too many quick losers.)  At notrump the 1 off a
+suit with no ace is already this rule, for the same reason.  So the count
+can be said in the order that players bid, the same at a suit and at
+notrump: count without controls and look for a slam at 30; after the ask,
+stop with two first-round controls missing, and with one missing go on only
+at 31.  Stopping after the ask is at the five level, which these data do not
+score (they lump 11 tricks with fewer).
 
 **AP as ASP.**  The game count's short suits are already ASP's.  Of ASP's
 other parts, refitted on the game count's questions (`ap_as_asp`, log loss a
@@ -405,8 +422,6 @@ the slam count alike.
 
 **Open questions.**
 
-- Whether controls stay in the count (1½ off, or said as "31½ with one
-  missing" after the ask) or are left to the quick losers, at 31.
 - Whether the judgement should keep to its range in own points, rather than
   in hcp: `HandValuation` has no such count, and it depends on the strain,
   so it would need a field by suit, as `keycards` has.  A judged bid's own
@@ -514,6 +529,7 @@ game.  The search for thresholds is a coordinate search.
 | `score_round_notrump_lines` | the same at notrump, and a bonus for notrump | a few minutes |
 | `fit_told_units` (`RANGE_WIDTH`, `TOLD_UNITS`) | partner told in hcp, lhcp, shcp, own AP or own ASP, parts fitted freely | ten minutes |
 | `score_counts_without_controls` (`REDEAL_DATA`) | the count for people with less or nothing off for controls, the quick losers alone | a minute |
+| `score_a_point_for_a_missing_control` (`REDEAL_DATA`) | a point off when a first-round control is missing, the ace of trumps too | a minute |
 | `score_slam_count_with_aps_trumps` (`REDEAL_DATA`) | the count for people with AP's trumps in place of a point a trump beyond eight | a minute |
 
 ## Heavy jobs
