@@ -1805,3 +1805,39 @@ fn score_round_slam_lines() {
         }
     }
 }
+
+/// The human count at notrump (the midpoint of partner's range, 1 less in
+/// lhcp, less 1 for each suit with no ace) against round lines: fitted, or
+/// with a bonus for notrump and the lines of the suits, 30 and 34.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_round_notrump_lines() {
+    let base = problem(false, Vec::new(), Vec::new());
+    let told = told_cases(&base.cases, std::env::var("RANGE_WIDTH").map_or(3, |w| w.parse().unwrap()));
+    let cases: Vec<Case> = told
+        .iter()
+        .map(|c| {
+            let mut c = c.clone();
+            c.parts[0] = c.parts[1] - c.parts[16] - c.parts[11];
+            c
+        })
+        .collect();
+    let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+    let zeros = vec![0; problem.cases.len()];
+    let model = Model::Parts(1);
+    let all: Vec<&Case> = problem.cases.iter().collect();
+    let r = Receiver::new(&problem, model, 1, &all, &zeros);
+    println!(
+        "ROW lines fitted: J {:+.4}; 12 tricks at {:.2}, 13 at {:.2}; widths {:.2}/{:.2}",
+        problem.value(model, 1, &zeros),
+        28.0 - r.twelve[0] / r.twelve[1],
+        28.0 - r.thirteen[0] / r.thirteen[1],
+        1.0 / r.twelve[1],
+        1.0 / r.thirteen[1]
+    );
+    for bonus in [0.0, 0.5, 1.0, 1.5] {
+        let lines = [30.0 - bonus, 34.0 - bonus];
+        println!("ROW +{bonus} for notrump, lines 30 and 34: J {:+.4}", problem.value(Model::Lines(lines, [3.0, 3.75]), 1, &zeros));
+    }
+    println!("ROW lines 29.5 and 33: J {:+.4}", problem.value(Model::Lines([29.5, 33.0], [3.0, 3.75]), 1, &zeros));
+}

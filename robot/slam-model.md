@@ -199,8 +199,12 @@ chance moves by about a standard deviation for each 3¾ points at 12 tricks,
 and 4¼ at 13.
 
 At notrump, count your high-card points and the midpoint of partner's range
-(less 1 if it was in lhcp), less 1 for each suit in which neither of you has the ace: 12 tricks half the
-time at 29½ and 13 at 33 (a standard deviation for 3 and 3¾ points).
+(less 1 if it was in lhcp), less 1 for each suit in which neither of you
+has the ace, and bid by the same 30 and 34 as at a suit (`score_round_notrump_lines`: J 0.489, against
+0.490 for the fitted lines, 29.6 and 32.8, whose standard deviations are 3
+and 3¾ points).  A bonus for notrump with the lines lowered to match costs
+0.08 at a point: the count at notrump is a whole number, and at 29 a small
+slam makes only about 44% of the time.
 
 **Why 1 less for an lhcp range:** fitted, the lines for a range in lhcp are
 1.1 points higher at a suit and 1.0 at notrump, the same for any width of
@@ -334,6 +338,7 @@ game.  The search for thresholds is a coordinate search.
 | `fit_told_slam_parts` | partner told in ranges: every part fitted freely | a few minutes |
 | `score_told_human_counts` (`RANGE_WIDTH`, `SPLINTERS`) | partner told in ranges: round counts, lines fitted | a few minutes |
 | `score_round_slam_lines` | the count for people against round lines, a point a trump beyond eight | a few minutes |
+| `score_round_notrump_lines` | the same at notrump, and a bonus for notrump | a few minutes |
 
 ## Heavy jobs
 
