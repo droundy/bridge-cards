@@ -106,7 +106,7 @@ pub(crate) fn explanation() -> Explanation {
                  game in a minor {minor}, a small slam {small} and a grand slam {grand}, and \
                  a suit contract needs {TRUMPS} trumps as well."
             ),
-            "Count high card points for notrump, short high card points for a suit that \
+            "Count high card points for notrump, suit high card points in a suit that \
              partner has shown, and long high card points for a suit of your own. Partner \
              has shown a range of points, and what you bid goes by the fewest of them."
                 .to_string(),

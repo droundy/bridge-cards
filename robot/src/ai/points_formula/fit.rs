@@ -927,12 +927,14 @@ fn score_slam_signals() {
 /// slams that people make (ASP, `robot/slam-model.md`): the log loss a
 /// question of the whole count's questions, with its lines refitted, as each
 /// of ASP's parts is added to it or put in place of AP's, beside what the
-/// parts that AP has are worth.  ASP takes ½ off for each point of the seat's
-/// honours that are not protected, at a suit; 1½ for each side suit that
-/// neither hand controls (1 a suit with no ace at notrump); and counts the
-/// fit by a point for each trump beyond eight in place of partner's trumps
-/// beyond three, which within a column of the table (a fit) is no part at
-/// all, since the lines are by fit.
+/// parts that AP has are worth.  AP already takes ASP's ½ off for each point
+/// of the seat's honours outside trumps that are not protected, at a suit;
+/// ASP also takes it off partner's, takes 1½ for each side suit that neither
+/// hand controls (1 a suit with no ace at notrump), and counts the fit by a
+/// point for each trump beyond eight in place of partner's trumps beyond
+/// three, which within a column of the table (a fit) is no part at all, since
+/// the lines are by fit.  The same ½ is tried where AP does not take it: at
+/// notrump, and added to the opponents' count for our honours.
 #[test]
 #[ignore = "prints the fit"]
 fn ap_as_asp() {
@@ -942,7 +944,8 @@ fn ap_as_asp() {
     let start = Fitted::new(&FitTable::from(&WHOLE), WEIGHTS);
     let base = fit(&groups, start.clone(), FIXED);
     println!("ROW AP as it is: log loss {:.5} a question", base.loss());
-    let (short, trumps, unprotected, uncontrolled) = (Part::Short as usize, Part::PartnerTrumps as usize, Part::Unprotected as usize, Part::Uncontrolled as usize);
+    let (short, trumps, unprotected, partner, uncontrolled) =
+        (Part::Short as usize, Part::PartnerTrumps as usize, Part::Unprotected as usize, Part::PartnerUnprotected as usize, Part::Uncontrolled as usize);
     let with = |name: &str, change: &dyn Fn(&mut [[f64; PARTS]; 4])| {
         let mut weights = WEIGHTS;
         change(&mut weights);
@@ -950,21 +953,31 @@ fn ap_as_asp() {
         println!("ROW {name:60} {:+.5}", fitted.loss() - base.loss());
     };
     with("without the seat's short suits (what they are worth)", &|w| w[0][short] = 0.0);
+    with("without the seat's unprotected honours (what they are worth)", &|w| w[0][unprotected] = 0.0);
     with("ASP's trumps: none of partner's beyond three", &|w| w[0][trumps] = 0.0);
-    with("ASP's unprotected honours, -1/2 at a suit", &|w| w[0][unprotected] = -0.5);
+    with("ASP's unprotected honours of partner's, -1/2 at a suit", &|w| w[0][partner] = -0.5);
     with("ASP's uncontrolled suits, -1 1/2 at a suit and -1 at notrump", &|w| (w[0][uncontrolled], w[1][uncontrolled]) = (-1.5, -1.0));
-    with("ASP's trumps and unprotected honours", &|w| (w[0][trumps], w[0][unprotected]) = (0.0, -0.5));
-    with("all three of ASP's", &|w| (w[0][trumps], w[0][unprotected], w[0][uncontrolled], w[1][uncontrolled]) = (0.0, -0.5, -1.5, -1.0));
+    with("the seat's unprotected honours, -1/2 at notrump too", &|w| w[1][unprotected] = -0.5);
+    with("the seat's unprotected honours, +1/2 to the opponents' count", &|w| (w[2][unprotected], w[3][unprotected]) = (0.5, 0.5));
     let mut free = FIXED;
-    free[0][unprotected] = true;
+    for kind in &mut free {
+        kind[unprotected] = true;
+    }
+    free[0][partner] = true;
     free[0][uncontrolled] = true;
     free[1][uncontrolled] = true;
     let freed = fit(&groups, base.clone(), free);
+    let w = &freed.weights;
     println!(
-        "ROW unprotected and uncontrolled left free: {:+.5}; unprotected {:+.3} at a suit, uncontrolled {:+.3} at a suit and {:+.3} at notrump",
+        "ROW unprotected and uncontrolled left free: {:+.5}; the seat's unprotected {:+.3} at a suit, {:+.3} at notrump, {:+.3} and {:+.3} when they declare a suit and notrump; partner's {:+.3}; uncontrolled {:+.3} at a suit and {:+.3} at notrump",
         freed.loss() - base.loss(),
-        freed.weights[0][unprotected],
-        freed.weights[0][uncontrolled],
-        freed.weights[1][uncontrolled]
+        w[0][unprotected],
+        w[1][unprotected],
+        w[2][unprotected],
+        w[3][unprotected],
+        w[0][partner],
+        w[0][uncontrolled],
+        w[1][uncontrolled]
     );
 }
+

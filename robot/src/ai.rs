@@ -5045,20 +5045,16 @@ fn sayc_jumps_to_three_and_four_of_a_major_as_the_booklet_says() {
             (&[NT(1), Pass], "S 32 H AKJ432 D A32 C K2", Suit(3, Hearts)),
             (&[NT(1), Pass], "S AKJ432 H K2 D Q32 C 32", Suit(2, Hearts)),
             // Opener bids the slam that is sure opposite 16, and otherwise
-            // game, after which responder bids the slam that is sure.  With
-            // two trumps, a doubleton queen among them, opener has more high
-            // card points than suit high card points in spades, so the slam is in
-            // notrump.
+            // game, after which responder bids the slam that is sure.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass],
                 "S Q2 H AQ3 D KJ54 C AJ43",
-                NT(6),
+                Suit(6, Spades),
             ),
-            // Here notrump invites the slam, which a suit cannot.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass],
                 "S Q2 H AQ3 D KJ54 C K543",
-                NT(4),
+                Suit(4, Spades),
             ),
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass, Suit(4, Spades), Pass],

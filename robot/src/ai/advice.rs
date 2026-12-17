@@ -1090,12 +1090,17 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             let w = weighed.iter().find(|w| w.call == call)?;
             Text::from(call) + "makes about" + percent(w.chance)
         };
-        let rule = format!(
-            "Partner's raise invites game: bid it if your own count is at least {}, the middle of what you might hold, and you have {}.",
-            super::points_formula::in_eighths(invitation.threshold),
-            super::points_formula::in_eighths(super::points_formula::own_count(hand, invitation.strain))
-        );
-        return Some(if full { Text::from(rule) + what } else { what });
+        // A hand's own count is its suit high card points in the trump
+        // suit (unrounded), or at notrump its high card points.
+        let noun = invitation.strain.map_or(Measure::Hcp, Measure::ShcpIn).noun();
+        let halves = |points: f64| Amount::halves((2.0 * points).round() as i64);
+        let have = super::points_formula::own_count(hand, invitation.strain);
+        let rule = Text::from("Partner's raise invites game: bid it with")
+            + at_least(halves(invitation.threshold), noun.clone())
+            + ", the middle of what you might hold; you have"
+            + count(halves(have), noun)
+            + ".";
+        return Some(if full { rule + what } else { what });
     }
     if call == Bid::Pass {
         return Some(theirs);
@@ -1568,10 +1573,10 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP in hearts, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
+            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
-            ♥ 3♥ Judgement: makes about 67%, about 3 IMPs better than passing.
-            ♥ 4♥ Judgement: makes about 41%, about as good as passing.
+            ♥ 3♥ Judgement: makes about 76%, about 4 IMPs better than passing.
+            ♥ 4♥ Judgement: makes about 41%, about 1 IMP better than passing.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
             NT 1NT Judgement: makes about 43%, about as good as passing.
             NT 2NT Judgement: makes about 23%, about 2 IMPs worse than passing.
@@ -1732,8 +1737,8 @@ fn advice_on_a_judged_raise() {
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
             Together you have 21–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 99%.
-            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
+            You should bid: if you passed, partner's 3♥ would make about 98%.
+            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, about 3 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 98%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
     );
 }
@@ -1747,7 +1752,7 @@ fn advice_on_an_invitation_says_the_rule() {
     let advice = Convention::sheets().advice(&[NT(1), Pass, NT(2), Pass], hand);
     let text = format_as!(UTF8, advice).into_string();
     assert!(text.contains("Suggested: 3NT"), "{text}");
-    assert!(text.contains("Partner's raise invites game: bid it if your own count is at least 16"), "{text}");
+    assert!(text.contains("Partner's raise invites game: bid it with 16+ high card points"), "{text}");
 }
 
 #[test]

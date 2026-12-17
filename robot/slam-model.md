@@ -303,6 +303,11 @@ the middle two thirds of those hands span about 3½ points and the middle
 | own AP (hcp and short suits, at the bid's strain) | 6.83 | 4.41 | 3.46 | 1.67 |
 | own ASP (the same, less ½ per unprotected point) | 7.11 | 4.39 | 3.43 | 1.68 |
 
+(These were measured before the SHCP change: "shcp" is the old short high
+card points, 3, 2 and 1 for short suits with protected honours counted
+twice, halved; "own AP" counted no ½ off for unprotected honours.  Own AP
+is now own ASP, which is SHCP in the bid's strain before rounding.)
+
 So a **probable range** (the middle two thirds, say) is as narrow as the
 3-point ranges that the count was tuned on, and no count is much tighter
 than another, except for games in a suit, where the own AP's middle 80%
@@ -323,6 +328,9 @@ with splinters / without them, and at notrump):
 | shcp | 1.378 | 1.330 | | 30.5 / 34.1 |
 | own AP | 1.380 | 1.363 | 0.472 | 31.6 / 35.3 |
 | own ASP | 1.389 | 1.369 | 0.472 | 31.2 / 34.9 |
+
+(Measured before the SHCP change, as the table above: own AP is now own
+ASP.)
 
 A range in partner's own AP or ASP carries its short suits, which an hcp
 range tells only when partner splinters: where partner has not, it is worth
@@ -394,23 +402,33 @@ stop with two first-round controls missing, and with one missing go on only
 at 31.  Stopping after the ask is at the five level, which these data do not
 score (they lump 11 tricks with fewer).
 
-**AP as ASP.**  The game count's short suits are already ASP's.  Of ASP's
-other parts, refitted on the game count's questions (`ap_as_asp`, log loss a
-question against AP's 0.23347; the seat's short suits are worth 0.00633 to
-it):
+**AP as ASP.**  AP now takes ASP's ½ off for each point of the seat's
+honours outside trumps that are not protected, at a suit, so that the
+seat's own part of AP is its suit high card points in the trump suit
+(`shcp_in`, before rounding down; `own_count`).  With its lines refitted,
+that lowers AP's log loss a question from 0.23347 to 0.23267 (left free, the
+½ is 0.52).  Taking ½ off for honours in trumps too did no better (0.00001
+worse), so SHCP takes nothing off for honours in the suit itself, as ASP
+does not.  Of ASP's other parts, refitted on the game count's questions
+(`ap_as_asp`, against AP's 0.23267; the seat's short suits are worth 0.00731
+to it, and its unprotected honours 0.00079):
 
-- ½ off each unprotected point helps AP a little (−0.00079); left free its
-  weight is −0.54, ASP's ½.
-- The uncontrolled suits help a little too (−0.00044; free, −0.59 at a suit
-  and −0.91 at notrump), and drop out of both if controls are left to the
+- ½ off partner's unprotected honours helps a little (−0.00030; free −0.33).
+- The uncontrolled suits no longer help (+0.00007; free −0.54 at a suit and
+  −0.85 at notrump), and drop out of both if controls are left to the
   check.
 - **Trumps disagree.**  AP without partner's trumps beyond three, which is
-  ASP's rule within AP's lines by fit, loses 0.00646, as much as the short
-  suits are worth.  And ASP with AP's trumps in place of a point a trump
-  beyond eight loses 0.04 (1.320 at its best round lines, 31 and 35; 1.338
-  with lines by fit; redeals 1.986 against 2.034;
+  ASP's rule within AP's lines by fit, loses 0.00626, nearly as much as the
+  short suits are worth.  And ASP with AP's trumps in place of a point a
+  trump beyond eight loses 0.04 (1.320 at its best round lines, 31 and 35;
+  1.338 with lines by fit; redeals 1.986 against 2.034;
   `score_slam_count_with_aps_trumps`).  At game it matters which hand holds
   the trumps of a fit; at a slam only how many there are.
+- The seat's ½ off where AP does not take it: at notrump it helps a little
+  (−0.00013; free −0.31), and added to the opponents' count when they
+  declare it helps more (−0.00054; free +0.39 at a suit and +0.41 at
+  notrump).  Neither is taken yet: at notrump players count high-card
+  points, as notrump ranges are told.
 - The ½ off your honours opposite a splinter is not tested at game: the
   game fit never sees a shown short suit.
 
@@ -422,18 +440,18 @@ unprotected honours; at notrump, its high-card points.  The trumps are no
 property of one hand, so they are added when the two hands are totalled:
 for game, a point for each of partner's trumps beyond three, by AP's lines
 by fit; for slams, a point for each trump of the two hands beyond eight, by
-the flat lines of 30 and 34.  This is AP with the ½ off for unprotected
-honours, which the game count's fit prefers (−0.54 left free), and ASP's
-own part as told in `fit_told_units` ("own ASP", 1 off as for lhcp).  So a
+the flat lines of 30 and 34.  This is AP, which now takes the ½ off for
+unprotected honours, and ASP's own part as told in `fit_told_units` ("own
+ASP", 1 off as for lhcp).  At a suit it is the hand's suit high card points
+in that suit (`shcp_in`), which players are taught.  So a
 judged bid shows a range of its own points, which serve the game count and
 the slam count alike.
 
 **Open questions.**
 
 - Whether the judgement should keep to its range in own points, rather than
-  in hcp: `HandValuation` has no such count, and it depends on the strain,
-  so it would need a field by suit, as `keycards` has.  A judged bid's own
-  points are at its own strain; where the contract ends in another, its
+  in hcp: `HandValuation::shcp_in` is that count, by suit.  A judged bid's
+  own points are at its own strain; where the contract ends in another, its
   short points differ.
 - Whether the robot should cue bid or ask before a slam where partner's
   controls are not known, which tables have entries for in a few auctions

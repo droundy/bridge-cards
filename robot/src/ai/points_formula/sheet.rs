@@ -168,9 +168,11 @@ mod tests {
         // 13 and 12 high-card points; the singleton diamond and partner's
         // fourth spade.
         assert_eq!((13, 12), (example.hand.values().hcp, example.partner.values().hcp));
-        assert_eq!(13.0 + 12.0 + 3.0 + 1.0, example.spades);
+        // The singleton king is not protected: ½ off each of its 2 points.
+        assert_eq!(15, example.hand.values().shcp_in[Suit::Spades]);
+        assert_eq!(13.0 - 1.0 + 3.0 + 12.0 + 1.0, example.spades);
         assert_eq!(13.0 + 12.0, example.notrump);
-        assert_eq!((26, 85.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((26, 75.0), (example.spades_threshold, example.spades_percent));
         assert_eq!((24, 63.0), (example.notrump_threshold, example.notrump_percent));
         assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }

@@ -743,14 +743,16 @@ impl Cards {
         let singleton = lanes_at_least(lengths, 1) & (lanes_at_least(lengths, 2) ^ LANES);
         let first = aces | void;
         // The suit high card points in a suit: those of `shcp2` with no
-        // short points in it, and each other suit's 1 less for each card
-        // fewer than four in it.
+        // short points in it and nothing off for its own honours, and each
+        // other suit's short points 1 less for each card fewer than four in
+        // it.
         let (base, short) = (hcp as usize + sum_lanes(protected), shortage_lanes(lengths, 3));
         let lane = |lanes: u64, k: usize| ((lanes >> (16 * k)) & 0xffff) as usize;
+        let unprotected = hcp_in_suit - protected;
         let in_suit = |trumps: usize| {
             let fewer = 2 * 4usize.saturating_sub(lane(lengths, trumps));
             let side: usize = (0..4).filter(|&k| k != trumps).map(|k| (3 * lane(short, k)).saturating_sub(fewer)).sum();
-            ((base + side) / 2) as u8
+            ((base + lane(unprotected, trumps) + side) / 2) as u8
         };
         HandValuation {
             hcp,
@@ -763,7 +765,7 @@ impl Cards {
             length: per_suit(lengths),
             hcp_in_suit: per_suit(hcp_in_suit),
             hcp_outside_suit: per_suit(hcp_outside_suit),
-            unprotected_in_suit: per_suit(hcp_in_suit - protected),
+            unprotected_in_suit: per_suit(unprotected),
             ace_in_suit: per_suit(aces),
             king_in_suit: per_suit(kings),
             queen_in_suit: per_suit(queens),
@@ -830,7 +832,7 @@ fn values_by_definition(cards: Cards) -> HandValuation {
             .filter(|&suit| suit != trumps)
             .map(|suit| (3 * 3u8.saturating_sub(v.length[suit])).saturating_sub(fewer))
             .sum();
-        v.shcp_in[trumps] = (v.hcp + protected + side) / 2;
+        v.shcp_in[trumps] = (v.hcp + protected + v.unprotected_in_suit[trumps] + side) / 2;
     }
     v.nltc2 = nltc2;
     v
@@ -1290,9 +1292,10 @@ pub struct HandValuation {
     pub shcp2: u8,
     /// The suit high card points (SHCP) in each suit, for playing with it as
     /// trumps, as dummy or declarer: the high card points, less half of those
-    /// that are not protected, and for each other suit 1½ for each card short
-    /// of three, less 1 for each card fewer than four in this suit, never
-    /// below none (`shcp2` counts them all).  More than the usual dummy points
+    /// in other suits that are not protected (honours in trumps are never
+    /// wasted), and for each other suit 1½ for each card short of three, less
+    /// 1 for each card fewer than four in this suit, never below none
+    /// (`shcp2` counts them all).  More than the usual dummy points
     /// for short suits, and half the usual discount for unprotected honours,
     /// as the points formula's own points of a hand count them.  In whole
     /// points, rounded down.
@@ -1653,6 +1656,13 @@ fn suit_high_card_points_count_no_short_points_in_trumps_and_fewer_with_fewer_tr
     assert_eq!(18, v.shcp_in[Suit::Diamonds]);
     assert!(!v.exceeds(HandValuation::MAX.with_shcp_in(Suit::Hearts, 17)));
     assert!(v.exceeds(HandValuation::MAX.with_shcp_in(Suit::Hearts, 16)));
+    // The king of a doubleton is not protected, so ½ of its 3 points comes
+    // off in other suits, but not with its own suit as trumps.
+    let hand: Cards = "S K2 H AQ32 D 5432 C 432".parse().unwrap();
+    let v = hand.values();
+    assert_eq!(1, v.unprotected_in_suit[Suit::Spades]);
+    assert_eq!(10, v.shcp_in[Suit::Hearts]);
+    assert_eq!(9, v.shcp_in[Suit::Spades]);
 }
 
 #[test]

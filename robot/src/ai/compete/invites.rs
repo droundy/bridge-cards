@@ -3,9 +3,10 @@
 //! Passing partner's contract, not doubled, was open, so raising it short of game asks
 //! partner to go on (unless partner's bid was the judgement's own, whose
 //! raises are weighed by the IMPs they gain): partner bids game with a hand
-//! whose own count in that strain ([`own_count`]: its high-card points, and
-//! at a suit its short suits) is at least the median of the hands that
-//! partner's calls have shown, and otherwise passes.  Nothing about the
+//! whose own count in that strain ([`own_count`]: at a suit its suit high
+//! card points there, unrounded, and at notrump its high-card points) is at
+//! least the median of the hands that partner's calls have shown, and
+//! otherwise passes.  Nothing about the
 //! hands that make the raise is needed, so a player can do the same at the
 //! table.  The judgement weighs such a raise, for each of partner's hands,
 //! as the contract that partner would leave.  No other bid invites: a jump
