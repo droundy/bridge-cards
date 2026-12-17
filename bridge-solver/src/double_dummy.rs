@@ -158,12 +158,22 @@ impl DoubleDummy {
     /// where `hands` are the hands in the order of play from the leader, all
     /// of the same size.
     pub fn tricks(&mut self, hands: [Cards; 4]) -> usize {
+        self.search(hands, None)
+    }
+
+    /// [`DoubleDummy::tricks`], which is cheaper when `guess` is close to the
+    /// answer.  The guess changes only how long it takes, never what it finds.
+    pub fn tricks_near(&mut self, hands: [Cards; 4], guess: usize) -> usize {
+        self.search(hands, Some(guess))
+    }
+
+    fn search(&mut self, hands: [Cards; 4], guess: Option<usize>) -> usize {
         let position = Starting {
             hands: Renumbering::new(hands).hands(),
             unknown: Cards::EMPTY,
         };
         position.check();
-        most_tricks(hands[0].len(), None, |target| {
+        most_tricks(hands[0].len(), guess, |target| {
             self.at_least(position, target)
         })
     }
