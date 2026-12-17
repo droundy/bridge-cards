@@ -1008,8 +1008,10 @@ fn counted_groups(questions: &[Counted]) -> Vec<Group> {
 }
 
 /// Fits lines and widths, and the weights where `free` from `start`, to
-/// the `training` questions by maximum likelihood, from the whole count's
-/// lines; prints the lines, each column's to `levels`, and returns the log
+/// the `training` questions by maximum likelihood, from the lines of the
+/// count for people ([`super::people::TOLD`]): from the whole count's, which
+/// lie far from where its counts fall, the chances were all but certain and
+/// gave the fit no curvature to step by; prints the lines, each column's to `levels`, and returns the log
 /// loss a question of the training questions and of the `test` ones, and
 /// the weights.
 pub(crate) fn fit_counted(
@@ -1021,7 +1023,7 @@ pub(crate) fn fit_counted(
     levels: impl Fn(bool, Option<usize>) -> usize,
 ) -> (f64, f64, [[f64; PARTS]; 4]) {
     let groups = counted_groups(training);
-    let fitted = fit(&groups, Fitted::new(&FitTable::from(&WHOLE), start), free);
+    let fitted = fit(&groups, Fitted::new(&FitTable::from(&super::people::TOLD), start), free);
     print_lines(name, &fitted, &WHOLE, levels);
     let test_groups = counted_groups(test);
     let questions: f64 = test_groups.iter().map(|g| g.count).sum();

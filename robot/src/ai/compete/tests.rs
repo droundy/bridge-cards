@@ -655,7 +655,7 @@ fn spread_of_judged_bids() {
 #[ignore = "bids and deals thousands of deals"]
 fn count_partner_as_told() {
     use crate::ai::points_formula::fit::{fit_counted, whole_curve, Counted};
-    use crate::ai::points_formula::people::{people_count, Told};
+    use crate::ai::points_formula::people::{people_count, people_count_with, Shape, Told};
     use crate::ai::points_formula::{FEWEST_TRICKS, PARTS};
     let deals: usize = std::env::var("TOLD_DEALS").map_or(2000, |d| d.parse().unwrap());
     let all = records();
@@ -665,6 +665,10 @@ fn count_partner_as_told() {
     // the dealt hands and by partner's own hand.
     struct Asked {
         told: Counted,
+        /// The count without the shape (`people::SHAPE`), with its parts as
+        /// the amounts 0 (trumps beyond two) and 1 (the trumps that the fit
+        /// is short of six, taken off), whose weights are fitted.
+        shaped: Counted,
         dealt: f64,
         exact: f64,
     }
@@ -697,7 +701,18 @@ fn count_partner_as_told() {
                                 for tricks in FEWEST_TRICKS..=game_tricks(strain) {
                                     let made = taken >= tricks;
                                     let dealt = partners.iter().map(|p| chance(p, tricks)).sum::<f64>() / partners.len().max(1) as f64;
-                                    asked.push(Asked { told: Counted { ours, fit, tricks, count, amounts: [0; PARTS], made }, dealt, exact: chance(&exact, tricks) });
+                                    // The count without the shape, and the
+                                    // shape's amounts: the trumps beyond two in
+                                    // the hand that holds them, and the trumps
+                                    // that the fit is short of six, each found
+                                    // as `people_count` adds it at one point.
+                                    let none = people_count_with(&mine, &told, strain, ours, false, [Shape { trump: 0.0, short_of_six: 0.0 }; 2]);
+                                    let by = |shape: Shape| (people_count_with(&mine, &told, strain, ours, false, [shape; 2]) - none).round() as u8;
+                                    let mut amounts = [0; PARTS];
+                                    amounts[0] = by(Shape { trump: 1.0, short_of_six: 0.0 });
+                                    amounts[1] = (none - people_count_with(&mine, &told, strain, ours, false, [Shape { trump: 0.0, short_of_six: 1.0 }; 2])).round() as u8;
+                                    let shaped = Counted { ours, fit, tricks, count: none, amounts, made };
+                                    asked.push(Asked { told: Counted { ours, fit, tricks, count, amounts: [0; PARTS], made }, shaped, dealt, exact: chance(&exact, tricks) });
                                 }
                             }
                         }
@@ -736,8 +751,24 @@ fn count_partner_as_told() {
         println!("ROW {}: the count for people, lines fitted: {side_loss:.5}", if ours { "ours" } else { "theirs" });
     }
     println!("ROW both sides: the count for people, lines fitted: {test_loss:.5}");
+    let shapes = |asked: &[Asked]| -> Vec<Counted> { asked.iter().map(|a| a.shaped).collect() };
+    let none = |asked: &[Asked]| -> Vec<Counted> { asked.iter().map(|a| Counted { amounts: [0; PARTS], ..a.shaped }).collect() };
+    let (_, none_loss, _) = fit_counted("no shape", &none(&training), &none(&test), [[0.0; PARTS]; 4], free, levels);
+    println!("ROW both sides: no shape: {none_loss:.5}");
+    let mut shape_free = [[false; PARTS]; 4];
+    shape_free[0][..2].fill(true);
+    shape_free[2][..2].fill(true);
+    let (_, shape_loss, weights) = fit_counted("the shape, weights fitted", &shapes(&training), &shapes(&test), [[0.0; PARTS]; 4], shape_free, levels);
+    for (kind, side) in [(0, "ours"), (2, "theirs")] {
+        println!("ROW shape's weights, {side}: {:.2} a trump beyond two, {:.2} off a trump short of six", weights[kind][0], weights[kind][1]);
+    }
+    for ours in [true, false] {
+        let side: Vec<Counted> = test.iter().filter(|a| a.shaped.ours == ours).map(|a| a.shaped).collect();
+        let (_, side_loss, _) = fit_counted("(one side's test questions)", &shapes(&training), &side, [[0.0; PARTS]; 4], shape_free, |_, _| 0);
+        println!("ROW {}: the shape, weights fitted: {side_loss:.5}", if ours { "ours" } else { "theirs" });
+    }
+    println!("ROW both sides: the shape, weights fitted: {shape_loss:.5}");
 }
-
 /// A team match on the test deals, at most `COMPETE_DEALS` of them, of the
 /// judgement counting partner as the calls have told it (the count for
 /// people) against the judgement over partner's hands dealt to fit them:
