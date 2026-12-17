@@ -960,3 +960,58 @@ async fn the_page_says_when_it_is_your_turn() {
     let (_, other) = get(addr, &page_of(turn.next())).await;
     assert!(!other.contains("data-my-turn"), "{other}");
 }
+
+#[tokio::test]
+async fn a_photo_is_passed_on_and_not_kept_and_gives_a_tile_to_pages_not_in_the_call() {
+    const PHOTO: &str = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+    // The next photo passed on to `client`.
+    async fn photo_message(client: &mut Client) -> serde_json::Value {
+        loop {
+            let message = video_message(client).await;
+            if message["video"] == "photo" {
+                return message;
+            }
+        }
+    }
+    let (addr, _app) = serve().await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut north = connect(addr, "t/north/ws").await;
+    join(&mut south, "south's secret").await;
+    // North is not in the call, and is passed the picture, and its page gets
+    // a tile for South, who is not in a call with it.
+    ask(&mut south, serde_json::json!({ "Photo": PHOTO })).await;
+    let (mut passed, mut tile) = (false, false);
+    while !(passed && tile) {
+        let message = recv(&mut north).await;
+        let text = message.to_text().unwrap();
+        if text.starts_with('{') {
+            let message: serde_json::Value = serde_json::from_str(text).unwrap();
+            if message["video"] == "photo" {
+                assert_eq!("south", message["seat"]);
+                assert_eq!(PHOTO, message["photo"]);
+                passed = true;
+            }
+        } else {
+            tile = text.contains("data-seat=\"south\"") && text.contains("absent");
+        }
+    }
+    // Someone who arrives later is not sent it, but South is asked to send it again.
+    let mut east = connect(addr, "t/east/ws").await;
+    loop {
+        if video_message(&mut south).await["video"] == "resend" {
+            break;
+        }
+    }
+    ask(&mut south, serde_json::json!({ "Photo": PHOTO })).await;
+    assert_eq!(PHOTO, photo_message(&mut east).await["photo"]);
+    // What is not a small JPEG clears the picture.
+    ask(
+        &mut south,
+        serde_json::json!({ "Photo": "javascript:alert(1)" }),
+    )
+    .await;
+    assert_eq!(
+        serde_json::Value::Null,
+        photo_message(&mut east).await["photo"]
+    );
+}

@@ -172,6 +172,10 @@ struct WsSender {
     tx: mpsc::UnboundedSender<Message>,
     /// Set while a player's tab is in the video call.
     video: Option<video::Session>,
+    /// Whether the player has a picture of themselves, which their page sent
+    /// to be shown to the table, in the call or not.  The server does not keep
+    /// the picture, only passes it on (see `video::relay_photo`).
+    has_photo: bool,
 }
 
 impl std::ops::Deref for WsSender {
@@ -235,10 +239,12 @@ async fn ws_connected(
         let connection = WsSender {
             tx: tx.clone(),
             video: None,
+            has_photo: false,
         };
         // Taking a seat may drop whoever was there from the call, and a
         // newcomer has to be told who is in it.
         let call_was_on = video::in_use(&g);
+        let replaced_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
         if let Some(seat) = myseat {
             g.connections[seat] = Some(connection);
             // The seat is taken now, under the name from the cookie, or else
@@ -257,6 +263,12 @@ async fn ws_connected(
         if call_was_on {
             video::send_peers_to_all(&g, relay);
         }
+        // The picture of whoever was there is no longer anyone's, and the
+        // newcomer has not seen those that are.
+        if let Some(seat) = replaced_photo {
+            video::relay_photo(&g, seat, None);
+        }
+        video::ask_for_photos(&g);
         println!("sending table update: {:?}", table_updates.send(()).is_ok());
     }
     tokio::task::spawn(async move {
@@ -304,6 +316,9 @@ async fn ws_connected(
                         }
                     }
                 }
+                // Each one can redraw every page, so it is held to the same
+                // limit as signals.
+                video::Request::Photo(_) if !allowance.spend(text.len(), Instant::now()) => {}
                 request => {
                     let mut g = game.write().await;
                     if ours(&g.connections[seat]) {
@@ -397,6 +412,7 @@ async fn ws_connected(
     let mut g = game.write().await;
     g.touch();
     let call_was_on = video::in_use(&g);
+    let had_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
     if let Some(seat) = myseat {
         if !ours(&g.connections[seat]) {
             return;
@@ -424,6 +440,9 @@ async fn ws_connected(
     send_player_updates(&mut g);
     if call_was_on {
         video::send_peers_to_all(&g, relay);
+    }
+    if let Some(seat) = had_photo {
+        video::relay_photo(&g, seat, None);
     }
 }
 
@@ -500,7 +519,8 @@ impl<'a> Player<'a> {
         let kind = if seat == self.seat {
             Some(TileKind::Mine)
         } else if !video::in_call(self.game, self.seat) {
-            None
+            // Not in the call, there are no pictures but the players' kept ones.
+            video::has_photo(self.game, seat).then_some(TileKind::Absent)
         } else if video::in_call(self.game, seat) {
             Some(TileKind::Peer)
         } else if self.game.names[seat].is_robot() {

@@ -61,6 +61,7 @@
         ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
         ws.onopen = function () {
             console.log('connected');
+            video.opened();
             if (reconnecting) {
                 reconnecting = false;
                 // A turn may have come while the socket was lost.

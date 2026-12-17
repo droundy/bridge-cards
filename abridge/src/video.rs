@@ -20,6 +20,23 @@ use std::time::Instant;
 /// Longer messages than this are not about setting up video.
 const LONGEST: usize = 64 * 1024;
 
+/// The longest a kept picture of a player may be, as a data URL.
+const LONGEST_PHOTO: usize = 40_000;
+/// What a kept picture starts with: a small JPEG.
+const PHOTO_PREFIX: &str = "data:image/jpeg;base64,";
+
+/// Whether `photo` is a small JPEG as a data URL, which is all that is passed
+/// on to the others.
+pub(crate) fn valid_photo(photo: &str) -> bool {
+    photo.len() < LONGEST_PHOTO
+        && photo.strip_prefix(PHOTO_PREFIX).is_some_and(|data| {
+            !data.is_empty()
+                && data
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        })
+}
+
 /// A connection that is in the call.
 #[derive(Debug, Clone)]
 pub(crate) struct Session {
@@ -80,6 +97,9 @@ pub(crate) enum Request {
     Leave,
     /// Pass `data` along to the session `to`.
     Signal { to: u64, data: Value },
+    /// Show everyone at the table, in the call or not, this picture of the
+    /// player, or none.  It is passed on and not kept.
+    Photo(Option<String>),
 }
 
 #[derive(Deserialize)]
@@ -191,8 +211,47 @@ pub(crate) fn handle(
                 }
             }
         }
+        Request::Photo(photo) => {
+            let photo = photo.filter(|p| valid_photo(p));
+            let Some(connection) = &mut g.connections[seat] else {
+                return;
+            };
+            let had = std::mem::replace(&mut connection.has_photo, photo.is_some());
+            relay_photo(g, seat, photo.as_deref());
+            if had != photo.is_some() {
+                // A seat with a picture has a tile for the pages that are not
+                // in the call, so they are drawn again.
+                crate::send_player_pages(g);
+            }
+        }
         // Signals change nothing, and are passed along by `signal`.
         Request::Signal { .. } => {}
+    }
+}
+
+/// Whether the player at `seat` has a picture to show, which is all that the
+/// server knows of it, so that it can draw a tile.
+pub(crate) fn has_photo(g: &GameState<WsSender>, seat: Seat) -> bool {
+    g.connections[seat].as_ref().is_some_and(|c| c.has_photo)
+}
+
+/// Tells everyone at the table but `seat` its player's picture, or that there
+/// is none.  The server does not keep pictures, so this is the only time
+/// anyone is sent it, until it is asked for again (see `ask_for_photos`).
+pub(crate) fn relay_photo(g: &GameState<WsSender>, seat: Seat, photo: Option<&str>) {
+    let message = json!({ "video": "photo", "seat": seat.long_name(), "photo": photo });
+    for other in Seat::ALL.into_iter().filter(|&s| s != seat) {
+        if let Some(to) = &g.connections[other] {
+            send(to, &message);
+        }
+    }
+}
+
+/// Asks the players that have a picture to send it again, for someone who
+/// has just arrived and never saw it.
+pub(crate) fn ask_for_photos(g: &GameState<WsSender>) {
+    for to in g.connections.iter().flatten().filter(|c| c.has_photo) {
+        send(to, &json!({ "video": "resend" }));
     }
 }
 
@@ -241,6 +300,17 @@ pub(crate) fn signal(g: &GameState<WsSender>, seat: Seat, to: u64, data: &Value)
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn only_small_jpeg_data_urls_are_passed_on_as_photos() {
+        assert!(valid_photo("data:image/jpeg;base64,/9j/4AAQSkZJRg=="));
+        assert!(!valid_photo("data:image/jpeg;base64,"));
+        assert!(!valid_photo("data:image/png;base64,AAAA"));
+        assert!(!valid_photo("data:image/jpeg;base64,AA\"onload=x"));
+        assert!(!valid_photo("javascript:alert(1)"));
+        let long = format!("{PHOTO_PREFIX}{}", "A".repeat(LONGEST_PHOTO));
+        assert!(!valid_photo(&long));
+    }
 
     #[test]
     fn a_session_cannot_send_without_limit_but_earns_more_with_time() {
