@@ -53,9 +53,9 @@
 pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
-use super::datagen::STRAINS;
-use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, trumps_beyond_three, whole_count, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
-use super::rules::trump;
+use super::datagen::{game_in, STRAINS};
+use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, trumps_beyond_three, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
+use super::rules::{trump, Kind as ContractKind};
 use super::{Convention, Forcing, Hand};
 use crate::{bid_follows, Bid};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
@@ -297,7 +297,7 @@ fn up_to_game(bid: Bid) -> bool {
 
 /// Whether `bid` is a small or a grand slam.
 pub(crate) fn is_slam(bid: Bid) -> bool {
-    bid.level().is_some_and(|level| level >= 6)
+    ContractKind::of(bid) >= ContractKind::SmallSlam
 }
 
 /// The most tricks that the count up to game says anything of in `strain`:
@@ -310,11 +310,6 @@ fn most_counted(suit: bool) -> usize {
 /// Whether `contract` needs more tricks than [`most_counted`].
 fn beyond_count(contract: Bid) -> bool {
     contract.level().is_some_and(|level| level + 6 > most_counted(trump(contract).is_some()))
-}
-
-/// The game in `strain`.
-fn game_in(strain: Option<Suit>) -> Bid {
-    Bid::contract(game_tricks(strain) - 6, strain)
 }
 
 /// Whether a slam of `tricks` tricks has fewer to spare than the quick
@@ -361,8 +356,7 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
         None => false,
         Some(s) if !s.ours => !(call == Bid::Pass && passes_out(history)),
         Some(_) if call == Bid::Pass => !forced(table, history),
-        Some(_) if responding(table, history).is_some() => call.same_suit(history[history.len() - 2]),
-        Some(_) => true,
+        Some(_) => call.same_suit(history[history.len() - 2]) || responding(table, history).is_none(),
     }
 }
 
@@ -683,9 +677,9 @@ impl Situation {
     /// passing alone would let the IMPs scale make a slam over a part-score
     /// look hardly better than the game, however likely.)
     fn weigh_slams(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        let slams = || self.calls.iter().copied().filter(|&call| is_slam(call) && self.long_enough(mine, call));
+        let slam_calls = || self.calls.iter().copied().filter(|&call| is_slam(call) && self.long_enough(mine, call));
         let mut weighed = Vec::new();
-        if slams().next().is_none() {
+        if slam_calls().next().is_none() {
             return weighed;
         }
         let share = 1.0 / partners.len() as f64;
@@ -697,7 +691,7 @@ impl Situation {
         let (standing, doubling) = (self.standing, self.opponents_have_shown_strength());
         let standing_losers = self.standing_losers(mine);
         for strain in STRAINS {
-            let mut slams: Vec<Weighed> = slams().filter(|&call| trump(call) == strain).map(|call| Weighed::new(call, call)).collect();
+            let mut slams: Vec<Weighed> = slam_calls().filter(|&call| trump(call) == strain).map(|call| Weighed::new(call, call)).collect();
             if slams.is_empty() {
                 continue;
             }
@@ -777,7 +771,7 @@ impl Situation {
         let share = 1.0 / partners.len() as f64;
         let doubling = self.opponents_have_shown_strength();
         for bidder in partners {
-            let count = whole_count(mine, bidder, &self.shown[1].1, strain, true);
+            let count = self.counted(mine, bidder, strain, true, None);
             let chances = game_chances(true, fit_of(mine, bidder, strain, true), count);
             let passed = competing_outcomes(standing, doubling, &chances);
             let stands = made(&passed, standing);
@@ -879,7 +873,7 @@ impl Situation {
                 let mut worked = Worked::default();
                 let mut makes = |hand: &HandValuation| {
                     let weighed = bidder.weigh_in_auction(hand, &mut worked);
-                    bidder.with_last_resort(&weighed, |call| bidder.band(call).is_none_or(|(least, most)| (least..=most).contains(&hand.hcp))) == self.standing
+                    bidder.with_last_resort(&weighed, |call| bidder.shows(call, hand.hcp)) == self.standing
                 };
                 let mut making: Vec<HandValuation> = partners.iter().copied().filter(&mut makes).collect();
                 for _ in 1..DEALINGS {
@@ -936,6 +930,17 @@ impl Situation {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
     }
 
+    /// The IMPs charged against a contract of ours that goes down.
+    pub(crate) fn caution(&self) -> f64 {
+        self.caution
+    }
+
+    /// Whether a hand of `hcp` high-card points is one that the table's bid
+    /// `call` shows, which any hand is when it shows no range.
+    fn shows(&self, call: Bid, hcp: u8) -> bool {
+        self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hcp))
+    }
+
     /// The fewest and the most high-card points of the hands with which the
     /// judgement makes `call`, a bid against the opponents, in the auction's
     /// deals, if it is one of the bids weighed and there are any.  Where the
@@ -981,7 +986,7 @@ impl Situation {
     /// means those hands, so the judgement makes it only with a hand that
     /// they describe.
     fn choose(&self, weighed: &[Weighed], hcp: u8) -> Bid {
-        self.decide(weighed, |call| self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hcp)))
+        self.decide(weighed, |call| self.shows(call, hcp))
     }
 
     /// The call of the most expected IMPs of those `weighed` that are
@@ -1034,7 +1039,7 @@ impl Situation {
         if !self.forced {
             return None;
         }
-        self.last_resort(&self.weigh(hand), |call| self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hand.hcp)))
+        self.last_resort(&self.weigh(hand), |call| self.shows(call, hand.hcp))
     }
 
     /// The call that the judgement makes with `hand`.
