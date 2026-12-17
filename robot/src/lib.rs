@@ -146,8 +146,16 @@ impl DisplayAs<UTF8> for Bid {
 /// A bid as `wording::Markup`, so that it goes into sentences.  It is not a
 /// noun, so it is always singular.
 impl wording::Markup for Bid {
-    fn html(&self, _: wording::Form, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        <Bid as DisplayAs<HTML>>::fmt(self, f)
+    /// Only the suit is coloured, as in "2<span class="hearts">♥</span>", as
+    /// the suits of an auction are everywhere in the booklet and the advice.
+    fn html(&self, form: wording::Form, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Bid::Suit(level, suit) => {
+                write!(f, "{}", level)?;
+                wording::Markup::html(suit, form, f)
+            }
+            bid => <Bid as DisplayAs<HTML>>::fmt(bid, f),
+        }
     }
     fn utf8(&self, _: wording::Form, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         <Bid as DisplayAs<UTF8>>::fmt(self, f)

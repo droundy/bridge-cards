@@ -2736,7 +2736,7 @@ impl Convention {
             };
             sheets.add(Convention::Rule {
                 auctions: Auctions::new([r"^P P P 1H$"]).unwrap(),
-                the_description: format_as!(HTML, "15+ hcp + " Spades),
+                the_description: format_as!(HTML, "15+ high card points + " Spades),
                 the_name: "Rule of 15 opening",
                 fits: rule_of_15(lo, max, &[ShapeRule::Longer(Hearts, Spades)]),
                 forcing: Forcing::Passable,
@@ -2753,7 +2753,7 @@ impl Convention {
             );
             sheets.add(Convention::Rule {
                 auctions: Auctions::new([r"^P P P 1S$"]).unwrap(),
-                the_description: format_as!(HTML, "15+ hcp + " Spades),
+                the_description: format_as!(HTML, "15+ high card points + " Spades),
                 the_name: "Rule of 15 opening",
                 fits: vec![Fit::new(lo, hi).with(ShapeRule::AtLeastAsLong(Spades, Hearts))],
                 forcing: Forcing::Passable,
@@ -2778,7 +2778,7 @@ impl Convention {
             ));
             sheets.add(Convention::Rule {
                 auctions: Auctions::new([r"^P P P 1C$"]).unwrap(),
-                the_description: format_as!(HTML, "15+ hcp + " Spades),
+                the_description: format_as!(HTML, "15+ high card points + " Spades),
                 the_name: "Rule of 15 opening",
                 fits,
                 forcing: Forcing::Passable,
@@ -2802,7 +2802,7 @@ impl Convention {
             ));
             sheets.add(Convention::Rule {
                 auctions: Auctions::new([r"^P P P 1D$"]).unwrap(),
-                the_description: format_as!(HTML, "15+ hcp + " Spades),
+                the_description: format_as!(HTML, "15+ high card points + " Spades),
                 the_name: "Rule of 15 opening",
                 fits,
                 forcing: Forcing::Passable,
