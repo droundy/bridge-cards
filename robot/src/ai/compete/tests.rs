@@ -758,7 +758,7 @@ fn match_told_against_dealt() {
         })
         .collect();
     let started = std::time::Instant::now();
-    let gains: Vec<(BiddingSystem, Option<[i32; 2]>)> = records
+    let gains: Vec<(BiddingSystem, Option<[i32; 2]>, Option<String>)> = records
         .par_iter()
         .map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
@@ -774,13 +774,37 @@ fn match_told_against_dealt() {
             };
             let (one, other) = (bid(Seat::South), bid(Seat::West));
             let gain = (one != other).then(|| [false, true].map(|penalised| imps(our_score(record, &one, dealer, Seat::South, penalised) - our_score(record, &other, dealer, Seat::South, penalised))));
-            (record.system, gain)
+            // Where the two auctions part: the same calls before, and the
+            // seat that calls next is judged as told at one table and with
+            // dealt partners at the other.
+            let parted = gain.map(|g| {
+                let at = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+                let seat = dealer + at;
+                let (told_calls, dealt_calls) = if seat == Seat::South || seat == Seat::North { (&one, &other) } else { (&other, &one) };
+                format!(
+                    "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    record.seed,
+                    record.system,
+                    crate::ai::bids_string(&one[..at]).trim(),
+                    told_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
+                    dealt_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
+                    g[0],
+                    g[1],
+                    hands[seat],
+                    hands[seat + 2],
+                    crate::ai::bids_string(told_calls).trim(),
+                    crate::ai::bids_string(dealt_calls).trim(),
+                    (0..4).map(|i| format!("{}", hands[dealer + i])).collect::<Vec<_>>().join(" "),
+                )
+            });
+            (record.system, gain, parted)
         })
         .collect();
     if let Ok(path) = std::env::var("SCORE_OUT") {
-        let lines: Vec<String> = records.iter().zip(&gains).map(|(r, (_, g))| format!("{} {}", r.seed, g.map_or("- -".to_string(), |g| format!("{} {}", g[0], g[1])))).collect();
-        std::fs::write(path, lines.join("\n") + "\n").unwrap();
+        let lines: Vec<&String> = gains.iter().filter_map(|g| g.2.as_ref()).collect();
+        std::fs::write(path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
     }
+    let gains: Vec<(BiddingSystem, Option<[i32; 2]>)> = gains.into_iter().map(|(s, g, _)| (s, g)).collect();
     let report = |name: &str, of: &[Option<[i32; 2]>]| {
         for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
             let changed: Vec<f64> = of.iter().flatten().map(|g| f64::from(g[k])).collect();
@@ -801,5 +825,58 @@ fn match_told_against_dealt() {
     report("All systems", &gains.iter().map(|g| g.1).collect::<Vec<_>>());
     for system in BiddingSystem::ALL {
         report(&format!("{system:?}"), &gains.iter().filter(|g| g.0 == system).map(|g| g.1).collect::<Vec<_>>());
+    }
+}
+
+/// For the lines of `PARTED` (as `match_told_against_dealt` writes them to
+/// `SCORE_OUT`), what partner had shown where the two judgements part: the
+/// hull of partner's shown high card points, the told points and lengths,
+/// the dealt partners' mean and spread, partner's actual hand, and each
+/// judgement's weighing of the two calls.
+#[test]
+#[ignore]
+fn explain_told_partings() {
+    use crate::ai::datagen::parse_call;
+    use crate::ai::points_formula::people::Told;
+    let path = std::env::var("PARTED").expect("PARTED names a file of parted lines");
+    let wanted: Vec<Vec<String>> = std::fs::read_to_string(path).unwrap().lines().map(|l| l.split('\t').map(String::from).collect()).collect();
+    let seeds: std::collections::HashSet<u64> = wanted.iter().map(|w| w[0].parse().unwrap()).collect();
+    let records: HashMap<u64, Record> = records().into_iter().filter(|r| r.is_test() && seeds.contains(&r.seed)).map(|r| (r.seed, r)).collect();
+    for w in &wanted {
+        let record = &records[&w[0].parse::<u64>().unwrap()];
+        let history: Vec<Bid> = w[2].split_whitespace().map(|c| parse_call(c).unwrap()).collect();
+        let table = record.system.convention();
+        let (told_table, dealt_table) = (table.judging_as_told(true), table.judging_as_told(false));
+        let seat = record.dealer + history.len();
+        let hand: Hand = record.hands[seat].into();
+        let partner = record.hands[seat + 2].values();
+        let mine = record.hands[seat].values();
+        println!("\n{:?} seed {}  {} | told {} dealt {}  IMPs {} / {}", record.system, w[0], w[2], w[3], w[4], w[5], w[6]);
+        println!("  hand {} ({} hcp)   partner {} ({} hcp, lengths {:?})", record.hands[seat], mine.hcp, record.hands[seat + 2], partner.hcp, Suit::ALL.map(|s| partner.length[s]));
+        let (Some(told), Some(dealt)) = (told_table.situation(&history), dealt_table.situation(&history)) else {
+            println!("  no situation");
+            continue;
+        };
+        let (lo, hi) = &told.shown[1];
+        println!("  partner shown hcp {}-{}, lengths {:?}-{:?}, responding to a judged bid: {}", lo.hcp, hi.hcp, Suit::ALL.map(|s| lo.length[s]), Suit::ALL.map(|s| hi.length[s]), matches!(dealt.kind, Kind::Respond { .. }));
+        let (dlo, dhi) = &dealt.shown[1];
+        println!("  dealt table: partner shown hcp {}-{}, lengths {:?}-{:?}", dlo.hcp, dhi.hcp, Suit::ALL.map(|s| dlo.length[s]), Suit::ALL.map(|s| dhi.length[s]));
+        let t = Told::new(&told.shown, &mine);
+        println!("  told points {} spread {} lengths {:?}", t.points, t.spread, t.length);
+        let partners = dealt.partners(hand.cards);
+        let n = partners.len() as f64;
+        let mean = partners.iter().map(|p| f64::from(p.hcp)).sum::<f64>() / n;
+        let sd = (partners.iter().map(|p| (f64::from(p.hcp) - mean).powi(2)).sum::<f64>() / n).sqrt();
+        let lens = Suit::ALL.map(|s| (partners.iter().map(|p| f64::from(p.length[s])).sum::<f64>() / n * 10.0).round() / 10.0);
+        println!("  dealt {} partners: hcp {:.1} ± {:.1}, lengths {:?}", partners.len(), mean, sd, lens);
+        for (name, situation) in [("told", &told), ("dealt", &dealt)] {
+            let weighed = situation.weigh(&hand);
+            let shown: Vec<String> = weighed
+                .iter()
+                .filter(|x| [&w[3], &w[4]].iter().any(|c| parse_call(c) == Some(x.call)))
+                .map(|x| format!("{:?}→{:?} {:+.2} (made {:.2}, count {:.1})", x.call, x.contract, x.score, x.chance, x.count))
+                .collect();
+            println!("  {name}: {}", shown.join("  "));
+        }
     }
 }
