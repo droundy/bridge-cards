@@ -7,11 +7,11 @@
 //! hand is its suit high card points in the trump suit (`shcp_in`, before
 //! rounding down).  Up to game a point for each trump beyond two in the
 //! hand that holds them stands for its short suits, partner's for ours and
-//! an opponent's for theirs (for slams, partner's short suits once shown).
-//! The count is the same function for every contract; only its weights
-//! and its lines differ between the contracts up to game, which are fitted
-//! to the deals at which the judgement bids ([`TOLD`]), and slams, at the
-//! lines of 30 and 34 points.
+//! an opponent's for theirs, and for slams partner's count half as much;
+//! partner's short suits count once shown.  The count is the same function for every contract; only its
+//! weights and its lines differ between the contracts up to game, which are
+//! fitted to the deals at which the judgement bids ([`TOLD`]), and slams,
+//! at the lines of 31½ and 35½ points at a suit and 30 and 34 at notrump.
 
 use super::{density, normal, own_count, short_halves, stack, Table, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
 use bridge_deck::{HandValuation, Suit};
@@ -132,14 +132,17 @@ impl Normal {
 /// What the shape of the declaring side adds to its count up to game, for
 /// ours and for theirs: so much for each trump beyond two in the hand that
 /// holds them (partner's for ours, and for theirs the opponent's who has
-/// shown more of them), which stands for that hand's short suits, as a
+/// shown more of them), which stands for that hand's short suits that it
+/// has not shown, as a
 /// hand with more trumps is shorter elsewhere and has the trumps to ruff
 /// with; less so much for each trump that the side's fit is short of six,
 /// as the [`TOLD`] lines go no lower than six trumps.  Fitted with the
 /// lines (`count_partner_as_told`: 0.91 and 2.11 for ours, 0.99 and 2.18
 /// for theirs), and rounded.  Which side suits a hand has shown, and the
 /// shortest suit that those leave it for sure, add little once its trumps
-/// are counted.
+/// are counted.  Partner's shown short suits count besides, as for slams:
+/// at the judgement's decision points up to game they are too rare (90 of a
+/// million questions) to fit, so they take the slams' rates.
 pub(crate) const SHAPE: [Shape; 2] = [Shape { trump: 1.0, short_of_six: 2.0 }, Shape { trump: 1.0, short_of_six: 2.0 }];
 
 /// What the shape of one side adds to its count up to game ([`SHAPE`]).
@@ -255,10 +258,10 @@ pub(crate) const MISSING_CONTROL: [f64; 2] = [0.0, 1.0];
 /// notrump), ours if `ours`, from the seat's hand `mine` and partner as
 /// `told`, up to game or for a slam if `slam`.  At a suit of ours: the
 /// seat's [`own_count`] (its suit high card points there, unrounded),
-/// partner's points, and [`MISSING_CONTROL`]; up to game, the side's
-/// [`SHAPE`], and for a slam the short suits that partner has shown at the
-/// rates of the seat's own, less half of the seat's kings, queens and jacks
-/// in them.  At notrump of ours, the two hands' high-card points less
+/// partner's points, the short suits that partner has shown at the rates
+/// of the seat's own, less half of the seat's kings, queens and jacks in
+/// them, and [`MISSING_CONTROL`]; up to game the side's [`SHAPE`], and for
+/// a slam partner's trumps beyond two at [`SLAM_TRUMP`].  At notrump of ours, the two hands' high-card points less
 /// [`MISSING_CONTROL`] for each suit with no ace.  When they declare, 40
 /// less our high-card points, less a point for each trump of our stack in
 /// their suit, and at a suit up to game their [`SHAPE`].  The trumps of the
@@ -298,19 +301,20 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
         let in_hand = least[trumps as usize].max(theirs.div_ceil(2));
         return 40.0 - ours_points - stacked + shaped(in_hand);
     }
-    let shape = if slam {
-        // The short suits that partner has shown, as the slam lines were set.
-        Suit::ALL
-            .into_iter()
-            .filter(|&suit| suit != trumps && told.most[suit as usize] <= 1)
-            .map(|suit| {
-                let honours = f64::from(mine.hcp_in_suit[suit]) - 4.0 * f64::from(mine.ace_in_suit[suit]);
-                f64::from(short_halves(usize::from(partner_trumps), usize::from(told.most[suit as usize]))) / 2.0 - honours / 2.0
-            })
-            .sum()
-    } else {
-        shaped(partner_trumps)
-    };
+    // The short suits that partner has shown, at the seat's rates, less
+    // half the seat's honours below the ace there.
+    let shown: f64 = Suit::ALL
+        .into_iter()
+        .filter(|&suit| suit != trumps && told.most[suit as usize] <= 1)
+        .map(|suit| {
+            let honours = f64::from(mine.hcp_in_suit[suit]) - 4.0 * f64::from(mine.ace_in_suit[suit]);
+            f64::from(short_halves(usize::from(partner_trumps), usize::from(told.most[suit as usize]))) / 2.0 - honours / 2.0
+        })
+        .sum();
+    // Partner's trumps beyond two: a point each up to game, with the fit's
+    // trumps short of six ([`SHAPE`]), and half a point each for a slam.
+    let trumps_counted = if slam { halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2))) } else { shaped(partner_trumps) };
+    let shape = trumps_counted + shown;
     let controlled = |suit: Suit| {
         let mine = if suit == trumps { mine.ace_in_suit[suit] } else { mine.first_round_control[suit] };
         mine > 0 || if suit == trumps { told.aces[suit as usize] } else { told.controls[suit as usize] }
@@ -319,10 +323,23 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
     own_count(mine, strain) + told.points + shape - missing * f64::from(u8::from(any_missing))
 }
 
-/// The lines of the count for people for a small and a grand slam, with
-/// eight trumps or fewer: one fewer for each trump beyond eight, as the
-/// count for slams adds a point for each.
-pub(crate) const SLAM_LINES: [f64; 2] = [30.0, 34.0];
+/// The lines of the count for people for a small and a grand slam, at a
+/// suit with eight trumps or fewer (one fewer for each trump beyond eight,
+/// as the count for slams adds a point for each) and at notrump.  At a suit
+/// they are 1½ higher than the 30 and 34 that were fitted before partner's
+/// trumps beyond two were counted ([`SLAM_TRUMP`]); refitted with them, the
+/// lines are 31.6 and 35.4 (`score_slam_count_with_partners_trumps`).
+pub(crate) const SLAM_LINES: [[f64; 2]; 2] = [[31.5, 35.5], [30.0, 34.0]];
+
+/// What each of partner's trumps beyond two adds to the count for people
+/// for a slam at a suit: half of the point that it adds up to game
+/// ([`SHAPE`]).  Freely fitted on the slam data it is worth 0.35 a trump
+/// (by partner's mean length given what it has shown) beside the point for
+/// each trump beyond eight and partner's shown short suits, and a whole
+/// point loses (`score_slam_count_with_partners_trumps`: J 1.378 at ½ with
+/// lines of 31½ and 35½, against 1.362 without, and 1.999 against 1.985
+/// averaged over the redeals).
+pub(crate) const SLAM_TRUMP: f64 = 0.5;
 
 /// The widths of [`SLAM_LINES`], at a suit and at notrump.
 pub(crate) const SLAM_WIDTHS: [[f64; 2]; 2] = [[3.75, 4.25], [3.0, 3.75]];
@@ -337,7 +354,7 @@ pub(crate) fn people_chance(ours: bool, fit: Option<usize>, tricks: usize, count
     match tricks {
         12 | 13 => {
             let beyond = fit.map_or(0.0, |fit| fit.saturating_sub(8) as f64);
-            let line = SLAM_LINES[tricks - 12] - beyond + real;
+            let line = SLAM_LINES[usize::from(fit.is_none())][tricks - 12] - beyond + real;
             Some(normal((count - line) / SLAM_WIDTHS[usize::from(fit.is_none())][tricks - 12]))
         }
         _ => {
@@ -357,18 +374,18 @@ pub(crate) fn people_chance(ours: bool, fit: Option<usize>, tricks: usize, count
 pub(super) const TOLD: Table = Table {
     suit: [
         [
-            ([15.9, 18.4, 20.9, 23.5, 25.9, 28.3, 30.6, 32.5], 4.72),
+            ([15.9, 18.4, 20.9, 23.5, 25.9, 28.3, 30.7, 32.5], 4.72),
             ([14.5, 16.8, 19.0, 21.4, 23.8, 26.3, 28.7, 31.3], 4.71),
             ([11.5, 14.0, 16.6, 19.1, 21.7, 24.2, 26.7, 29.9], 4.31),
             ([8.8, 11.3, 14.6, 17.5, 20.3, 22.9, 25.4, 28.3], 3.70),
-            ([-7.9, -5.1, 11.9, 13.9, 18.6, 21.6, 24.8, 27.8], 4.05),
+            ([-9.4, -6.8, 11.9, 13.9, 18.5, 21.6, 24.8, 27.8], 4.06),
         ],
         [
             ([14.9, 17.4, 19.9, 22.4, 24.7, 27.0, 29.3, 31.2], 4.52),
             ([12.7, 15.1, 17.4, 20.0, 22.5, 24.9, 27.3, 29.7], 4.80),
             ([10.3, 12.6, 15.1, 17.5, 20.1, 22.8, 25.5, 28.2], 4.65),
             ([8.1, 10.4, 13.2, 15.6, 18.4, 21.1, 23.8, 27.0], 4.20),
-            ([-11.7, 7.7, 10.7, 15.0, 17.9, 20.2, 22.8, 26.0], 4.26),
+            ([-13.2, 7.7, 10.7, 15.0, 17.9, 20.2, 22.8, 26.0], 4.26),
         ],
     ],
     notrump: [([14.8, 16.7, 18.3, 20.1, 21.9, 23.6], 3.45), ([14.9, 16.7, 18.4, 20.1, 21.9, 23.7], 3.41)],

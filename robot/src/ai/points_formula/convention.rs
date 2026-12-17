@@ -1417,7 +1417,7 @@ fn fit_slam_parts() {
 /// The parts of a count for slams when partner's hand is told only as the
 /// bidding tells it ([`told_cases`]), with what the seat could not know
 /// beside them, for reference.
-const TOLD: [&str; 23] = [
+const TOLD: [&str; 26] = [
     "points, partner's exact high-card points (reference)",
     "points, the midpoint of partner's range",
     "points, the low end of partner's range",
@@ -1441,13 +1441,17 @@ const TOLD: [&str; 23] = [
     "partner has a side singleton or void (a splinter)",
     "trumps beyond eight, by the least told",
     "the midpoint of partner's range alone, beyond what it counts in the points",
+    "partner's trumps beyond two, the least told",
+    "partner's trumps beyond two, the mean given the least, rounded",
+    "trumps beyond eight, by the mean given the least, rounded",
 ];
 
 /// Every case told each way the bidding might tell partner's hand: its
 /// points as a range of `width` in high-card points, or with length points,
 /// placed in each of the `width` ways that hold partner's value, and its
 /// trumps as a least length, one of those from three (or its length, if
-/// fewer) to its length, picked by the case; its controls, by cue bids, are
+/// fewer, and never fewer than leave the seat a fit of eight) to its
+/// length, picked by the case; its controls, by cue bids, are
 /// known suit by suit.  The parts go in [`Case::parts`], in the order of
 /// [`TOLD`].  Means are over all the cases, the seat's points and the range
 /// alike (for points) and the seat's trumps and the least alike (for trumps).
@@ -1486,9 +1490,19 @@ fn in_unit(hand: &HandValuation, strain: Option<Suit>, unit: usize) -> u8 {
 fn told_cases_in(cases: &[Case], width: u8, units: &[usize]) -> Vec<Case> {
     use super::Part;
     use std::collections::HashMap;
+    // The least length that partner may be told to have: three, or its
+    // length if fewer, and never so few that the fit as the seat knows it
+    // is short of eight, as no auction that reaches a slam in the suit
+    // leaves the fit in doubt.  (Every case has a fit of eight or more.)
+    let fewest = |case: &Case| -> u8 {
+        case.trumps.map_or(0, |t| {
+            let n = case.partner.length[t];
+            n.min(3).max(8u8.saturating_sub(case.mine.length[t])).min(n)
+        })
+    };
     let least_of = |case: &Case, copy: usize| -> u8 {
         let n = case.trumps.map_or(0, |t| case.partner.length[t]);
-        let from = n.min(3);
+        let from = fewest(case);
         let pick = (case.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 7).wrapping_add(copy as u64 * 7 + case.side as u64) % u64::from(n - from + 1);
         from + pick as u8
     };
@@ -1504,7 +1518,7 @@ fn told_cases_in(cases: &[Case], width: u8, units: &[usize]) -> Vec<Case> {
         }
         if let Some(t) = case.trumps {
             let n = case.partner.length[t];
-            for least in n.min(3)..=n {
+            for least in fewest(case)..=n {
                 let e = trumps.entry((case.mine.length[t], least)).or_default();
                 (e.0, e.1) = (e.0 + f64::from(n), e.1 + 1.0);
             }
@@ -1560,6 +1574,9 @@ fn told_cases_in(cases: &[Case], width: u8, units: &[usize]) -> Vec<Case> {
                     flag(!short.is_empty()),
                     f64::from(told_fit.saturating_sub(8)),
                     open.map_or(f64::from(low) + f64::from(width - 1) / 2.0, f64::from) - 14.0,
+                    if case.trumps.is_some() { f64::from(least.saturating_sub(2)) } else { 0.0 },
+                    case.trumps.map_or(0.0, |_| (mean(trumps[&(my_trumps, least)]).round() - 2.0).max(0.0)),
+                    case.trumps.map_or(0.0, |_| (f64::from(my_trumps) + mean(trumps[&(my_trumps, least)]).round() - 8.0).max(0.0)),
                 ];
                 out.push(told);
             }
@@ -2008,6 +2025,91 @@ fn score_slam_count_with_aps_trumps() {
         for lines in [[29.0, 33.0], [30.0, 34.0], [31.0, 35.0], [32.0, 36.0]] {
             let model = Model::Lines(lines, [3.75, 4.25]);
             println!("ROW {name}, lines fixed at {lines:?}: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
+        }
+    }
+}
+
+/// The count for people at a suit with partner's trumps counted as the
+/// count for people counts them up to game, a point for each beyond two
+/// (`people::SHAPE`), by the least partner has shown or by the mean given
+/// that least: added to today's count (which has a point for each trump
+/// beyond eight, and partner's splinters at the seat's rates less half the
+/// seat's honours but aces there), freely weighted, and in place of the
+/// point a trump beyond eight with the lines by the fit; and with the
+/// splinters and the honours opposite them weighed afresh beside it.
+#[test]
+#[ignore = "needs PURE_DATA"]
+fn score_slam_count_with_partners_trumps() {
+    let redeals = std::env::var("REDEAL_DATA").is_ok().then(redeals);
+    let base = problem(true, Vec::new(), Vec::new());
+    let told = told_cases(&base.cases, 3);
+    let missing_any = |c: &Case| -> f64 {
+        let t = c.trumps.expect("a suit");
+        f64::from(u8::from(c.parts[11] > 0.0 || c.mine.ace_in_suit[t] + c.partner.ace_in_suit[t] == 0))
+    };
+    // Today's count for people at a suit, but its trumps and its splinters.
+    let core = |c: &Case| [(1, 1.0), (4, 1.0), (9, -0.5), (16, -1.0)].iter().map(|&(j, w)| w * c.parts[j]).sum::<f64>() - missing_any(c);
+    let splinters = |c: &Case| c.parts[8] - 0.5 * c.parts[19];
+    type Count<'a> = &'a dyn Fn(&Case) -> f64;
+    let variants: [(&str, Count, Vec<usize>); 14] = [
+        ("today: a point a trump beyond eight", &|c: &Case| core(c) + splinters(c) + c.parts[21], vec![]),
+        ("today, + partner's trumps beyond two (least), free", &|c: &Case| core(c) + splinters(c) + c.parts[21], vec![23]),
+        ("today, + partner's trumps beyond two (mean), free", &|c: &Case| core(c) + splinters(c) + c.parts[21], vec![24]),
+        ("today, + partner's trumps beyond two (least) at 1", &|c: &Case| core(c) + splinters(c) + c.parts[21] + c.parts[23], vec![]),
+        ("today, + partner's trumps beyond two (mean) at 1", &|c: &Case| core(c) + splinters(c) + c.parts[21] + c.parts[24], vec![]),
+        ("partner's trumps beyond two (least) at 1, none beyond eight", &|c: &Case| core(c) + splinters(c) + c.parts[23], vec![]),
+        ("partner's trumps beyond two (mean) at 1, none beyond eight", &|c: &Case| core(c) + splinters(c) + c.parts[24], vec![]),
+        ("today, + partner's trumps beyond two (mean) at 1/2", &|c: &Case| core(c) + splinters(c) + c.parts[21] + 0.5 * c.parts[24], vec![]),
+        ("today by the mean fit (as the robot counts)", &|c: &Case| core(c) + splinters(c) + c.parts[25], vec![]),
+        ("today by the mean fit, + partner's trumps beyond two (mean), free", &|c: &Case| core(c) + splinters(c) + c.parts[25], vec![24]),
+        ("today by the mean fit, + partner's trumps beyond two (mean) at 1/2", &|c: &Case| core(c) + splinters(c) + c.parts[25] + 0.5 * c.parts[24], vec![]),
+        ("today, + partner's trumps beyond two (least) at 1/2", &|c: &Case| core(c) + splinters(c) + c.parts[21] + 0.5 * c.parts[23], vec![]),
+        ("+ trumps (mean) at 1, splinters and honours there free", &|c: &Case| core(c) + c.parts[21] + c.parts[24], vec![8, 19]),
+        ("+ trumps (mean) free, splinters and honours there free", &|c: &Case| core(c) + c.parts[21], vec![24, 8, 19]),
+    ];
+    for (name, count, free) in variants {
+        let cases: Vec<Case> = told
+            .iter()
+            .map(|c| {
+                let mut c = c.clone();
+                c.parts[0] = count(&c);
+                c
+            })
+            .collect();
+        let problem = Problem::new(cases, Vec::new(), Vec::new(), base.vulnerable);
+        let zeros = vec![0; problem.cases.len()];
+        let line = |w: &[f64], extra: f64| 28.0 - (w[0] + extra) / w[1];
+        for (lines, by_fit) in [("flat", 0u64), ("by 8, 9, 10+", 1 << 14 | 1 << 15)] {
+            let set = free.iter().fold(1 | by_fit, |set, &j| set | 1 << j);
+            let model = Model::Parts(set);
+            let all: Vec<&Case> = problem.cases.iter().collect();
+            let r = Receiver::new(&problem, model, 1, &all, &zeros);
+            // The weights come in the order of the set's bits: the count,
+            // the fit's flags if any, then the free parts.
+            let mut order: Vec<usize> = (0..64).filter(|&j| set & 1 << j != 0).collect();
+            order.remove(0);
+            let weights: Vec<String> = order
+                .iter()
+                .enumerate()
+                .filter(|(_, j)| free.contains(j))
+                .map(|(p, &j)| format!("{} {:+.2}/{:+.2}", TOLD[j], r.twelve[1 + p + 1] / r.twelve[1], r.thirteen[1 + p + 1] / r.thirteen[1]))
+                .collect();
+            let flag = |j: usize| 2 + order.iter().position(|&k| k == j).unwrap();
+            let at = |w: &[f64]| if by_fit != 0 { format!("{:.2} {:.2} {:.2}", line(w, 0.0), line(w, w[flag(14)]), line(w, w[flag(15)])) } else { format!("{:.2}", line(w, 0.0)) };
+            println!(
+                "ROW {name}, lines fitted {lines}: J {:+.4}; 12 tricks at {}, 13 at {}; {}{}",
+                problem.value(model, 1, &zeros),
+                at(&r.twelve),
+                at(&r.thirteen),
+                weights.join(", "),
+                averaged_value(&problem, model, redeals.as_ref())
+            );
+        }
+        if name.contains("1/2") || name.starts_with("today: ") || name.ends_with("counts)") {
+            for lines in [[30.0, 34.0], [30.5, 34.5], [31.0, 35.0], [31.5, 35.5]] {
+                let model = Model::Lines(lines, [3.75, 4.25]);
+                println!("ROW {name}, lines fixed at {lines:?}: J {:+.4}{}", problem.value(model, 1, &zeros), averaged_value(&problem, model, redeals.as_ref()));
+            }
         }
     }
 }
