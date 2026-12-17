@@ -68,6 +68,10 @@ var video = (function () {
     // A picture of me, kept in the browser, to show in place of my camera.
     // It is a small JPEG as a data URL, which is all that others accept.
     let photo = valid_photo(localStorage.getItem('video photo'));
+    // The pictures that the players at the table have kept, by seat, as the
+    // server passed them on, for it keeps none.  They are shown whether or not
+    // anyone is in the call.
+    const photos = {};
 
     // What to make of a zoom, which may be anything that was sent.
     function clamp_zoom(z) {
@@ -416,7 +420,7 @@ var video = (function () {
             clearTimeout(c.retry);
             if (pc.connectionState === 'connected') {
                 next(c, () => tune(c));
-                say_state(c, true);
+                say_state(c);
             }
             // Look for another way through, as after changing networks.
             if (pc.connectionState === 'failed' && c.calls) { pc.restartIce(); }
@@ -453,7 +457,7 @@ var video = (function () {
         } catch (e) {
             console.log('video:', e);
         }
-        say_state(c, true);
+        say_state(c);
         if (!c.calls) { return; }
         if (c.pc.signalingState === 'have-local-offer') {
             // No answer came, so say it again.
@@ -483,13 +487,6 @@ var video = (function () {
                 if (data.camera !== undefined && data.camera === c.tile.off) {
                     c.tile.off = !data.camera;
                     render();
-                }
-                if (data.photo !== undefined) {
-                    const sent = valid_photo(data.photo);
-                    if (sent !== c.tile.photo) {
-                        c.tile.photo = sent;
-                        render();
-                    }
                 }
                 if (data.watching !== undefined && data.watching !== c.watching) {
                     c.watching = data.watching;
@@ -573,16 +570,20 @@ var video = (function () {
             reconcile();
         } else if (message.video === 'signal') {
             receive_signal(message.from, message.data);
+        } else if (message.video === 'photo') {
+            const kept = valid_photo(message.photo);
+            if (kept) { photos[message.seat] = kept; } else { delete photos[message.seat]; }
+            render();
+        } else if (message.video === 'resend') {
+            // Someone has arrived who has not seen my picture.
+            if (photo) { tell({ Photo: photo }); }
         }
     }
 
     // What the other end should know about my picture: whether I am looking
-    // at theirs, and how far in mine is zoomed.  My kept picture is large, so
-    // it goes only to someone who has just arrived, `introducing` (and when
-    // it is taken).
-    function say_state(c, introducing) {
+    // at theirs, and how far in mine is zoomed, and whether my camera is on.
+    function say_state(c) {
         signal(c.id, { watching: !hidden, zoom: zoom, camera: enabled('video') !== false });
-        if (introducing && photo) { signal(c.id, { photo: photo }); }
     }
 
     function say_state_to_all() {
@@ -676,6 +677,12 @@ var video = (function () {
         render();
     }
 
+    // Shows `url`, if there is one, in place of the icon on a tile.
+    function show_photo(figure, url) {
+        figure.classList.toggle('photo', !!url);
+        if (url) { figure.style.setProperty('--photo', 'url("' + url + '")'); }
+    }
+
     // Puts the parts of a tile that are kept into the tile that the server
     // drew at `seat`, if it drew one.  The caption says what is wrong, or for a
     // tile of words, what they are.
@@ -688,8 +695,7 @@ var video = (function () {
         figure.classList.toggle('speaking', tile.speaking);
         figure.style.setProperty('--zoom', tile.zoom);
         figure.classList.toggle('off', tile.off);
-        figure.classList.toggle('photo', !!tile.photo);
-        if (tile.photo) { figure.style.setProperty('--photo', 'url("' + tile.photo + '")'); }
+        show_photo(figure, tile.photo || photos[seat]);
         figure.querySelector('.caption').textContent = caption;
         const shot = figure.querySelector('.shot');
         if (tile.picture.parentNode !== shot) {
@@ -746,7 +752,7 @@ var video = (function () {
         photo = valid_photo(canvas.toDataURL('image/jpeg', 0.8));
         if (!photo) { return; }
         localStorage.setItem('video photo', photo);
-        for (const c of connections.values()) { signal(c.id, { photo: photo }); }
+        tell({ Photo: photo });
         render();
         // A flash on the tile, so that it can be seen that a picture was taken.
         if (mine.figure) {
@@ -823,7 +829,17 @@ var video = (function () {
     }
 
     function render() {
-        if (!document.getElementById('video') || !supported()) { return; }
+        if (!document.getElementById('video')) { return; }
+        // Pictures are seen even where nothing can be called.
+        if (supported()) { render_call(); }
+        const taken = new Set([mine, ...asking.values(), ...Array.from(connections.values(), c => c.tile)]
+            .map(tile => tile && tile.figure));
+        for (const figure of document.querySelectorAll('.seattile[data-seat]')) {
+            if (!taken.has(figure)) { show_photo(figure, photos[figure.dataset.seat]); }
+        }
+    }
+
+    function render_call() {
         document.body.classList.toggle('pictures-hidden', hidden);
         const seat = my_seat();
         if (seat) {
@@ -874,6 +890,9 @@ var video = (function () {
         updated: render,
         // Whether the page is in a call, which reloading it would end.
         active: () => !!stream,
+        // The socket has opened, the first time or after being lost.  The
+        // server keeps no picture, so mine is sent again.
+        opened: () => { if (photo) { tell({ Photo: photo }); } },
         // The socket has come back after being lost.
         reconnected: () => { if (stream) { ask_to_join(); } },
         // The socket is lost.  The connections carry on without it.
