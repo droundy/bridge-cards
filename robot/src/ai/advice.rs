@@ -1131,7 +1131,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         + call
         + format!("{whose_threshold}: it makes about {},", percent(w.chance))
         + gain
-        + format!(", counting {} IMPs against going down, where", compete::CAUTION)
+        + format!(", counting {} IMPs against going down, where", situation.caution())
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.

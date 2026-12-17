@@ -56,7 +56,7 @@ use super::knowledge::{imps, score, score_times};
 use super::datagen::{game_in, STRAINS};
 use super::points_formula::people::{people_chance, people_count, Told};
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
-use super::rules::trump;
+use super::rules::{trump, Kind as ContractKind};
 use super::{Convention, Forcing, Hand};
 use crate::{bid_follows, Bid};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
@@ -303,7 +303,7 @@ fn up_to_game(bid: Bid) -> bool {
 
 /// Whether `bid` is a small or a grand slam.
 pub(crate) fn is_slam(bid: Bid) -> bool {
-    bid.level().is_some_and(|level| level >= 6)
+    ContractKind::of(bid) >= ContractKind::SmallSlam
 }
 
 /// The most tricks that the count up to game says anything of in `strain`:
@@ -362,8 +362,7 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
         None => false,
         Some(s) if !s.ours => !(call == Bid::Pass && passes_out(history)),
         Some(_) if call == Bid::Pass => !forced(table, history),
-        Some(_) if responding(table, history).is_some() => call.same_suit(history[history.len() - 2]),
-        Some(_) => true,
+        Some(_) => call.same_suit(history[history.len() - 2]) || responding(table, history).is_none(),
     }
 }
 
@@ -727,9 +726,9 @@ impl Situation {
     /// passing alone would let the IMPs scale make a slam over a part-score
     /// look hardly better than the game, however likely.)
     fn weigh_slams(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        let slams = || self.calls.iter().copied().filter(|&call| is_slam(call) && self.long_enough(mine, call));
+        let slam_calls = || self.calls.iter().copied().filter(|&call| is_slam(call) && self.long_enough(mine, call));
         let mut weighed = Vec::new();
-        if slams().next().is_none() {
+        if slam_calls().next().is_none() {
             return weighed;
         }
         let share = 1.0 / partners.len() as f64;
@@ -741,7 +740,7 @@ impl Situation {
         let (standing, doubling) = (self.standing, self.opponents_have_shown_strength());
         let standing_losers = self.standing_losers(mine);
         for strain in STRAINS {
-            let mut slams: Vec<Weighed> = slams().filter(|&call| trump(call) == strain).map(|call| Weighed::new(call, call)).collect();
+            let mut slams: Vec<Weighed> = slam_calls().filter(|&call| trump(call) == strain).map(|call| Weighed::new(call, call)).collect();
             if slams.is_empty() {
                 continue;
             }
@@ -986,8 +985,13 @@ impl Situation {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
     }
 
-    /// Is `hcp` within what `call` shows, which any hand is if it shows
-    /// nothing (see `band`)?
+    /// The IMPs charged against a contract of ours that goes down.
+    pub(crate) fn caution(&self) -> f64 {
+        self.caution
+    }
+
+    /// Whether a hand of `hcp` high-card points is one that the table's bid
+    /// `call` shows, which any hand is when it shows no range.
     fn shows(&self, call: Bid, hcp: u8) -> bool {
         self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hcp))
     }
