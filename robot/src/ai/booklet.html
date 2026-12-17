@@ -161,13 +161,13 @@ The pages of responses do show the invitations that its rules make, and later in
 they are left to the rules.[% } %]</p>
 [% for explanation in self.explanations.iter() { %]<h3>[% explanation.title %]</h3>
 [% for paragraph in explanation.paragraphs.iter() { %]<p>[% paragraph %]</p>
-[% } } %]<table>
+[% } } %][% if !self.natural.is_empty() { %]<table>
 <thead><tr><th>Bid</th><th>Meaning</th><th>Your side has</th></tr></thead>
 <tbody>[% for n in self.natural.iter() { %]
 <tr><th>[% for (i, bid) in n.bids.iter().enumerate() { if i > 0 { %], [% } bid } %]</th><td class="meaning">[% n.name %]</td><td>[% n.needs %]</td></tr>[% } %]
 </tbody>
 </table>
-[% if let Some(sheet) = &self.points { %]<h2 id="points">Points for a contract</h2>
+[% } %][% if let Some(sheet) = &self.points { %]<h2 id="points">Points for a contract</h2>
 <div class="points">[% SheetBody::new(sheet, 3) %]</div>
 [% } %]</main>
 </body>

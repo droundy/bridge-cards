@@ -5,7 +5,12 @@
 //! bid-data --out FILE --model FILE [--deals 1000] [--first 0]
 //!          [--system mixed|sheets|sayc|two-over-one] [--seconds LIMIT]
 //!          [--threads 4] [--double-dummy] [--slams]
+//! bid-data --out FILE --resolve FILE [--threads 4]
 //! ```
+//!
+//! With `--resolve` nothing is dealt or bid: each deal of that file is
+//! written again with its tricks solved by best play from before the opening
+//! lead (`robot::datagen::resolve_record`), in the order they are solved.
 //!
 //! Each deal is one line of JSON in FILE: the seed (which gives the deal and
 //! the dealer back), the system, the hands, the auction that the system's
@@ -17,7 +22,7 @@
 //! data choose (`robot::datagen::slam_record`, by the hands alone) are
 //! written, with the tricks of the strong side's two declarers only, so that
 //! `--deals` counts the seeds looked at, not the deals written.
-use robot::datagen::{deal_record, slam_record, Player};
+use robot::datagen::{deal_record, resolve_record, slam_record, Player};
 use robot::BiddingSystem;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,6 +36,7 @@ fn main() {
     let mut model: Option<String> = None;
     let mut double_dummy = false;
     let mut slams = false;
+    let mut resolve: Option<String> = None;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| panic!("{flag} needs a value"));
         match flag.as_str() {
@@ -42,6 +48,7 @@ fn main() {
             "--model" => model = Some(value()),
             "--double-dummy" => double_dummy = true,
             "--slams" => slams = true,
+            "--resolve" => resolve = Some(value()),
             "--system" => {
                 system = match value().as_str() {
                     "mixed" => None,
@@ -53,6 +60,10 @@ fn main() {
             }
             other => panic!("unknown argument {other}"),
         }
+    }
+    if let Some(from) = resolve {
+        solve_again(&from, &out.expect("usage: bid-data --out FILE --resolve FILE [--threads N]"), threads);
+        return;
     }
     let model = model.expect("--model FILE: a play model, in a file named for its shape, as contest-player reads");
     let out = out.expect("usage: bid-data --out FILE --model FILE [--deals N] [--first SEED] [--system S] [--seconds T] [--threads N] [--double-dummy] [--slams]");
@@ -100,4 +111,31 @@ fn main() {
     });
     file.lock().unwrap().flush().unwrap();
     eprintln!("{} deals of the {} seeds from {first} in {:.1?}", written.load(Ordering::Relaxed), next.load(Ordering::Relaxed).min(first + deals) - first, started.elapsed());
+}
+
+/// Writes every deal of the file `from` to `out`, its tricks solved again
+/// from before the opening lead, by `threads` threads.
+fn solve_again(from: &str, out: &str, threads: usize) {
+    let text = std::fs::read_to_string(from).expect("cannot read --resolve");
+    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+    let file = Mutex::new(std::io::BufWriter::new(std::fs::File::create(out).expect("cannot create --out")));
+    let (next, written) = (AtomicU64::new(0), AtomicU64::new(0));
+    let started = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(line) = lines.get(next.fetch_add(1, Ordering::Relaxed) as usize) {
+                    let record = resolve_record(serde_json::from_str(line).expect("a deal's JSON on each line"));
+                    let mut file = file.lock().unwrap();
+                    writeln!(file, "{record}").unwrap();
+                    file.flush().unwrap();
+                    let n = written.fetch_add(1, Ordering::Relaxed) + 1;
+                    if n.is_multiple_of(1000) {
+                        eprintln!("{n} of {} deals in {:.0?}", lines.len(), started.elapsed());
+                    }
+                }
+            });
+        }
+    });
+    eprintln!("{} deals solved again in {:.1?}", written.load(Ordering::Relaxed), started.elapsed());
 }

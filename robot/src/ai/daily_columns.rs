@@ -91,7 +91,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S T864 H KT42 D KT42 C 6",
         auction: "1H P 2H P 3C P",
         answers: &["4H", "3D"],
-        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
+        solved_by: &[],
     },
     Puzzle {
         // Resisting temptation: partner's new suit after 2NT shows a singleton opposite our king, so sign off in 4S.

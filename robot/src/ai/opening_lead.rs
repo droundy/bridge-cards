@@ -600,6 +600,39 @@ mod tests {
         assert!(placed > 0);
     }
 
+    /// A lead that does not keep the conventions, such as a low card of
+    /// partner's suit from a holding with a higher one, may place cards
+    /// wrongly, but never more of them in a hand than it holds, which the
+    /// solver cannot play.
+    #[test]
+    fn a_lead_against_the_conventions_places_no_more_than_a_hand_holds() {
+        use rand::seq::IteratorRandom;
+        let mut rng = StdRng::seed_from_u64(4);
+        let mut broken = 0;
+        for game in opening_leads(5, 80) {
+            let hand = game.hands[game.turn().unwrap()];
+            for suit in Suit::ALL {
+                let Some(low) = hand.in_suit(suit).into_iter().min().filter(|_| hand.in_suit(suit).len() >= 2) else {
+                    continue;
+                };
+                let mut game: GameState<()> = serde_json::from_value(serde_json::to_value(&game).unwrap()).unwrap();
+                game.play(low);
+                if !matches!(lead_facts(&game), Some(LeadFact { shows: LeadShows::Highest, .. })) {
+                    continue;
+                }
+                broken += 1;
+                while !game.hand_done {
+                    if let Some(starting) = game.starting() {
+                        let holds = starting.tricks_remaining();
+                        assert!(starting.hands.iter().all(|h| h.len() <= holds), "{:?} after leading {low} from {hand}", starting.hands.map(|h| h.to_string()));
+                    }
+                    game.play(game.could_be_played().choose(&mut rng).unwrap());
+                }
+            }
+        }
+        assert!(broken > 0);
+    }
+
     /// The deals that fit an opening lead are put in order by the calls that
     /// they miss, by a replay of the auction, and a replay misses the calls
     /// that asking the convention about every call does.
