@@ -1193,4 +1193,3 @@ fn measure_remembering_voids() {
     }
     std::fs::write(std::env::var("VOID_REPORT").unwrap(), out).unwrap();
 }
-

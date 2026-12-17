@@ -1746,11 +1746,8 @@ fn advice_on_a_judged_raise() {
 #[test]
 fn advice_on_an_invitation_says_the_rule() {
     use crate::Bid::*;
-    use std::str::FromStr;
     // Sheets leaves 1NT-2NT to the judgement, where raising invites.
-    let hand = Cards::from_str("S AQ2 H KJ3 D KJ32 C Q32").unwrap();
-    let advice = Convention::sheets().advice(&[NT(1), Pass, NT(2), Pass], hand);
-    let text = format_as!(UTF8, advice).into_string();
+    let text = advice_text(Convention::sheets(), &[NT(1), Pass, NT(2), Pass], "S AQ2 H KJ3 D KJ32 C Q32");
     assert!(text.contains("Suggested: 3NT"), "{text}");
     assert!(text.contains("Partner's raise invites game: bid it with 16+ high card points"), "{text}");
 }

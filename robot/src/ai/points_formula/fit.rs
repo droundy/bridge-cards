@@ -321,7 +321,7 @@ fn fit(groups: &[Group], start: Fitted, free: [[bool; PARTS]; 4]) -> Fitted {
 /// The solution `x` of `a x = b` for the `n` by `n` symmetric `a`, by
 /// Gaussian elimination with partial pivoting.  `a` is positive but for the
 /// parameters that no question has, whose rows are 0 and whose steps are 0.
-fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
+pub(super) fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
     for i in 0..n {
         if a[i * n + i] == 0.0 {
             a[i * n + i] = 1.0;
@@ -775,7 +775,7 @@ fn slam_deal(record: &Record) -> Option<SlamDeal> {
         return None;
     }
     let taken = usize::from(record.tricks(me)[STRAINS.iter().position(|&s| s == Some(trumps)).unwrap()]);
-    let game = if matches!(trumps, Suit::Hearts | Suit::Spades) { 4 } else { 5 };
+    let game = game_tricks(Some(trumps)) - 6;
     let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
     (min.hcp, max.hcp) = (real.hcp.saturating_sub(2), real.hcp + 2);
     min.length[trumps] = real.length[trumps].min(4);

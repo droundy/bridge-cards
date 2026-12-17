@@ -16,7 +16,7 @@
 use bridge_deck::Cards;
 use rand::SeedableRng;
 use robot::datagen::{before_the_lead, SEATS, STRAINS};
-use robot::Seat;
+use robot::{Seat, Seated};
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -30,7 +30,7 @@ const TABLE_LIMIT: usize = 3_500_000;
 /// A side of a deal to solve.
 struct Side {
     seed: u64,
-    hands: [Cards; 4],
+    hands: Seated<Cards>,
     /// The side's two seats.
     declarers: [Seat; 2],
     strains: Vec<usize>,
@@ -68,11 +68,10 @@ fn main() {
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let record: serde_json::Value = serde_json::from_str(line).expect("a deal's JSON on each line");
         let deal = record["seed"].as_u64().expect("a seed");
-        let hands: [Cards; 4] = SEATS.map(|seat| record["hands"][seat.name()].as_str().expect("a hand").parse().expect("a hand"));
-        let hand = |seat: Seat| hands[SEATS.iter().position(|&s| s == seat).unwrap()];
+        let hands: Seated<Cards> = Seated::new(SEATS.map(|seat| record["hands"][seat.name()].as_str().expect("a hand").parse().expect("a hand")));
         for (n, first) in [Seat::South, Seat::West].into_iter().enumerate() {
             let declarers = [first, first + 2];
-            let [a, b] = declarers.map(|seat| hand(seat).values());
+            let [a, b] = declarers.map(|seat| hands[seat].values());
             if a.hcp < 11 || b.hcp < 11 || a.hcp + b.hcp < min_combined {
                 continue;
             }
@@ -124,16 +123,15 @@ fn main() {
 
 /// The tricks of each redeal of `side`, as a line of JSON.
 fn solve(side: &Side, redeals: usize) -> serde_json::Value {
-    let index = |seat: Seat| SEATS.iter().position(|&s| s == seat).unwrap();
-    let ours = side.hands[index(side.declarers[0])] + side.hands[index(side.declarers[1])];
-    let mut rng = rand::rngs::StdRng::seed_from_u64(splitmix(side.seed * 2 + index(side.declarers[0]) as u64));
-    let deals: Vec<[Cards; 4]> = (0..redeals)
+    let ours = side.hands[side.declarers[0]] + side.hands[side.declarers[1]];
+    let mut rng = rand::rngs::StdRng::seed_from_u64(splitmix(side.seed * 2 + side.declarers[0] as u64));
+    let deals: Vec<Seated<Cards>> = (0..redeals)
         .map(|_| {
             let mut rest = Cards::ALL - ours;
             let left = rest.pick_rng(&mut rng, 13).unwrap();
             let mut hands = side.hands;
-            hands[index(side.declarers[0] + 1)] = left;
-            hands[index(side.declarers[0] + 3)] = rest;
+            hands[side.declarers[0] + 1] = left;
+            hands[side.declarers[0] + 3] = rest;
             hands
         })
         .collect();
@@ -143,9 +141,8 @@ fn solve(side: &Side, redeals: usize) -> serde_json::Value {
     for (k, &s) in side.strains.iter().enumerate() {
         for (r, hands) in deals.iter().enumerate() {
             let mut solver = bridge_solver::DoubleDummy::new(STRAINS[s]).with_table_limit(TABLE_LIMIT);
-            let seated = robot::Seated::new(SEATS.map(|seat| hands[index(seat)]));
             for d in 0..2 {
-                tricks[r][k][d] = before_the_lead(seated, side.declarers[d], side.guesses[k][d], &mut solver);
+                tricks[r][k][d] = before_the_lead(*hands, side.declarers[d], side.guesses[k][d], &mut solver);
             }
         }
     }

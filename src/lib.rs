@@ -747,6 +747,7 @@ impl Cards {
         // other suit's short points 1 less for each card fewer than four in
         // it.
         let (base, short) = (hcp as usize + sum_lanes(protected), shortage_lanes(lengths, 3));
+        let short_total = sum_lanes(short);
         let lane = |lanes: u64, k: usize| ((lanes >> (16 * k)) & 0xffff) as usize;
         let unprotected = hcp_in_suit - protected;
         let in_suit = |trumps: usize| {
@@ -756,7 +757,7 @@ impl Cards {
         };
         HandValuation {
             hcp,
-            shcp2: (hcp as usize + sum_lanes(protected) + 3 * sum_lanes(shortage_lanes(lengths, 3))) as u8,
+            shcp2: (base + 3 * short_total) as u8,
             shcp_in: PerSuit::new([in_suit(0), in_suit(1), in_suit(2), in_suit(3)]),
             nltc2: self.new_losing_trick_count2(lengths) as u8,
             aces: sum_lanes(aces) as u8,
@@ -1404,6 +1405,11 @@ impl HandValuation {
             || self.first_round_control.exceeds(upper.first_round_control)
             || self.second_round_control.exceeds(upper.second_round_control)
             || self.keycards.exceeds(upper.keycards)
+    }
+    /// Is any of the point counts (high card points in any form) above zero?
+    #[inline]
+    pub fn shows_points(self) -> bool {
+        self.hcp > 0 || self.lhcp > 0 || self.shcp2 > 0 || Suit::ALL.iter().any(|&suit| self.shcp_in[suit] > 0)
     }
     /// Min of both
     #[inline]

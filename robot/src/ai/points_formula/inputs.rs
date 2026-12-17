@@ -552,7 +552,7 @@ impl Data {
             .fold(
                 || vec![[0.0f64; 3]; SUBS * B * B],
                 |mut acc, q| {
-                    let game = match q.strain { None => 3, Some(Suit::Hearts | Suit::Spades) => 4, _ => 5 };
+                    let game = game_tricks(q.strain) - 6;
                     let taken = usize::from(q.taken);
                     let base = score(game, q.strain, false, taken);
                     let (g6, g7) = (f64::from(imps(score(6, q.strain, false, taken) - base)), f64::from(imps(score(7, q.strain, false, taken) - base)));

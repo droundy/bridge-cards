@@ -56,13 +56,9 @@ fn balanced(hand: &HandValuation) -> bool {
     lengths.iter().all(|&n| n >= 2) && lengths.iter().filter(|&&n| n == 2).count() <= 1
 }
 
-/// The game in a strain: 3NT, four of a major or five of a minor.
+/// The level of the game in a strain: 3NT, four of a major or five of a minor.
 fn game(strain: Option<Suit>) -> usize {
-    match strain {
-        None => 3,
-        Some(Suit::Hearts | Suit::Spades) => 4,
-        Some(_) => 5,
-    }
+    super::game_tricks(strain) - 6
 }
 
 /// What each contract (game, a small slam, a grand slam) gains over game,
@@ -521,7 +517,7 @@ fn fit(rows: &[(Vec<(usize, f64)>, f64)], n: usize) -> Vec<f64> {
             grad[i] -= PRIOR * w[i];
             info[i * n + i] += PRIOR;
         }
-        let step = solve(info, grad, n);
+        let step = super::fit::solve(info, grad, n);
         // Fisher's steps overshoot from far away, so halve one until the
         // likelihood rises.
         let before = likelihood(rows, &w, PRIOR);
@@ -554,35 +550,6 @@ fn likelihood(rows: &[(Vec<(usize, f64)>, f64)], w: &[f64], prior: f64) -> f64 {
         })
         .sum();
     fitted - prior / 2.0 * w.iter().map(|w| w * w).sum::<f64>()
-}
-
-/// Solves `a x = b` by Gaussian elimination with partial pivoting.
-fn solve(mut a: Vec<f64>, mut b: Vec<f64>, n: usize) -> Vec<f64> {
-    for col in 0..n {
-        let pivot = (col..n).max_by(|&i, &j| a[i * n + col].abs().total_cmp(&a[j * n + col].abs())).unwrap();
-        if pivot != col {
-            for k in 0..n {
-                a.swap(col * n + k, pivot * n + k);
-            }
-            b.swap(col, pivot);
-        }
-        let d = a[col * n + col];
-        for row in col + 1..n {
-            let f = a[row * n + col] / d;
-            if f != 0.0 {
-                for k in col..n {
-                    a[row * n + k] -= f * a[col * n + k];
-                }
-                b[row] -= f * b[col];
-            }
-        }
-    }
-    let mut x = vec![0.0; n];
-    for row in (0..n).rev() {
-        let s: f64 = (row + 1..n).map(|k| a[row * n + k] * x[k]).sum();
-        x[row] = (b[row] - s) / a[row * n + row];
-    }
-    x
 }
 
 /// The receiver for one convention: probits for 12 and for 13 tricks.

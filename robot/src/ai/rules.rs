@@ -75,7 +75,7 @@ use wording::{numbered, Number, Text, Word};
 const A_SUIT: u8 = 4;
 
 /// The trumps a suit contract needs between the two hands.
-pub(crate) const TRUMPS: u8 = 8;
+const TRUMPS: u8 = 8;
 /// The cards in a suit of its own that a hand may play as the game in a game
 /// force, when no fit is known (or as many as it has shown).
 const OWN_SUIT: u8 = 6;

@@ -53,7 +53,7 @@
 pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
-use super::datagen::STRAINS;
+use super::datagen::{game_in, STRAINS};
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, trumps_beyond_three, whole_count, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::trump;
 use super::{Convention, Forcing, Hand};
@@ -313,11 +313,6 @@ fn beyond_count(contract: Bid) -> bool {
     contract.level().is_some_and(|level| level + 6 > most_counted(trump(contract).is_some()))
 }
 
-/// The game in `strain`.
-fn game_in(strain: Option<Suit>) -> Bid {
-    Bid::contract(game_tricks(strain) - 6, strain)
-}
-
 /// Whether a slam of `tricks` tricks has fewer to spare than the quick
 /// `losers`.
 fn too_many_losers(tricks: usize, losers: usize) -> bool {
@@ -459,7 +454,7 @@ impl Situation {
         for &what in held {
             match what {
                 Held::Points => {
-                    let none = min.hcp == 0 && min.lhcp == 0 && min.shcp2 == 0 && Suit::ALL.iter().all(|&suit| min.shcp_in[suit] == 0);
+                    let none = !min.shows_points();
                     let counts = [(min.hcp, &mut max.hcp), (min.lhcp, &mut max.lhcp), (min.shcp2, &mut max.shcp2)];
                     for (promised, most) in counts {
                         if promised > 0 {
@@ -548,13 +543,18 @@ impl Situation {
             // Each strain's count, once for all its levels, the suits by
             // their number and notrump after them.
             let mut by_strain: [Option<f64>; 5] = Default::default();
+            if ours {
+                // Partner's contract is counted the same as our bids in its strain.
+                by_strain[trump(standing).map_or(4, |suit| suit as usize)] = Some(standing_count);
+            }
+            let accepting = std::cell::OnceCell::new();
             for w in &mut bids {
                 let strain = trump(w.call);
                 let count = *by_strain[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| self.counted(mine, partner, strain, true, without));
                 let our_fit = fit_of(mine, partner, strain, true);
                 // An invitation is what partner makes of it: the game, or
                 // the raise itself.
-                let end = invitation.filter(|i| self.invites(w.call) && i.accepts(partner)).map_or(w.call, |i| i.game);
+                let end = if self.invites(w.call) { accepting.get_or_init(|| invitation.filter(|i| i.accepts(partner))).map_or(w.call, |i| i.game) } else { w.call };
                 let (chance, gain) = self.gain_with(&mut worked.gains, end, doubling, (our_fit, count), standing_key, passed);
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
             }
@@ -885,7 +885,7 @@ impl Situation {
                 let mut worked = Worked::default();
                 let mut makes = |hand: &HandValuation| {
                     let weighed = bidder.weigh_in_auction(hand, &mut worked);
-                    bidder.with_last_resort(&weighed, |call| bidder.band(call).is_none_or(|(least, most)| (least..=most).contains(&hand.hcp))) == self.standing
+                    bidder.with_last_resort(&weighed, |call| bidder.shows(call, hand.hcp)) == self.standing
                 };
                 let mut making: Vec<HandValuation> = partners.iter().copied().filter(&mut makes).collect();
                 for _ in 1..DEALINGS {
@@ -942,6 +942,12 @@ impl Situation {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
     }
 
+    /// Is `hcp` within what `call` shows, which any hand is if it shows
+    /// nothing (see `band`)?
+    fn shows(&self, call: Bid, hcp: u8) -> bool {
+        self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hcp))
+    }
+
     /// The fewest and the most high-card points of the hands with which the
     /// judgement makes `call`, a bid against the opponents, in the auction's
     /// deals, if it is one of the bids weighed and there are any.  Where the
@@ -987,7 +993,7 @@ impl Situation {
     /// means those hands, so the judgement makes it only with a hand that
     /// they describe.
     fn choose(&self, weighed: &[Weighed], hcp: u8) -> Bid {
-        self.decide(weighed, |call| self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hcp)))
+        self.decide(weighed, |call| self.shows(call, hcp))
     }
 
     /// The call of the most expected IMPs of those `weighed` that are
@@ -1040,7 +1046,7 @@ impl Situation {
         if !self.forced {
             return None;
         }
-        self.last_resort(&self.weigh(hand), |call| self.band(call).is_none_or(|(least, most)| (least..=most).contains(&hand.hcp)))
+        self.last_resort(&self.weigh(hand), |call| self.shows(call, hand.hcp))
     }
 
     /// The call that the judgement makes with `hand`.
@@ -1083,7 +1089,7 @@ impl Situation {
     /// number of points of any count.  Only then does the judgement expect
     /// them to double a game of ours that fails.
     fn opponents_have_shown_strength(&self) -> bool {
-        [&self.shown[0], &self.shown[2]].iter().any(|(min, _)| min.hcp > 0 || min.lhcp > 0 || min.shcp2 > 0 || Suit::ALL.iter().any(|&suit| min.shcp_in[suit] > 0))
+        [&self.shown[0], &self.shown[2]].iter().any(|(min, _)| min.shows_points())
     }
 
     /// The fewest cards with which the judgement bids `suit`: six, or enough

@@ -5873,4 +5873,3 @@ fn sayc_slam_asks_need_the_cards_to_ask_with() {
         assert_eq!((0, 1), (min.aces, min.kings));
     }
 }
-

@@ -39,7 +39,7 @@ pub const STRAINS: [Option<Suit>; 5] =
 pub const SEATS: [Seat; 4] = Seat::ALL;
 
 /// The contract that a strain is played in: its game.
-fn game_in(strain: Option<Suit>) -> Bid {
+pub(super) fn game_in(strain: Option<Suit>) -> Bid {
     match strain {
         None => Bid::NT(3),
         Some(suit @ (Suit::Hearts | Suit::Spades)) => Bid::Suit(4, suit),

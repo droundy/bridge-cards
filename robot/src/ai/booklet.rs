@@ -95,7 +95,7 @@ impl Booklet {
             invitations: meanings.invites,
             explanations: table.explanations().to_vec(),
             natural: naturals(&table),
-            points: table.entries().iter().any(|e| matches!(e, Convention::Judged { .. })).then(Sheet::new),
+            points: table.judges().then(Sheet::new),
         }
     }
 }
