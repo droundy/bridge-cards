@@ -169,13 +169,17 @@ Two choices in the fit matter as much as the parts:
 ## A count for people, with partner told in ranges
 
 The count above reads partner's whole hand, which the robot can deal and a
-player cannot see.  This is the design for a player, to which the robot is
-to be brought later; nothing in the robot or the sheet uses it yet.
-Partner's hand is known only as the bidding tells it:
+player cannot see.  This is the count for a player.  It is weighed here on
+the slam data with partner's hand told as good slam bidding would tell it;
+the robot's version, which reads what real auctions show, is in "Putting
+the count for people into the bidder" below, behind a switch.  Partner's
+hand is known only as the bidding tells it:
 
 - its points as a **range**, in high-card points or with length points
   (lhcp), whichever the bids it made are in;
-- its trumps as a **least length**;
+- its trumps as a **least length**, never so few that the fit you know is
+  short of eight (no auction that reaches a slam in the suit leaves the fit
+  in doubt);
 - which side suits it **controls** (an ace or a void), by cue bids;
 - its singletons and voids where it has **splintered**.
 
@@ -194,11 +198,20 @@ At a suit of ours, the count is
   side suit in which neither of you has the ace or a void (two missing are
   too many quick losers for a small slam, so this is at most 1);
 - plus 1 for each trump beyond eight that you know of (your trumps and the
-  least that partner has shown).
+  least that partner has shown);
+- plus ½ for each of partner's trumps beyond two (the least it has shown).
 
-A small slam makes half the time at **30**, and a grand at **34**; the
+A small slam makes half the time at **31½**, and a grand at **35½**; the
 chance moves by about a standard deviation for each 3¾ points at 12 tricks,
-and 4¼ at 13.
+and 4¼ at 13.  Up to game the same count is used with a whole point for
+each of partner's trumps beyond two (see "Putting the count for people into
+the bidder").
+
+The tables in this section, but the one in "Partner's trumps beyond two"
+below, were measured before partner's trumps beyond two were counted, with
+the lines at 30 and 34, and before the least length was kept to a fit of
+eight (which raised today's count from 1.362 to 1.366 and moved none of the
+conclusions).
 
 At notrump, count your high-card points and the midpoint of partner's range
 (less 1 if it was in lhcp), less 1 for each suit in which neither of you
@@ -265,8 +278,10 @@ value told equally often, in hcp and in lhcp):
   by fit after it, the lines are flat (30.4, 30.2, 30.3 for 8, 9 and 10+),
   and round lines below the fitted ones (30.3, 34.3) cost nothing, while
   above them they cost (`score_round_slam_lines`).
-- **Partner's trumps beyond three** add nothing once the lines go by the fit
-  that you know (+0.14 a trump freely fitted, +0.002 at ½).
+- **Partner's trumps beyond three** added little once the lines went by the
+  fit that you know (+0.14 a trump freely fitted, +0.002 at ½ with the
+  lines left where they were); counted from two, with the lines raised to
+  match, they are worth more (below).
 - **Opposite a splinter**, your honours in the suit are worth less, but by
   double dummy much less than all of them: freely fitted, ⅓ of a point is
   lost for each point of kings, queens and jacks there, and the splinter's
@@ -280,12 +295,32 @@ value told equally often, in hcp and in lhcp):
   which is the rule above.  At notrump −1, −1¼ and −1½ score alike.
 - At notrump the same count scores 0.490 (0.503 seeing partner's hand).
 
+**Partner's trumps beyond two** (`score_slam_count_with_partners_trumps`, J
+/ averaged over the redeals, the least length kept to a fit of eight):
+
+| At a suit | Lines | J | Redeals |
+|---|---|---|---|
+| the count without them (a point a trump beyond eight) | 30, 34 | 1.366 | 1.993 |
+| + partner's trumps beyond two (the least shown), freely fitted: 0.30 a trump | fitted | 1.381 | 1.998 |
+| **+ ½ a trump beyond two, the least shown** | **31½, 35½** | **1.386** | **2.009** |
+| + ½ a trump beyond two, partner's mean length given the least | 31½, 35½ | 1.384 | 2.010 |
+| + a whole trump beyond two, as up to game | fitted | 1.335 | 1.950 |
+
+Refitted beside them, partner's splinters are worth 0.84 of the seat's rate
+and the seat's honours there −0.40 a point, close to the full rate and the
+½ off of the count.  Up to game a trump beyond two is worth a whole point
+(below), at a slam half of one: at game the trumps of the hand that holds
+them stand for its short suits and its ruffs, and at a slam, where the fit
+is counted already, much less of that is left.
+
 ## Putting the count for people into the bidder
 
-A design, not built yet.  The robot is to bid slams by the count for
-people, read from what the auction shows, as a player would: no dealing of
-partner's hand for slams.  Dealing stays where it is good, in reading what a
-judged bid means.
+Built behind a switch, `Judged { told }`, which is off in every system: the
+judgement then weighs one partner as the calls have told it, counted by the
+count for people (`points_formula/people.rs`), instead of averaging over
+dealt partners.  What was built is under "As built" at the end of this
+section; the rest of it is the design and its measurements.  Dealing stays
+where it is good, in reading what a judged bid means.
 
 **What a judged bid shows.**  Today a judged bid shows the hull of the
 high-card points of the hands with which the judgement makes it in the
@@ -440,12 +475,88 @@ unprotected honours; at notrump, its high-card points.  The trumps are no
 property of one hand, so they are added when the two hands are totalled:
 for game, a point for each of partner's trumps beyond three, by AP's lines
 by fit; for slams, a point for each trump of the two hands beyond eight, by
-the flat lines of 30 and 34.  This is AP, which now takes the ½ off for
+the flat lines of 30 and 34.  (The count for people, which cannot see
+partner's hand, counts partner's trumps beyond two when totalling: a point
+each up to game and ½ for slams, as built below.)  This is AP, which now takes the ½ off for
 unprotected honours, and ASP's own part as told in `fit_told_units` ("own
 ASP", 1 off as for lhcp).  At a suit it is the hand's suit high card points
 in that suit (`shcp_in`), which players are taught.  So a
 judged bid shows a range of its own points, which serve the game count and
 the slam count alike.
+
+**As built** (`people.rs`, `Told`).  Real auctions tell partner more
+roughly than the 3-point ranges above: ranges are often wide or open-ended,
+and the opponents' calls and passes say something too.  So partner's
+figures are not midpoints but means: the high-card points and the suit
+lengths of the three unseen hands are taken as a normal distribution dealt
+from the 39 cards the seat does not hold, which is conditioned on each
+hand's shown range in turn (with the truncated normal, ±½ for whole
+numbers), and partner's are its means, its points to the half point.  An
+opener shown 11 to 21 counts about 13½, five or more cards about 5¼, and a
+hand that has shown nothing what the passes of the others leave it.  (A
+first version, with midpoints and even shares of the unseen cards, ran
+partner 1 to 3 points high after wide ranges and a card long, and lost
+0.08 IMPs a deal undoubled and 0.19 doubled to the dealt judgement.)
+
+The count at a suit of ours is the seat's own count (`own_count`, SHCP in
+trumps before rounding), partner's points, partner's shown short suits at
+the seat's rates less ½ for each point of the seat's honours below the ace
+there, and:
+
+- up to game, a point for each of partner's trumps beyond two, and 2 off
+  for each trump that the fit is short of six (`SHAPE`); against the `TOLD`
+  lines by tricks and fit, fitted at the judgement's own decision points in
+  the auctions of the published data (`count_partner_as_told`);
+- for a slam, ½ for each of partner's trumps beyond two (`SLAM_TRUMP`) and 1
+  off if a first-round control is missing, against 31½ and 35½ less a point
+  for each trump beyond eight (the seat's and partner's mean length).
+
+At notrump it is the two hands' high-card points, against the `TOLD` lines
+up to game and 30 and 34 for slams, with 1 off a suit with no ace for a
+slam.  When the opponents declare a suit, it is 40 less our high-card
+points, less our stack of their trumps, and up to game their `SHAPE`: a
+point for each trump beyond two in the hand that has shown more of them,
+and 2 off for each that their fit is short of six.
+
+Why the trumps stand in for the short suits up to game
+(`count_partner_as_told`, log loss a question on 2,000 test deals' ~1
+million questions; fitted weights 0.91 and 2.11 for ours, 0.99 and 2.18 for
+theirs):
+
+| Partner's shape counted as | Both sides | Ours | Theirs |
+|---|---|---|---|
+| nothing | 0.3611 | | |
+| partner's likely short suits, from its length distributions | 0.3583 | 0.3550 | 0.3616 |
+| the shortest suit that its shown suits leave it for sure | 0.3594 | 0.3580 | 0.3611 |
+| a table of how many suits it has shown by the cards in them | 0.3610 | 0.3606 | 0.3615 |
+| **trumps beyond two, and the fit short of six** | **0.3495** | **0.3488** | **0.3502** |
+| *(partner's hands dealt to fit the calls, the judgement today)* | | *0.3460* | *0.3508* |
+| *(partner's own hand)* | | *0.2264* | *0.2365* |
+
+The likely short suits were the first version, but no player can work them
+out at the table.  Beside the trumps, which side suits a hand has shown
+adds little (−0.6 a shown side suit for partner, +0.2 for the opponents).
+Most of the gain on their side is new: their count had no shape before.
+The 2 off a trump short of six is the lines' own fault: they go no lower
+than six trumps, and could not tell a 6-card fit from a 4-card one.
+Partner's shown short suits come up at only 90 of a million of the
+judgement's questions up to game, too few to fit, so they take the slams'
+rates.
+
+The match (`match_told_against_dealt`, 20,000 test deals, the told
+judgement's team against the dealt one, double dummy) loses: −0.101 ±
+0.017 IMPs a deal undoubled and −0.126 ± 0.019 doubled when two or more
+down (Sheets −0.16, SAYC −0.07, 2/1 −0.07 undoubled).  With partner's
+trumps counted up to game but not for slams it was −0.078 and −0.108, so
+the slam half point costs 0.023 ± 0.008 a deal, paired over the 241 deals
+it changes, where the slam data say it gains.  It is kept: the slam data
+tell partner's hand as good slam bidding would, and the robot's slam
+bidding does not yet show controls, splinters or narrow ranges, so the
+match weighs the count in auctions that do not tell it what it is built to
+use.  `explain_told_partings` prints what each side thought where the
+auctions part.  After partner's judged bids, dealing knows the hands the
+judgement bids with, while told sees only the bid's whole range: the
+probable range above would close some of that.
 
 **Open questions.**
 
@@ -557,6 +668,14 @@ game.  The search for thresholds is a coordinate search.
 | `score_counts_without_controls` (`REDEAL_DATA`) | the count for people with less or nothing off for controls, the quick losers alone | a minute |
 | `score_a_point_for_a_missing_control` (`REDEAL_DATA`) | a point off when a first-round control is missing, the ace of trumps too | a minute |
 | `score_slam_count_with_aps_trumps` (`REDEAL_DATA`) | the count for people with AP's trumps in place of a point a trump beyond eight | a minute |
+| `score_slam_count_with_partners_trumps` (`REDEAL_DATA`) | the count for people with partner's trumps beyond two, freely weighted, at ½ and at 1, and the splinters weighed afresh beside them | a few minutes |
+
+The count for people as the robot uses it is tested on real auctions by
+ignored tests in `compete/tests.rs`, which need only the published data:
+`count_partner_as_told` (`TOLD_DEALS`, log loss at the judgement's decision
+points up to game; prints the `TOLD` lines and the fit of `SHAPE`'s
+weights), `match_told_against_dealt` (`COMPETE_DEALS`, `SCORE_OUT`; ten
+minutes for 20,000 deals) and `explain_told_partings` (`PARTED`).
 
 ## Heavy jobs
 
@@ -579,9 +698,16 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 
 ## What is left
 
-- **Bring the robot to the count for people**, as designed in "Putting the
-  count for people into the bidder"; the sheet and the advice should print
-  the count from ranges.
+- **Bring the robot to the count for people.**  The told judgement is built
+  but off, and loses 0.10 IMPs a deal to the dealt one.  Left: slam bidding
+  that shows controls, splinters and narrow ranges, which the slam count is
+  built to use; the probable range of a judged bid; told invitations that
+  split partner's range by the spread of the dealt hands rather than by its
+  ends; and the sheet and the advice, which should print the count from
+  ranges.
+- **The dealt judgement's lines** (`fit.rs`) also go no lower than six
+  trumps, as the count for people's did before its 2 off a trump short of
+  six.
 - **Partner's view.**  J here is for a seat that sees both hands.  How much
   the auction can tell (cue bids, key-card asks) is what the box conventions
   began to measure; a second round (ask, then answer) is not built.
