@@ -981,3 +981,56 @@ fn ap_as_asp() {
     );
 }
 
+
+/// A question whose count is made elsewhere, for [`fit_counted`]: whether
+/// our side declares, the declaring side's trumps (`None` at notrump), the
+/// tricks, the count, the amounts of any parts whose weights are fitted, and
+/// whether the declaring side took the tricks.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Counted {
+    pub(crate) ours: bool,
+    pub(crate) fit: Option<usize>,
+    pub(crate) tricks: usize,
+    pub(crate) count: f64,
+    pub(crate) amounts: [u8; PARTS],
+    pub(crate) made: bool,
+}
+
+/// The groups of `questions`, from [`FEWEST_TRICKS`] tricks up.
+fn counted_groups(questions: &[Counted]) -> Vec<Group> {
+    let mut sums: HashMap<Key, (f64, f64)> = HashMap::new();
+    for q in questions.iter().filter(|q| q.tricks >= FEWEST_TRICKS && q.tricks < FEWEST_TRICKS + LEVELS) {
+        let key = Key { column: column(q.ours, q.fit) as u8, level: (q.tricks - FEWEST_TRICKS) as u8, base: (8.0 * q.count).round() as i16, amounts: q.amounts };
+        let sum = sums.entry(key).or_default();
+        *sum = (sum.0 + f64::from(u8::from(q.made)), sum.1 + 1.0);
+    }
+    sums.into_iter().map(|(key, (made, count))| Group { key, made, count }).collect()
+}
+
+/// Fits lines and widths, and the weights where `free` from `start`, to
+/// the `training` questions by maximum likelihood, from the whole count's
+/// lines; prints the lines, each column's to `levels`, and returns the log
+/// loss a question of the training questions and of the `test` ones, and
+/// the weights.
+pub(crate) fn fit_counted(
+    name: &str,
+    training: &[Counted],
+    test: &[Counted],
+    start: [[f64; PARTS]; 4],
+    free: [[bool; PARTS]; 4],
+    levels: impl Fn(bool, Option<usize>) -> usize,
+) -> (f64, f64, [[f64; PARTS]; 4]) {
+    let groups = counted_groups(training);
+    let fitted = fit(&groups, Fitted::new(&FitTable::from(&WHOLE), start), free);
+    print_lines(name, &fitted, &WHOLE, levels);
+    let test_groups = counted_groups(test);
+    let questions: f64 = test_groups.iter().map(|g| g.count).sum();
+    (fitted.loss(), -fitted.log_likelihood(&test_groups) / questions, fitted.weights)
+}
+
+/// The chance by the whole count's own curve ([`WHOLE`], not the sheet's
+/// rounded thresholds), double dummy: as [`chance_at`] gives it for
+/// [`Counting::Whole`], but never quite 0 or 1, for a log loss.
+pub(crate) fn whole_curve(ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
+    curve(&WHOLE, Play::DoubleDummy, ours, fit, tricks, count)
+}

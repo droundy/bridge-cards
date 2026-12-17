@@ -54,7 +54,8 @@ pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
 use super::datagen::{game_in, STRAINS};
-use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, trumps_beyond_three, whole_count, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
+use super::points_formula::people::{people_chance, people_count, Told};
+use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::trump;
 use super::{Convention, Forcing, Hand};
 use crate::{bid_follows, Bid};
@@ -178,6 +179,10 @@ pub struct Situation {
     /// How many IMPs a contract of ours that goes down counts against a
     /// call, as the table's `Judged` entry has it ([`CAUTION`]).
     caution: f64,
+    /// Whether the judgement counts partner as the calls have told it
+    /// ([`Opposite::Told`]) rather than over partner's hands dealt to fit
+    /// them.
+    told: bool,
     /// The least and the most that the calls have shown of the hands on the
     /// left, partner's, on the right and the seat's own.
     shown: [(HandValuation, HandValuation); 4],
@@ -393,8 +398,8 @@ impl Situation {
             .collect();
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        let caution = table.caution();
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, shown, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
+        let (caution, told) = (table.caution(), table.judges_as_told());
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -487,6 +492,7 @@ impl Situation {
         if partners.is_empty() {
             return None;
         }
+        let partners: Vec<Opposite> = partners.iter().map(Opposite::Dealt).collect();
         let weighed = match &self.kind {
             Kind::Compete { .. } => self.weigh_over(hand, &partners, None, &mut Worked::default()),
             Kind::Respond { .. } => self.weigh_raises(hand, &partners),
@@ -511,9 +517,22 @@ impl Situation {
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
     /// whether it made the choice.
     pub(crate) fn weigh_without(&self, hand: &Hand, without: Option<Part>) -> Vec<Weighed> {
-        match &self.kind {
-            Kind::Compete { .. } => self.weigh_over(hand, &self.partners(hand.cards), without, &mut Worked::default()),
-            Kind::Respond { .. } => self.weigh_raises(hand, &self.partners(hand.cards)),
+        self.with_partners(hand, |partners| match &self.kind {
+            Kind::Compete { .. } => self.weigh_over(hand, partners, without, &mut Worked::default()),
+            Kind::Respond { .. } => self.weigh_raises(hand, partners),
+        })
+    }
+
+    /// `weigh` of the partners that the judgement weighs against for
+    /// `hand`: partner as the calls have told it, or partner's hands dealt
+    /// to fit them ([`Situation::partners`]).
+    fn with_partners<T>(&self, hand: &Hand, weigh: impl FnOnce(&[Opposite<'_>]) -> T) -> T {
+        if self.told {
+            let told = Told::new(&self.shown, hand);
+            weigh(&[Opposite::Told(&told)])
+        } else {
+            let dealt = self.partners(hand.cards);
+            weigh(&dealt.iter().map(Opposite::Dealt).collect::<Vec<_>>())
         }
     }
 
@@ -523,7 +542,7 @@ impl Situation {
     /// depends only on the counts and fits of the standing contract and ours, which
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
-    fn weigh_over(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+    fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
         let share = 1.0 / partners.len() as f64;
         let (standing, ours) = (self.standing, self.ours);
         let doubling = self.opponents_have_shown_strength();
@@ -536,7 +555,7 @@ impl Situation {
             .map(|&call| Weighed::new(call, call))
             .collect();
         let losers = self.standing_losers(mine);
-        for partner in partners.iter() {
+        for &partner in partners {
             let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
             let risk = if ours { self.caution * (1.0 - standing_made) } else { 0.0 };
             pass.add(share, standing_made, -risk, standing_count);
@@ -550,11 +569,22 @@ impl Situation {
             let accepting = std::cell::OnceCell::new();
             for w in &mut bids {
                 let strain = trump(w.call);
+                let our_fit = partner.fit(mine, strain, true);
+                if let (Opposite::Told(told), Some(invitation)) = (partner, invitation.filter(|_| self.invites(w.call))) {
+                    // Partner told goes on to game with the upper half of
+                    // its range and stops with the lower, each counted at
+                    // its middle.
+                    for (half, end) in [(-told.spread, w.call), (told.spread, invitation.game)] {
+                        let count = self.counted(mine, Opposite::Told(&told.plus(half)), strain, true, without);
+                        let (chance, gain) = self.gain_with(&mut worked.gains, end, doubling, (our_fit, count), standing_key, passed);
+                        w.add(share / 2.0, chance, gain - self.caution * (1.0 - chance), count);
+                    }
+                    continue;
+                }
                 let count = *by_strain[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| self.counted(mine, partner, strain, true, without));
-                let our_fit = fit_of(mine, partner, strain, true);
                 // An invitation is what partner makes of it: the game, or
                 // the raise itself.
-                let end = if self.invites(w.call) { accepting.get_or_init(|| invitation.filter(|i| i.accepts(partner))).map_or(w.call, |i| i.game) } else { w.call };
+                let end = if self.invites(w.call) { accepting.get_or_init(|| invitation.filter(|i| partner.accepts(i))).map_or(w.call, |i| i.game) } else { w.call };
                 let (chance, gain) = self.gain_with(&mut worked.gains, end, doubling, (our_fit, count), standing_key, passed);
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
             }
@@ -578,7 +608,7 @@ impl Situation {
         &self,
         worked: &'a mut HashMap<u64, (f64, Outcomes), Mixed>,
         mine: &HandValuation,
-        partner: &HandValuation,
+        partner: Opposite<'_>,
         without: Option<Part>,
         losers: usize,
         doubling: bool,
@@ -586,7 +616,7 @@ impl Situation {
         let (fit, count, slam) = self.standing_counts(mine, partner, without);
         let standing_key = key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32);
         let value = worked.entry(standing_key).or_insert_with(|| {
-            let chances = standing_chances(self.ours, fit, count, slam, losers);
+            let chances = standing_chances(self.told, self.ours, fit, count, slam, losers);
             let passed = self.standing_outcomes(doubling, &chances);
             // Most outcomes of a contract have no chance at all, as the
             // sheet's chances reach 0% and 100% eight points either side of a
@@ -610,27 +640,35 @@ impl Situation {
     ) -> (f64, f64) {
         *worked
             .entry(call_key(contract) << 56 | key(fit, count) << 40 | standing_key)
-            .or_insert_with(|| self.gain_over_passing(contract, doubling, &game_chances(true, fit, count), passed))
+            .or_insert_with(|| self.gain_over_passing(contract, doubling, &game_chances(self.told, true, fit, count), passed))
     }
 
     /// The declaring side's count up to game of a contract in `strain`, ours
     /// if `ours`, by `mine` and `partner`, with the part `without` left out.
-    fn counted(&self, mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
-        count_by(&WEIGHTS, mine, partner, &self.shown[1].1, strain, ours, without)
+    /// Partner as told is counted by the count for people, which has no
+    /// parts to leave out.
+    fn counted(&self, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
+        match partner {
+            Opposite::Dealt(partner) => count_by(&WEIGHTS, mine, partner, &self.shown[1].1, strain, ours, without),
+            Opposite::Told(told) => people_count(mine, told, strain, ours, false),
+        }
     }
 
     /// [`Situation::counted`] by the count for slams.
-    fn slam_counted(&self, mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
-        count_by(&SLAM_WEIGHTS, mine, partner, &self.shown[1].1, strain, ours, without)
+    fn slam_counted(&self, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
+        match partner {
+            Opposite::Dealt(partner) => count_by(&SLAM_WEIGHTS, mine, partner, &self.shown[1].1, strain, ours, without),
+            Opposite::Told(told) => people_count(mine, told, strain, ours, true),
+        }
     }
 
     /// The contract that passing leaves, as `mine` and `partner` count it:
     /// its declarer's trumps, the count up to game, and for a contract above
     /// game ([`beyond_count`]) the count for slams.
-    fn standing_counts(&self, mine: &HandValuation, partner: &HandValuation, without: Option<Part>) -> (Option<usize>, f64, Option<f64>) {
+    fn standing_counts(&self, mine: &HandValuation, partner: Opposite<'_>, without: Option<Part>) -> (Option<usize>, f64, Option<f64>) {
         let (strain, ours) = (trump(self.standing), self.ours);
         let slam = beyond_count(self.standing).then(|| self.slam_counted(mine, partner, strain, ours, without));
-        (fit_of(mine, partner, strain, ours), self.counted(mine, partner, strain, ours, without), slam)
+        (partner.fit(mine, strain, ours), self.counted(mine, partner, strain, ours, without), slam)
     }
 
     /// The quick losers that count against the contract that passing leaves:
@@ -688,14 +726,14 @@ impl Situation {
     /// the slam is weighed against passing.  (Weighing each slam against
     /// passing alone would let the IMPs scale make a slam over a part-score
     /// look hardly better than the game, however likely.)
-    fn weigh_slams(&self, mine: &HandValuation, partners: &[HandValuation], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+    fn weigh_slams(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
         let slams = || self.calls.iter().copied().filter(|&call| is_slam(call) && self.long_enough(mine, call));
         let mut weighed = Vec::new();
         if slams().next().is_none() {
             return weighed;
         }
         let share = 1.0 / partners.len() as f64;
-        let partner_hcp: f64 = share * partners.iter().map(|p| f64::from(p.hcp)).sum::<f64>();
+        let partner_hcp: f64 = share * partners.iter().map(|p| p.points()).sum::<f64>();
         // Even a void in every suit that partner has shown short adds no more
         // than this to partner's points, trumps and the seat's own count.
         let void = f64::from(short_halves(13, 0)) * WEIGHTS[0][Part::PartnerShort as usize];
@@ -707,7 +745,7 @@ impl Situation {
             if slams.is_empty() {
                 continue;
             }
-            let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| f64::from(trumps_beyond_three(p.length[suit]))).sum::<f64>());
+            let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| (p.length(suit) - 3.0).max(0.0)).sum::<f64>());
             if own_count(mine, strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
                 continue;
             }
@@ -721,20 +759,20 @@ impl Situation {
             // before its outcomes are scored.
             let counts: Vec<(Option<usize>, f64)> = partners
                 .iter()
-                .map(|partner| (fit_of(mine, partner, strain, true), self.slam_counted(mine, partner, strain, true, without)))
+                .map(|&partner| (partner.fit(mine, strain, true), self.slam_counted(mine, partner, strain, true, without)))
                 .collect();
             slams.retain(|w| {
                 let tricks = w.call.level().unwrap() + 6;
-                let chance = |&(fit, count): &(Option<usize>, f64)| slam_chance_at(Play::Real, true, fit, tricks, count).unwrap_or(0.0);
+                let chance = |&(fit, count): &(Option<usize>, f64)| slam_chance(self.told, true, fit, tricks, count);
                 share * counts.iter().map(chance).sum::<f64>() >= SLAM_HOPE
             });
             if slams.is_empty() {
                 continue;
             }
             slams.sort_by_key(|w| w.call);
-            for (partner, &(our_fit, slam)) in partners.iter().zip(&counts) {
+            for (&partner, &(our_fit, slam)) in partners.iter().zip(&counts) {
                 let count = self.counted(mine, partner, strain, true, without);
-                let chances = trick_chances(true, our_fit, count, slam, losers);
+                let chances = trick_chances(self.told, true, our_fit, count, slam, losers);
                 let (standing_key, _, (_, passed)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
                 // What the contract below the slams in this strain gains over
                 // passing, and its outcomes; each slam gains over the one
@@ -770,7 +808,7 @@ impl Situation {
     /// hand opposite, and the fit, give them, and each raise is scored against
     /// passing on the same tricks, with a game that fails doubled once the
     /// opponents have shown strength, as against them.
-    fn weigh_raises(&self, mine: &HandValuation, partners: &[HandValuation]) -> Vec<Weighed> {
+    fn weigh_raises(&self, mine: &HandValuation, partners: &[Opposite<'_>]) -> Vec<Weighed> {
         let standing = self.standing;
         let strain = trump(standing);
         let mut pass = Weighed::new(Bid::Pass, standing);
@@ -782,9 +820,9 @@ impl Situation {
             .collect();
         let share = 1.0 / partners.len() as f64;
         let doubling = self.opponents_have_shown_strength();
-        for bidder in partners {
-            let count = whole_count(mine, bidder, &self.shown[1].1, strain, true);
-            let chances = game_chances(true, fit_of(mine, bidder, strain, true), count);
+        for &bidder in partners {
+            let count = self.counted(mine, bidder, strain, true, None);
+            let chances = game_chances(self.told, true, bidder.fit(mine, strain, true), count);
             let passed = competing_outcomes(standing, doubling, &chances);
             let stands = made(&passed, standing);
             pass.add(share, stands, -self.caution * (1.0 - stands), count);
@@ -909,9 +947,15 @@ impl Situation {
     }
 
     /// [`Situation::weigh_over`] partner's hands in the auction's deals
-    /// ([`Situation::public`]), for a hand of `values`.
+    /// ([`Situation::public`]), or partner as the calls have told it, for a
+    /// hand of `values`.
     fn weigh_in_auction(&self, values: &HandValuation, worked: &mut Worked) -> Vec<Weighed> {
-        self.weigh_over(values, &self.public().partners, None, worked)
+        if self.told {
+            let told = Told::new(&self.shown, values);
+            return self.weigh_over(values, &[Opposite::Told(&told)], None, worked);
+        }
+        let partners: Vec<Opposite> = self.public().partners.iter().map(Opposite::Dealt).collect();
+        self.weigh_over(values, &partners, None, worked)
     }
 
     /// The call that the judgement, weighing against partner's hands in the
@@ -1075,14 +1119,16 @@ impl Situation {
         if matches!(self.kind, Kind::Respond { .. }) {
             return Vec::new();
         }
-        let (partners, mut worked) = (self.partners(hand.cards), Worked::default());
-        Part::ALL
-            .into_iter()
-            .filter_map(|part| {
-                let instead = self.choose(&self.weigh_over(hand, &partners, Some(part), &mut worked), hand.hcp);
-                (instead != chosen).then_some((part, instead))
-            })
-            .collect()
+        let mut worked = Worked::default();
+        self.with_partners(hand, |partners| {
+            Part::ALL
+                .into_iter()
+                .filter_map(|part| {
+                    let instead = self.choose(&self.weigh_over(hand, partners, Some(part), &mut worked), hand.hcp);
+                    (instead != chosen).then_some((part, instead))
+                })
+                .collect()
+        })
     }
 
     /// Whether either opponent's calls have shown any strength: a least
@@ -1200,7 +1246,7 @@ fn fit_of(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, o
 /// counts by it, from `count`, and above them by the count for slams, from
 /// `slam`; no chance of a slam that has fewer tricks to spare than the
 /// quick `losers`.
-fn trick_chances(ours: bool, fit: Option<usize>, count: f64, slam: f64, losers: usize) -> Vec<f64> {
+fn trick_chances(told: bool, ours: bool, fit: Option<usize>, count: f64, slam: f64, losers: usize) -> Vec<f64> {
     let most = most_counted(fit.is_some());
     let mut least_so_far: f64 = 1.0;
     (0..=14)
@@ -1209,8 +1255,8 @@ fn trick_chances(ours: bool, fit: Option<usize>, count: f64, slam: f64, losers: 
                 0 => 1.0,
                 14 => 0.0,
                 t if too_many_losers(t, losers) => 0.0,
-                t if t <= most => chance_at(Counting::Whole, Play::Real, ours, fit, t, count).unwrap_or(0.0),
-                t => slam_chance_at(Play::Real, ours, fit, t, slam).unwrap_or(0.0),
+                t if t <= most => game_chance(told, ours, fit, t, count).unwrap_or(0.0),
+                t => slam_chance(told, ours, fit, t, slam),
             };
             // The two counts need not agree, but no more tricks are likelier
             // than fewer.
@@ -1222,16 +1268,75 @@ fn trick_chances(ours: bool, fit: Option<usize>, count: f64, slam: f64, losers: 
 
 /// The chances of the tricks of the contract that passing leaves, from what
 /// [`Situation::standing_counts`] gives of it.
-fn standing_chances(ours: bool, fit: Option<usize>, count: f64, slam: Option<f64>, losers: usize) -> Vec<f64> {
+fn standing_chances(told: bool, ours: bool, fit: Option<usize>, count: f64, slam: Option<f64>, losers: usize) -> Vec<f64> {
     match slam {
-        Some(slam) => trick_chances(ours, fit, count, slam, losers),
-        None => game_chances(ours, fit, count),
+        Some(slam) => trick_chances(told, ours, fit, count, slam, losers),
+        None => game_chances(told, ours, fit, count),
     }
 }
 
-/// [`at_least`] by the count up to game, `count`.
-fn game_chances(ours: bool, fit: Option<usize>, count: f64) -> Vec<f64> {
-    at_least(fit, |t| chance_at(Counting::Whole, Play::Real, ours, fit, t, count))
+/// [`at_least`] by the count up to game, `count`: the whole count's, or
+/// if `told` the count for people's.
+fn game_chances(told: bool, ours: bool, fit: Option<usize>, count: f64) -> Vec<f64> {
+    at_least(fit, |t| game_chance(told, ours, fit, t, count))
+}
+
+/// The chance of `tricks` tricks by the count up to game, `count`: as the
+/// sheet gives it for the whole count, or if `told` by the lines of the
+/// count for people.
+fn game_chance(told: bool, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
+    if told { people_chance(ours, fit, tricks, count) } else { chance_at(Counting::Whole, Play::Real, ours, fit, tricks, count) }
+}
+
+/// The chance of a slam of `tricks` tricks by the count for slams, `count`:
+/// the robot's, or if `told` the count for people's.
+fn slam_chance(told: bool, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> f64 {
+    if told { people_chance(ours, fit, tricks, count) } else { slam_chance_at(Play::Real, ours, fit, tricks, count) }.unwrap_or(0.0)
+}
+
+/// Partner, as the judgement weighs it: one of partner's hands dealt to fit
+/// the calls, or partner as the calls have told it.
+#[derive(Clone, Copy, Debug)]
+enum Opposite<'a> {
+    Dealt(&'a HandValuation),
+    Told(&'a Told),
+}
+
+impl Opposite<'_> {
+    /// The declaring side's trumps in `strain` (none at notrump), ours if
+    /// `ours`, with the seat's hand `mine`.
+    fn fit(self, mine: &HandValuation, strain: Option<Suit>, ours: bool) -> Option<usize> {
+        match self {
+            Opposite::Dealt(partner) => fit_of(mine, partner, strain, ours),
+            Opposite::Told(told) => told.fit(mine, strain, ours),
+        }
+    }
+
+    /// Partner's high-card points.
+    fn points(self) -> f64 {
+        match self {
+            Opposite::Dealt(partner) => f64::from(partner.hcp),
+            Opposite::Told(told) => told.points,
+        }
+    }
+
+    /// Partner's cards in `suit`.
+    fn length(self, suit: Suit) -> f64 {
+        match self {
+            Opposite::Dealt(partner) => f64::from(partner.length[suit]),
+            Opposite::Told(told) => told.length[suit as usize],
+        }
+    }
+
+    /// Whether partner goes on to game after `invitation`: a dealt hand by
+    /// its rule, and partner told only with the upper half of its range,
+    /// which [`Situation::weigh_over`] weighs apart.
+    fn accepts(self, invitation: &Invitation) -> bool {
+        match self {
+            Opposite::Dealt(partner) => invitation.accepts(partner),
+            Opposite::Told(_) => false,
+        }
+    }
 }
 
 /// The IMPs that a contract is expected to gain over another in its strain,
@@ -1293,6 +1398,7 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
 }
 
 mod invites;
+use invites::Invitation;
 
 #[cfg(test)]
 mod tests;

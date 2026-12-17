@@ -836,6 +836,10 @@ pub enum Convention {
         /// How many IMPs the judgement counts against a contract of ours
         /// that goes down ([`compete::CAUTION`]).
         caution: f64,
+        /// Whether the judgement counts partner as the calls have told it,
+        /// by the count for people (`points_formula::people`), rather than
+        /// over partner's hands dealt to fit the calls.
+        told: bool,
     },
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
@@ -1335,6 +1339,26 @@ impl Convention {
                 _ => None,
             })
             .unwrap_or(0.0)
+    }
+
+    /// Whether this table's judgement counts partner as the calls have told
+    /// it (`Convention::Judged`'s `told`).
+    fn judges_as_told(&self) -> bool {
+        self.entries().iter().any(|e| matches!(e, Convention::Judged { told: true, .. }))
+    }
+
+    /// This table with its judgement counting partner as the calls have
+    /// told it, if `told`, or over partner's hands dealt to fit them.
+    #[cfg(test)]
+    pub(crate) fn judging_as_told(&self, told: bool) -> Convention {
+        let mut table = Convention::new("judging as told");
+        for entry in self.entries() {
+            table.add(match entry {
+                Convention::Judged { the_name, auctions, caution, .. } => Convention::Judged { the_name, auctions: auctions.clone(), caution: *caution, told },
+                other => other.clone(),
+            });
+        }
+        table
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -2404,6 +2428,7 @@ impl Convention {
             the_name: "Judgement",
             auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
             caution: compete::CAUTION,
+            told: false,
         });
     }
 

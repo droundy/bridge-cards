@@ -37,10 +37,11 @@ use bridge_deck::{HandValuation, Suit};
 #[cfg(test)]
 mod convention;
 #[cfg(test)]
-mod fit;
+pub(crate) mod fit;
 #[cfg(test)]
 mod inputs;
 mod losers;
+pub(crate) mod people;
 mod sheet;
 
 pub(crate) use losers::fewest_quick_losers;

@@ -335,7 +335,10 @@ fn score_judged_entries() {
     let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = BiddingSystem::ALL
         .into_iter()
         .map(|system| {
-            let table = system.convention();
+            let mut table = system.convention();
+            if std::env::var("JUDGE_TOLD").is_ok() {
+                table = std::sync::Arc::new(table.judging_as_told(true));
+            }
             let old = without_judgement(&table);
             (system, table, old)
         })
@@ -633,5 +636,170 @@ fn spread_of_judged_bids() {
                 100.0 * t.inside[c] as f64 / n
             );
         }
+    }
+}
+
+/// How well the count for people up to game (`points_formula::people`)
+/// predicts the tricks at the judgement's decision points, against the
+/// judgement's way of dealing partner's hands to fit the calls and
+/// averaging the whole count's chances over them, and against the whole
+/// count with partner's own hand.  Each deal of the data
+/// (`datagen::records`) is bid by its system's table; at each call after a
+/// bid where the judgement would weigh against the opponents, each strain's
+/// tricks from four to game are asked, with the seat declaring for our side
+/// and the opponent on its left for theirs.  The lines of the count for
+/// people are fitted to the training deals and scored on the test deals,
+/// `TOLD_DEALS` of each (default 2,000), and printed to paste into
+/// `people::TOLD`.
+#[test]
+#[ignore = "bids and deals thousands of deals"]
+fn count_partner_as_told() {
+    use crate::ai::points_formula::fit::{fit_counted, whole_curve, Counted};
+    use crate::ai::points_formula::people::{people_count, Told};
+    use crate::ai::points_formula::{FEWEST_TRICKS, PARTS};
+    let deals: usize = std::env::var("TOLD_DEALS").map_or(2000, |d| d.parse().unwrap());
+    let all = records();
+    let pick = |test: bool| -> Vec<&Record> { all.iter().filter(|r| if test { r.is_test() } else { r.is_training() }).take(deals).collect() };
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>)> = BiddingSystem::ALL.into_iter().map(|s| (s, s.convention())).collect();
+    // Each question: as the count for people asks it, and its chances by
+    // the dealt hands and by partner's own hand.
+    struct Asked {
+        told: Counted,
+        dealt: f64,
+        exact: f64,
+    }
+    let started = std::time::Instant::now();
+    let ask = |records: &[&Record]| -> Vec<Asked> {
+        records
+            .par_iter()
+            .flat_map_iter(|record| {
+                let table = &tables.iter().find(|(s, _)| *s == record.system).unwrap().1;
+                let mut bids: Vec<Bid> = Vec::new();
+                let mut asked = Vec::new();
+                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                    let seat = record.dealer + bids.len();
+                    let hand = Hand::from(record.hands[seat]);
+                    if let Some(situation) = Situation::new(table, &bids, Vec::new()).filter(|s| matches!(s.kind, Kind::Compete { .. })) {
+                        let mine = record.hands[seat].values();
+                        let exact = record.hands[seat + 2].values();
+                        let told = Told::new(&situation.shown, &mine);
+                        let partners = situation.partners(hand.cards);
+                        for (s, strain) in STRAINS.into_iter().enumerate() {
+                            for ours in [true, false] {
+                                let declarer = if ours { seat } else { seat + 1 };
+                                let taken = usize::from(record.tricks(declarer)[s]);
+                                let fit = told.fit(&mine, strain, ours);
+                                let count = people_count(&mine, &told, strain, ours, false);
+                                let chance = |partner: &HandValuation, tricks: usize| {
+                                    let p = Opposite::Dealt(partner);
+                                    whole_curve(ours, p.fit(&mine, strain, ours), tricks, situation.counted(&mine, p, strain, ours, None)).unwrap()
+                                };
+                                for tricks in FEWEST_TRICKS..=game_tricks(strain) {
+                                    let made = taken >= tricks;
+                                    let dealt = partners.iter().map(|p| chance(p, tricks)).sum::<f64>() / partners.len().max(1) as f64;
+                                    asked.push(Asked { told: Counted { ours, fit, tricks, count, amounts: [0; PARTS], made }, dealt, exact: chance(&exact, tricks) });
+                                }
+                            }
+                        }
+                    }
+                    bids.push(if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hand) });
+                }
+                asked
+            })
+            .collect()
+    };
+    let training = ask(&pick(false));
+    let test = ask(&pick(true));
+    println!("{} training and {} test questions, in {:.0} s", training.len(), test.len(), started.elapsed().as_secs_f64());
+    let loss = |asked: &[Asked], ours: bool, chance: &dyn Fn(&Asked) -> f64| {
+        let of: Vec<&Asked> = asked.iter().filter(|a| a.told.ours == ours).collect();
+        of.iter()
+            .map(|a| {
+                let p = chance(a).clamp(1e-9, 1.0 - 1e-9);
+                -if a.told.made { p.ln() } else { (1.0 - p).ln() }
+            })
+            .sum::<f64>()
+            / of.len() as f64
+    };
+    for ours in [true, false] {
+        let side = if ours { "ours" } else { "theirs" };
+        println!("ROW {side}: partner's own hand, the whole count: {:.5}", loss(&test, ours, &|a| a.exact));
+        println!("ROW {side}: partner's hands dealt, chances averaged (the judgement): {:.5}", loss(&test, ours, &|a| a.dealt));
+    }
+    let of = |asked: &[Asked]| -> Vec<Counted> { asked.iter().map(|a| a.told).collect() };
+    let levels = |_: bool, fit: Option<usize>| if fit.is_some() { 8 } else { 6 };
+    let free = [[false; PARTS]; 4];
+    let (_, test_loss, _) = fit_counted("the count for people, lines fitted", &of(&training), &of(&test), [[0.0; PARTS]; 4], free, levels);
+    for ours in [true, false] {
+        let side: Vec<Counted> = test.iter().filter(|a| a.told.ours == ours).map(|a| a.told).collect();
+        let (_, side_loss, _) = fit_counted("(one side's test questions)", &of(&training), &side, [[0.0; PARTS]; 4], free, |_, _| 0);
+        println!("ROW {}: the count for people, lines fitted: {side_loss:.5}", if ours { "ours" } else { "theirs" });
+    }
+    println!("ROW both sides: the count for people, lines fitted: {test_loss:.5}");
+}
+
+/// A team match on the test deals, at most `COMPETE_DEALS` of them, of the
+/// judgement counting partner as the calls have told it (the count for
+/// people) against the judgement over partner's hands dealt to fit them:
+/// at one table the told judgement sits North and South, at the other East
+/// and West, and every seat bids by its system's table.  The IMPs are the
+/// told team's, scored double dummy as the data give the tricks,
+/// undoubled and doubled when two or more down.
+#[test]
+#[ignore = "bids thousands of deals for minutes"]
+fn match_told_against_dealt() {
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
+    let tables: Vec<(BiddingSystem, Convention, Convention)> = BiddingSystem::ALL
+        .into_iter()
+        .map(|system| {
+            let table = system.convention();
+            (system, table.judging_as_told(true), table.judging_as_told(false))
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let gains: Vec<(BiddingSystem, Option<[i32; 2]>)> = records
+        .par_iter()
+        .map(|record| {
+            let (dealer, hands) = (record.dealer, &record.hands);
+            let (_, told, dealt) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
+            let bid = |told_side: Seat| {
+                let mut bids: Vec<Bid> = Vec::new();
+                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                    let seat = dealer + bids.len();
+                    let by = if seat == told_side || seat == told_side + 2 { told } else { dealt };
+                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
+                }
+                bids
+            };
+            let (one, other) = (bid(Seat::South), bid(Seat::West));
+            let gain = (one != other).then(|| [false, true].map(|penalised| imps(our_score(record, &one, dealer, Seat::South, penalised) - our_score(record, &other, dealer, Seat::South, penalised))));
+            (record.system, gain)
+        })
+        .collect();
+    if let Ok(path) = std::env::var("SCORE_OUT") {
+        let lines: Vec<String> = records.iter().zip(&gains).map(|(r, (_, g))| format!("{} {}", r.seed, g.map_or("- -".to_string(), |g| format!("{} {}", g[0], g[1])))).collect();
+        std::fs::write(path, lines.join("\n") + "\n").unwrap();
+    }
+    let report = |name: &str, of: &[Option<[i32; 2]>]| {
+        for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
+            let changed: Vec<f64> = of.iter().flatten().map(|g| f64::from(g[k])).collect();
+            let n = of.len() as f64;
+            let total: f64 = changed.iter().sum();
+            let mean = total / n;
+            let variance = (changed.iter().map(|g| g * g).sum::<f64>() / n - mean * mean) * n / (n - 1.0);
+            println!(
+                "{name}: {} deals in {:.0} s, scored {scoring}: {} auctions differ; the told team gains {:+.4} IMPs a deal (standard error {:.4})",
+                of.len(),
+                started.elapsed().as_secs_f64(),
+                changed.len(),
+                mean,
+                (variance / n).sqrt()
+            );
+        }
+    };
+    report("All systems", &gains.iter().map(|g| g.1).collect::<Vec<_>>());
+    for system in BiddingSystem::ALL {
+        report(&format!("{system:?}"), &gains.iter().filter(|g| g.0 == system).map(|g| g.1).collect::<Vec<_>>());
     }
 }
