@@ -597,7 +597,6 @@ pub(crate) fn normal(x: f64) -> f64 {
 }
 
 /// The standard normal density.
-#[cfg(test)]
 pub(crate) fn density(x: f64) -> f64 {
     (-x * x / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt()
 }
