@@ -6,8 +6,7 @@
 //! best ([`Situation`]).  When partner's last bid forces, it does not pass:
 //! it weighs only games and slams, and when it would rather pass, it leaves
 //! the call to the rest of the table, but when nothing there fits, it makes
-//! the best of its bids below game ([`Situation::forced_bid`]).  It does not
-//! weigh after our side has redoubled, since it never doubles.
+//! the best of its bids below game ([`Situation::forced_bid`]).
 //!
 //! For the hand that the seat holds, the judgement deals partner's hand
 //! [`DEALT`] times from the cards that the seat does not hold, each fitting
@@ -267,14 +266,9 @@ struct Standing {
 }
 
 /// The contract that passing leaves after `history`, if the judgement weighs
-/// the calls after it: anybody has bid one, and our side has not redoubled,
-/// after which the table's doubles for penalty, which the judgement does not
-/// know, are what to weigh.
+/// the calls after it: anybody has bid one.
 fn standing(history: &[Bid]) -> Option<Standing> {
     let n = history.len();
-    if history.iter().enumerate().any(|(i, &b)| b == Bid::Redouble && (n - i).is_multiple_of(2)) {
-        return None;
-    }
     let last = history.iter().rposition(|b| b.is_contract())?;
     let after = &history[last + 1..];
     let ours = (n - last).is_multiple_of(2);
@@ -288,14 +282,6 @@ fn standing(history: &[Bid]) -> Option<Standing> {
         2
     };
     Some(Standing { bid: history[last], ours, doubled, times })
-}
-
-/// Whether the judgement judges the last of `bids`: a bid in a suit or in
-/// notrump up to game, after an auction that it weighs ([`standing`]).  No
-/// natural entry describes such a bid, as the judgement's `Judged` entry is
-/// its default or, where that leaves the bid out, nothing is.
-pub(crate) fn judges_call(bids: &[Bid]) -> bool {
-    bids.split_last().is_some_and(|(&call, history)| up_to_game(call) && standing(history).is_some())
 }
 
 /// Whether partner's contract, which stands after `history`, forces the seat

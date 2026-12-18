@@ -11,14 +11,12 @@
 //! share a line, and auctions that differ only in their suits are written as
 //! one, as in "1X – 1Y – 2Y".
 
-use super::advice::{describe, Feature};
 use super::points_formula::{Sheet, SheetBody};
-use super::{BiddingSystem, Convention, Explanation, Forcing};
-use crate::Bid;
-use bridge_deck::{HandValuation, Suit};
+use super::{BiddingSystem, Explanation, Forcing};
+use bridge_deck::Suit;
 use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML};
 use std::collections::BTreeMap;
-use wording::{and, at_least, Text, Word};
+use wording::Text;
 
 mod notation;
 mod page;
@@ -74,14 +72,6 @@ struct Part {
     pages: Vec<Page>,
 }
 
-/// What a partnership needs between them for a bid that no other entry
-/// describes.
-struct Natural {
-    bids: Vec<Bid>,
-    name: &'static str,
-    needs: Text,
-}
-
 /// A booklet on a bidding system.
 pub struct Booklet {
     system: BiddingSystem,
@@ -91,7 +81,6 @@ pub struct Booklet {
     invitations: bool,
     /// What the table says about how it bids.
     explanations: Vec<Explanation>,
-    natural: Vec<Natural>,
     /// The points sheet, for a system whose robots weigh contested calls by
     /// it ([`Convention::Judged`]).
     points: Option<Sheet>,
@@ -134,59 +123,9 @@ impl Booklet {
             parts,
             invitations: meanings.invites,
             explanations: table.explanations().to_vec(),
-            natural: naturals(&table),
             points: table.judges().then(Sheet::new),
         }
     }
-}
-
-/// The table's defaults, for bids that no other entry describes: what the
-/// partnership needs between them for each.  Bids that need the same in
-/// their own suits share a line.
-fn naturals(table: &Convention) -> Vec<Natural> {
-    const CARD: Word = Word::noun("card", "cards");
-    let mut naturals: Vec<Natural> = Vec::new();
-    for entry in table.entries() {
-        let (name, mut min) = match entry {
-            Convention::Natural { the_name, min, .. }
-            | Convention::Forced { the_name, min, .. } => (*the_name, *min),
-            _ => continue,
-        };
-        let patterns = entry.auctions().into_iter().flat_map(|a| a.patterns());
-        for bid in patterns.filter_map(|pattern| pattern.last_bid()) {
-            let mut needs = Vec::new();
-            if let Bid::Suit(_, suit) = bid {
-                if min.length[suit] > 0 {
-                    needs.push(at_least(min.length[suit], CARD) + "in the suit");
-                    min.length[suit] = 0;
-                }
-            }
-            let rest = describe(&min, &HandValuation::MAX);
-            needs.extend(rest.into_iter().map(Feature::text));
-            if needs.is_empty() {
-                continue;
-            }
-            let needs = and(needs);
-            let html = |text: &Text| format_as!(HTML, text).into_string();
-            match naturals
-                .iter_mut()
-                .find(|n| n.name == name && html(&n.needs) == html(&needs))
-            {
-                Some(natural) => natural.bids.push(bid),
-                None => naturals.push(Natural {
-                    bids: vec![bid],
-                    name,
-                    needs,
-                }),
-            }
-        }
-    }
-    for natural in naturals.iter_mut() {
-        natural.bids.sort();
-        natural.bids.dedup();
-    }
-    naturals.sort_by_key(|n| n.bids[0]);
-    naturals
 }
 
 #[cfg(test)]
@@ -350,11 +289,12 @@ mod tests {
         assert!(explained.contains("Judgement\n"), "{explained}");
     }
 
+    /// The bids that no page describes are left to the contract rules.
     #[test]
-    fn natural_bids_say_what_the_side_needs() {
+    fn bids_that_no_page_describes_are_left_to_the_rules() {
         let html = html(BiddingSystem::Sayc);
         let natural = &html[html.find("<h2 id=\"natural\">").unwrap()..];
-        assert!(natural.contains("26+ high card points"), "{natural}");
+        assert!(natural.contains("a game in notrump or a major needs 25 points"), "{natural}");
     }
 
     /// A suit is always its coloured symbol, whether the booklet wrote it, the

@@ -7,15 +7,16 @@
 //! or break a tie with another bid, such as the "at most 5 hearts" of a 1S
 //! opening.  The bid the robot would make is the fitting one whose table entry
 //! comes first (`first_fit`), and the other bids are explained by the bounds
-//! the hand misses.  Natural bids state what the partnership needs between them, so
-//! for those the advice weighs the hand against what partner has shown, and
-//! turns them into the contracts worth aiming for (see `contracts`).  The
+//! the hand misses.  The contracts that the rules place state what the partnership
+//! needs between them, so for those the advice weighs the hand against what
+//! partner has shown, and turns them into the contracts worth aiming for
+//! (see `contracts`).  The
 //! advice is arranged by strain: for each, the contracts to aim for and then
 //! the closest bids about it.  The sentences are built with `wording`, so
 //! counts, lists and verbs agree wherever a phrase ends up, and the advice
 //! reads the same as HTML or plain text.
 use super::rules::Rule;
-use super::{bids_string, compete, legal_bids, Convention, Fit, Forcing, ShapeRule};
+use super::{compete, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
 use bridge_deck::{Cards, HandValuation, Suit};
 #[cfg(test)]
@@ -185,14 +186,7 @@ impl Convention {
                 *bids.last_mut().unwrap() = bid;
                 let meaning = self.refine(&bids)?;
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
-                Some(Candidate::new(
-                    bid,
-                    meaning,
-                    self.entry(&bids),
-                    &hand,
-                    &partner,
-                    rank,
-                ))
+                Some(Candidate::new(bid, meaning, &hand, rank))
             })
             .collect();
         // The bid the robot would make, so that the advice never disagrees
@@ -225,10 +219,10 @@ impl Convention {
         let others = candidates.iter().filter(|c| Some(c.bid) != chosen_bid);
         let mut closest: Vec<&Candidate> = others
             .clone()
-            // Natural bids, and the contracts the rules place, are said as
-            // contracts, and why not to pass above.  An ask for aces shows
+            // The contracts the rules place are said as contracts, and why
+            // not to pass above.  An ask for aces shows
             // nothing, so it is mentioned only when it fits.
-            .filter(|c| c.needs.is_none() && !c.places() && (c.bid != Bid::Pass || c.fits()))
+            .filter(|c| !c.places() && (c.bid != Bid::Pass || c.fits()))
             // A call that the competitive judgement does not weigh is not one.
             .filter(|c| c.judged.is_some() || !matches!(c.meaning, Convention::Judging { .. }))
             .filter(|c| c.fits() || !matches!(c.meaning, Convention::SlamAsk { .. }))
@@ -283,17 +277,11 @@ impl Convention {
 
     /// The bounds that the meaning of a call in a table states of the hand
     /// that made it.  `self` must be a meaning as `refine` gives it from a
-    /// table: a natural or forced bid is then already reduced by what partner
-    /// and the bidder have shown, so the robot makes it only with a hand that
-    /// satisfies them, as for the other kinds of meaning.  The raw entry of a
-    /// `Natural` bid, which says what the partnership needs between them, is
-    /// not such a meaning.  A bid that shows nothing, such as a slam ask,
-    /// states nothing.
+    /// table.  A bid that shows nothing, such as a slam ask, states nothing.
     fn stated(&self) -> Option<(HandValuation, HandValuation)> {
         match self {
             Convention::Simple { .. }
             | Convention::Rule { .. }
-            | Convention::Natural { .. }
             | Convention::Forced { .. }
             | Convention::Contracted { .. }
             | Convention::Explored { .. }
@@ -306,27 +294,6 @@ impl Convention {
             | Convention::Ordered { .. }
             | Convention::Contract { .. }
             | Convention::Judged { .. } => None,
-        }
-    }
-
-    /// The table entry that gives the last bid of `bids` its meaning, before
-    /// `refine` adjusts it for earlier bids.
-    fn entry(&self, bids: &[Bid]) -> Option<&Convention> {
-        match self {
-            Convention::Ordered { conventions, .. } => {
-                let auction = bids_string(bids);
-                self.candidates(&auction)
-                    .into_iter()
-                    .find(|&i| match &conventions[i] {
-                        Convention::Simple { auctions, .. } | Convention::Rule { auctions, .. } => {
-                            auctions.matches(bids)
-                        }
-                        _ => false,
-                    })
-                    .or_else(|| self.default_for(&auction, bids))
-                    .map(|i| &conventions[i])
-            }
-            c => Some(c),
         }
     }
 
@@ -495,10 +462,6 @@ struct Candidate {
     bid: Bid,
     /// What the bid means, adjusted for earlier bids.
     meaning: Convention,
-    /// For a natural bid, what the partnership needs between them.
-    needs: Option<Text>,
-    /// For a natural bid, how what partner has shown bears on it.
-    verdict: Option<Text>,
     /// For a bid that fits the hand, the position in the table of the entry
     /// that the robot uses, where a lower one is preferred.
     rank: Option<usize>,
@@ -512,36 +475,19 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn new(
-        bid: Bid,
-        meaning: Convention,
-        entry: Option<&Convention>,
-        hand: &super::Hand,
-        partner: &Shown,
-        rank: Option<usize>,
-    ) -> Self {
+    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>) -> Self {
         let (min, _) = meaning.bounds();
         let (misses, distance) = closest_misses(&meaning, hand);
-        let together = match entry {
-            Some(Convention::Natural { min, .. }) => Some(*min),
-            _ => None,
-        };
         let judged = match &meaning {
             Convention::Judging { call, situation, .. } => judged_text(*call, situation, hand, rank.is_some()),
             _ => None,
         };
         Candidate {
             bid,
-            needs: together.map(|t| {
-                Text::from("it needs") + phrases(describe(&t, &HandValuation::MAX)) + "between you"
-            }),
-            verdict: together.map(|t| Reach::of(&t, hand, partner).verdict()),
             rank,
             misses: and(misses.into_iter().map(Miss::text)),
             distance,
-            // A natural bid's own bounds are reduced by what partner has
-            // shown, so its entry says better what it is about.
-            strain: Strain::of(bid, together.as_ref().unwrap_or(&min)),
+            strain: Strain::of(bid, &min),
             meaning,
             judged,
         }
@@ -593,9 +539,6 @@ impl Candidate {
         if let Some(judged) = &self.judged {
             return judged.clone() + ".";
         }
-        if let Some(needs) = &self.needs {
-            return needs.clone().capitalized() + ", and you have that.";
-        }
         if let Convention::Contracted { reason, .. } = &self.meaning {
             return reason.text();
         }
@@ -618,15 +561,12 @@ impl Candidate {
     /// How this bid compares with the one the robot would make.
     fn comparison(&self, chosen: Option<&Candidate>) -> Line {
         let title = self.title();
-        let text = match (chosen, &self.needs, &self.verdict, &self.judged) {
-            (Some(chosen), ..) if self.fits() => {
+        let text = match (chosen, &self.judged) {
+            (Some(chosen), _) if self.fits() => {
                 title + ": also fits, but the system prefers" + chosen.bid + "."
             }
-            (None, ..) if self.fits() => title + ": fits.",
-            (.., Some(judged)) => title + ":" + judged.clone() + ".",
-            (_, Some(needs), Some(verdict), _) => {
-                title + ":" + needs.clone() + ";" + verdict.clone() + "."
-            }
+            (None, _) if self.fits() => title + ": fits.",
+            (_, Some(judged)) => title + ":" + judged.clone() + ".",
             _ => title + ": needs" + self.misses.clone() + ".",
         };
         Line {
@@ -1734,7 +1674,7 @@ fn advice_names_four_of_a_major_as_the_game() {
 /// meaning (which the robot makes when nothing else fits), on the auctions
 /// that the robots bid; passes are counted apart, by the kind of their
 /// meaning, since `shown` takes the bounds of passes too.  The
-/// bounds of natural, forced and contract bids are what `shown_bounds` trusts.
+/// bounds of forced and contract bids are what `shown_bounds` trusts.
 #[test]
 fn hands_lie_within_the_bounds_of_their_calls() {
     use rayon::prelude::*;
@@ -1753,7 +1693,6 @@ fn hands_lie_within_the_bounds_of_their_calls() {
                 let kind = match &meaning {
                     Convention::Simple { .. } | Convention::Rule { .. } => "simple or rule",
                     Convention::Either(_) => "either",
-                    Convention::Natural { .. } => "natural",
                     Convention::Forced { .. } => "forced",
                     Convention::Contracted { .. } => "contracted",
                     Convention::Explored { .. } => "explored",
