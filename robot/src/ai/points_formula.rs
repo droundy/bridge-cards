@@ -38,8 +38,6 @@ use bridge_deck::{HandValuation, Suit};
 mod convention;
 #[cfg(test)]
 pub(crate) mod fit;
-#[cfg(test)]
-mod inputs;
 mod losers;
 pub(crate) mod people;
 mod sheet;

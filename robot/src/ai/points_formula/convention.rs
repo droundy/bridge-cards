@@ -61,10 +61,24 @@ fn game(strain: Option<Suit>) -> usize {
     super::game_tricks(strain) - 6
 }
 
+/// The score of an undoubled contract: not vulnerable as [`crate::ai::knowledge::score`] has it, or vulnerable.
+fn score_by(vulnerable: bool, level: usize, strain: Option<Suit>, tricks: usize) -> i32 {
+    if !vulnerable {
+        return crate::ai::knowledge::score(level, strain, false, tricks);
+    }
+    let need = level + 6;
+    if tricks < need {
+        return -100 * (need - tricks) as i32;
+    }
+    let per = if matches!(strain, None | Some(Suit::Hearts | Suit::Spades)) { 30 } else { 20 };
+    let contracted = per * level as i32 + if strain.is_none() { 10 } else { 0 };
+    contracted + (tricks - need) as i32 * per + if contracted >= 100 { 500 } else { 50 } + match level { 6 => 750, 7 => 1500, _ => 0 }
+}
+
 /// What each contract (game, a small slam, a grand slam) gains over game,
 /// in IMPs, when the declarer takes `tricks`.
 fn gains(vulnerable: bool, strain: Option<Suit>, tricks: usize) -> [f64; 3] {
-    let score = |level| super::inputs::score_by(vulnerable, level, strain, tricks);
+    let score = |level| score_by(vulnerable, level, strain, tricks);
     [game(strain), 6, 7].map(|level| f64::from(crate::ai::knowledge::imps(score(level) - score(game(strain)))))
 }
 
@@ -112,26 +126,16 @@ struct Case {
     human: Vec<f64>,
     /// The count for slams split by who can see it ([`split`]).
     split: Split,
-    /// The parts that a count for slams may weigh, one by one ([`PARTS`]).
+    /// The parts that a count for slams may weigh, one by one ([`parts`]).
     parts: Vec<f64>,
 }
 
 /// The parts of a count for slams, each in points (or a count of suits, or a
-/// flag), that [`Model::Parts`] weighs one by one.
-const PARTS: [&str; 11] = [
-    "high-card points of both hands",
-    "partner's long points (lhcp less hcp)",
-    "the seat's short points",
-    "partner's trumps beyond three",
-    "partner's singletons and voids (splinters)",
-    "the seat's unprotected honours",
-    "partner's unprotected honours",
-    "side suits with neither an ace nor a void",
-    "nine trumps",
-    "ten or more trumps",
-    "the seat's long points",
-];
-
+/// flag), that [`Model::Parts`] weighs one by one: both hands' high-card
+/// points over 28, partner's long points, the seat's short points, partner's
+/// trumps beyond three, partner's singletons and voids (splinters), the
+/// seat's and partner's unprotected honours, side suits with neither an ace
+/// nor a void, nine trumps, ten or more, and the seat's long points.
 fn parts(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>) -> Vec<f64> {
     use super::Part;
     // Partner's short suits as a splinter would show them: those of one card or none.
@@ -294,7 +298,7 @@ enum Model {
     /// slopes for the seat's own part, its trumps, and the controls, as the
     /// seat can count them.
     Counted(Controls),
-    /// No message: a probit in the parts of [`PARTS`] whose bits are set,
+    /// No message: a probit in the parts of [`parts`] whose bits are set,
     /// with no chance for a slam that the quick losers forbid.
     Parts(u64),
     /// No message: [`Case::parts`]' first, a count less 28, against fixed lines
@@ -1354,60 +1358,6 @@ fn count_conventions() {
                 let (thresholds, value) = problem.convention_on(Model::Counted(controls), stats.clone(), k);
                 println!("ROW {controls:?}: {k} ranges, {:3} messages: J {value:+.4}, partner's part from {thresholds:?}", k * controls.patterns(suits));
             }
-        }
-    }
-}
-
-/// The weights of a count for slams fitted freely, with the parts of partner's
-/// hand limited to what the bidding shows: its points (high-card, or with
-/// length), its trumps, its controls (by cue bids, or Blackwood or Gerber)
-/// and, where it splinters, its short suits.  Each set is fitted out of fold
-/// for J, then on all the deals for the weights, in points of the count
-/// (12 tricks / 13 tricks).
-#[test]
-#[ignore = "needs PURE_DATA"]
-fn fit_slam_parts() {
-    let bits = |parts: &[usize]| parts.iter().fold(0u64, |set, &j| set | 1 << j);
-    for suits in [true, false] {
-        let problem = problem(suits, Vec::new(), Vec::new());
-        let zeros = vec![0; problem.cases.len()];
-        println!("ROW {}: {} cases; today's count {:+.4}", if suits { "suits" } else { "notrump" }, problem.cases.len(), problem.value(Model::Today, 1, &zeros));
-        let sets: Vec<(&str, Vec<usize>)> = if suits {
-            vec![
-                ("everything, as today", vec![0, 2, 3, 4, 5, 6, 7, 8, 9]),
-                ("shown only: no partner's unprotected honours", vec![0, 2, 3, 4, 5, 7, 8, 9]),
-                ("shown only, no splinters", vec![0, 2, 3, 5, 7, 8, 9]),
-                ("shown only, + partner's long points", vec![0, 1, 2, 3, 4, 5, 7, 8, 9]),
-                ("shown only, + the seat's long points", vec![0, 2, 3, 4, 5, 7, 8, 9, 10]),
-                ("shown only, + both long points", vec![0, 1, 2, 3, 4, 5, 7, 8, 9, 10]),
-                ("shown only, no controls", vec![0, 2, 3, 4, 5, 8, 9]),
-            ]
-        } else {
-            vec![
-                ("everything, as today", vec![0, 7]),
-                ("+ the seat's unprotected honours", vec![0, 5, 7]),
-                ("+ partner's long points", vec![0, 1, 7]),
-                ("+ both long points", vec![0, 1, 7, 10]),
-                ("no controls", vec![0]),
-            ]
-        };
-        for (name, set) in sets {
-            let model = Model::Parts(bits(&set));
-            let all: Vec<&Case> = problem.cases.iter().collect();
-            let receiver = Receiver::new(&problem, model, 1, &all, &zeros);
-            let weights: Vec<String> = set
-                .iter()
-                .enumerate()
-                .skip(1)
-                .map(|(p, &j)| format!("{} {:+.2}/{:+.2}", PARTS[j], receiver.twelve[1 + p] / receiver.twelve[1], receiver.thirteen[1 + p] / receiver.thirteen[1]))
-                .collect();
-            println!(
-                "ROW   {name:50} J {:+.4}; 12 tricks at {:+.2}, 13 at {:+.2}; {}",
-                problem.value(model, 1, &zeros),
-                28.0 - receiver.twelve[0] / receiver.twelve[1],
-                28.0 - receiver.thirteen[0] / receiver.thirteen[1],
-                weights.join(", ")
-            );
         }
     }
 }
