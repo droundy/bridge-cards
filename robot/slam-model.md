@@ -785,7 +785,24 @@ needing a count of its own.
   section on it with its own thresholds (`Sheet`'s `People`).
 - **Partner's view.**  J here is for a seat that sees both hands.  How much
   the auction can tell (cue bids, key-card asks) is what the box conventions
-  began to measure; a second round (ask, then answer) is not built.
+  began to measure; a second round (ask, then answer) is not built.  Then
+  decide whether to ask by the value of the answers: split partner's hands
+  by the answer each would give, and weigh the best contract after each
+  against the best without asking.  Score it on slam-range test deals:
+  responses to splinter variants (a small singleton, a void only, an 8-card
+  fit) with no change to the judgement between them, and auctions with
+  Blackwood and with cue bids; each should gain over its baseline.
+- **The contract rules still place games and slams** in uncontested SAYC
+  and 2/1 auctions (`contract_known`), so the judgement's slams are only
+  those where the rules place nothing.
+- **Partner's hands are dealt by the hull** of a call's fits, as are the
+  quick losers: after "no aces or four" a hand with no ace should know that
+  partner has all four, since a side with none holds at most 24 points.
+  Dealing fit by fit would.
+- **Timing.**  The dealer compares 11 counts of a suit where it compared 4,
+  and reading a judged auction went from about 133 ms to 199 ms (native, one
+  thread) with the longer count, unexplained; neither has been timed since
+  against the `bidding` benchmarks.
 - **The true ceiling** on more sides, once the redeal job has run longer
   (5,033 of the 15,344 sides in range are solved).
 - The first three columns of the table at 13 tricks rest on few deals with
