@@ -1,7 +1,7 @@
 //! slam-redeal --data FILE --out FILE [--sides 2000] [--redeals 20] [--threads 8] [--min-combined 25] [--seed 1]
 //!
 //! The chance of slam given both of a side's hands, for the ceiling of the
-//! slam conventions (`robot/slam-convention-plan.md`): for a sample of the
+//! slam conventions (`robot/slam-plan.md`): for a sample of the
 //! sides of the deals of `--data` whose hands both have 11 or more
 //! high-card points and `--min-combined` together, the opponents' cards are
 //! dealt again `--redeals` times and each deal is solved double dummy from

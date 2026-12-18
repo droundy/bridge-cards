@@ -1341,21 +1341,17 @@ impl Convention {
         }
         default
     }
-    /// The caution of this table's judgement ([`compete::CAUTION`]).
-    fn caution(&self) -> f64 {
+    /// The caution of this table's judgement ([`compete::CAUTION`]) and
+    /// whether it counts partner as the calls have told it
+    /// (`Convention::Judged`'s `told`).
+    fn judgement(&self) -> (f64, bool) {
         self.entries()
             .iter()
             .find_map(|e| match e {
-                Convention::Judged { caution, .. } => Some(*caution),
+                Convention::Judged { caution, told, .. } => Some((*caution, *told)),
                 _ => None,
             })
-            .unwrap_or(0.0)
-    }
-
-    /// Whether this table's judgement counts partner as the calls have told
-    /// it (`Convention::Judged`'s `told`).
-    fn judges_as_told(&self) -> bool {
-        self.entries().iter().any(|e| matches!(e, Convention::Judged { told: true, .. }))
+            .unwrap_or((0.0, false))
     }
 
     /// This table with its judgement counting partner as the calls have

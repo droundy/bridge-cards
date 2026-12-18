@@ -239,6 +239,7 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                     }
                     let tricks = [a[s] as usize, b[s] as usize];
                     let by = tricks.map(|t| gains(context.vulnerable, strain, t));
+                    let spare = 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap();
                     out.push(Case {
                         fold: (record.seed % FOLDS as u64) as usize,
                         seed: record.seed,
@@ -254,10 +255,9 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                             // As the lines are fitted: nothing shown of partner's short suits.
                             let count = super::slam_count(&mine, &theirs, &HandValuation::MAX, strain, true);
                             let fit = strain.map(|t| usize::from(mine.length[t] + theirs.length[t]));
-                            let spare = 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap();
                             [12, 13].map(|tricks| if tricks > spare { 0.0 } else { super::slam_chance_at(super::Play::DoubleDummy, true, fit, tricks, count).unwrap() })
                         },
-                        spare: 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap(),
+                        spare,
                         human: human(&mine, &theirs, strain),
                         split: split(&mine, &theirs, strain),
                         parts: parts(&mine, &theirs, strain),
@@ -1049,15 +1049,7 @@ fn true_ceiling(problem: &Problem, redeals: &Redeals) {
     let expected: std::collections::HashMap<usize, [f64; 3]> = solved
         .iter()
         .map(|&(i, r)| {
-            let case = &problem.cases[i];
-            let mut sum = [0.0; 3];
-            for pair in r {
-                for &t in pair {
-                    let g = gains(problem.vulnerable, case.trumps, t);
-                    (0..3).for_each(|c| sum[c] += g[c]);
-                }
-            }
-            (i, sum.map(|x| x / (2 * r.len()) as f64))
+            (i, average_gains(r, problem.vulnerable, problem.cases[i].trumps))
         })
         .collect();
     let truth = |i: usize| {
@@ -1240,12 +1232,18 @@ fn human_slam_counts() {
 fn averaged_gains(case: &Case, redeals: &Redeals, vulnerable: bool) -> Option<[f64; 3]> {
     let strain = STRAINS.iter().position(|&s| s == case.trumps).unwrap();
     let r = redeals.get(&(case.seed, case.side as usize, strain))?;
+    Some(average_gains(r, vulnerable, case.trumps))
+}
+
+/// What each contract (game, small slam, grand) gains in `trumps` on
+/// average over the tricks taken at the `redeals`, by both declarers.
+fn average_gains(redeals: &[[usize; 2]], vulnerable: bool, trumps: Option<Suit>) -> [f64; 3] {
     let mut sum = [0.0; 3];
-    for &t in r.iter().flatten() {
-        let g = gains(vulnerable, case.trumps, t);
+    for &t in redeals.iter().flatten() {
+        let g = gains(vulnerable, trumps, t);
         (0..3).for_each(|c| sum[c] += g[c]);
     }
-    Some(sum.map(|x| x / (2 * r.len()) as f64))
+    sum.map(|x| x / (2 * redeals.len()) as f64)
 }
 
 /// The share of the redeals and declarers of `case` that take at least

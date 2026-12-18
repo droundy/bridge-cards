@@ -41,7 +41,7 @@ impl Range {
         let mut counts = vec![
             (f64::from(min.hcp), f64::from(max.hcp), f64::from(most.hcp), 0.0),
             (f64::from(min.lhcp), f64::from(max.lhcp), f64::from(most.lhcp), 1.0),
-            (f64::from(min.shcp2) / 2.0, f64::from(max.shcp2) / 2.0, f64::from(most.shcp2) / 2.0, 1.0),
+            (min.shcp(), max.shcp(), most.shcp(), 1.0),
         ];
         counts.extend(Suit::ALL.map(|suit| (f64::from(min.shcp_in[suit]), f64::from(max.shcp_in[suit]), f64::from(most.shcp_in[suit]), 1.0)));
         let least = counts.iter().filter(|c| c.0 > 0.0).map(|&(lo, _, _, shift)| (lo - shift).max(0.0)).reduce(f64::max);
@@ -222,7 +222,7 @@ impl Told {
         // A card's points, 4 for an ace down to 1 for a jack, have a mean
         // over the unseen cards of what the seat does not hold over 39, and
         // a mean square of their squares, of which the pack holds 120.
-        let queens: u8 = Suit::ALL.into_iter().map(|suit| mine.queen_in_suit[suit]).sum();
+        let queens: u8 = mine.queen_in_suit.sum();
         let jacks = mine.hcp - 4 * mine.aces - 3 * mine.kings - 2 * queens;
         let squares = 120.0 - f64::from(16 * u32::from(mine.aces) + 9 * u32::from(mine.kings) + 4 * u32::from(queens) + u32::from(jacks));
         let per_card = left / 39.0;
@@ -302,7 +302,7 @@ impl Told {
 }
 
 /// `x` to the nearest half.
-fn halves(x: f64) -> f64 {
+pub(super) fn halves(x: f64) -> f64 {
     (2.0 * x).round() / 2.0
 }
 
@@ -345,36 +345,35 @@ pub(crate) fn people_count(mine: &HandValuation, told: &Told, strain: Option<Sui
 /// fit of its weights asks it.
 pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, ours: bool, slam: bool, shape: [Shape; 2]) -> f64 {
     let ours_points = f64::from(mine.hcp) + told.points;
-    let Some(trumps) = strain else {
-        if !ours {
-            return 40.0 - ours_points;
-        }
+    if ours {
         // The suits with no ace in either hand, each as likely as partner's
-        // share of the points makes it where partner has not shown its aces.
-        return people_parts_with(mine, told, None, slam, shape).total();
+        // share of the points makes it where partner has not shown its aces
+        // (at notrump), and the short suits that partner has shown, at the
+        // seat's rates, less half the seat's honours below the ace there.
+        return people_parts_with(mine, told, strain, slam, shape).total();
+    }
+    let Some(trumps) = strain else {
+        return 40.0 - ours_points;
     };
     let partner_trumps = told.length[trumps as usize].round() as u8;
-    let shaped = |trumps_in_hand: u8| {
-        let Shape { trump, short_of_six } = shape[usize::from(!ours)];
-        let fit = told.fit(mine, strain, ours).unwrap_or(8) as u8;
-        halves(trump * f64::from(trumps_in_hand.saturating_sub(2)) - short_of_six * f64::from(6u8.saturating_sub(fit)))
-    };
-    if !ours {
-        let stacked = stack(usize::from(mine.length[trumps]), usize::from(partner_trumps));
-        if slam {
-            return 40.0 - ours_points - stacked;
-        }
-        // Their trumps, in the hand that has shown more of them (or more
-        // cards, the one that has bid), at least half.
-        let shown = |least: &[u8; 4]| (least[trumps as usize], least.iter().sum::<u8>());
-        let least = told.opponents.into_iter().max_by_key(shown).unwrap();
-        let theirs = 13u8.saturating_sub(mine.length[trumps] + partner_trumps);
-        let in_hand = least[trumps as usize].max(theirs.div_ceil(2));
-        return 40.0 - ours_points - stacked + shaped(in_hand);
+    let stacked = stack(usize::from(mine.length[trumps]), usize::from(partner_trumps));
+    if slam {
+        return 40.0 - ours_points - stacked;
     }
-    // The short suits that partner has shown, at the seat's rates, less
-    // half the seat's honours below the ace there.
-    people_parts_with(mine, told, strain, slam, shape).total()
+    // Their trumps, in the hand that has shown more of them (or more
+    // cards, the one that has bid), at least half.
+    let shown = |least: &[u8; 4]| (least[trumps as usize], least.iter().sum::<u8>());
+    let least = told.opponents.into_iter().max_by_key(shown).unwrap();
+    let theirs = 13u8.saturating_sub(mine.length[trumps] + partner_trumps);
+    let in_hand = least[trumps as usize].max(theirs.div_ceil(2));
+    40.0 - ours_points - stacked + shape_points(shape[1], in_hand, told.fit(mine, strain, false))
+}
+
+/// What a hand's trumps beyond two add to the count up to game, less the
+/// fit's trumps short of six ([`SHAPE`]).
+fn shape_points(Shape { trump, short_of_six }: Shape, trumps_in_hand: u8, fit: Option<usize>) -> f64 {
+    let fit = fit.unwrap_or(8) as u8;
+    halves(trump * f64::from(trumps_in_hand.saturating_sub(2)) - short_of_six * f64::from(6u8.saturating_sub(fit)))
 }
 
 /// The parts of the count for people of our side ([`people_count`]): the
@@ -434,9 +433,7 @@ fn people_parts_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, sl
     let trumps_counted = if slam {
         halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2)))
     } else {
-        let Shape { trump, short_of_six } = shape[0];
-        let fit = told.fit(mine, strain, true).unwrap_or(8) as u8;
-        halves(trump * f64::from(partner_trumps.saturating_sub(2)) - short_of_six * f64::from(6u8.saturating_sub(fit)))
+        shape_points(shape[0], partner_trumps, told.fit(mine, strain, true))
     };
     // The chance that a first-round control is missing: the ace of trumps,
     // or a side suit with neither an ace nor a void in either hand, each of
@@ -457,15 +454,25 @@ fn people_parts_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, sl
 /// real play, the count at which it does half the time, and the width of
 /// its normal curve ([`people_chance`]): `None` where it has none.
 pub(crate) fn people_threshold(ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64)> {
-    let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
     match tricks {
-        12 | 13 if ours => {
-            let beyond = fit.map_or(0.0, |fit| fit.saturating_sub(8) as f64);
-            Some((SLAM_LINES[usize::from(fit.is_none())][tricks - 12] - beyond + real, SLAM_WIDTHS[usize::from(fit.is_none())][tricks - 12]))
-        }
+        12 | 13 if ours => Some(slam_line(fit, tricks)),
         12 | 13 => None,
         _ => super::line(&TOLD, ours, fit, tricks).map(|(line, width, real)| (line + real, width)),
     }
+}
+
+/// The count at which a slam of `tricks` (12 or 13) in real play is made
+/// half the time, with `fit` trumps (`None` at notrump), and the width of
+/// its normal curve.
+fn slam_line(fit: Option<usize>, tricks: usize) -> (f64, f64) {
+    let beyond = fit.map_or(0.0, |fit| fit.saturating_sub(8) as f64);
+    let kind = usize::from(fit.is_none());
+    (SLAM_LINES[kind][tricks - 12] - beyond + real_play(fit), SLAM_WIDTHS[kind][tricks - 12])
+}
+
+/// What real play adds to a line at `fit` trumps (`None` at notrump).
+fn real_play(fit: Option<usize>) -> f64 {
+    if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP }
 }
 
 /// The lines of the count for people for a small and a grand slam, at a
@@ -495,16 +502,13 @@ pub(crate) const SLAM_WIDTHS: [[f64; 2]; 2] = [[3.75, 4.25], [3.0, 3.75]];
 /// suit and nine at notrump, and by [`SLAM_LINES`] for twelve and thirteen.
 /// `None` above that, or for no tricks.
 pub(crate) fn people_chance(ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
-    let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
     match tricks {
         12 | 13 => {
-            let beyond = fit.map_or(0.0, |fit| fit.saturating_sub(8) as f64);
-            let line = SLAM_LINES[usize::from(fit.is_none())][tricks - 12] - beyond + real;
-            Some(normal((count - line) / SLAM_WIDTHS[usize::from(fit.is_none())][tricks - 12]))
+            let (line, width) = slam_line(fit, tricks);
+            Some(normal((count - line) / width))
         }
         _ => {
-            let (line, width, real) = super::line(&TOLD, ours, fit, tricks)?;
-            Some(normal((count - line - real) / width))
+            super::curve(&TOLD, super::Play::Real, ours, fit, tricks, count)
         }
     }
 }

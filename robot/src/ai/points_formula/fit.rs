@@ -392,18 +392,16 @@ fn whole_questions_for(
     levels: impl Fn(bool, Option<usize>) -> usize,
     asked: impl Fn(bool, usize, usize) -> bool,
 ) {
-    {
-        let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
-        let (mine, partner) = (knowledge.hand.values(), knowledge.partner.0);
-        for (ours, declarer) in [(true, Declarer::Me), (false, Declarer::Left)] {
-            let base = (8.0 * points(&mine, &partner, ours)) as i16;
-            for (s, strain) in STRAINS.into_iter().enumerate() {
-                let fit = knowledge.trumps(strain, declarer);
-                let amounts = amounts(&mine, &partner, &HandValuation::MAX, strain, ours);
-                let Some(taken) = record.solved(declarer.seat(me)).map(|tricks| usize::from(tricks[s])) else { continue };
-                for level in (0..levels(ours, fit)).filter(|&level| asked(ours, s, level)) {
-                    question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
-                }
+    let knowledge = Knowledge::exact(record.hands[me], record.hands[me + 2]);
+    let (mine, partner) = (knowledge.hand.values(), knowledge.partner.0);
+    for (ours, declarer) in [(true, Declarer::Me), (false, Declarer::Left)] {
+        let base = (8.0 * points(&mine, &partner, ours)) as i16;
+        for (s, strain) in STRAINS.into_iter().enumerate() {
+            let fit = knowledge.trumps(strain, declarer);
+            let amounts = amounts(&mine, &partner, &HandValuation::MAX, strain, ours);
+            let Some(taken) = record.solved(declarer.seat(me)).map(|tricks| usize::from(tricks[s])) else { continue };
+            for level in (0..levels(ours, fit)).filter(|&level| asked(ours, s, level)) {
+                question(Key { column: column(ours, fit) as u8, level: level as u8, base, amounts }, taken >= level + FEWEST_TRICKS);
             }
         }
     }

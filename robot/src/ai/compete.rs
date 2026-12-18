@@ -403,7 +403,7 @@ impl Situation {
         // The hands on the left, partner's, on the right and the seat's own
         // called 3, 2, 1 and 4 calls before the seat.
         let shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
-        let (caution, told) = (table.caution(), table.judges_as_told());
+        let (caution, told) = table.judgement();
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let calls = std::iter::once(Bid::Pass)
             .chain(calls.into_iter().filter(|&b| up_to_game(b) || is_slam(b)))
@@ -659,17 +659,19 @@ impl Situation {
     /// Partner as told is counted by the count for people, which has no
     /// parts to leave out.
     fn counted(&self, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
-        match partner {
-            Opposite::Dealt(partner) => count_by(&WEIGHTS, mine, partner, &self.shown[1].1, strain, ours, without),
-            Opposite::Told(told) => people_count(mine, told, strain, ours, false),
-        }
+        self.counted_by(false, mine, partner, strain, ours, without)
     }
 
     /// [`Situation::counted`] by the count for slams.
     fn slam_counted(&self, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
+        self.counted_by(true, mine, partner, strain, ours, without)
+    }
+
+    /// The count of [`Situation::counted`], for slams if `slam`.
+    fn counted_by(&self, slam: bool, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
         match partner {
-            Opposite::Dealt(partner) => count_by(&SLAM_WEIGHTS, mine, partner, &self.shown[1].1, strain, ours, without),
-            Opposite::Told(told) => people_count(mine, told, strain, ours, true),
+            Opposite::Dealt(partner) => count_by(if slam { &SLAM_WEIGHTS } else { &WEIGHTS }, mine, partner, &self.shown[1].1, strain, ours, without),
+            Opposite::Told(told) => people_count(mine, told, strain, ours, slam),
         }
     }
 

@@ -3,7 +3,7 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::people::{people_threshold, ACE_BASE, MISSING_CONTROL, SHAPE, SLAM_TRUMP};
+use super::people::{halves, people_threshold, ACE_BASE, MISSING_CONTROL, SHAPE, SLAM_TRUMP};
 use super::{chance_by_offset, count, normal, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
@@ -90,7 +90,6 @@ struct People {
 
 impl People {
     fn new() -> Self {
-        let halves = |x: f64| (2.0 * x).round() / 2.0;
         let at = |ours: bool, fit: Option<usize>, tricks: usize| people_threshold(ours, fit, tricks).map(|(t, _)| halves(t));
         let by_fit = |ours: bool, tricks: usize| [6, 7, 8, 9, 10].map(|fit| at(ours, Some(fit), tricks).unwrap());
         let width = |fit: Option<usize>| people_threshold(true, fit, 10).unwrap().1;

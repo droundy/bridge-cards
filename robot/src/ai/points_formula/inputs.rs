@@ -365,7 +365,6 @@ impl Data {
                         let mut told = Vec::new();
                         let mut counts = [0usize; 1 + UNITS];
                         let mut ranges: Vec<(usize, usize, usize)> = vec![(0, 0, 40)];
-                        counts[0] = 1;
                         for (u, &v) in real.iter().enumerate().take(UNITS) {
                             let lows = LOWS.iter().map(|&l| usize::from(l)).filter(|&l| l <= v);
                             let highs: Vec<usize> = HIGHS.iter().map(|&h| usize::from(h)).filter(|&h| h >= v).collect();
@@ -1349,8 +1348,6 @@ fn information_ladder() {
     let final_w = final_weights();
     let short_only = named(&[("short points (halves)", 0.5)]);
     for tricks in [12u8, 13] {
-        let (key, control) = if tricks == 12 { (3, 1) } else { (4, 1) };
-        let _ = (key, control);
         (data.key_gate, data.control_gate) = (-1, -1);
         let pooled = data.pooled(&[0.0; NF], tricks);
         let (n, m) = pooled.iter().fold((0.0, 0.0), |(n, m), c| (n + c[0], m + c[1]));
