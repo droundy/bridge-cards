@@ -148,8 +148,7 @@ fn naturals(table: &Convention) -> Vec<Natural> {
     let mut naturals: Vec<Natural> = Vec::new();
     for entry in table.entries() {
         let (name, mut min) = match entry {
-            Convention::Natural { the_name, min, .. }
-            | Convention::Forced { the_name, min, .. } => (*the_name, *min),
+            Convention::Forced { the_name, min, .. } => (*the_name, *min),
             _ => continue,
         };
         let patterns = entry.auctions().into_iter().flat_map(|a| a.patterns());

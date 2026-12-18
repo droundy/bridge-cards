@@ -778,7 +778,7 @@ impl Fit {
 /// is the robot's order of preference: `ConventionalBid` bids the first entry
 /// that matches a legal bid and fits the hand.  Every entry that matches a
 /// bid describes it, so a later entry for the same bid is a fallback, and
-/// what a bid tells partner is everything its entries allow.  `Natural` and `Forced` entries are
+/// what a bid tells partner is everything its entries allow.  `Forced`, `Contract` and `Judged` entries are
 /// defaults, for bids that no other entry describes, and only the first of
 /// them to match a bid applies.
 ///
@@ -802,12 +802,6 @@ pub enum Convention {
         fits: Vec<Fit>,
         forcing: Forcing,
     },
-    Natural {
-        the_name: &'static str,
-        auctions: Auctions,
-        min: HandValuation,
-        max: HandValuation,
-    },
     Forced {
         the_name: &'static str,
         auctions: Auctions,
@@ -816,7 +810,7 @@ pub enum Convention {
     },
     /// A natural bid of a contract in an auction where the opponents have
     /// only passed or doubled, which means whatever the contract rules make
-    /// it mean (see `rules`).  Like `Natural`, it is a default, and only when the
+    /// it mean (see `rules`).  Like `Forced`, it is a default, and only when the
     /// rules give the bid a meaning.
     Contract {
         the_name: &'static str,
@@ -825,7 +819,7 @@ pub enum Convention {
     /// A pass, or a natural bid in a suit or notrump up to game or of a slam,
     /// once somebody has bid (and after partner's judged bid, only a pass or
     /// a raise of it), which means
-    /// whatever the judgement makes it mean (see `compete`).  Like `Natural`,
+    /// whatever the judgement makes it mean (see `compete`).  Like `Forced`,
     /// it is a default, and only where the judgement weighs the calls
     /// ([`compete::weighs`]).
     Judged {
@@ -1196,7 +1190,6 @@ impl Convention {
     fn bounds(&self) -> (HandValuation, HandValuation) {
         match self {
             Convention::Simple { min, max, .. }
-            | Convention::Natural { min, max, .. }
             | Convention::Forced { min, max, .. } => (*min, *max),
             Convention::Rule { fits, .. } => hull(fits.iter().map(Fit::shown)),
             Convention::Either(options) => hull(options.iter().map(|c| c.bounds())),
@@ -1315,7 +1308,7 @@ impl Convention {
         }
     }
     /// The index of the default for the last bid of `auction`, whose bids are
-    /// `bids`: the first `Natural`, `Forced` or `Contract` entry of this table
+    /// `bids`: the first `Forced`, `Contract` or `Judged` entry of this table
     /// to match it, when no `Simple` or `Rule` entry does.  A `Contract` entry
     /// matches only when the contract rules give the bid a meaning.
     fn default_for(&self, auction: &str, bids: &[Bid]) -> Option<usize> {
@@ -1326,11 +1319,6 @@ impl Convention {
                     if auctions.matches(bids) =>
                 {
                     return None;
-                }
-                Convention::Natural { auctions, .. }
-                    if default.is_none() && auctions.matches(bids) && !(compete::judges_call(bids) && self.judges()) =>
-                {
-                    default = Some(i);
                 }
                 Convention::Forced { auctions, .. } if default.is_none() && auctions.matches(bids) => {
                     default = Some(i);
@@ -1410,7 +1398,7 @@ impl Convention {
     }
     /// What the entry at `index` of this table says about the last of
     /// `bids`, whose `bids_string` is `auction`, if it describes it.
-    /// `Natural` and `Forced` entries are defaults: only `default`, from
+    /// `Forced`, `Contract` and `Judged` entries are defaults: only `default`, from
     /// `default_for`, describes a bid.  They are adjusted for what was shown
     /// earlier, and a `Forced` one only describes a bid that partner forced.
     fn resolve(&self, index: usize, bids: &[Bid], default: Option<usize>) -> Option<Convention> {
@@ -1453,26 +1441,6 @@ impl Convention {
                     the_name,
                     call: *bids.last().unwrap(),
                     situation,
-                })
-            }
-            Convention::Natural {
-                the_name,
-                auctions,
-                min,
-                max,
-            } if auctions.matches(bids) => {
-                if !in_table {
-                    return Some(entry.clone());
-                }
-                if !is_default {
-                    return None;
-                }
-                let (min, max) = self.adjust_for_earlier_bids(bids, *min, *max);
-                Some(Convention::Natural {
-                    the_name,
-                    auctions: auctions.clone(),
-                    min,
-                    max,
                 })
             }
             Convention::Forced {
@@ -1524,7 +1492,7 @@ impl Convention {
         }
         forcing
     }
-    /// Reduce the `min` and `max` of a `Natural` or `Forced` bid by what
+    /// Reduce the `min` and `max` of a `Forced` bid by what
     /// partner and the bidder have already shown earlier in the auction.
     fn adjust_for_earlier_bids(
         &self,
@@ -1621,15 +1589,6 @@ impl Convention {
                     forcing
                 )
             }
-            Convention::Natural {
-                the_name, min, max, ..
-            } => {
-                format_as!(HTML,
-                    "<strong>" the_name "</strong><br/>"
-                    ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                    suit_ranges(min, max)
-                )
-            }
             Convention::Forced {
                 the_name, min, max, ..
             } => {
@@ -1708,7 +1667,6 @@ impl Convention {
         match self {
             Convention::Simple { the_name, .. }
             | Convention::Rule { the_name, .. }
-            | Convention::Natural { the_name, .. }
             | Convention::Forced { the_name, .. }
             | Convention::Contract { the_name, .. }
             | Convention::Contracted { the_name, .. }
@@ -1725,7 +1683,6 @@ impl Convention {
         match self {
             Convention::Simple { the_name, .. } => format_as!(HTML, the_name),
             Convention::Rule { the_name, .. } => format_as!(HTML, the_name),
-            Convention::Natural { the_name, .. } => format_as!(HTML, the_name),
             Convention::Forced { the_name, .. } => format_as!(HTML, the_name),
             Convention::Contract { the_name, .. }
             | Convention::Contracted { the_name, .. }
@@ -1742,8 +1699,7 @@ impl Convention {
     fn is_forcing(&self) -> Forcing {
         match self {
             Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } => *forcing,
-            Convention::Natural { .. }
-            | Convention::Contract { .. }
+            Convention::Contract { .. }
             | Convention::Contracted { .. }
             | Convention::Judged { .. }
             | Convention::Judging { .. } => Forcing::Passable,
@@ -1854,7 +1810,6 @@ impl Convention {
         match self {
             Convention::Simple { auctions, .. }
             | Convention::Rule { auctions, .. }
-            | Convention::Natural { auctions, .. }
             | Convention::Forced { auctions, .. }
             | Convention::Contract { auctions, .. }
             | Convention::Judged { auctions, .. } => Some(auctions),
@@ -1867,7 +1822,6 @@ impl Convention {
         match &mut entry {
             Convention::Simple { auctions, .. }
             | Convention::Rule { auctions, .. }
-            | Convention::Natural { auctions, .. }
             | Convention::Forced { auctions, .. }
             | Convention::Contract { auctions, .. }
             | Convention::Judged { auctions, .. } => *auctions = Auctions::of(pattern.clone()),
@@ -4387,7 +4341,7 @@ fn overlaps(convention: &Arc<Convention>, deals: u64) -> Vec<(usize, String)> {
                     .filter(|e| e.matches(&auction))
                     .collect();
                 let is_default = |e: &&Convention| {
-                    matches!(e, Convention::Natural { .. } | Convention::Forced { .. } | Convention::Judged { .. })
+                    matches!(e, Convention::Forced { .. } | Convention::Judged { .. })
                 };
                 let conventional = matching.iter().filter(|e| !is_default(e)).count();
                 // Before tables were read in order, the first entry to match

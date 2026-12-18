@@ -147,9 +147,9 @@ Cameras need https or `localhost`.
 A convention set is a table (`Convention::Ordered`) of entries, each with its `Auctions`.
 An entry holds min/max `HandValuation` bounds (`Simple`), or several `Fit`s whose bounds can carry `ShapeRule`s such as "spades at least as long as hearts" or balanced (`Rule`), plus a `Forcing` level that only says what the bid means.
 The table's order is the robot's preference: `ConventionalBid` bids the first entry that matches a legal bid and fits the hand.
-Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Natural`, `Forced`, `Contract` and `Judged` entries are defaults, used only when no other entry matches.
+Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Forced`, `Contract` and `Judged` entries are defaults, used only when no other entry matches.
 Natural bids and slams are the judgement's.
-No system builds `Natural` entries any more: the judgement weighs the bids after our side's redouble too, with the table's penalty doubles for the escape left to the entries that describe them.
+The judgement weighs the bids after our side's redouble too, and the table's own entries decide the redouble, the pass that defends and the penalty doubles of the escape.
 `Convention::sheets()` builds the house convention set.
 It is long and generated programmatically, and was written for the most forcing bid that fits to win and then the highest, so `most_forcing_then_highest` sorts it into that order.
 It has no fallbacks (no two of its entries describe the same bid, which `sheets_entries_do_not_overlap` checks), so in that order it bids as it did before tables were read in order.
@@ -173,7 +173,7 @@ There is a chapter for each kind of opening bid and a page for each stage of the
 A page is a table with a `Row` for the calls that mean the same and show the same hand, and auctions that differ only in their suits are written once with letters, as in "1X – 1Y – 2Y" (`Slot`, `write`, `written`, `merged`).
 The hands are put into words by the advice's `describe`.
 The contract rules' invitations are shown among the responses only.
-What cannot be said of one bid at a time is said by the table itself: `Convention::explain` gives a table an `Explanation` (a title and paragraphs), such as `rules::explanation()`, which words the contract rules from the constants they bid by, and the booklet's last section prints `Convention::explanations()` and then lists the `Natural` entries, if the table has any. abridge serves it at `/booklet/{system}` (the slugs are `BiddingSystem::slug`), written on the first request and kept, and the player's page links to it.
+What cannot be said of one bid at a time is said by the table itself: `Convention::explain` gives a table an `Explanation` (a title and paragraphs), such as `rules::explanation()`, which words the contract rules from the constants they bid by, and the booklet's last section prints `Convention::explanations()` and then lists the `Forced` entries, if the table has any. abridge serves it at `/booklet/{system}` (the slugs are `BiddingSystem::slug`), written on the first request and kept, and the player's page links to it.
 To look at one, `BOOKLET_DIR=$PWD/target/booklets cargo test -p robot --release write_booklets -- --ignored` writes all three.
 
 **Card play** is by the play model that self-play learned (`ModelPlay` in `robot/src/ai/fitted_play.rs`), which scores each card it could play from what its player can see and plays the highest, without searching; its opening lead is the first of `likely_opening_leads`.

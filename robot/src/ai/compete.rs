@@ -284,14 +284,6 @@ fn standing(history: &[Bid]) -> Option<Standing> {
     Some(Standing { bid: history[last], ours, doubled, times })
 }
 
-/// Whether the judgement judges the last of `bids`: a bid in a suit or in
-/// notrump up to game, after an auction that it weighs ([`standing`]).  No
-/// natural entry describes such a bid, as the judgement's `Judged` entry is
-/// its default or, where that leaves the bid out, nothing is.
-pub(crate) fn judges_call(bids: &[Bid]) -> bool {
-    bids.split_last().is_some_and(|(&call, history)| up_to_game(call) && standing(history).is_some())
-}
-
 /// Whether partner's contract, which stands after `history`, forces the seat
 /// to bid: partner's last bid forces, or our side has forced to game and
 /// the contract is below it.

@@ -41,7 +41,7 @@
 //! and answers 2NT after 2C-2D as it does a 2NT opening.  Stayman asks for
 //! a four card major and shows nothing, though the robot asks only with a
 //! four card major of its own, or 5-5 in the majors over 3NT.  The strong
-//! 2C, the weak twos and threes, and the natural fallbacks are shared with
+//! 2C, the weak twos and threes, and the judgement are shared with
 //! Sheets, though over a weak two's 2NT response opener rebids the suit
 //! with a minimum.
 //!
@@ -62,8 +62,8 @@
 //!
 //! Not covered, though the booklet has them: negative doubles, the feature
 //! that opener shows over a weak two's 2NT with a maximum, and Michaels over
-//! a major.  Auctions the tables do not mention fall back on the natural
-//! bids shared with the other conventions.
+//! a major.  Auctions the tables do not mention fall back on the judgement
+//! shared with the other conventions.
 use super::{Auctions, Convention, Fit, Forcing, ShapeRule, StrongTwo};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -241,7 +241,7 @@ fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
     competition(&mut s);
     // Natural invitations, games and slams when the opponents have only
     // passed or doubled, by the contract rules, then the bids that explore,
-    // and the shared natural bids for when they have bid.
+    // and the judgement's bids for when they have bid.
     s.0.add(Convention::Contract {
         the_name: "Natural",
         auctions: Auctions::new(["[1-7][CDHSN]$"]).unwrap(),
@@ -253,7 +253,7 @@ fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
         t.add_judged_bids();
         t.add_forced_notrump();
     });
-    // These come after everything, even the natural bids, because they are
+    // These come after everything, even the judged bids, because they are
     // last resorts: the robot bids the first entry that fits, and these fit
     // every hand, so anywhere earlier in the table they would hide the bids
     // and passes that describe the hand better.
