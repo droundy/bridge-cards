@@ -5637,6 +5637,26 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
             ),
             "{system:?}"
         );
+        // With 13 points, opposite the redouble's 10, opener has the game
+        // that the judgement expects to make, 3NT, and bids it rather than
+        // doubling.
+        assert_eq!(
+            NT(3),
+            bid(
+                &[
+                    Suit(1, Diamonds),
+                    Double,
+                    Redouble,
+                    Pass,
+                    Pass,
+                    Suit(2, Clubs),
+                    Pass,
+                    Pass
+                ],
+                "S Q32 H K2 D KJ932 C A32"
+            ),
+            "{system:?}"
+        );
         // The double is a last resort, so a bid that fits better is chosen
         // instead.  Responder has the strength for game and three clubs, and
         // bids 3NT rather than doubling.

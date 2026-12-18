@@ -105,8 +105,8 @@ impl Meaning {
 /// call: the entries of `table` by their place in it, in its order, and then
 /// each invitation that its contract rules make of a response to an opening
 /// bid that no entry describes, which goes on the end of `invitations` and
-/// is numbered from the end of the table.  That leaves out the `Natural` and
-/// `Forced` entries, which are defaults for any auction, the contracts that
+/// is numbered from the end of the table.  That leaves out the `Forced`,
+/// `Contract` and `Judged` entries, which are defaults for any auction, the contracts that
 /// the rules place, and their invitations later in the auction, which would
 /// fill the later pages with what the rules say once.
 pub(super) fn described(

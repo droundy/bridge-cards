@@ -7,9 +7,10 @@
 //! or break a tie with another bid, such as the "at most 5 hearts" of a 1S
 //! opening.  The bid the robot would make is the fitting one whose table entry
 //! comes first (`first_fit`), and the other bids are explained by the bounds
-//! the hand misses.  Natural bids state what the partnership needs between them, so
-//! for those the advice weighs the hand against what partner has shown, and
-//! turns them into the contracts worth aiming for (see `contracts`).  The
+//! the hand misses.  The contracts that the rules place state what the partnership
+//! needs between them, so for those the advice weighs the hand against what
+//! partner has shown, and turns them into the contracts worth aiming for
+//! (see `contracts`).  The
 //! advice is arranged by strain: for each, the contracts to aim for and then
 //! the closest bids about it.  The sentences are built with `wording`, so
 //! counts, lists and verbs agree wherever a phrase ends up, and the advice
@@ -218,8 +219,8 @@ impl Convention {
         let others = candidates.iter().filter(|c| Some(c.bid) != chosen_bid);
         let mut closest: Vec<&Candidate> = others
             .clone()
-            // Natural bids, and the contracts the rules place, are said as
-            // contracts, and why not to pass above.  An ask for aces shows
+            // The contracts the rules place are said as contracts, and why
+            // not to pass above.  An ask for aces shows
             // nothing, so it is mentioned only when it fits.
             .filter(|c| !c.places() && (c.bid != Bid::Pass || c.fits()))
             // A call that the competitive judgement does not weigh is not one.
@@ -276,12 +277,10 @@ impl Convention {
 
     /// The bounds that the meaning of a call in a table states of the hand
     /// that made it.  `self` must be a meaning as `refine` gives it from a
-    /// table: a natural or forced bid is then already reduced by what partner
+    /// table: a forced bid is then already reduced by what partner
     /// and the bidder have shown, so the robot makes it only with a hand that
-    /// satisfies them, as for the other kinds of meaning.  The raw entry of a
-    /// `Natural` bid, which says what the partnership needs between them, is
-    /// not such a meaning.  A bid that shows nothing, such as a slam ask,
-    /// states nothing.
+    /// satisfies them, as for the other kinds of meaning.  A bid that shows
+    /// nothing, such as a slam ask, states nothing.
     fn stated(&self) -> Option<(HandValuation, HandValuation)> {
         match self {
             Convention::Simple { .. }
@@ -1678,7 +1677,7 @@ fn advice_names_four_of_a_major_as_the_game() {
 /// meaning (which the robot makes when nothing else fits), on the auctions
 /// that the robots bid; passes are counted apart, by the kind of their
 /// meaning, since `shown` takes the bounds of passes too.  The
-/// bounds of natural, forced and contract bids are what `shown_bounds` trusts.
+/// bounds of forced and contract bids are what `shown_bounds` trusts.
 #[test]
 fn hands_lie_within_the_bounds_of_their_calls() {
     use rayon::prelude::*;
