@@ -118,6 +118,9 @@ struct Known {
 pub struct DoubleDummy {
     trump: Option<Suit>,
     bounds: Bounds,
+    /// The most positions that `bounds` keeps before it is emptied, so that
+    /// a hard deal cannot use up the memory.
+    limit: usize,
     /// The weights of a fitted order of plays, if it is to be used instead
     /// of the tiers of [`likely_plays`](crate::likely_plays), which only the
     /// tests try.
@@ -131,9 +134,20 @@ impl DoubleDummy {
         DoubleDummy {
             trump,
             bounds: Bounds::default(),
+            limit: usize::MAX,
             #[cfg(test)]
             weights: None,
         }
+    }
+
+    /// This solver, keeping what it knows of at most `positions` positions:
+    /// when it has learned that many, it forgets them all and goes on.  The
+    /// table is only a cache, so this changes how long a hard deal takes and
+    /// never what is found, and bounds the solver's memory to about 64 bytes
+    /// a position.
+    pub fn with_table_limit(mut self, positions: usize) -> Self {
+        self.limit = positions;
+        self
     }
 
     /// The weights of the fitted order of plays to try, if there are any.
@@ -319,6 +333,10 @@ impl DoubleDummy {
         } else {
             (lower.max(sure), upper.min(target - 1))
         };
+        if self.bounds.len() >= self.limit {
+            // Emptied, it keeps its allocation, so it never grows past the limit.
+            self.bounds.clear();
+        }
         self.bounds.insert(
             position,
             Known {

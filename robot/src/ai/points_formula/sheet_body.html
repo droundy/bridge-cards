@@ -7,17 +7,20 @@ chances.</p>
 
 <section>
 <h[% self.level %]>How to count</h[% self.level %]>
-<p>Count the high card points of both hands (ace 4, king 3, queen 2, jack 1), then what
-trumps add, from your own seat. A <em>short suit</em> is one outside trumps: a doubleton is worth
-1½, a singleton 3 and a void 4½, each less 1 for each trump you hold fewer than four, and never
-below 0.</p>
+<p>Count high card points (ace 4, king 3, queen 2, jack 1), from your own seat. At a suit, count
+your own hand as its <em>suit high card points</em> (SHCP) in the trump suit: your high card points,
+−½ for each point of an honour outside trumps that is not protected (2 for a singleton king or
+queen, 1 for a singleton jack or a king, queen or jack in a doubleton), and your <em>short
+suits</em>, those outside trumps: a doubleton is worth 1½, a singleton 3 and a void 4½, each less 1
+for each trump you hold fewer than four, and never below 0.</p>
 <div class="counting">
 <div>
 <h[% self.level + 1 %]>When we declare a suit</h[% self.level + 1 %]>
 <ul>
-<li>our two hands' high card points,</li>
-<li>+ my short suits,</li>
-<li>+1 for each of partner's trumps beyond three,</li>
+<li>my SHCP in the trump suit,</li>
+<li>+ partner's high card points,</li>
+<li>+[% number(WEIGHTS[0][Part::PartnerTrumps as usize]) %] for each of partner's trumps beyond three,</li>
+<li>−[% off(&WEIGHTS, 0, Part::ShortFit) %] for each trump our two hands hold fewer than six,</li>
 <li>+ a short suit that partner has shown, as by a splinter: 3 for at most one card, or 4½
 for a known void, each less 1 for each of partner's trumps fewer than four.</li>
 </ul>
@@ -32,8 +35,9 @@ shown and add [% number(self.sheet.unshown) %].</p>
 <h[% self.level + 1 %]>When they declare a suit</h[% self.level + 1 %]>
 <ul>
 <li>their points are 40 less our high card points,</li>
-<li>−1 for each trump of a stack: half the difference between my trumps in their suit
-and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none).</li>
+<li>−[% off(&WEIGHTS, 2, Part::Stack) %] for each trump of a stack: half the difference between my trumps in their suit
+and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none),</li>
+<li>−[% off(&WEIGHTS, 2, Part::ShortFit) %] for each trump their two hands hold fewer than six.</li>
 </ul>
 <h[% self.level + 1 %]>When they declare notrump</h[% self.level + 1 %]>
 <ul>
@@ -45,8 +49,10 @@ and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 
 for suit in Suit::ALL.into_iter().rev() { %] [% suit %][% for c in self.sheet.example.hand.in_suit(*suit).rev() { c.rankname() } } %]</span>
 opposite <span class="hand">[%
 for suit in Suit::ALL.into_iter().rev() { %] [% suit %][% for c in self.sheet.example.partner.in_suit(*suit).rev() { c.rankname() } } %]</span>,
-for [% Suit::Spades %]: [% self.sheet.example.hand.values().hcp + self.sheet.example.partner.values().hcp %]
-high card points, +3 for my singleton [% Suit::Diamonds %] and +1 for partner's fourth [% Suit::Spades %], is
+for [% Suit::Spades %]: my [% self.sheet.example.hand.values().hcp %] high card points, −1 for my singleton
+king and +3 for my singleton [% Suit::Diamonds %], are [% self.sheet.example.hand.values().shcp_in[Suit::Spades] %] SHCP
+in [% Suit::Spades %]; with partner's [% self.sheet.example.partner.values().hcp %] high card points and +1
+for partner's fourth [% Suit::Spades %], the count is
 [% number(self.sheet.example.spades) %]. Four [% Suit::Spades %] with eight trumps has
 a threshold of [% self.sheet.example.spades_threshold %], so it makes
 [% number(self.sheet.example.spades_percent) %]% of the time. At notrump the high card points
@@ -86,14 +92,14 @@ cash two tricks at once against a small slam, or one against a grand: count thos
 cannot stop with anything partner's calls allow, taking partner to have no void that has not
 been shown. Then count as above for a suit or notrump, and:</p>
 <ul>
-<li>−½ for each point of an honour that is not protected, in either hand outside trumps: 2 for a
-singleton king or queen, 1 for a singleton jack or a king, queen or jack in a doubleton (at
-notrump, only your own),</li>
-<li>at a suit, −1 for each king or queen of either hand opposite the other's singleton or void,
-and for each ace opposite a void.</li>
+<li>at a suit, −[% off(&SLAM_WEIGHTS, 0, Part::PartnerUnprotected) %] for each point of an honour of partner's that is not protected outside
+trumps, as for your own,</li>
+<li>−[% off(&SLAM_WEIGHTS, 0, Part::Uncontrolled) %] for each side suit in which neither hand holds the ace or a void (at notrump, −[% off(&SLAM_WEIGHTS, 1, Part::Uncontrolled) %] for
+each suit in which neither holds the ace).</li>
 </ul>
-<p>Take off partner's honours opposite your own short suits only where partner has shown them,
-and count partner's short suit only where it has been shown. Then take the slam's threshold:</p>
+<p>Count partner's short suit only where it has been shown, and count a suit as uncontrolled
+when you lack its ace (and a void) and partner's calls have not shown one there. Then take the
+slam's threshold:</p>
 <table class="thresholds">
 <thead>
 <tr><th></th><th colspan="5">Our trumps in the suit</th><th></th></tr>
@@ -121,6 +127,93 @@ over a small slam only when it is surer still.</p>
 side, as [% number(self.sheet.half_below) %]% for ½ below the threshold.</p>
 </section>
 
+[% let people = &self.sheet.people; %]<section>
+<h[% self.level %]>Counting from the auction</h[% self.level %]>
+<p>At the table you do not know partner's hand, only what partner's calls have shown. Then
+count partner as the middle of what the calls have shown: for a range such as 15–17, 16; and
+for a call that the robots' judgement made, the middle of the range it is said to show. The
+count is a little different, and so are its thresholds, which are fitted to how often a
+contract makes when partner is counted that way.</p>
+<div class="counting">
+<div>
+<h[% self.level + 1 %]>When we declare a suit</h[% self.level + 1 %]>
+<ul>
+<li>my SHCP in the trump suit, as above,</li>
+<li>+ the middle of partner's high card points,</li>
+<li>+[% number(SHAPE[0].trump) %] for each trump that partner has shown beyond two (count
+partner's trumps as the most likely number: five for a five-card suit, four for a raise
+that shows four, and so on),</li>
+<li>−[% number(SHAPE[0].short_of_six) %] for each trump that our fit is short of six,</li>
+<li>+ a short suit that partner has shown, as above.</li>
+</ul>
+<h[% self.level + 1 %]>When we declare notrump</h[% self.level + 1 %]>
+<ul>
+<li>my high card points and the middle of partner's.</li>
+</ul>
+</div>
+<div>
+<h[% self.level + 1 %]>When they declare a suit</h[% self.level + 1 %]>
+<ul>
+<li>their points are 40 less our high card points,</li>
+<li>−1 for each trump of a stack, as above,</li>
+<li>+[% number(SHAPE[1].trump) %] for each trump beyond two in the hand of theirs that has shown
+more of them (at least half their trumps), −[% number(SHAPE[1].short_of_six) %] for each that
+their fit is short of six.</li>
+</ul>
+<h[% self.level + 1 %]>When they declare notrump</h[% self.level + 1 %]>
+<ul>
+<li>their points are 40 less our high card points.</li>
+</ul>
+</div>
+</div>
+[% for (ours, levels) in people.sides.iter() { %]<table class="thresholds">
+<thead>
+<tr><th></th><th colspan="5">[% if *ours { %]Our[% } else { %]Their[% } %] trumps in the suit</th><th></th></tr>
+<tr><th>[% if *ours { %]We[% } else { %]They[% } %] declare</th><th>6 or fewer</th><th>7</th><th>8</th><th>9</th><th>10 or more</th><th>Notrump</th></tr>
+</thead>
+<tbody>[% for (i, (suit, notrump)) in levels.iter().enumerate() { let level = i + 1; %]
+<tr><th>[% level %]</th>
+[% for t in suit.iter() { %]<td[% if level >= 4 { %] class="game"[% } %]>[% number(*t) %]</td>[% } %]
+[% if let Some(t) = notrump { %]<td[% if level == 3 { %] class="game"[% } %]>[% number(*t) %] <span class="note">[% level %]NT</span></td>[% } else { %]<td class="none"></td>[% } %]</tr>[% } %]
+</tbody>
+</table>
+[% } %]
+<p>For a slam, count our side as for a suit or notrump, but with [% number(SLAM_TRUMP) %]
+for each of partner's trumps beyond two and nothing off for a fit short of six; then
+−[% number(MISSING_CONTROL[1]) %] if a first-round control may be missing (at a suit, the ace of
+trumps, or a side suit with no ace or void in either hand), and at notrump
+−[% number(MISSING_CONTROL[1]) %] for each suit with no ace. An ace you lack that partner has not
+shown is partner's about as often as partner's points less [% number(ACE_BASE) %] over the
+points you lack less [% number(3.0 * ACE_BASE) %]: with 16, you lack 24, and opposite about
+15, partner holds a given ace (15 − [% number(ACE_BASE) %]) / (24 −
+[% number(3.0 * ACE_BASE) %]) = 4 times in 5. Take off the chance that some control is
+missing, to the half point.</p>
+<table class="thresholds">
+<thead>
+<tr><th></th><th colspan="5">Our trumps in the suit</th><th></th></tr>
+<tr><th>Level</th><th>6 or fewer</th><th>7</th><th>8</th><th>9</th><th>10 or more</th><th>Notrump</th></tr>
+</thead>
+<tbody>[% for (level, suit, notrump) in people.slams.iter() { %]
+<tr><th>[% *level %]</th>[% for t in suit.iter() { %]<td>[% number(*t) %]</td>[% } %]<td>[% number(*notrump) %] <span class="note">[% *level %]NT</span></td></tr>[% } %]
+</tbody>
+</table>
+<p>The chance by the count less the threshold is wider than above, since partner's hand is
+known only roughly:</p>
+<div class="table-scroll"><table class="offsets">
+<thead><tr><th>Count − threshold</th>[% for (o, _, _) in people.offsets.iter() { %]<th>[% offset(*o) %]</th>[% } %]</tr></thead>
+<tbody>
+<tr><th>At a suit</th>[% for (o, p, _) in people.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% *p %]%</td>[% } %]</tr>
+<tr><th>At notrump</th>[% for (o, _, p) in people.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% *p %]%</td>[% } %]</tr>
+</tbody>
+</table></div>
+<p class="note">The row at a suit is for eight trumps; the curve's width at a suit runs from
+[% format!("{:.1}", people.widths.0) %] to [% format!("{:.1}", people.widths.1) %] points by
+the trumps, so the chances vary a little. These thresholds and widths are fitted, as those
+above, to the questions that the robots' judgement asks of 2,000 deals, with partner counted
+as the middle of what the calls had shown; the slams' are fitted to 80,000 deals with
+partner's range told in steps of three points.</p>
+</section>
+
 <section>
 <h[% self.level %]>Where these come from</h[% self.level %]>
 <p class="note">The thresholds are for real play: they include what real play costs the
@@ -130,7 +223,7 @@ chances are the normal curve of one width, [% format!("{SHEET_WIDTH}") %]
 points, for every contract. They were fitted to 100,000 deals played double dummy after a
 robot's opening lead, four fifths of them: for each number of trumps, the count at which each
 contract makes half the time, as the data make most likely, and then the one width that fits
-every contract best. The slam thresholds are fitted by their own count to 5,000 of the same
+every contract best. The slam thresholds are fitted by their own count to 80,000 of the same
 deals, three quarters of them, solved double dummy with the best opening lead rather than the
 robot's: against a slam, count on good defence.</p>
 </section>

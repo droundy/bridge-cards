@@ -424,6 +424,19 @@ impl<C> GameState<C> {
         }
     }
 
+    /// The suit high card points of `cards`, the hand of `seat`, as "14 SHCP
+    /// in ♥", in the suit its side most likely plays in: the trumps once its
+    /// side has the contract in a suit, and otherwise its longest suit (a
+    /// major, or the higher, of two as long).
+    pub fn shcp_text(&self, seat: Seat, cards: Cards) -> display_as::FormattedString<HTML> {
+        let values = cards.values();
+        let ours = self.find_declarer().is_some_and(|declarer| declarer == seat || declarer == seat.next().next());
+        let suit = self.trump().filter(|_| ours).unwrap_or_else(|| {
+            bridge_deck::Suit::ALL.into_iter().max_by_key(|&suit| (values.length[suit], suit as u8)).unwrap()
+        });
+        display_as::format_as!(HTML, values.shcp_in[suit] " SHCP in " suit)
+    }
+
     /// The trump suit of the contract, if there is one.
     pub fn trump(&self) -> Option<bridge_deck::Suit> {
         match self.highest_contract_bid() {
@@ -866,16 +879,15 @@ pub struct PlayableHand {
 impl DisplayAs<HTML> for PlayableHand {}
 
 impl PlayableHand {
-    pub fn hcp(&self) -> usize {
-        (self.hand + self.played_already).high_card_points()
+    /// The cards the hand was dealt, as far as the viewer counts them.
+    pub fn cards(&self) -> Cards {
+        self.hand + self.played_already
     }
-    pub fn shcp(&self) -> usize {
-        (self.hand + self.played_already).protected_high_card_points()
-            + (self.hand + self.played_already).short_card_points()
+    pub fn hcp(&self) -> usize {
+        self.cards().high_card_points()
     }
     pub fn lhcp(&self) -> usize {
-        (self.hand + self.played_already).high_card_points()
-            + (self.hand + self.played_already).long_card_points()
+        self.cards().high_card_points() + self.cards().long_card_points()
     }
 }
 
@@ -1188,4 +1200,3 @@ fn measure_remembering_voids() {
     }
     std::fs::write(std::env::var("VOID_REPORT").unwrap(), out).unwrap();
 }
-

@@ -37,18 +37,18 @@ fn each_part_counts_what_it_says() {
     // been shown.
     assert_eq!((9, 6), (of(&shown, Part::Short), of(&shown, Part::PartnerShort)));
     assert_eq!(0, of(&HandValuation::MAX, Part::PartnerShort));
-    // Partner's ace opposite my void, and once the singleton is shown, the
-    // king and queen opposite it.
-    assert_eq!((1, 3), (of(&HandValuation::MAX, Part::Unneeded), of(&shown, Part::Unneeded)));
     assert_eq!(1, of(&shown, Part::PartnerTrumps));
     assert_eq!((0, 0), (of(&shown, Part::Unprotected), of(&shown, Part::PartnerUnprotected)));
+    // Hearts are the side suit with neither an ace nor a void: my void
+    // controls diamonds and partner's ace clubs.
+    assert_eq!(1, of(&shown, Part::Uncontrolled));
     // 12 and 11 high-card points, 4½ for my void and 1 for partner's fourth
     // trump, with 3 more for the singleton once shown; and for a slam, less
-    // what could have been ruffed.
+    // 1½ for the hearts.
     let count = |shown| whole_count(&mine, &partner, shown, Some(Suit::Spades), true);
     assert_eq!((23.0 + 4.5 + 1.0, 23.0 + 4.5 + 1.0 + 3.0), (count(&HandValuation::MAX), count(&shown)));
     let slam = |shown| slam_count(&mine, &partner, shown, Some(Suit::Spades), true);
-    assert_eq!((23.0 + 5.5 - 1.0, 23.0 + 8.5 - 3.0), (slam(&HandValuation::MAX), slam(&shown)));
+    assert_eq!((23.0 + 5.5 - 1.5, 23.0 + 8.5 - 1.5), (slam(&HandValuation::MAX), slam(&shown)));
 }
 
 #[test]
@@ -380,9 +380,28 @@ fn a_hands_own_count_is_its_part_of_the_count_from_its_seat() {
     let partner = "S AQJ H KQ6 D 5432 C 543".parse::<Cards>().unwrap().values();
     for strain in Suit::ALL.into_iter().map(Some).chain([None]) {
         let (_, parts) = parts_by(&WEIGHTS, &hand, &partner, &HandValuation::MAX, strain, true);
-        assert_eq!(f64::from(hand.hcp) + parts[Part::Short as usize], own_count(&hand, strain), "{strain:?}");
+        let own = parts[Part::Short as usize] + parts[Part::Unprotected as usize];
+        assert_eq!(f64::from(hand.hcp) + own, own_count(&hand, strain), "{strain:?}");
     }
     // A singleton and a doubleton with five spades to ruff with: 3 and 1½.
     assert_eq!(11.5, own_count(&hand, Some(Suit::Spades)));
     assert_eq!(7.0, own_count(&hand, None));
+}
+
+/// At a suit a hand's own count is its suit high card points there, as
+/// players count them, before they are rounded down; at notrump its
+/// high-card points.
+#[test]
+fn a_hands_own_count_at_a_suit_is_its_suit_high_card_points() {
+    use rand::SeedableRng;
+    let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+    for _ in 0..10_000 {
+        let mut deck = Cards::ALL;
+        let hand = deck.pick_rng(&mut rng, 13).unwrap().values();
+        for trumps in Suit::ALL {
+            let own = own_count(&hand, Some(trumps));
+            assert_eq!(f64::from(hand.shcp_in[trumps]), own.floor(), "{hand:?} in {trumps:?}");
+        }
+        assert_eq!(f64::from(hand.hcp), own_count(&hand, None));
+    }
 }

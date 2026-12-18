@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::datagen::{parse_call, records, Record};
+use crate::ai::datagen::{parse_call, records, table_auction, Record};
 use crate::ai::knowledge::imps;
 use crate::BiddingSystem;
 use crate::ai::Hand;
@@ -335,7 +335,10 @@ fn score_judged_entries() {
     let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>, Convention)> = BiddingSystem::ALL
         .into_iter()
         .map(|system| {
-            let table = system.convention();
+            let mut table = system.convention();
+            if std::env::var("JUDGE_TOLD").is_ok() {
+                table = std::sync::Arc::new(table.judging_as_told(true));
+            }
             let old = without_judgement(&table);
             (system, table, old)
         })
@@ -514,4 +517,430 @@ fn read_judged_bids() {
             );
         }
     }
+}
+
+/// How widely each count spreads among the hands that make a judged bid
+/// ([`Situation::making`]), over the judged bids of the test deals, at most
+/// `COMPETE_DEALS` of them: for each of high-card points, lhcp, shcp, the
+/// bidder's own abridge points at the bid's strain ([`own_count`]) and its
+/// own abridge slam points (high-card points, short suits and unprotected
+/// honours, as [`SLAM_WEIGHTS`] counts them), the mean width of the hull of
+/// those hands (the band that the bid shows today), of their middle 80% and
+/// middle two thirds, and their standard deviation; how often each count's
+/// middle 80% is the narrowest; and how often the hand that made the bid lies
+/// in the middle 80% of each.
+#[test]
+#[ignore = "bids thousands of deals"]
+fn spread_of_judged_bids() {
+    const COUNTS: [&str; 5] = ["hcp", "lhcp", "shcp", "own AP", "own ASP"];
+    fn counts(hand: &HandValuation, strain: Option<Suit>) -> [f64; 5] {
+        let (_, slam) = parts_by(&SLAM_WEIGHTS, hand, hand, hand, strain, true);
+        let own_slam = f64::from(hand.hcp) + slam[Part::Short as usize] + slam[Part::Unprotected as usize];
+        [f64::from(hand.hcp), f64::from(hand.lhcp), hand.shcp(), own_count(hand, strain), own_slam]
+    }
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(2000, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.system != BiddingSystem::Sheets && r.is_test()).take(deals).collect();
+    #[derive(Default, Clone)]
+    struct Spread {
+        bids: usize,
+        hands: usize,
+        hull: [f64; 5],
+        eighty: [f64; 5],
+        two_thirds: [f64; 5],
+        sd: [f64; 5],
+        narrowest: [f64; 5],
+        inside: [usize; 5],
+    }
+    let quantile = |sorted: &[f64], q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
+    let spreads: Vec<HashMap<String, Spread>> = records
+        .par_iter()
+        .map(|record| {
+            let mut out: HashMap<String, Spread> = HashMap::new();
+            let table = record.system.table();
+            let auction = table_auction(table, record.hands, record.dealer);
+            for n in 1..=auction.len() {
+                let bids = &auction[..n];
+                let hand = Hand::from(record.hands[record.dealer + (n - 1)]);
+                let Some(Convention::Judging { situation, call, .. }) = table.refine(bids) else { continue };
+                if situation.responding_to().is_some() || call == Bid::Pass || situation.band(call).is_none() {
+                    continue;
+                }
+                let strain = trump(call);
+                let making: Vec<[f64; 5]> = situation.making(call).map(|h| counts(h, strain)).collect();
+                if making.len() < 5 {
+                    continue;
+                }
+                let made = counts(&hand, strain);
+                let kind = format!("{}{}", if is_game(call) { "game " } else { "below game " }, if strain.is_some() { "suit" } else { "notrump" });
+                let mut eighty = [0.0; 5];
+                for key in [kind, "all".to_string()] {
+                    let spread = out.entry(key).or_default();
+                    spread.bids += 1;
+                    spread.hands += making.len();
+                    for c in 0..5 {
+                        let mut v: Vec<f64> = making.iter().map(|m| m[c]).collect();
+                        v.sort_by(f64::total_cmp);
+                        let mean = v.iter().sum::<f64>() / v.len() as f64;
+                        spread.hull[c] += v[v.len() - 1] - v[0];
+                        eighty[c] = quantile(&v, 0.9) - quantile(&v, 0.1);
+                        spread.eighty[c] += eighty[c];
+                        spread.two_thirds[c] += quantile(&v, 5.0 / 6.0) - quantile(&v, 1.0 / 6.0);
+                        spread.sd[c] += (v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+                        spread.inside[c] += usize::from((quantile(&v, 0.1)..=quantile(&v, 0.9)).contains(&made[c]));
+                    }
+                    let least = eighty.iter().copied().fold(f64::INFINITY, f64::min);
+                    let ties = eighty.iter().filter(|&&e| e == least).count() as f64;
+                    for c in 0..5 {
+                        if eighty[c] == least {
+                            spread.narrowest[c] += 1.0 / ties;
+                        }
+                    }
+                }
+            }
+            out
+        })
+        .collect();
+    let mut total: HashMap<String, Spread> = HashMap::new();
+    for s in spreads {
+        for (kind, x) in s {
+            let t = total.entry(kind).or_default();
+            t.bids += x.bids;
+            t.hands += x.hands;
+            for c in 0..5 {
+                t.hull[c] += x.hull[c];
+                t.eighty[c] += x.eighty[c];
+                t.two_thirds[c] += x.two_thirds[c];
+                t.sd[c] += x.sd[c];
+                t.narrowest[c] += x.narrowest[c];
+                t.inside[c] += x.inside[c];
+            }
+        }
+    }
+    let mut kinds: Vec<&String> = total.keys().collect();
+    kinds.sort();
+    for kind in kinds {
+        let t = &total[kind];
+        let n = t.bids as f64;
+        println!("ROW {kind}: {} judged bids, {:.0} hands making each", t.bids, t.hands as f64 / n);
+        for c in 0..5 {
+            println!(
+                "ROW   {:8} hull {:5.2}  middle 80% {:5.2}  middle 2/3 {:5.2}  sd {:5.2}  narrowest {:4.1}%  made inside 80% {:4.1}%",
+                COUNTS[c],
+                t.hull[c] / n,
+                t.eighty[c] / n,
+                t.two_thirds[c] / n,
+                t.sd[c] / n,
+                100.0 * t.narrowest[c] / n,
+                100.0 * t.inside[c] as f64 / n
+            );
+        }
+    }
+}
+
+/// How well the count for people up to game (`points_formula::people`)
+/// predicts the tricks at the judgement's decision points, against the
+/// judgement's way of dealing partner's hands to fit the calls and
+/// averaging the whole count's chances over them, and against the whole
+/// count with partner's own hand.  Each deal of the data
+/// (`datagen::records`) is bid by its system's table; at each call after a
+/// bid where the judgement would weigh against the opponents, each strain's
+/// tricks from four to game are asked, with the seat declaring for our side
+/// and the opponent on its left for theirs.  The lines of the count for
+/// people are fitted to the training deals and scored on the test deals,
+/// `TOLD_DEALS` of each (default 2,000), and printed to paste into
+/// `people::TOLD`.
+#[test]
+#[ignore = "bids and deals thousands of deals"]
+fn count_partner_as_told() {
+    use crate::ai::points_formula::fit::{fit_counted, whole_curve, Counted};
+    use crate::ai::points_formula::people::{people_count, people_count_with, Shape, Told};
+    use crate::ai::points_formula::{FEWEST_TRICKS, PARTS};
+    let deals: usize = std::env::var("TOLD_DEALS").map_or(2000, |d| d.parse().unwrap());
+    let all = records();
+    let pick = |test: bool| -> Vec<&Record> { all.iter().filter(|r| if test { r.is_test() } else { r.is_training() }).take(deals).collect() };
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>)> = BiddingSystem::ALL.into_iter().map(|s| (s, s.convention())).collect();
+    // Each question: as the count for people asks it, and its chances by
+    // the dealt hands and by partner's own hand.
+    struct Asked {
+        told: Counted,
+        /// The count without the shape (`people::SHAPE`), with its parts as
+        /// the amounts 0 (trumps beyond two) and 1 (the trumps that the fit
+        /// is short of six, taken off), whose weights are fitted.
+        shaped: Counted,
+        dealt: f64,
+        exact: f64,
+    }
+    let started = std::time::Instant::now();
+    let ask = |records: &[&Record]| -> Vec<Asked> {
+        records
+            .par_iter()
+            .flat_map_iter(|record| {
+                let table = &tables.iter().find(|(s, _)| *s == record.system).unwrap().1;
+                let auction = table_auction(table, record.hands, record.dealer);
+                let mut asked = Vec::new();
+                for n in 0..auction.len() {
+                    let bids = &auction[..n];
+                    let seat = record.dealer + n;
+                    let hand = Hand::from(record.hands[seat]);
+                    if let Some(situation) = Situation::new(table, bids, Vec::new()).filter(|s| matches!(s.kind, Kind::Compete { .. })) {
+                        let mine = record.hands[seat].values();
+                        let exact = record.hands[seat + 2].values();
+                        let told = Told::new(&situation.shown, &situation.judged, &mine);
+                        let partners = situation.partners(hand.cards);
+                        for (s, strain) in STRAINS.into_iter().enumerate() {
+                            for ours in [true, false] {
+                                let declarer = if ours { seat } else { seat + 1 };
+                                let taken = usize::from(record.tricks(declarer)[s]);
+                                let fit = told.fit(&mine, strain, ours);
+                                let count = people_count(&mine, &told, strain, ours, false);
+                                let chance = |partner: &HandValuation, tricks: usize| {
+                                    let p = Opposite::Dealt(partner);
+                                    whole_curve(ours, p.fit(&mine, strain, ours), tricks, situation.counted(&mine, p, strain, ours, None)).unwrap()
+                                };
+                                for tricks in FEWEST_TRICKS..=game_tricks(strain) {
+                                    let made = taken >= tricks;
+                                    let dealt = partners.iter().map(|p| chance(p, tricks)).sum::<f64>() / partners.len().max(1) as f64;
+                                    // The count without the shape, and the
+                                    // shape's amounts: the trumps beyond two in
+                                    // the hand that holds them, and the trumps
+                                    // that the fit is short of six, each found
+                                    // as `people_count` adds it at one point.
+                                    let none = people_count_with(&mine, &told, strain, ours, false, [Shape { trump: 0.0, short_of_six: 0.0 }; 2]);
+                                    let by = |shape: Shape| (people_count_with(&mine, &told, strain, ours, false, [shape; 2]) - none).round() as u8;
+                                    let mut amounts = [0; PARTS];
+                                    amounts[0] = by(Shape { trump: 1.0, short_of_six: 0.0 });
+                                    amounts[1] = (none - people_count_with(&mine, &told, strain, ours, false, [Shape { trump: 0.0, short_of_six: 1.0 }; 2])).round() as u8;
+                                    let shaped = Counted { ours, fit, tricks, count: none, amounts, made };
+                                    asked.push(Asked { told: Counted { ours, fit, tricks, count, amounts: [0; PARTS], made }, shaped, dealt, exact: chance(&exact, tricks) });
+                                }
+                            }
+                        }
+                    }
+                }
+                asked
+            })
+            .collect()
+    };
+    let training = ask(&pick(false));
+    let test = ask(&pick(true));
+    println!("{} training and {} test questions, in {:.0} s", training.len(), test.len(), started.elapsed().as_secs_f64());
+    let loss = |asked: &[Asked], ours: bool, chance: &dyn Fn(&Asked) -> f64| {
+        let of: Vec<&Asked> = asked.iter().filter(|a| a.told.ours == ours).collect();
+        of.iter()
+            .map(|a| {
+                let p = chance(a).clamp(1e-9, 1.0 - 1e-9);
+                -if a.told.made { p.ln() } else { (1.0 - p).ln() }
+            })
+            .sum::<f64>()
+            / of.len() as f64
+    };
+    for ours in [true, false] {
+        let side = if ours { "ours" } else { "theirs" };
+        println!("ROW {side}: partner's own hand, the whole count: {:.5}", loss(&test, ours, &|a| a.exact));
+        println!("ROW {side}: partner's hands dealt, chances averaged (the judgement): {:.5}", loss(&test, ours, &|a| a.dealt));
+    }
+    let of = |asked: &[Asked]| -> Vec<Counted> { asked.iter().map(|a| a.told).collect() };
+    let levels = |_: bool, fit: Option<usize>| if fit.is_some() { 8 } else { 6 };
+    let free = [[false; PARTS]; 4];
+    let (_, test_loss, _) = fit_counted("the count for people, lines fitted", &of(&training), &of(&test), [[0.0; PARTS]; 4], free, levels);
+    for ours in [true, false] {
+        let side: Vec<Counted> = test.iter().filter(|a| a.told.ours == ours).map(|a| a.told).collect();
+        let (_, side_loss, _) = fit_counted("(one side's test questions)", &of(&training), &side, [[0.0; PARTS]; 4], free, |_, _| 0);
+        println!("ROW {}: the count for people, lines fitted: {side_loss:.5}", if ours { "ours" } else { "theirs" });
+    }
+    println!("ROW both sides: the count for people, lines fitted: {test_loss:.5}");
+    let shapes = |asked: &[Asked]| -> Vec<Counted> { asked.iter().map(|a| a.shaped).collect() };
+    let none = |asked: &[Asked]| -> Vec<Counted> { asked.iter().map(|a| Counted { amounts: [0; PARTS], ..a.shaped }).collect() };
+    let (_, none_loss, _) = fit_counted("no shape", &none(&training), &none(&test), [[0.0; PARTS]; 4], free, levels);
+    println!("ROW both sides: no shape: {none_loss:.5}");
+    let mut shape_free = [[false; PARTS]; 4];
+    shape_free[0][..2].fill(true);
+    shape_free[2][..2].fill(true);
+    let (_, shape_loss, weights) = fit_counted("the shape, weights fitted", &shapes(&training), &shapes(&test), [[0.0; PARTS]; 4], shape_free, levels);
+    for (kind, side) in [(0, "ours"), (2, "theirs")] {
+        println!("ROW shape's weights, {side}: {:.2} a trump beyond two, {:.2} off a trump short of six", weights[kind][0], weights[kind][1]);
+    }
+    for ours in [true, false] {
+        let side: Vec<Counted> = test.iter().filter(|a| a.shaped.ours == ours).map(|a| a.shaped).collect();
+        let (_, side_loss, _) = fit_counted("(one side's test questions)", &shapes(&training), &side, [[0.0; PARTS]; 4], shape_free, |_, _| 0);
+        println!("ROW {}: the shape, weights fitted: {side_loss:.5}", if ours { "ours" } else { "theirs" });
+    }
+    println!("ROW both sides: the shape, weights fitted: {shape_loss:.5}");
+}
+/// A team match on the test deals, at most `COMPETE_DEALS` of them, of the
+/// judgement counting partner as the calls have told it (the count for
+/// people) against the judgement over partner's hands dealt to fit them:
+/// at one table the told judgement sits North and South, at the other East
+/// and West, and every seat bids by its system's table.  The IMPs are the
+/// told team's, scored double dummy as the data give the tricks,
+/// undoubled and doubled when two or more down.
+#[test]
+#[ignore = "bids thousands of deals for minutes"]
+fn match_told_against_dealt() {
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
+    let tables: Vec<(BiddingSystem, Convention, Convention)> = BiddingSystem::ALL
+        .into_iter()
+        .map(|system| {
+            let table = system.convention();
+            (system, table.judging_as_told(true), (*table).clone())
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let gains: Vec<(BiddingSystem, Option<[i32; 2]>, Option<String>)> = records
+        .par_iter()
+        .map(|record| {
+            let (dealer, hands) = (record.dealer, &record.hands);
+            let (_, told, dealt) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
+            let bid = |told_side: Seat| {
+                let mut bids: Vec<Bid> = Vec::new();
+                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
+                    let seat = dealer + bids.len();
+                    let by = if seat == told_side || seat == told_side + 2 { told } else { dealt };
+                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
+                }
+                bids
+            };
+            let (one, other) = (bid(Seat::South), bid(Seat::West));
+            let gain = (one != other).then(|| [false, true].map(|penalised| imps(our_score(record, &one, dealer, Seat::South, penalised) - our_score(record, &other, dealer, Seat::South, penalised))));
+            // Where the two auctions part: the same calls before, and the
+            // seat that calls next is judged as told at one table and with
+            // dealt partners at the other.
+            let parted = gain.map(|g| {
+                let at = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
+                let seat = dealer + at;
+                let (told_calls, dealt_calls) = if seat == Seat::South || seat == Seat::North { (&one, &other) } else { (&other, &one) };
+                format!(
+                    "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    record.seed,
+                    record.system,
+                    crate::ai::bids_string(&one[..at]).trim(),
+                    told_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
+                    dealt_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
+                    g[0],
+                    g[1],
+                    hands[seat],
+                    hands[seat + 2],
+                    crate::ai::bids_string(told_calls).trim(),
+                    crate::ai::bids_string(dealt_calls).trim(),
+                    (0..4).map(|i| format!("{}", hands[dealer + i])).collect::<Vec<_>>().join(" "),
+                )
+            });
+            (record.system, gain, parted)
+        })
+        .collect();
+    if let Ok(path) = std::env::var("SCORE_OUT") {
+        let lines: Vec<&String> = gains.iter().filter_map(|g| g.2.as_ref()).collect();
+        std::fs::write(path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+    }
+    let gains: Vec<(BiddingSystem, Option<[i32; 2]>)> = gains.into_iter().map(|(s, g, _)| (s, g)).collect();
+    let report = |name: &str, of: &[Option<[i32; 2]>]| {
+        for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
+            // A deal whose auctions agree gains nothing.
+            let gained: Vec<f64> = of.iter().map(|g| g.map_or(0.0, |g| f64::from(g[k]))).collect();
+            let (mean, error) = crate::ai::fitting::mean_and_error(&gained);
+            println!(
+                "{name}: {} deals in {:.0} s, scored {scoring}: {} auctions differ; the told team gains {mean:+.4} IMPs a deal (standard error {error:.4})",
+                of.len(),
+                started.elapsed().as_secs_f64(),
+                of.iter().flatten().count(),
+            );
+        }
+    };
+    report("All systems", &gains.iter().map(|g| g.1).collect::<Vec<_>>());
+    for system in BiddingSystem::ALL {
+        report(&format!("{system:?}"), &gains.iter().filter(|g| g.0 == system).map(|g| g.1).collect::<Vec<_>>());
+    }
+}
+
+/// For the lines of `PARTED` (as `match_told_against_dealt` writes them to
+/// `SCORE_OUT`), what partner had shown where the two judgements part: the
+/// hull of partner's shown high card points, the told points and lengths,
+/// the dealt partners' mean and spread, partner's actual hand, and each
+/// judgement's weighing of the two calls.
+#[test]
+#[ignore]
+fn explain_told_partings() {
+    use crate::ai::datagen::parse_call;
+    use crate::ai::points_formula::people::Told;
+    let path = std::env::var("PARTED").expect("PARTED names a file of parted lines");
+    let wanted: Vec<Vec<String>> = std::fs::read_to_string(path).unwrap().lines().map(|l| l.split('\t').map(String::from).collect()).collect();
+    let seeds: std::collections::HashSet<u64> = wanted.iter().map(|w| w[0].parse().unwrap()).collect();
+    let records: HashMap<u64, Record> = records().into_iter().filter(|r| r.is_test() && seeds.contains(&r.seed)).map(|r| (r.seed, r)).collect();
+    for w in &wanted {
+        let record = &records[&w[0].parse::<u64>().unwrap()];
+        let history: Vec<Bid> = w[2].split_whitespace().map(|c| parse_call(c).unwrap()).collect();
+        let table = record.system.convention();
+        let (told_table, dealt_table) = (table.judging_as_told(true), (*table).clone());
+        let seat = record.dealer + history.len();
+        let hand: Hand = record.hands[seat].into();
+        let partner = record.hands[seat + 2].values();
+        let mine = record.hands[seat].values();
+        println!("\n{:?} seed {}  {} | told {} dealt {}  IMPs {} / {}", record.system, w[0], w[2], w[3], w[4], w[5], w[6]);
+        println!("  hand {} ({} hcp)   partner {} ({} hcp, lengths {:?})", record.hands[seat], mine.hcp, record.hands[seat + 2], partner.hcp, Suit::ALL.map(|s| partner.length[s]));
+        let (Some(told), Some(dealt)) = (told_table.situation(&history), dealt_table.situation(&history)) else {
+            println!("  no situation");
+            continue;
+        };
+        let (lo, hi) = &told.shown[1];
+        println!("  partner shown hcp {}-{}, lengths {:?}-{:?}, responding to a judged bid: {}", lo.hcp, hi.hcp, Suit::ALL.map(|s| lo.length[s]), Suit::ALL.map(|s| hi.length[s]), matches!(dealt.kind, Kind::Respond { .. }));
+        let (dlo, dhi) = &dealt.shown[1];
+        println!("  dealt table: partner shown hcp {}-{}, lengths {:?}-{:?}", dlo.hcp, dhi.hcp, Suit::ALL.map(|s| dlo.length[s]), Suit::ALL.map(|s| dhi.length[s]));
+        let t = Told::new(&told.shown, &told.judged, &mine);
+        println!("  told points {} spread {} lengths {:?}", t.points, t.spread, t.length);
+        let partners = dealt.partners(hand.cards);
+        let n = partners.len() as f64;
+        let mean = partners.iter().map(|p| f64::from(p.hcp)).sum::<f64>() / n;
+        let sd = (partners.iter().map(|p| (f64::from(p.hcp) - mean).powi(2)).sum::<f64>() / n).sqrt();
+        let lens = Suit::ALL.map(|s| (partners.iter().map(|p| f64::from(p.length[s])).sum::<f64>() / n * 10.0).round() / 10.0);
+        println!("  dealt {} partners: hcp {:.1} ± {:.1}, lengths {:?}", partners.len(), mean, sd, lens);
+        for (name, situation) in [("told", &told), ("dealt", &dealt)] {
+            let weighed = situation.weigh(&hand);
+            let shown: Vec<String> = weighed
+                .iter()
+                .filter(|x| [&w[3], &w[4]].iter().any(|c| parse_call(c) == Some(x.call)))
+                .map(|x| format!("{:?}→{:?} {:+.2} (made {:.2}, count {:.1})", x.call, x.contract, x.score, x.chance, x.count))
+                .collect();
+            println!("  {name}: {}", shown.join("  "));
+        }
+    }
+}
+
+/// `Told::ace_chance` against the deals: for each seat of the test deals
+/// with partner's high-card points known exactly, and each ace that the
+/// seat lacks, the chance it gives that partner holds it, binned, beside
+/// how often partner does, and beside partner's share of the points that
+/// the seat lacks (the chance with no base).  Only where the two hands hold 26 or more, as for
+/// slams.
+#[test]
+#[ignore = "reads the published deals"]
+fn ace_chance_on_the_deals() {
+    use crate::ai::points_formula::people::Told;
+    let any = (HandValuation::MIN, HandValuation::MAX);
+    let mut bins = [(0usize, 0usize, 0.0f64, 0.0f64); 21];
+    for record in records().iter().filter(|r| r.is_test()).take(20_000) {
+        for seat in Seat::ALL {
+            let (mine, partner) = (record.hands[seat].values(), record.hands[seat + 2].values());
+            if mine.hcp + partner.hcp < 26 {
+                continue;
+            }
+            let told = Told { points: f64::from(partner.hcp), ..Told::new(&[any; 4], &[None; 3], &mine) };
+            for suit in Suit::ALL.into_iter().filter(|&s| mine.ace_in_suit[s] == 0) {
+                let chance = told.ace_chance(&mine, suit);
+                let bin = &mut bins[(chance * 20.0).round() as usize];
+                bin.0 += 1;
+                bin.1 += usize::from(partner.ace_in_suit[suit] > 0);
+                bin.2 += chance;
+                bin.3 += f64::from(partner.hcp) / (40.0 - f64::from(mine.hcp));
+            }
+        }
+    }
+    println!("ROW chance  aces  share  formula  held");
+    let mut worst: f64 = 0.0;
+    for &(n, held, chance, share) in bins.iter().filter(|b| b.0 >= 300) {
+        let (held, chance, share) = (held as f64 / n as f64, chance / n as f64, share / n as f64);
+        println!("ROW {:6} {share:.3}  {chance:.3}  {held:.3}", n);
+        worst = worst.max((held - chance).abs());
+    }
+    assert!(worst < 0.06, "the chance of partner's ace is off by {worst:.3}");
 }

@@ -764,9 +764,7 @@ impl Fit {
             shape.push_str("<br/>");
         }
         format_as!(HTML,
-            ValueRange::new(self.min.hcp, self.max.hcp, HandValuation::MAX.hcp, "hcp") ""
-            ValueRange::new(self.min.shcp, self.max.shcp, HandValuation::MAX.lhcp, "shcp") ""
-            ValueRange::new(self.min.lhcp, self.max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
+            point_ranges(&self.min, &self.max) ""
             ValueRange::new(self.min.aces, self.max.aces, HandValuation::MAX.aces, "aces") ""
             ValueRange::new(self.min.kings, self.max.kings, HandValuation::MAX.kings, "kings") ""
             suit_ranges(&self.min, &self.max) ""
@@ -836,6 +834,10 @@ pub enum Convention {
         /// How many IMPs the judgement counts against a contract of ours
         /// that goes down ([`compete::CAUTION`]).
         caution: f64,
+        /// Whether the judgement counts partner as the calls have told it,
+        /// by the count for people (`points_formula::people`), rather than
+        /// over partner's hands dealt to fit the calls.
+        told: bool,
     },
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
@@ -960,13 +962,25 @@ impl ValueRange {
     }
 }
 
-/// The length, hcp in suit, hcp outside suit, control and key card ranges for
-/// every suit.
+/// The ranges of the points of the whole hand: high card points, suit high
+/// card points in the longest suit and long high card points.
+fn point_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
+    let max_of_all = HandValuation::MAX;
+    format_as!(HTML,
+        ValueRange::new(min.hcp, max.hcp, max_of_all.hcp, "hcp") ""
+        ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, max_of_all.shcp2 / 2, "shcp in the longest suit") ""
+        ValueRange::new(min.lhcp, max.lhcp, max_of_all.lhcp, "lhcp")
+    )
+}
+
+/// The length, suit high card points, hcp in suit, hcp outside suit, control and key
+/// card ranges for every suit.
 fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
     // The counts of a suit, in the order that they are written.
     let counts = |v: &HandValuation, s: Suit| {
         [
             v.length[s],
+            v.shcp_in[s],
             v.hcp_in_suit[s],
             v.hcp_outside_suit[s],
             v.first_round_control[s],
@@ -978,8 +992,9 @@ fn suit_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML
         ]
     };
     // The most of each, and what its name says before and after the suit.
-    const NAMES: [(u8, &str, &str); 9] = [
+    const NAMES: [(u8, &str, &str); 10] = [
         (13, "", ""),
+        (40, "shcp in ", ""),
         (10, "hcp in ", ""),
         (30, "hcp outside", ""),
         (1, "first-round control of ", ""),
@@ -1198,6 +1213,17 @@ impl Convention {
             }
         }
     }
+    /// What this bid probably shows: its [`Convention::bounds`], but for a
+    /// bid of the judgement's the probable range of the hands with which it
+    /// is made rather than all of them (`compete::Situation::probable`).
+    /// The told judgement counts partner by it, and people are told it.
+    fn probable(&self) -> (HandValuation, HandValuation) {
+        match self {
+            Convention::Judging { call, situation, .. } => situation.probable_bounds(*call),
+            Convention::Either(options) => hull(options.iter().map(|c| c.probable())),
+            _ => self.bounds(),
+        }
+    }
     /// Does `hand` fit this bid?
     fn fits(&self, hand: &Hand) -> bool {
         match self {
@@ -1324,15 +1350,31 @@ impl Convention {
         }
         default
     }
-    /// The caution of this table's judgement ([`compete::CAUTION`]).
-    fn caution(&self) -> f64 {
+    /// The caution of this table's judgement ([`compete::CAUTION`]) and
+    /// whether it counts partner as the calls have told it
+    /// (`Convention::Judged`'s `told`).
+    fn judgement(&self) -> (f64, bool) {
         self.entries()
             .iter()
             .find_map(|e| match e {
-                Convention::Judged { caution, .. } => Some(*caution),
+                Convention::Judged { caution, told, .. } => Some((*caution, *told)),
                 _ => None,
             })
-            .unwrap_or(0.0)
+            .unwrap_or((0.0, false))
+    }
+
+    /// This table with its judgement counting partner as the calls have
+    /// told it, if `told`, or over partner's hands dealt to fit them.
+    #[cfg(test)]
+    pub(crate) fn judging_as_told(&self, told: bool) -> Convention {
+        let mut table = Convention::new("judging as told");
+        for entry in self.entries() {
+            table.add(match entry {
+                Convention::Judged { the_name, auctions, caution, .. } => Convention::Judged { the_name, auctions: auctions.clone(), caution: *caution, told },
+                other => other.clone(),
+            });
+        }
+        table
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -1549,9 +1591,7 @@ impl Convention {
             } => {
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
-                ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                ValueRange::new(min.shcp, max.shcp, HandValuation::MAX.lhcp, "shcp") ""
-                ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
+                point_ranges(min, max) ""
                 suit_ranges(min, max)
                 ""
                 the_description
@@ -1603,7 +1643,7 @@ impl Convention {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
             Convention::Judging { the_name, call, situation } => {
-                let (min, max) = self.bounds();
+                let (min, max) = self.probable();
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
                 } else if situation.invites(*call) {
@@ -1611,10 +1651,18 @@ impl Convention {
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
+                // The probable range is what the bid is read as; the robot
+                // makes it with the whole band.
+                let (least, most) = self.bounds();
+                let band = if (least.hcp, most.hcp) == (min.hcp, max.hcp) || most.hcp == HandValuation::MAX.hcp {
+                    String::new()
+                } else {
+                    format!(" About two hands in three that make it hold those points; the robot makes it with {}–{} hcp.", least.hcp, most.hcp)
+                };
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
                     suit_ranges(&min, &max) ""
-                    what
+                    what "" band
                 )
             }
             Convention::Contracted {
@@ -1623,9 +1671,7 @@ impl Convention {
                 let (min, max) = self.bounds();
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
-                    ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                    ValueRange::new(min.shcp, max.shcp, HandValuation::MAX.lhcp, "shcp") ""
-                    ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
+                    point_ranges(&min, &max) ""
                     suit_ranges(&min, &max) ""
                     reason.text()
                 )
@@ -2402,6 +2448,7 @@ impl Convention {
             the_name: "Judgement",
             auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
             caution: compete::CAUTION,
+            told: false,
         });
     }
 
@@ -3128,7 +3175,7 @@ impl Convention {
                 // Partner has forced to game, so opener may not pass.  The
                 // natural game bids would ask opener for 26 points of their
                 // own, since they count only the high card points that a
-                // raise has shown, and this one shows dummy points.
+                // raise has shown, and this one shows suit high card points.
                 sheets.add(Convention::Simple {
                     the_name: "Game after a splinter",
                     auctions: Auctions::new([&format!(
@@ -3166,7 +3213,7 @@ impl Convention {
                 auctions: Auctions::new([&format!("^(P )*1{:?} [PX] 2N$", opening)]).unwrap(),
                 the_description: format_as!(HTML, ""),
                 max,
-                min: min_jacoby.with_shcp(13),
+                min: min_jacoby.with_shcp_in(opening, 13),
                 forcing: Forcing::GameForcing,
             });
             // Likewise, opener bids game over Jacoby 2NT.
@@ -4052,12 +4099,12 @@ fn sayc_raises_a_major_as_the_booklet_says() {
             Suit(2, Diamonds),
         ),
         ("S KJ43 H 32 D AK3 C Q432", NT(2), NT(2)),
-        // Twelve dummy points with three trumps is too strong for SAYC's
+        // Twelve suit high card points with three trumps is too strong for SAYC's
         // limit raise, but not for two over one's.
         ("S KJ4 H 432 D AK3 C J543", Suit(2, Clubs), Suit(3, Spades)),
-        // Raises count dummy points, so a doubleton makes twelve high card
-        // points into thirteen, a game force in both.
-        ("S KJ4 H 32 D AK3 C J5432", Suit(2, Clubs), Suit(2, Clubs)),
+        // Raises count suit high card points, so with three trumps a doubleton adds
+        // only ½, so twelve high card points stay twelve.
+        ("S KJ4 H 32 D AK3 C J5432", Suit(2, Clubs), Suit(3, Spades)),
     ] {
         assert_eq!(sayc, system_bid(BiddingSystem::Sayc, &auction, hand));
         assert_eq!(
@@ -5170,11 +5217,12 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
                 "S AKQ H A3 D AKJ4 C KQJ2",
                 Suit(4, Spades),
             ),
-            // A fit found by Stayman, and slam when it is sure.
+            // A fit found by Stayman, and slam when it is sure: 8 dummy
+            // points, with the doubleton club, opposite 25.
             (
                 &[NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
                 "S Q432 H K432 D 432 C Q2",
-                Pass,
+                Suit(6, Hearts),
             ),
             (
                 &[NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
@@ -5263,14 +5311,14 @@ fn sayc_jump_shifts_and_explores_in_a_game_force() {
                 Suit(4, Hearts),
             ),
             // With a slam sure, Blackwood checks the aces.
-            (&then(Suit(3, Hearts)), "S A2 H K2 D A32 C AKJ432", NT(4)),
+            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", NT(4)),
             (&then(Suit(3, Spades)), "S A2 H 32 D K32 C AKQJ32", NT(3)),
             (
                 &then(Suit(4, Clubs)),
                 "S A2 H 32 D K32 C AKQJ32",
                 Suit(5, Clubs),
             ),
-            (&then(Suit(4, Clubs)), "S A2 H K2 D A32 C AKJ432", NT(4)),
+            (&then(Suit(4, Clubs)), "S A2 H K32 D A2 C AKJ432", NT(4)),
             (&then(NT(3)), "S A2 H 32 D K32 C AKQJ32", Pass),
         ] {
             assert_eq!(
@@ -5450,8 +5498,8 @@ fn sayc_asks_for_aces_and_kings_as_the_booklet_says() {
     let no_ace_hand = "S Q6 H KQJ1086 D KJ9 C 96";
     let one_ace_hand = "S A6 H KQJ1086 D KJ9 C 96";
     // Three aces, and two.
-    let asker = "S A2 H K2 D A32 C AKJ432";
-    let short = "S K2 H K2 D AQ2 C AKJ432";
+    let asker = "S A2 H K32 D A2 C AKJ432";
+    let short = "S 2 H KQ2 D AQ2 C AKJ432";
     for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
         for (auction, hand, bid) in [
             // Blackwood, answered in steps.

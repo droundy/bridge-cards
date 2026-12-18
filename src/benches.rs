@@ -204,7 +204,7 @@ fn many_new_losing_trick_count(hands: &Vec<u64>) -> usize {
 fn many_values(hands: &Vec<u64>) -> usize {
     sum_over(hands, |h| {
         let v = h.values();
-        v.hcp as usize + v.lhcp as usize + v.shcp as usize + v.nltc2 as usize
+        v.hcp as usize + v.lhcp as usize + v.shcp2 as usize + v.nltc2 as usize
     })
 }
 

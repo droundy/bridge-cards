@@ -29,13 +29,13 @@ use walk::{walk, Meanings, Node, Openings, Stage};
 
 /// The name of a kind of call, written in words, with each suit that it
 /// names shown as its symbol, as the rest of the booklet shows suits.
-pub(super) fn named(name: &str) -> FormattedString<HTML> {
+fn named(name: &str) -> FormattedString<HTML> {
     with_suit_symbols(format_as!(HTML, name).into_string())
 }
 
 /// Some HTML with each word outside its tags that names a suit changed to
 /// that suit's symbol, as in "5+ hearts" to "5+ ♥".
-pub(super) fn with_suit_symbols(html: String) -> FormattedString<HTML> {
+fn with_suit_symbols(html: String) -> FormattedString<HTML> {
     let mut written = String::new();
     let mut word = String::new();
     let mut in_tag = false;

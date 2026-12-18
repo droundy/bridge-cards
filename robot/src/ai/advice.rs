@@ -32,7 +32,7 @@ mod contracts;
 
 const HCP: Word = Word::noun("high card point", "high card points");
 const LHCP: Word = Word::noun("long high card point", "long high card points");
-const SHCP: Word = Word::noun("short high card point", "short high card points");
+const SHCP: Word = Word::noun("suit high card point", "suit high card points");
 const LOSER: Word = Word::noun("loser", "losers");
 const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
@@ -173,7 +173,7 @@ impl Convention {
             .iter()
             .filter_map(|&(who, offset)| self.what_was_shown(history, who, offset))
             .collect();
-        situation.push(hand_summary(&hand));
+        situation.push(hand_summary(&hand, &partner.min));
         situation.extend(contracts::together(&hand, &partner));
 
         let mut bids = history.to_vec();
@@ -330,9 +330,23 @@ impl Convention {
         }
     }
 
+    /// What the entry states outright, as [`Convention::stated`], but what
+    /// it probably shows ([`Convention::probable`]): for a bid of the
+    /// judgement's, the probable range of the hands that make it.
+    fn stated_probably(&self) -> Option<(HandValuation, HandValuation)> {
+        self.stated().map(|_| self.probable())
+    }
+
     /// The bids made by the player `offset` seats before the next bidder,
-    /// with the bounds that their table entries state outright.
+    /// with the bounds that their table entries state outright, and for the
+    /// judgement's bids their probable ranges: what the advice reads them as.
     fn shown(&self, history: &[Bid], offset: usize) -> Shown {
+        self.shown_with(history, offset, Convention::stated_probably)
+    }
+
+    /// The bids made by the player `offset` seats before the next bidder,
+    /// with the bounds that `stated` gives their table entries.
+    fn shown_with(&self, history: &[Bid], offset: usize, stated: impl Fn(&Convention) -> Option<(HandValuation, HandValuation)>) -> Shown {
         let n = history.len();
         let mut shown = Shown {
             bids: Vec::new(),
@@ -341,7 +355,7 @@ impl Convention {
         };
         for i in (0..n).filter(|i| (n - i) % 4 == offset) {
             shown.bids.push((i, history[i]));
-            if let Some((min, max)) = self.refine(&history[..=i]).and_then(|c| c.stated()) {
+            if let Some((min, max)) = self.refine(&history[..=i]).and_then(|c| stated(&c)) {
                 shown.min = shown.min.max(min);
                 shown.max = shown.max.min(max);
             }
@@ -382,8 +396,20 @@ impl Convention {
         history: &[Bid],
         offset: usize,
     ) -> (HandValuation, HandValuation) {
-        let shown = self.shown(history, offset);
+        let shown = self.shown_with(history, offset, Convention::stated);
         (shown.min, shown.max)
+    }
+
+    /// The mean and standard deviation of the points of the hands that make
+    /// the last bid of the judgement's that the player `offset` seats before
+    /// the next bidder has made, if any (`compete::Situation::points`).  The
+    /// told judgement counts that player by them.
+    pub(super) fn judged_points(&self, history: &[Bid], offset: usize) -> Option<(f64, f64)> {
+        let n = history.len();
+        (0..n).rev().filter(|i| (n - i) % 4 == offset).find_map(|i| match self.refine(&history[..=i])? {
+            Convention::Judging { call, situation, .. } => situation.points(call),
+            _ => None,
+        })
     }
 
     /// A sentence on what `who` has shown with their bids, if they have bid
@@ -439,13 +465,10 @@ struct Shown {
 
 impl Shown {
     /// The range partner has shown on `m`.  Points count whichever kind they
-    /// promised, long or dummy points too, as the contract rules do.
+    /// promised, long or suit high card points too, as the contract rules do.
     fn range(&self, m: Measure) -> (u8, u8) {
         match m {
-            Measure::Hcp => (
-                most_points(&self.min).0,
-                self.max.hcp.min(self.max.lhcp).min(self.max.shcp),
-            ),
+            Measure::Hcp => (most_points(&self.min).0, Measure::POINTS.iter().map(|m| m.of(&self.max)).min().expect("seven counts")),
             _ => (m.of(&self.min), m.of(&self.max)),
         }
     }
@@ -459,7 +482,7 @@ impl Shown {
     /// What they will have shown after also making a bid that means `meaning`.
     fn and(&self, meaning: &Convention) -> Shown {
         let mut shown = self.clone();
-        if let Some((min, max)) = meaning.stated() {
+        if let Some((min, max)) = meaning.stated_probably() {
             shown.min = shown.min.max(min);
             shown.max = shown.max.min(max);
         }
@@ -692,6 +715,8 @@ pub(super) enum Measure {
     Hcp,
     Lhcp,
     Shcp,
+    /// Suit high card points in the suit.
+    ShcpIn(Suit),
     Losers,
     Aces,
     Kings,
@@ -709,6 +734,18 @@ pub(super) enum Measure {
 }
 
 impl Measure {
+    /// The ways of counting the strength of the whole hand, plain high card
+    /// points first and the suits from spades down.
+    const POINTS: [Measure; 7] = [
+        Measure::Hcp,
+        Measure::Lhcp,
+        Measure::Shcp,
+        Measure::ShcpIn(Suit::Spades),
+        Measure::ShcpIn(Suit::Hearts),
+        Measure::ShcpIn(Suit::Diamonds),
+        Measure::ShcpIn(Suit::Clubs),
+    ];
+
     /// Every measure, in the order the advice mentions them.
     fn all() -> impl Iterator<Item = Measure> {
         let suits = || Suit::ALL.iter().rev().copied();
@@ -726,6 +763,7 @@ impl Measure {
                 .iter()
                 .copied(),
             )
+            .chain(suits().map(Measure::ShcpIn))
             .chain(suits().map(Measure::HcpIn))
             .chain(suits().map(Measure::HcpOutside))
             .chain(suits().map(Measure::FirstRound))
@@ -740,7 +778,9 @@ impl Measure {
             Measure::Length(suit) => v.length[suit],
             Measure::Hcp => v.hcp,
             Measure::Lhcp => v.lhcp,
-            Measure::Shcp => v.shcp,
+            // Whole points, rounded down, as bounds compare them.
+            Measure::Shcp => v.shcp2 / 2,
+            Measure::ShcpIn(suit) => v.shcp_in[suit],
             Measure::Losers => v.nltc2,
             Measure::Aces => v.aces,
             Measure::Kings => v.kings,
@@ -786,7 +826,8 @@ impl Measure {
             },
             Measure::Hcp => HCP.into(),
             Measure::Lhcp => LHCP.into(),
-            Measure::Shcp => SHCP.into(),
+            Measure::Shcp => Text::from(SHCP) + "in the longest suit",
+            Measure::ShcpIn(s) => Text::from(SHCP) + "in" + suit(s),
             Measure::Losers => LOSER.into(),
             Measure::Aces => ACE.into(),
             Measure::Kings => KING.into(),
@@ -811,7 +852,7 @@ impl Measure {
     }
     /// Is this one of the ways of counting the strength of the whole hand?
     fn is_points(self) -> bool {
-        matches!(self, Measure::Hcp | Measure::Lhcp | Measure::Shcp)
+        Measure::POINTS.contains(&self)
     }
     /// How much one card or point of this measure counts when looking for
     /// the bid that the hand comes closest to.
@@ -1084,12 +1125,16 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             let w = weighed.iter().find(|w| w.call == call)?;
             Text::from(call) + "makes about" + percent(w.chance)
         };
-        let rule = format!(
-            "Partner's raise invites game: bid it if your own count is at least {}, the middle of what you might hold, and you have {}.",
-            super::points_formula::in_eighths(invitation.threshold),
-            super::points_formula::in_eighths(super::points_formula::own_count(hand, invitation.strain))
-        );
-        return Some(if full { Text::from(rule) + what } else { what });
+        // A hand's own count is its suit high card points in the trump
+        // suit (unrounded), or at notrump its high card points.
+        let noun = own_count_noun(invitation.strain);
+        let have = super::points_formula::own_count(hand, invitation.strain);
+        let rule = Text::from("Partner's raise invites game: bid it with")
+            + at_least(halves(invitation.threshold), noun.clone())
+            + ", the middle of what you might hold; you have"
+            + count(halves(have), noun)
+            + ".";
+        return Some(if full { rule + what } else { what });
     }
     if call == Bid::Pass {
         return Some(theirs);
@@ -1149,7 +1194,55 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let call = if otherwise == Bid::Pass { Text::from("pass") } else { Text::from("bid") + otherwise };
         text = text + "." + Text::from("Without") + or(parts) + "you would" + call + "instead";
     }
+    if let Some(people) = people_text(situation, hand, call) {
+        text = text + "." + people;
+    }
     Some(text)
+}
+
+/// The points of the nearest half, as an amount.
+fn halves(points: f64) -> Amount {
+    Amount::halves((2.0 * points).round() as i64)
+}
+
+/// What a hand's own count of points in `strain` is of: its suit high card
+/// points there, or at notrump its high card points.
+fn own_count_noun(strain: Option<Suit>) -> Text {
+    strain.map_or(Measure::Hcp, Measure::ShcpIn).noun()
+}
+
+/// The count for people of `call` with `hand`, as a sentence's words: the
+/// count from the middle of what partner has shown rather than over the
+/// hands partner might hold, which a player can do at the table, with the
+/// call's threshold and its chance by that count
+/// (`compete::Situation::counted_as_told`).
+fn people_text(situation: &compete::Situation, hand: &super::Hand, call: Bid) -> Option<Text> {
+    use super::rules::trump;
+    let (parts, threshold, chance) = situation.counted_as_told(hand, call)?;
+    let strain = trump(call);
+    let noun = own_count_noun(strain);
+    let signed = |x: f64| if x < 0.0 { format!("−{}", half_points(-x)) } else { format!("+{}", half_points(x)) };
+    let mut text = Text::from("Counting as a player can at the table, partner as the middle of what partner has shown: your")
+        + count(halves(parts.own), noun)
+        + format!(", partner's about {} high card points", half_points(parts.partner));
+    if let Some(suit) = strain {
+        let beyond = parts.partner_trumps.saturating_sub(2);
+        if parts.beyond_two != 0.0 {
+            let each = half_points(parts.beyond_two / f64::from(beyond));
+            text += format!(", {} for partner's {} {}, {each} for each beyond two", signed(parts.beyond_two), parts.partner_trumps, suit.name());
+        }
+        if parts.short_of_six != 0.0 {
+            text += format!(", {} as the fit is {} short of six", signed(-parts.short_of_six), 6u8.saturating_sub(parts.fit));
+        }
+    }
+    if parts.short != 0.0 {
+        text += format!(", {} for the short suits partner has shown", signed(parts.short));
+    }
+    if parts.controls != 0.0 {
+        let why = if strain.is_some() { "for a first-round control that may be missing" } else { "for aces that may be missing" };
+        text += format!(", {} {why}", signed(-parts.controls));
+    }
+    Some(text + format!(": {} against {} for", half_points(parts.total()), half_points(threshold)) + call + format!(", where it makes about {:.0}%", 100.0 * chance))
 }
 
 /// How many IMPs a call must lose to another, with partner held to what was
@@ -1208,14 +1301,12 @@ fn partner_holds(situation: &compete::Situation, hand: &super::Hand, call: Bid) 
     text + "."
 }
 
-/// The most points that `least` promises in any count, and that count: plain
-/// high card points where two promise as many.
+/// The most points that `least` promises in any count, and that count: the
+/// first of [`Measure::POINTS`] where two promise as many.
 fn most_points(least: &HandValuation) -> (u8, Measure) {
-    [Measure::Shcp, Measure::Lhcp, Measure::Hcp]
-        .map(|count| (count.of(least), count))
-        .into_iter()
-        .max_by_key(|&(points, _)| points)
-        .expect("three counts")
+    let most = Measure::POINTS.iter().map(|m| m.of(least)).max().expect("seven counts");
+    let count = Measure::POINTS.into_iter().find(|m| m.of(least) == most).expect("the most");
+    (most, count)
 }
 
 /// A count to the nearest half point, as "25" or "25½".
@@ -1236,7 +1327,8 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>)
         compete::Part::Stack => "your side's stack of their trumps",
         compete::Part::Unprotected => "your unprotected honours",
         compete::Part::PartnerUnprotected => "partner's unprotected honours",
-        compete::Part::Unneeded => "honours opposite a short suit",
+        compete::Part::Uncontrolled => "suits that neither of you controls",
+        compete::Part::ShortFit => "the trumps your fit is short of six",
     };
     // Partner's contract is counted as ours is, so a part that adds the
     // same to both is said once.
@@ -1371,10 +1463,7 @@ impl Need {
 /// Where the hand sits in the range of the first point count the bounds
 /// limit on both sides, when it is near one end.
 fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation) -> Option<Text> {
-    let m = [Measure::Hcp, Measure::Lhcp, Measure::Shcp]
-        .iter()
-        .copied()
-        .find(|m| m.of(min) > 0 && m.of(max) < m.limit())?;
+    let m = Measure::POINTS.into_iter().find(|m| m.of(min) > 0 && m.of(max) < m.limit())?;
     let (lo, hi, have) = (m.of(min), m.of(max), m.of(hand));
     let third = hi.saturating_sub(lo) / 3;
     let end = if have <= lo + third {
@@ -1389,17 +1478,30 @@ fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation
     )
 }
 
-/// The hand's point counts and shape.
-fn hand_summary(hand: &HandValuation) -> Text {
+/// The suit our side most likely plays in, as far as `hand` and what
+/// partner has promised, `partner`, tell: the one with the most cards
+/// between them, then a major, then the one with the most in the hand, then
+/// the higher.
+fn likely_trumps(hand: &HandValuation, partner: &HandValuation) -> Suit {
+    let major = |suit: Suit| matches!(suit, Suit::Hearts | Suit::Spades);
+    Suit::ALL.into_iter().max_by_key(|&suit| (hand.length[suit] + partner.length[suit], major(suit), hand.length[suit], suit as u8)).unwrap()
+}
+
+/// The hand's point counts and shape, with its suit high card points in the
+/// suit we most likely play in.
+fn hand_summary(hand: &HandValuation, partner: &HandValuation) -> Text {
     let s = |suit: Suit| Text::from(Length(hand.length[suit], suit));
+    let trumps = likely_trumps(hand, partner);
     use Suit::*;
     Text::from("Your hand:")
         + hand.hcp
         + "HCP,"
         + hand.lhcp
         + "LHCP and"
-        + hand.shcp
-        + "SHCP, with"
+        + hand.shcp_in[trumps]
+        + "SHCP in"
+        + trumps
+        + ", with"
         + s(Spades)
         + s(Hearts)
         + s(Diamonds)
@@ -1434,13 +1536,13 @@ fn advice_after_a_one_spade_opening() {
         "S Q32 H KJ4 D J543 C 654",
         expect![[r#"
             Partner opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 7 HCP, 7 LHCP and 7 SHCP, with 3♠ 3♥ 4♦ 3♣.
+            Your hand: 7 HCP, 7 LHCP and 7 SHCP in spades, with 3♠ 3♥ 4♦ 3♣.
             Together you have 20–28 high card points and 8+ spades.
             You should bid, since a pass would show at most 5 high card points (you have 7).
-            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–9 short high card points. Your 7 short high card points are near the bottom of that range.
+            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–9 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 3+ spades and 6+ high card points, so they can bid it with 19+ high card points.
-            ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ short high card points (you have 7).
-            ♠ 3♠ Limit raise (invites 4♠): needs 10–11 short high card points (you have 7).
+            ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ suit high card points in spades (you have 7).
+            ♠ 3♠ Limit raise (invites 4♠): needs 10–11 suit high card points in spades (you have 7).
             ♦ 2♦ Two-level response (New suit): needs 10+ high card points (you have 7).
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 6+ high card points, so they can bid it with 19+ high card points.
             NT 1NT Response (No fit and no suit to bid): also fits, but the system prefers 2♠.
@@ -1451,11 +1553,11 @@ fn advice_after_a_one_spade_opening() {
         "S 32 H 5432 D 432 C 5432",
         expect![[r#"
             Partner opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 0 HCP, 0 LHCP and 1 SHCP, with 2♠ 4♥ 3♦ 4♣.
+            Your hand: 0 HCP, 0 LHCP and 0 SHCP in spades, with 2♠ 4♥ 3♦ 4♣.
             Together you have 13–21 high card points.
             Suggested: Pass Response pass. It shows at most 5 high card points.
-            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–9 short high card points (you have 1).
-            ♠ 3♠ Limit raise (invites 4♠): needs 3+ spades (you have 2) and 10–11 short high card points (you have 1).
+            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–9 suit high card points in spades (you have 0).
+            ♠ 3♠ Limit raise (invites 4♠): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
             ♥ 2♥ Two-level response (New suit): needs 5+ hearts (you have 4) and 10+ high card points (you have 0).
             NT 1NT Response (No fit and no suit to bid): needs 6–9 high card points (you have 0).
             Other 2♣ Two-level response: needs 10+ high card points (you have 0)."#]],
@@ -1471,7 +1573,7 @@ fn advice_after_one_notrump() {
         "S KJ32 H Q432 D 32 C 432",
         expect![[r#"
             Partner opened 1NT, showing a balanced hand and 15–17 high card points.
-            Your hand: 6 HCP, 6 LHCP and 7 SHCP, with 4♠ 4♥ 2♦ 3♣.
+            Your hand: 6 HCP, 6 LHCP and 7 SHCP in spades, with 4♠ 4♥ 2♦ 3♣.
             Together you have 21–23 high card points.
             Suggested: Pass Response pass (Too weak to invite). It shows at most 7 high card points.
             ♠ 2♥ Jacoby transfer (5+ spades): needs 5+ spades (you have 4).
@@ -1518,7 +1620,7 @@ fn advice_on_a_rebid_after_one_notrump() {
         expect![[r#"
             Partner bid 1NT, showing at most 3 spades and 6–9 high card points.
             You opened 1♥, showing 5+ hearts and 13–21 long high card points.
-            Your hand: 19 HCP, 20 LHCP and 20 SHCP, with 2♠ 5♥ 3♦ 3♣.
+            Your hand: 19 HCP, 20 LHCP and 20 SHCP in hearts, with 2♠ 5♥ 3♦ 3♣.
             Together you have 25–28 high card points.
             Suggested: 2NT Rebid (Balanced, 18-19 high card points). It shows a balanced hand and 18–19 high card points. Your 19 high card points are near the top of that range.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 3+ hearts. Bidding 2NT shows more than you have so far: partner then knows you have 5+ hearts and 18+ high card points, so they can bid it with 3+ hearts and 7+ high card points.
@@ -1544,14 +1646,14 @@ fn advice_in_competition() {
         expect![[r#"
             Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
-            Your hand: 7 HCP, 7 LHCP and 8 SHCP, with 2♠ 4♥ 4♦ 3♣.
+            Your hand: 7 HCP, 7 LHCP and 8 SHCP in hearts, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 20: it makes about 91%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
-            ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
-            ♥ 3♥ Judgement: makes about 67%, about 3 IMPs better than passing.
-            ♥ 4♥ Judgement: makes about 41%, about as good as passing.
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
+            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%. Counting as a player can at the table, partner as the middle of what partner has shown: your 8½ suit high card points in hearts, partner's about 14 high card points, +3 for partner's 5 hearts, 1 for each beyond two: 25½ against 20½ for 2♥, where it makes about 90%.
+            ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♥, partner knows you have 3+ hearts and 5+ high card points, so they can bid it with 20+ high card points.
+            ♥ 3♥ Judgement: makes about 76%, about 4 IMPs better than passing.
+            ♥ 4♥ Judgement: makes about 41%, about 1 IMP better than passing.
+            NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♥, partner knows you have 5+ high card points, so they can bid it with 20+ high card points.
             NT 1NT Judgement: makes about 43%, about as good as passing.
             NT 2NT Judgement: makes about 23%, about 2 IMPs worse than passing.
             NT 3NT Judgement: makes about 15%, about 9 IMPs worse than passing."#]],
@@ -1611,14 +1713,14 @@ fn advice_names_four_of_a_major_as_the_game() {
         "S A32 H KQ54 D AQ3 C K32",
         expect![[r#"
             Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
-            Your hand: 18 HCP, 18 LHCP and 18 SHCP, with 3♠ 4♥ 3♦ 3♣.
+            Your hand: 18 HCP, 18 LHCP and 18 SHCP in hearts, with 3♠ 4♥ 3♦ 3♣.
             Together you have 31+ high card points and 9+ hearts.
             You should bid, since a pass would show at most 5 high card points (you have 18).
-            Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ short high card points. It commits you both to game.
+            Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ suit high card points in hearts. It commits you both to game.
             ♠ 1♠ Response (4+ spades): needs 4+ spades (you have 3).
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; you have that between you.
             ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 4+ hearts and 13+ high card points, so they can bid it with 20+ high card points.
-            ♥ 3♥ Limit raise (invites 4♥): needs 10–11 short high card points (you have 18).
+            ♥ 3♥ Limit raise (invites 4♥): needs 10–11 suit high card points in hearts (you have 18).
             ♦ 2♦ Two-level response (New suit): needs 4+ diamonds (you have 3).
             NT 3NT game: needs 25+ high card points between you; you have that between you.
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 13+ high card points, so they can bid it with 20+ high card points.
@@ -1707,41 +1809,39 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
-            Partner bid 3♥, showing 6+ hearts and 7–14 high card points.
+            Partner bid 3♥, showing 6+ hearts and 8–12 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
-            Your hand: 14 HCP, 15 LHCP and 14 SHCP, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 21–28 high card points and 10+ hearts.
-            You should bid: if you passed, partner's 3♥ would make about 99%.
-            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 29½ for 4♥: it makes about 92%, about 5 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 99%.
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
+            Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
+            Together you have 22–26 high card points and 10+ hearts.
+            You should bid: if you passed, partner's 3♥ would make about 98%.
+            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, about 3 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 98%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
+            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 8–12)."#]],
     );
 }
 
 #[test]
 fn advice_on_an_invitation_says_the_rule() {
     use crate::Bid::*;
-    use std::str::FromStr;
     // Sheets leaves 1NT-2NT to the judgement, where raising invites.
-    let hand = Cards::from_str("S AQ2 H KJ3 D KJ32 C Q32").unwrap();
-    let advice = Convention::sheets().advice(&[NT(1), Pass, NT(2), Pass], hand);
-    let text = format_as!(UTF8, advice).into_string();
+    let text = advice_text(Convention::sheets(), &[NT(1), Pass, NT(2), Pass], "S AQ2 H KJ3 D KJ32 C Q32");
     assert!(text.contains("Suggested: 3NT"), "{text}");
-    assert!(text.contains("Partner's raise invites game: bid it if your own count is at least 16"), "{text}");
+    assert!(text.contains("Partner's raise invites game: bid it with 16+ high card points"), "{text}");
 }
 
 #[test]
 fn advice_names_what_the_count_for_slams_takes_off() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
-    // A game, where a slam would be bid but for our honours that are not
-    // protected or are opposite a short suit.
-    let game = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S KJT3 H K8 D AQJ987 C A");
+    // A game, where a slam would be bid but for the suits that neither hand
+    // controls (on average over partner's hands, since partner may hold the
+    // aces).
+    let game = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S KQT3 H 8 D AQJ987 C K2");
     assert!(game.contains("Suggested: 3NT"), "{game}");
-    assert!(game.contains("Without your unprotected honours (−½) or honours opposite a short suit (−1) you would bid 6♦ instead."), "{game}");
-    // A small slam, where our unprotected honours stop short of the grand.
-    let slam = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S AK52 H A4 D Q6 C AKJ98");
-    assert!(slam.contains("Suggested: 6NT"), "{slam}");
-    assert!(slam.contains("Without your unprotected honours (−½) you would bid 7NT instead."), "{slam}");
+    assert!(game.contains("Without suits that neither of you controls (−1⅞) you would bid 6♦ instead."), "{game}");
+    // A slam that short suits make, where notrump would be bid without them.
+    let slam = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S KQJ2 H 2 D AKQJ87 C K3");
+    assert!(slam.contains("Suggested: 6♦"), "{slam}");
+    assert!(slam.contains("Without your short suits (+4½) you would bid 6NT instead."), "{slam}");
 }
 
 #[test]
@@ -1752,7 +1852,7 @@ fn advice_says_what_a_call_relies_on_partner_for() {
     // With no clubs opposite, there would be no slam.
     let slam = text(&[Suit(1, Hearts), Suit(2, Spades)], "S A H 95 D AJ86 C AKQJ94");
     assert!(slam.contains("Partner probably holds about 12 high card points and 2 clubs, though they haven't promised any clubs."), "{slam}");
-    assert!(slam.contains("for 6♣, whose threshold is 32:"), "{slam}");
+    assert!(slam.contains("for 6♣, whose threshold is 31:"), "{slam}");
     // Neither points nor spades promised, and only without both would the
     // game be a clear loss.
     let game = text(&[Suit(3, Diamonds)], "S AKQJ32 H AJ D 8 C AQ74");
@@ -1770,10 +1870,10 @@ fn advice_on_a_judged_notrump() {
         expect![[r#"
             Partner opened 1♦, showing at most 4 spades, at most 4 hearts, 3+ diamonds and 13–21 long high card points.
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
-            Your hand: 13 HCP, 14 LHCP and 13 SHCP, with 5♠ 2♥ 3♦ 3♣.
+            Your hand: 13 HCP, 14 LHCP and 13 SHCP in diamonds, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%.
+            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 2 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
             NT 1NT Judgement: makes about 95%, about 1 IMP worse than passing.

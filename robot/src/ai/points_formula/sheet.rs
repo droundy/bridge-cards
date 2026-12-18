@@ -3,7 +3,8 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{chance_by_offset, count, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::people::{halves, people_threshold, ACE_BASE, MISSING_CONTROL, SHAPE, SLAM_TRUMP};
+use super::{chance_by_offset, count, normal, percent_by_offset, slam_threshold, threshold, Counting, Part, Play, FEWEST_TRICKS, PARTS, SLAM_WEIGHTS, WEIGHTS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -51,6 +52,51 @@ pub struct Sheet {
     /// What a player adds when partner may hold more trumps than shown.
     unshown: f64,
     example: Example,
+    /// Counting partner from the auction: the count for people.
+    people: People,
+}
+
+/// A level's thresholds of the count for people: at a suit by the declaring
+/// side's trumps, and at notrump if it has one there.
+type Thresholds = ([f64; 5], Option<f64>);
+
+/// The count for people, which counts partner as the middle of what its
+/// calls have shown ([`super::people`]): its thresholds, to the half point,
+/// and its rates, all from the tables that the told judgement weighs by.
+struct People {
+    /// For our side and theirs: for each level from 1 to 5, the thresholds
+    /// at a suit by the declaring side's trumps (6 or fewer to 10 or more)
+    /// and at notrump (up to the three level).
+    sides: [(bool, Vec<Thresholds>); 2],
+    /// Our small and grand slams: the level, at a suit and at notrump.
+    slams: [(usize, [f64; 5], f64); 2],
+    /// The offsets from the threshold, with the chance of making at a suit
+    /// with eight trumps and at notrump, in whole percent.
+    offsets: Vec<(i32, u8, u8)>,
+    /// The widths of the curve at a suit, the least and the most by the
+    /// trumps, up to game.
+    widths: (f64, f64),
+}
+
+impl People {
+    fn new() -> Self {
+        let at = |ours: bool, fit: Option<usize>, tricks: usize| people_threshold(ours, fit, tricks).map(|(t, _)| halves(t));
+        let by_fit = |ours: bool, tricks: usize| [6, 7, 8, 9, 10].map(|fit| at(ours, Some(fit), tricks).unwrap());
+        let width = |fit: Option<usize>| people_threshold(true, fit, 10).unwrap().1;
+        let widths = [6, 7, 8, 9, 10].map(|fit| width(Some(fit)));
+        let (suit, notrump) = (width(Some(8)), people_threshold(true, None, 9).unwrap().1);
+        People {
+            sides: [true, false].map(|ours| (ours, (1..=5).map(|level| (by_fit(ours, level + 6), at(ours, None, level + 6).filter(|_| level <= 3))).collect())),
+            slams: [6, 7].map(|level| (level, by_fit(true, level + 6), at(true, None, level + 6).unwrap())),
+            offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS)
+                .map(|o| {
+                    let percent = |width: f64| (100.0 * normal(f64::from(o) / width)).round() as u8;
+                    (o, percent(suit), percent(notrump))
+                })
+                .collect(),
+            widths: (widths.into_iter().fold(f64::MAX, f64::min), widths.into_iter().fold(0.0, f64::max)),
+        }
+    }
 }
 
 #[with_template("[%" "%]" "sheet.html")]
@@ -103,6 +149,7 @@ impl Sheet {
             half_below: 100.0 * chance_by_offset(-0.5),
             unshown: f64::from(super::UNSHOWN_TRUMPS),
             example: Example::new(),
+            people: People::new(),
         }
     }
 }
@@ -142,6 +189,13 @@ fn number(x: f64) -> String {
     super::in_eighths(x)
 }
 
+/// What `part` takes off the count in the `kind` of contract of `weights`
+/// ([`WEIGHTS`]: ours at a suit, ours at notrump, theirs at a suit, theirs
+/// at notrump), as a number.
+fn off(weights: &[[f64; PARTS]; 4], kind: usize, part: Part) -> String {
+    number(-weights[kind][part as usize])
+}
+
 /// An offset from the threshold, with its sign.
 fn offset(offset: i32) -> String {
     match offset {
@@ -168,9 +222,11 @@ mod tests {
         // 13 and 12 high-card points; the singleton diamond and partner's
         // fourth spade.
         assert_eq!((13, 12), (example.hand.values().hcp, example.partner.values().hcp));
-        assert_eq!(13.0 + 12.0 + 3.0 + 1.0, example.spades);
+        // The singleton king is not protected: ½ off each of its 2 points.
+        assert_eq!(15, example.hand.values().shcp_in[Suit::Spades]);
+        assert_eq!(13.0 - 1.0 + 3.0 + 12.0 + 1.0, example.spades);
         assert_eq!(13.0 + 12.0, example.notrump);
-        assert_eq!((26, 85.0), (example.spades_threshold, example.spades_percent));
+        assert_eq!((26, 75.0), (example.spades_threshold, example.spades_percent));
         assert_eq!((24, 63.0), (example.notrump_threshold, example.notrump_percent));
         assert_eq!(["26⅞", "23", "½", "−⅛"], [26.875, 23.0, 0.5, -0.125].map(number));
     }
