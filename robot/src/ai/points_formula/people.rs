@@ -131,8 +131,9 @@ impl Normal {
 /// hand with more trumps is shorter elsewhere and has the trumps to ruff
 /// with; less so much for each trump that the side's fit is short of six,
 /// as the [`TOLD`] lines go no lower than six trumps.  Fitted with the
-/// lines (`count_partner_as_told`: 0.91 and 2.11 for ours, 0.99 and 2.18
-/// for theirs), and rounded.  Which side suits a hand has shown, and the
+/// lines of the count by partner's mean shape (`count_partner_as_told`:
+/// 0.91 and 2.11 for ours, 0.99 and 2.18 for theirs), and rounded; the
+/// lines have been refitted since by partner's shapes (`fit_told_shapes`).  Which side suits a hand has shown, and the
 /// shortest suit that those leave it for sure, add little once its trumps
 /// are counted.  Partner's shown short suits count besides, as for slams:
 /// at the judgement's decision points up to game they are too rare (90 of a
@@ -174,7 +175,8 @@ pub(crate) struct Told {
     /// Partner's cards in each suit, by the suit's number: their mean when
     /// the three other hands are dealt the cards that the seat does not
     /// hold, each with the cards in each suit that its calls have shown
-    /// ([`Normal`]).  Five or more shown counts about 5¼.
+    /// ([`Normal`]).  Five or more shown counts about 5¼.  In one of
+    /// partner's [`Told::shapes`], the whole lengths of that shape.
     pub(crate) length: [f64; 4],
     /// The most cards that partner may hold in each suit, which say which
     /// short suits it has shown.
@@ -304,15 +306,11 @@ impl Told {
         // The first three suits' covariances fix the fourth's, which is what
         // the others leave of 13.
         let c: [[f64; 3]; 3] = std::array::from_fn(|k| std::array::from_fn(|l| self.length_covariance[k][l] + if k == l { 1.0 / 12.0 } else { 0.0 }));
-        let det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[0][1] * (c[1][0] * c[2][2] - c[1][2] * c[2][0]) + c[0][2] * (c[1][0] * c[2][1] - c[1][1] * c[2][0]);
-        let inverse: [[f64; 3]; 3] = std::array::from_fn(|k| {
-            std::array::from_fn(|l| {
-                // The cofactor of (l, k) over the determinant.
-                let (r, s) = ([0, 1, 2].into_iter().filter(|&i| i != l).collect::<Vec<_>>(), [0, 1, 2].into_iter().filter(|&i| i != k).collect::<Vec<_>>());
-                let minor = c[r[0]][s[0]] * c[r[1]][s[1]] - c[r[0]][s[1]] * c[r[1]][s[0]];
-                if (k + l) % 2 == 0 { minor / det } else { -minor / det }
-            })
-        });
+        // The signed cofactors, by cyclic indices, give the determinant and
+        // the inverse of this symmetric matrix.
+        let cofactor = |k: usize, l: usize| c[(k + 1) % 3][(l + 1) % 3] * c[(k + 2) % 3][(l + 2) % 3] - c[(k + 1) % 3][(l + 2) % 3] * c[(k + 2) % 3][(l + 1) % 3];
+        let det: f64 = (0..3).map(|j| c[0][j] * cofactor(0, j)).sum();
+        let inverse: [[f64; 3]; 3] = std::array::from_fn(|k| std::array::from_fn(|l| cofactor(k, l) / det));
         let mut shapes: Vec<([u8; 4], f64)> = Vec::new();
         for a in self.least[0]..=self.most[0] {
             for b in self.least[1]..=self.most[1] {
@@ -331,13 +329,11 @@ impl Told {
         }
         shapes.sort_by(|x, y| y.1.total_cmp(&x.1));
         let mut kept = 0.0;
-        let count = shapes.iter().take_while(|s| {
+        shapes.retain(|s| {
             let more = kept < 0.999 * total;
             kept += s.1;
             more
         });
-        let count = count.count();
-        shapes.truncate(count);
         let kept: f64 = shapes.iter().map(|s| s.1).sum();
         shapes.into_iter().map(|(lengths, weight)| Told { length: lengths.map(f64::from), weight: self.weight * weight / kept, ..*self }).collect()
     }

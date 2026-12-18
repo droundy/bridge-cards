@@ -457,7 +457,7 @@ fn sheet_width(fitted: &Fitted, groups: &[Group]) -> f64 {
 
 /// Where `f`, with one peak between `lo` and `hi`, is greatest, to within a
 /// thousandth, by golden-section search.
-fn golden_max(f: impl Fn(f64) -> f64, mut lo: f64, mut hi: f64) -> f64 {
+pub(crate) fn golden_max(f: impl Fn(f64) -> f64, mut lo: f64, mut hi: f64) -> f64 {
     let r = (5f64.sqrt() - 1.0) / 2.0;
     let (mut a, mut b) = (hi - r * (hi - lo), lo + r * (hi - lo));
     let (mut fa, mut fb) = (f(a), f(b));

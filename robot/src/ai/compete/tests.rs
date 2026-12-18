@@ -646,9 +646,10 @@ fn spread_of_judged_bids() {
 /// bid where the judgement would weigh against the opponents, each strain's
 /// tricks from four to game are asked, with the seat declaring for our side
 /// and the opponent on its left for theirs.  The lines of the count for
-/// people are fitted to the training deals and scored on the test deals,
-/// `TOLD_DEALS` of each (default 2,000), and printed to paste into
-/// `people::TOLD`.
+/// people are fitted to the training deals, by partner's mean shape, and
+/// scored on the test deals, `TOLD_DEALS` of each (default 2,000); the
+/// weights of `people::SHAPE` come from this, while `people::TOLD` has been
+/// refitted since by `fit_told_shapes`.
 #[test]
 #[ignore = "bids and deals thousands of deals"]
 fn count_partner_as_told() {
@@ -945,10 +946,6 @@ fn ace_chance_on_the_deals() {
     assert!(worst < 0.06, "the chance of partner's ace is off by {worst:.3}");
 }
 
-
-
-
-
 /// Fits the lines of the count for people up to game ([`TOLD`]'s) and the
 /// width of each column by maximum likelihood, with the chance as the
 /// judgement takes it: averaged over partner's shapes ([`Told::shapes`]),
@@ -956,10 +953,10 @@ fn ace_chance_on_the_deals() {
 /// standard deviation of partner's points (`Told::sd`) as √(w² + sd²).
 /// The questions are those of the judgement up to game on `TOLD_DEALS`
 /// training deals (2,000 unless set); it prints the table, and the log
-/// loss on as many test deals beside that of the lines as they are, by
-/// partner's mean shape and the widths alone, and that of the whole count
-/// averaged over the dealt partners ([`Situation::partners`]).  The fit goes by coordinate
-/// descent, each line and width in turn by a ternary search, as a
+/// loss on as many test deals beside that of the whole count averaged over
+/// the dealt partners ([`Situation::partners`]).  The fit goes by
+/// coordinate descent, each line and width in turn by a golden-section
+/// search, starting from the lines now in `TOLD`, as a
 /// question's shapes can fall in different columns, with each line kept
 /// between its neighbours, as no more tricks may be likelier than fewer.
 ///
@@ -967,22 +964,21 @@ fn ace_chance_on_the_deals() {
 #[test]
 #[ignore = "bids thousands of deals"]
 fn fit_told_shapes() {
-    use crate::ai::points_formula::fit::whole_curve;
+    use crate::ai::points_formula::fit::{golden_max, whole_curve};
     use crate::ai::points_formula::normal;
     use crate::ai::points_formula::people::{people_count, told_line, Told};
     use crate::ai::points_formula::FEWEST_TRICKS;
     /// A question: ours, the tricks less the fewest, partner's points' SD,
     /// whether it made, and each shape's count, column and weight (the
     /// column of a suit is its trumps from 6 to 10 less 6, and notrump's 5);
-    /// partner's mean shape's count and column; and on the test deals, the
-    /// chance by the whole count averaged over the dealt partners.
+    /// and on the test deals, the chance by the whole count averaged over
+    /// the dealt partners.
     struct Question {
         ours: bool,
         level: usize,
         sd: f64,
         made: bool,
-        shapes: Vec<(f64, usize, f64)>,
-        mean: (f64, usize),
+        shapes: std::sync::Arc<[(f64, usize, f64)]>,
         dealt: f64,
     }
     let deals: usize = std::env::var("TOLD_DEALS").map_or(2000, |d| d.parse().unwrap());
@@ -1016,17 +1012,18 @@ fn fit_told_shapes() {
                                     None => by.push((count, col, shape.weight)),
                                 }
                             }
-                            let mean = (people_count(&mine, &told, strain, ours, false), column(told.fit(&mine, strain, ours)));
+                            let by: std::sync::Arc<[_]> = by.into();
+                            // The fit and count with each dealt partner, which do not depend on the tricks.
+                            let counted: Vec<_> = partners
+                                .iter()
+                                .map(|p| {
+                                    let o = Opposite::Dealt(p);
+                                    (o.fit(&mine, strain, ours), situation.counted(&mine, o, strain, ours, None))
+                                })
+                                .collect();
                             for tricks in FEWEST_TRICKS..=game_tricks(strain) {
-                                let dealt = partners
-                                    .iter()
-                                    .map(|p| {
-                                        let o = Opposite::Dealt(p);
-                                        whole_curve(ours, o.fit(&mine, strain, ours), tricks, situation.counted(&mine, o, strain, ours, None)).unwrap()
-                                    })
-                                    .sum::<f64>()
-                                    / partners.len().max(1) as f64;
-                                asked.push(Question { ours, level: tricks - FEWEST_TRICKS, sd: told.sd, made: taken >= tricks, shapes: by.clone(), mean, dealt });
+                                let dealt = counted.iter().map(|&(fit, count)| whole_curve(ours, fit, tricks, count).unwrap()).sum::<f64>() / counted.len().max(1) as f64;
+                                asked.push(Question { ours, level: tricks - FEWEST_TRICKS, sd: told.sd, made: taken >= tricks, shapes: by.clone(), dealt });
                             }
                         }
                     }
@@ -1055,7 +1052,6 @@ fn fit_told_shapes() {
             }
         }
     }
-    let original = params.clone();
     let chance = |q: &Question, p: &Params| -> f64 {
         let side = usize::from(!q.ours);
         q.shapes.iter().map(|&(count, col, w)| w * normal((count - p.lines[side][col][q.level]) / p.widths[side][col].hypot(q.sd))).sum()
@@ -1066,25 +1062,13 @@ fn fit_told_shapes() {
     let mut touch_width: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for (i, q) in training.iter().enumerate() {
         let side = usize::from(!q.ours);
-        for &(_, col, _) in &q.shapes {
-            let l = touch_line.entry((side, col, q.level)).or_default();
-            if l.last() != Some(&i) {
-                l.push(i);
-            }
-            let w = touch_width.entry((side, col)).or_default();
-            if w.last() != Some(&i) {
-                w.push(i);
-            }
+        let columns: std::collections::BTreeSet<usize> = q.shapes.iter().map(|s| s.1).collect();
+        for col in columns {
+            touch_line.entry((side, col, q.level)).or_default().push(i);
+            touch_width.entry((side, col)).or_default().push(i);
         }
     }
-    let ternary = |lo: f64, hi: f64, at: &dyn Fn(f64) -> f64| {
-        let (mut lo, mut hi) = (lo, hi);
-        for _ in 0..40 {
-            let (a, b) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
-            if at(a) < at(b) { hi = b } else { lo = a }
-        }
-        (lo + hi) / 2.0
-    };
+    let minimise = |lo: f64, hi: f64, at: &dyn Fn(f64) -> f64| golden_max(|x| -at(x), lo, hi);
     let mut cells: Vec<(usize, usize, usize)> = touch_line.keys().copied().collect();
     cells.sort();
     let mut columns: Vec<(usize, usize)> = touch_width.keys().copied().collect();
@@ -1097,7 +1081,7 @@ fn fit_told_shapes() {
                 p.widths[side][col] = w;
                 list.par_iter().map(|&i| loss(chance(&training[i], &p), training[i].made)).sum::<f64>()
             };
-            params.widths[side][col] = ternary(0.3, 9.0, &at);
+            params.widths[side][col] = minimise(0.3, 9.0, &at);
         }
         for &(side, col, level) in &cells {
             let list = &touch_line[&(side, col, level)];
@@ -1112,14 +1096,10 @@ fn fit_told_shapes() {
             let n = if col < 5 { 8 } else { 6 };
             let lo = if level > 0 { params.lines[side][col][level - 1].max(now - 8.0) } else { now - 8.0 };
             let hi = if level + 1 < n { params.lines[side][col][level + 1].min(now + 8.0) } else { now + 8.0 };
-            params.lines[side][col][level] = ternary(lo, hi, &at);
+            params.lines[side][col][level] = minimise(lo, hi, &at);
         }
         println!("ROW sweep {sweep}: training {:.5}", mean_loss(&training, &|q| chance(q, &params)));
     }
-    let as_now = |q: &Question| {
-        let side = usize::from(!q.ours);
-        normal((q.mean.0 - original.lines[side][q.mean.1][q.level]) / original.widths[side][q.mean.1])
-    };
     let split = |of: &dyn Fn(&Question) -> f64| {
         let part = |ours: bool| {
             let d: Vec<&Question> = test.iter().filter(|q| q.ours == ours).collect();
@@ -1128,7 +1108,6 @@ fn fit_told_shapes() {
         format!("{:.5} (ours {:.5}, theirs {:.5})", test.iter().map(|q| loss(of(q), q.made)).sum::<f64>() / test.len() as f64, part(true), part(false))
     };
     println!("ROW test: dealt partners {}", split(&|q| q.dealt));
-    println!("ROW test: as now {}", split(&as_now));
     println!("ROW test: fitted {}", split(&|q| chance(q, &params)));
     let round = |x: f64| (x * 10.0).round() / 10.0;
     for side in 0..2 {
@@ -1139,4 +1118,3 @@ fn fit_told_shapes() {
         }
     }
 }
-
