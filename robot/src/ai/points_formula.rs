@@ -315,8 +315,13 @@ pub(crate) fn points(mine: &HandValuation, partner: &HandValuation, ours: bool) 
 /// what each [`Part`] adds by `weights`, in the order of [`Part::ALL`].
 pub(crate) fn parts_by(weights: &[[f64; PARTS]; 4], mine: &HandValuation, partner: &HandValuation, shown: &HandValuation, strain: Option<Suit>, ours: bool) -> (f64, [f64; PARTS]) {
     let points = points(mine, partner, ours);
-    let amounts = amounts(mine, partner, shown, strain, ours);
     let weights = weights[kind(strain.is_none(), ours)];
+    if weights.iter().all(|&w| w == 0.0) {
+        // A kind of question that no part is weighed for, such as the game
+        // count at notrump, is its points alone.
+        return (points, [0.0; PARTS]);
+    }
+    let amounts = amounts(mine, partner, shown, strain, ours);
     (points, std::array::from_fn(|p| weights[p] * f64::from(amounts[p])))
 }
 
@@ -332,7 +337,7 @@ pub fn in_eighths(x: f64) -> String {
 
 /// Partner's trumps beyond three, with `length` cards in the trump suit
 /// ([`Part::PartnerTrumps`]).
-pub(crate) fn trumps_beyond_three(length: u8) -> u8 {
+fn trumps_beyond_three(length: u8) -> u8 {
     length.saturating_sub(3)
 }
 
@@ -418,8 +423,6 @@ const HCP_SUIT: [([f64; 8], f64); 5] = [
 /// maximum likelihood, one width for the eight numbers of tricks of each
 /// fit and side (six at notrump), on the training part of 100,000 deals
 /// (`fit_points_formula`).
-// A fitted width of 3.14 is no approximation of π.
-#[allow(clippy::approx_constant)]
 const WHOLE: Table = Table {
     suit: [
         [

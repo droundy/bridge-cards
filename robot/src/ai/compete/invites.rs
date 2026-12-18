@@ -51,6 +51,10 @@ impl Situation {
     /// The invitation that a raise makes here: where the seat
     /// [`may_invite`](Situation::may_invite) and the contract is below game.
     pub(super) fn invitation(&self) -> Option<Invitation> {
+        *self.invitation.get_or_init(|| self.find_invitation())
+    }
+
+    fn find_invitation(&self) -> Option<Invitation> {
         if !self.may_invite() {
             return None;
         }

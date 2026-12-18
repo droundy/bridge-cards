@@ -13,7 +13,7 @@
 //! J.  Nothing is aggregated: J is a plain average over the cases as the
 //! deals hold them.
 //!
-//! The ignored tests are rungs of the plan's ladder of restrictions, and need
+//! The ignored tests are rungs of a ladder of restrictions, and need
 //! `PURE_DATA`, the deals solved from before the opening lead:
 //! `PURE_DATA=target/slam-dd/dd-80k.jsonl cargo test -p robot --release notrump_points_convention -- --ignored --nocapture`.
 
@@ -47,13 +47,8 @@ impl Context {
     }
 
     fn holds(&self, hand: &HandValuation) -> bool {
-        hand.hcp >= self.min_hcp && (!self.balanced || balanced(hand))
+        hand.hcp >= self.min_hcp && (!self.balanced || crate::ai::ShapeRule::Balanced.holds(hand))
     }
-}
-
-fn balanced(hand: &HandValuation) -> bool {
-    let lengths = Suit::ALL.map(|suit| hand.length[suit]);
-    lengths.iter().all(|&n| n >= 2) && lengths.iter().filter(|&&n| n == 2).count() <= 1
 }
 
 /// The level of the game in a strain: 3NT, four of a major or five of a minor.
@@ -243,7 +238,7 @@ fn cases(records: &[Record], context: Context, suits: bool) -> Vec<Case> {
                     }
                     let tricks = [a[s] as usize, b[s] as usize];
                     let by = tricks.map(|t| gains(context.vulnerable, strain, t));
-                    let spare = 13 - super::fewest_quick_losers(&mine, &theirs, &theirs, strain).unwrap();
+                    let spare = 13 - super::losers::quick_losers(&mine, &theirs, strain);
                     out.push(Case {
                         fold: (record.seed % FOLDS as u64) as usize,
                         seed: record.seed,

@@ -346,10 +346,6 @@ pub(crate) fn people_count(mine: &HandValuation, told: &Told, strain: Option<Sui
 pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, ours: bool, slam: bool, shape: [Shape; 2]) -> f64 {
     let ours_points = f64::from(mine.hcp) + told.points;
     if ours {
-        // The suits with no ace in either hand, each as likely as partner's
-        // share of the points makes it where partner has not shown its aces
-        // (at notrump), and the short suits that partner has shown, at the
-        // seat's rates, less half the seat's honours below the ace there.
         return people_parts_with(mine, told, strain, slam, shape).total();
     }
     let Some(trumps) = strain else {
@@ -481,7 +477,7 @@ fn real_play(fit: Option<usize>) -> f64 {
 /// they are 1½ higher than the 30 and 34 that were fitted before partner's
 /// trumps beyond two were counted ([`SLAM_TRUMP`]); refitted with them, the
 /// lines are 31.6 and 35.4 (`score_slam_count_with_partners_trumps`).
-pub(crate) const SLAM_LINES: [[f64; 2]; 2] = [[31.5, 35.5], [30.0, 34.0]];
+const SLAM_LINES: [[f64; 2]; 2] = [[31.5, 35.5], [30.0, 34.0]];
 
 /// What each of partner's trumps beyond two adds to the count for people
 /// for a slam at a suit: half of the point that it adds up to game
@@ -494,7 +490,7 @@ pub(crate) const SLAM_LINES: [[f64; 2]; 2] = [[31.5, 35.5], [30.0, 34.0]];
 pub(crate) const SLAM_TRUMP: f64 = 0.5;
 
 /// The widths of [`SLAM_LINES`], at a suit and at notrump.
-pub(crate) const SLAM_WIDTHS: [[f64; 2]; 2] = [[3.75, 4.25], [3.0, 3.75]];
+const SLAM_WIDTHS: [[f64; 2]; 2] = [[3.75, 4.25], [3.0, 3.75]];
 
 /// The chance that the declaring side, ours if `ours`, with `fit` trumps
 /// (`None` at notrump) and the count for people `count`, takes `tricks`

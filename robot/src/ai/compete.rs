@@ -196,7 +196,7 @@ pub struct Situation {
     /// their bids that are the judgement's ([`Situation::points`]), which
     /// the judgement counts partner by when it counts partner as told, and
     /// the advice by when it counts as people do.
-    pub(crate) judged: [Option<(f64, f64)>; 3],
+    judged: [Option<(f64, f64)>; 3],
     calls: Vec<Bid>,
     /// A seed of the auction, for dealing it.
     seed: u64,
@@ -205,6 +205,9 @@ pub struct Situation {
     /// Partner's hands dealt from the cards that each hand asked about so
     /// far does not hold ([`Situation::partners`]).
     dealt: Mutex<HashMap<Cards, Arc<Vec<HandValuation>>>>,
+    /// The invitation that a raise makes ([`Situation::invitation`]), found
+    /// once, as it depends on the situation alone.
+    invitation: OnceLock<Option<Invitation>>,
     kind: Kind,
 }
 
@@ -410,7 +413,7 @@ impl Situation {
             .collect();
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -1050,10 +1053,10 @@ impl Situation {
     }
 
     /// The count for people of our `call` with `hand`, opposite partner as
-    /// the calls have told it ([`Told`]): its parts, our fit, the call's
+    /// the calls have told it ([`Told`]): its parts, the call's
     /// threshold, and the chance that it makes ([`people_chance`]).  `None`
     /// for a pass, or a call that the count has no threshold for.
-    pub(crate) fn counted_as_told(&self, hand: &HandValuation, call: Bid) -> Option<(PeopleParts, Option<usize>, f64, f64)> {
+    pub(crate) fn counted_as_told(&self, hand: &HandValuation, call: Bid) -> Option<(PeopleParts, f64, f64)> {
         let tricks = call.level()? + 6;
         let strain = trump(call);
         let told = Told::new(&self.shown, &self.judged, hand);
@@ -1061,7 +1064,7 @@ impl Situation {
         let parts = people_parts(hand, &told, strain, is_slam(call));
         let (threshold, _) = people_threshold(true, fit, tricks)?;
         let chance = people_chance(true, fit, tricks, parts.total())?;
-        Some((parts, fit, threshold, chance))
+        Some((parts, threshold, chance))
     }
 
     /// The probable range of the high-card points of the hands with which

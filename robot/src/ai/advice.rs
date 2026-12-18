@@ -1118,8 +1118,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         };
         // A hand's own count is its suit high card points in the trump
         // suit (unrounded), or at notrump its high card points.
-        let noun = invitation.strain.map_or(Measure::Hcp, Measure::ShcpIn).noun();
-        let halves = |points: f64| Amount::halves((2.0 * points).round() as i64);
+        let noun = own_count_noun(invitation.strain);
         let have = super::points_formula::own_count(hand, invitation.strain);
         let rule = Text::from("Partner's raise invites game: bid it with")
             + at_least(halves(invitation.threshold), noun.clone())
@@ -1192,6 +1191,17 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     Some(text)
 }
 
+/// The points of the nearest half, as an amount.
+fn halves(points: f64) -> Amount {
+    Amount::halves((2.0 * points).round() as i64)
+}
+
+/// What a hand's own count of points in `strain` is of: its suit high card
+/// points there, or at notrump its high card points.
+fn own_count_noun(strain: Option<Suit>) -> Text {
+    strain.map_or(Measure::Hcp, Measure::ShcpIn).noun()
+}
+
 /// The count for people of `call` with `hand`, as a sentence's words: the
 /// count from the middle of what partner has shown rather than over the
 /// hands partner might hold, which a player can do at the table, with the
@@ -1199,10 +1209,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
 /// (`compete::Situation::counted_as_told`).
 fn people_text(situation: &compete::Situation, hand: &super::Hand, call: Bid) -> Option<Text> {
     use super::rules::trump;
-    let (parts, _, threshold, chance) = situation.counted_as_told(hand, call)?;
+    let (parts, threshold, chance) = situation.counted_as_told(hand, call)?;
     let strain = trump(call);
-    let noun = strain.map_or(Measure::Hcp, Measure::ShcpIn).noun();
-    let halves = |points: f64| Amount::halves((2.0 * points).round() as i64);
+    let noun = own_count_noun(strain);
     let signed = |x: f64| if x < 0.0 { format!("−{}", half_points(-x)) } else { format!("+{}", half_points(x)) };
     let slam = compete::is_slam(call);
     let mut text = Text::from("Counting as a player can at the table, partner as the middle of what partner has shown: your")

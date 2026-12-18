@@ -914,7 +914,7 @@ impl Explanation {
     }
 }
 
-pub(crate) fn bids_string(bids: &[Bid]) -> String {
+fn bids_string(bids: &[Bid]) -> String {
     let mut s = String::with_capacity(3 * bids.len());
     use std::fmt::Write;
     for b in bids.iter() {
