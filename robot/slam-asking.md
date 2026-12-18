@@ -44,13 +44,47 @@ system, with the answers in a scheme that each system chooses.
   Partner's answer is not a contract, so this is not the judgement's usual
   pass against bids. Partner then passes: the asker is captain.
 
+## How it is built
+
+- **The scheme is the table's.** `Convention::Judged` carries `ask`, an
+  `Option<Scheme>`, and `Convention::slam_ask` reads it. The constructors
+  `sheets_with`, `sayc_with` and `two_over_one_with` take it; `sheets()`,
+  `sayc()` and `two_over_one()` pass each system's own, so `GameState.system`
+  is unchanged. A table built with `None` never asks, which is what the
+  match measures against.
+- **4NT is the judgement's** where `compete::weighs` allows it: a standing
+  contract below 4NT, an agreed suit, the table's scheme, partners dealt
+  (not told), and not in response to partner's judged bid. The `Judged`
+  entry's auctions take `4N$` only in a table that asks. The ask is forcing.
+- **Its score** (`Situation::weigh_ask`): partner's dealt hands are grouped
+  by `Scheme::step`. For each group, `weigh_continuations` scores five of the
+  agreed suit (when the answer is not above it), six and seven of it, and
+  6NT and 7NT against passing in the asker's situation, by the same
+  `weigh_calls` that weighs its other calls. Lengths are not checked, as the
+  suit is agreed. The ask scores the best of these for each group, weighted
+  by the group's share. If no slam passes the judgement's usual pruning and
+  the answer is above five of the suit, the slams are weighed unpruned, as
+  the asker must bid one.
+- **The answer** comes from the `Judged` entry: after the judgement's ask and
+  a pass, it resolves each step's bid to a `Rule` with the scheme's fits
+  (`compete::answering`).
+- **The placement** is `Kind::Place`. The asker's situation weighs the
+  continuations against its own dealt partners that give the answer
+  (`weigh_placement`), so the asker places as it valued the ask. A
+  continuation that the answer itself leaves is a pass.
+- **Then partner passes** (`captained`).
+- **Not yet covered:** opponents who bid or double over the ask or the
+  answer; 5NT for kings; asking in uncontested SAYC and 2/1 auctions, where
+  the rules' Blackwood still decides (step 5).
+
 ## Steps
 
 1. Schemes, answers and the agreed suit (`compete/asking.rs`), with tests.
-2. The answers as table entries, read from the table's scheme.
+   Done.
+2. The answers as table entries, read from the table's scheme. Done.
 3. The judgement weighs 4NT in its usual situations, by the value of the
-   answers.
-4. The placement after the answer.
+   answers. Done.
+4. The placement after the answer. Done.
 5. Each system's scheme; then the rules' Blackwood and Gerber go.
 6. Measuring: on slam-range test deals and in self-play, against the same
    tables without the ask.

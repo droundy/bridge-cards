@@ -62,6 +62,7 @@ use super::points_formula::people::{people_chance, people_count, people_parts, p
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::{trump, Kind as ContractKind};
 use super::{Convention, Forcing, Hand};
+use asking::{answers, Scheme, ASK};
 use crate::{bid_follows, Bid};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use rand::SeedableRng;
@@ -207,6 +208,10 @@ pub struct Situation {
     /// The invitation that a raise makes ([`Situation::invitation`]), found
     /// once, as it depends on the situation alone.
     invitation: OnceLock<Option<Invitation>>,
+    /// How partner answers an ask for aces or key cards, and the agreed
+    /// suit, where the judgement weighs asking with 4NT
+    /// ([`Situation::weigh_ask`]).
+    ask: Option<(Scheme, Suit)>,
     kind: Kind,
 }
 
@@ -221,6 +226,17 @@ pub(crate) enum Held {
     Length(Suit),
 }
 
+/// How [`Situation::weigh_calls`] weighs its calls.
+#[derive(Clone, Copy, Debug)]
+enum Weighing {
+    /// As the judgement's own calls: by their length, with invitations.
+    Competing,
+    /// As the contracts that the asker places after partner's answer, with
+    /// the trump suit agreed and nothing invited; the slams that the
+    /// judgement would not weigh are left out if `prune`.
+    Placing { prune: bool },
+}
+
 /// Which judgement a situation weighs.
 #[derive(Debug)]
 enum Kind {
@@ -233,6 +249,10 @@ enum Kind {
     /// Partner's judged bid, made in `bidder`, stands: passing against
     /// raising it, for the hands with which partner made it.
     Respond { bidder: Arc<Situation> },
+    /// Partner has answered our ask with `step` ([`asking`]): the contract
+    /// is placed by the situation in which we asked, `asked`, against the
+    /// hands of partner's that it dealt that give that answer.
+    Place { asked: Arc<Situation>, step: usize },
 }
 
 /// The deals of an auction as anybody can make them ([`Situation::public`]):
@@ -358,6 +378,25 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     if !bid_follows(history, call) {
         return false;
     }
+    // After our ask: partner answers in a step, the asker places the
+    // contract, and partner passes it.
+    if answering(table, history).is_some() {
+        return answers().contains(&call);
+    }
+    if let Some((asked, step)) = placing(table, history) {
+        let (_, trumps) = asked.ask.expect("a situation that asked");
+        return if call == Bid::Pass { history[history.len() - 2] == asking::sign_off(trumps) } else { asking::continues(step, trumps, call) };
+    }
+    if captained(table, history) {
+        return call == Bid::Pass;
+    }
+    if call == ASK {
+        return standing(history).is_some_and(|s| s.bid < ASK)
+            && table.slam_ask().is_some()
+            && !table.judgement().1
+            && asking::agreed_suit(history).is_some()
+            && responding(table, history).is_none();
+    }
     match standing(history) {
         None => false,
         Some(s) if !s.ours => !(call == Bid::Pass && passes_out(history)),
@@ -373,6 +412,65 @@ fn passes_out(history: &[Bid]) -> bool {
     history.len() >= 3 && history.ends_with(&[Bid::Pass, Bid::Pass]) && history[history.len() - 3].is_contract()
 }
 
+/// The situation in which the judgement asked with the last of `bids`, if
+/// it is the judgement's 4NT ask.
+fn asked_by_judgement(table: &Convention, bids: &[Bid]) -> Option<Arc<Situation>> {
+    if bids.last() != Some(&ASK) {
+        return None;
+    }
+    match table.refine(bids)? {
+        Convention::Judging { situation, .. } if situation.ask.is_some() => Some(situation),
+        _ => None,
+    }
+}
+
+/// How the seat to call after `history` answers partner's ask, and in which
+/// suit, if partner asked as the judgement and the opponent passed.
+pub(crate) fn answering(table: &Convention, history: &[Bid]) -> Option<(Scheme, Suit)> {
+    let (&last, before) = history.split_last()?;
+    if last != Bid::Pass {
+        return None;
+    }
+    asked_by_judgement(table, before)?.ask
+}
+
+/// Whether the seat to call after `history` asked with 4NT, as the
+/// judgement, and partner has answered, both with the opponents passing:
+/// the situation in which it asked, and the step of the answer.
+fn placing(table: &Convention, history: &[Bid]) -> Option<(Arc<Situation>, usize)> {
+    let n = history.len();
+    if n < 4 || history[n - 1] != Bid::Pass || history[n - 3] != Bid::Pass {
+        return None;
+    }
+    let step = answers().iter().position(|&a| a == history[n - 2])?;
+    Some((asked_by_judgement(table, &history[..n - 3])?, step))
+}
+
+/// Whether partner placed the contract after the seat's answer to its ask,
+/// and the opponent passed: the asker is captain, so the seat passes.
+fn captained(table: &Convention, history: &[Bid]) -> bool {
+    let n = history.len();
+    n >= 6
+        && history[n - 6] == ASK
+        && history[n - 1] == Bid::Pass
+        && history[n - 3] == Bid::Pass
+        && history[n - 5] == Bid::Pass
+        && history[n - 2].is_contract()
+        && answers().contains(&history[n - 4])
+        && matches!(table.refine(&history[..n - 1]), Some(Convention::Judging { situation, .. }) if matches!(situation.kind, Kind::Place { .. }))
+}
+
+/// Whether the seat to call after `history` is in the judgement's ask, which
+/// only the judgement describes: answering it, placing the contract after
+/// the answer, or passing the asker's contract.
+pub(crate) fn in_ask(table: &Convention, history: &[Bid]) -> bool {
+    let n = history.len();
+    let back = |k: usize| n.checked_sub(k).map(|i| history[i]);
+    // Cheap tests of the calls first, as every call of every auction asks.
+    let shaped = back(2) == Some(ASK) || back(4) == Some(ASK) || back(6) == Some(ASK);
+    shaped && (answering(table, history).is_some() || placing(table, history).is_some() || captained(table, history))
+}
+
 impl Situation {
     /// The situation after `history`, as `table` reads it, if the judgement
     /// weighs it ([`standing`]), weighing passing and those of `calls` that
@@ -383,23 +481,41 @@ impl Situation {
     /// judgement weighs passing against those of `calls` that raise it.
     pub(crate) fn new(table: &Convention, history: &[Bid], calls: Vec<Bid>) -> Option<Situation> {
         let Standing { bid, ours, doubled, times } = standing(history)?;
-        let forced = ours && forced(table, history);
-        let passable = if ours { !forced } else { !passes_out(history) };
-        let (standing, kind) = match if ours { responding(table, history) } else { None } {
-            Some((bid, bidder)) => (bid, Kind::Respond { bidder }),
-            None => (bid, Kind::Compete { public: OnceLock::new(), chosen: OnceLock::new() }),
+        let mut forced = ours && forced(table, history);
+        let mut passable = if ours { !forced } else { !passes_out(history) };
+        let (caution, told) = table.judgement();
+        let placing = placing(table, history);
+        let (standing, kind) = match (placing, if ours { responding(table, history) } else { None }) {
+            (Some((asked, step)), _) => (bid, Kind::Place { asked, step }),
+            (None, Some((bid, bidder))) => (bid, Kind::Respond { bidder }),
+            (None, None) => (bid, Kind::Compete { public: OnceLock::new(), chosen: OnceLock::new() }),
+        };
+        // Where the judgement may ask: the table's scheme, an agreed suit,
+        // and 4NT among its calls, against the opponents.
+        let ask = match &kind {
+            Kind::Compete { .. } if calls.contains(&ASK) && !told => table.slam_ask().zip(asking::agreed_suit(history)),
+            _ => None,
+        };
+        let calls: Vec<Bid> = match &kind {
+            // After partner's answer, the contracts that the asker may place.
+            Kind::Place { asked, step } => {
+                let (_, trumps) = asked.ask.expect("a situation that asked");
+                (forced, passable) = (false, bid == asking::sign_off(trumps));
+                let mut placed: Vec<Bid> = calls.into_iter().filter(|&b| asking::continues(*step, trumps, b) && b != bid).collect();
+                if passable {
+                    placed.insert(0, Bid::Pass);
+                }
+                placed
+            }
+            _ => std::iter::once(Bid::Pass).chain(calls.into_iter().filter(|&b| up_to_game(b) || is_slam(b) || (b == ASK && ask.is_some()))).collect(),
         };
         // The hands on the left, partner's, on the right and the seat's own
         // called 3, 2, 1 and 4 calls before the seat.
         let shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
-        let (caution, told) = table.judgement();
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
-        let calls = std::iter::once(Bid::Pass)
-            .chain(calls.into_iter().filter(|&b| up_to_game(b) || is_slam(b)))
-            .collect();
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -424,6 +540,11 @@ impl Situation {
     /// raising it ([`Situation::weigh_raises`]).
     pub(crate) fn weigh(&self, hand: &Hand) -> Vec<Weighed> {
         self.weigh_without(hand, None)
+    }
+
+    /// Whether the judgement may ask for aces or key cards with 4NT here.
+    pub(crate) fn asks(&self) -> bool {
+        self.ask.is_some()
     }
 
     /// The least that partner's calls have shown.
@@ -496,6 +617,7 @@ impl Situation {
         let weighed = match &self.kind {
             Kind::Compete { .. } => self.weigh_over(hand, &partners, None, &mut Worked::default()),
             Kind::Respond { .. } => self.weigh_raises(hand, &partners),
+            Kind::Place { .. } => return None,
         };
         let instead = self.choose(&weighed, hand.hcp);
         let score = |call: Bid| weighed.iter().find(|w| w.call == call).map(|w| w.score);
@@ -517,10 +639,87 @@ impl Situation {
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
     /// whether it made the choice.
     pub(crate) fn weigh_without(&self, hand: &Hand, without: Option<Part>) -> Vec<Weighed> {
+        if let Kind::Place { asked, step } = &self.kind {
+            return asked.weigh_placement(hand, *step, without);
+        }
         self.with_partners(hand, |partners| match &self.kind {
             Kind::Compete { .. } => self.weigh_over(hand, partners, without, &mut Worked::default()),
             Kind::Respond { .. } => self.weigh_raises(hand, partners),
+            Kind::Place { .. } => unreachable!("weighed above"),
         })
+    }
+
+    /// After partner's answer `step` to the ask that the judgement made in
+    /// this situation, the contracts that the seat may place, against
+    /// partner's hands dealt here that give that answer
+    /// ([`Situation::weigh_ask`]).  Each is scored against passing in this
+    /// situation; a contract that partner's answer itself leaves is passing.
+    fn weigh_placement(&self, hand: &Hand, step: usize, without: Option<Part>) -> Vec<Weighed> {
+        let (scheme, trumps) = self.ask.expect("a situation that asked");
+        let dealt = self.partners(hand.cards);
+        let mut answering: Vec<Opposite<'_>> = dealt.iter().filter(|p| scheme.step(p, trumps) == step).map(Opposite::Dealt).collect();
+        if answering.is_empty() {
+            // None of the hands dealt gives that answer: the seat goes by
+            // all of them.
+            answering = dealt.iter().map(Opposite::Dealt).collect();
+        }
+        let answer = answers()[step];
+        let mut placed = self.weigh_continuations(step, trumps, hand, &answering, without, &mut Worked::default());
+        for w in &mut placed {
+            if w.call == answer {
+                w.call = Bid::Pass;
+            }
+        }
+        placed
+    }
+
+    /// The contracts that the seat may place after partner's answer `step`
+    /// with `trumps` agreed ([`asking::continues`], and five of the suit
+    /// when the answer is that bid), each scored against passing in this
+    /// situation, against `partners`, those that give that answer.  A slam
+    /// that the judgement would not weigh is left out unless nothing else is
+    /// left, as when the answer is above five of the suit.
+    fn weigh_continuations(&self, step: usize, trumps: Suit, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+        let calls: Vec<Bid> = [asking::sign_off(trumps), Bid::Suit(6, trumps), Bid::Suit(7, trumps), Bid::NT(6), Bid::NT(7)]
+            .into_iter()
+            .filter(|&call| asking::continues(step, trumps, call))
+            .collect();
+        let mut weighed = self.weigh_calls(&calls, Weighing::Placing { prune: true }, mine, partners, without, worked);
+        weighed.remove(0);
+        if weighed.is_empty() {
+            weighed = self.weigh_calls(&calls, Weighing::Placing { prune: false }, mine, partners, without, worked);
+            weighed.remove(0);
+        }
+        weighed
+    }
+
+    /// What asking for aces or key cards with 4NT gains over passing, with
+    /// `scheme` and `trumps`: `partners` are grouped by the answer that each
+    /// gives, and after each answer the seat places the contract best against
+    /// that answer's hands ([`Situation::weigh_continuations`]); the ask
+    /// scores the mean of those, each answer weighed by its share of
+    /// `partners`.
+    fn weigh_ask(&self, scheme: Scheme, trumps: Suit, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Weighed {
+        let mut ask = Weighed::new(ASK, ASK);
+        for step in 0..answers().len() {
+            let answering: Vec<Opposite<'_>> = partners
+                .iter()
+                .copied()
+                .filter(|p| match p {
+                    Opposite::Dealt(dealt) => scheme.step(dealt, trumps) == step,
+                    Opposite::Told(_) => unreachable!("the judgement asks only against partner's hands dealt"),
+                })
+                .collect();
+            if answering.is_empty() {
+                continue;
+            }
+            let share = answering.len() as f64 / partners.len() as f64;
+            let placed = self.weigh_continuations(step, trumps, mine, &answering, without, worked);
+            if let Some(best) = placed.iter().max_by(|a, b| a.score.total_cmp(&b.score)) {
+                ask.add(share, best.chance, best.score, best.count);
+            }
+        }
+        ask
     }
 
     /// `weigh` of the partners that the judgement weighs against for
@@ -543,15 +742,25 @@ impl Situation {
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+        let mut weighed = self.weigh_calls(&self.calls, Weighing::Competing, mine, partners, without, worked);
+        if let (Some((scheme, trumps)), true) = (self.ask, self.calls.contains(&ASK)) {
+            weighed.push(self.weigh_ask(scheme, trumps, mine, partners, without, worked));
+        }
+        weighed
+    }
+
+    /// [`Situation::weigh_over`] of `calls`, passing first, as `weighing`
+    /// says, without the ask.
+    fn weigh_calls(&self, calls: &[Bid], weighing: Weighing, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
         let share = 1.0 / partners.len() as f64;
         let (standing, ours) = (self.standing, self.ours);
         let doubling = self.opponents_have_shown_strength();
-        let invitation = self.invitation();
+        let placing = matches!(weighing, Weighing::Placing { .. });
+        let invitation = if placing { None } else { self.invitation() };
         let mut pass = Weighed::new(Bid::Pass, standing);
-        let mut bids: Vec<Weighed> = self
-            .calls
+        let mut bids: Vec<Weighed> = calls
             .iter()
-            .filter(|&&call| call != Bid::Pass && !is_slam(call) && self.long_enough(mine, call))
+            .filter(|&&call| call != Bid::Pass && call != ASK && !is_slam(call) && (placing || self.long_enough(mine, call)))
             .map(|&call| Weighed::new(call, call))
             .collect();
         // Which bids invite, as partner makes of them what it will.
@@ -594,7 +803,7 @@ impl Situation {
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
             }
         }
-        bids.extend(self.weigh_slams(mine, partners, without, worked));
+        bids.extend(self.weigh_slams(calls, weighing, mine, partners, without, worked));
         against_passing(std::iter::once(pass).chain(bids).collect())
     }
 
@@ -733,8 +942,10 @@ impl Situation {
     /// the slam is weighed against passing.  (Weighing each slam against
     /// passing alone would let the IMPs scale make a slam over a part-score
     /// look hardly better than the game, however likely.)
-    fn weigh_slams(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        let slam_calls = || self.calls.iter().copied().filter(|&call| is_slam(call) && self.long_enough(mine, call));
+    fn weigh_slams(&self, calls: &[Bid], weighing: Weighing, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+        let placing = matches!(weighing, Weighing::Placing { .. });
+        let prune = !matches!(weighing, Weighing::Placing { prune: false });
+        let slam_calls = || calls.iter().copied().filter(|&call| is_slam(call) && (placing || self.long_enough(mine, call)));
         let mut weighed = Vec::new();
         if slam_calls().next().is_none() {
             return weighed;
@@ -753,11 +964,11 @@ impl Situation {
                 continue;
             }
             let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| (p.length(suit) - 3.0).max(0.0)).sum::<f64>());
-            if own_count(mine, strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
+            if prune && own_count(mine, strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
                 continue;
             }
             let losers = self.quick_losers(mine, strain);
-            slams.retain(|w| !too_many_losers(w.call.level().unwrap() + 6, losers));
+            slams.retain(|w| !prune || !too_many_losers(w.call.level().unwrap() + 6, losers));
             if slams.is_empty() {
                 continue;
             }
@@ -771,7 +982,7 @@ impl Situation {
             slams.retain(|w| {
                 let tricks = w.call.level().unwrap() + 6;
                 let chance = |&(fit, count): &(Option<usize>, f64)| self.slam_chance(true, fit, tricks, count);
-                share * counts.iter().map(chance).sum::<f64>() >= SLAM_HOPE
+                !prune || share * counts.iter().map(chance).sum::<f64>() >= SLAM_HOPE
             });
             if slams.is_empty() {
                 continue;
@@ -803,7 +1014,7 @@ impl Situation {
                     below = Some(bid);
                 }
             }
-            weighed.extend(slams.into_iter().filter(|w| w.chance >= SLAM_HOPE));
+            weighed.extend(slams.into_iter().filter(|w| !prune || w.chance >= SLAM_HOPE));
         }
         weighed
     }
@@ -840,7 +1051,7 @@ impl Situation {
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
             }
         }
-        bids.extend(self.weigh_slams(mine, partners, None, &mut Worked::default()).into_iter().filter(|w| trump(w.call) == strain));
+        bids.extend(self.weigh_slams(&self.calls, Weighing::Competing, mine, partners, None, &mut Worked::default()).into_iter().filter(|w| trump(w.call) == strain));
         against_passing(std::iter::once(pass).chain(bids).collect())
     }
 
@@ -1124,7 +1335,7 @@ impl Situation {
     /// those: its other bids are the table's last resort
     /// ([`Situation::forced_bid`]).
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
-        let places = |call: Bid| is_game(call) || is_slam(call);
+        let places = |call: Bid| is_game(call) || is_slam(call) || call == ASK;
         let mut weighed: Vec<&Weighed> = weighed.iter().filter(|w| !self.forced || w.call == Bid::Pass || places(w.call)).collect();
         weighed.sort_by(|a, b| b.score.total_cmp(&a.score));
         // Whether a call is allowed is asked only as far as needed, as
@@ -1176,6 +1387,7 @@ impl Situation {
         }
         // An invitation is answered by the rule that it was made under.
         let best = match self.invited() {
+            _ if self.calls.len() == 1 => self.calls[0],
             Some(i) if i.accepts(hand) && self.calls.contains(&i.game) => i.game,
             Some(_) => Bid::Pass,
             None => self.choose(&self.weigh(hand), hand.hcp),
@@ -1467,7 +1679,6 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
 mod invites;
 use invites::Invitation;
 
-#[expect(dead_code, reason = "the judgement does not ask yet (robot/slam-asking.md, step 3)")]
 pub(crate) mod asking;
 
 #[cfg(test)]

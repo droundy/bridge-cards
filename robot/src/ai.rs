@@ -258,7 +258,7 @@ impl Convention {
             let auction = bids_string(&bids);
             let default = self.default_for(&auction, &bids);
             let mut found: Vec<(usize, Convention)> = Vec::new();
-            for i in self.candidates(&auction) {
+            for i in self.candidates(&bids, &auction) {
                 if !self.entries()[i].matches(&bids) {
                     continue;
                 }
@@ -323,7 +323,7 @@ impl Convention {
     ) -> Option<(usize, Convention)> {
         let auction = bids_string(bids);
         let default = self.default_for(&auction, bids);
-        for i in self.candidates(&auction) {
+        for i in self.candidates(bids, &auction) {
             if before <= i {
                 break;
             }
@@ -832,6 +832,9 @@ pub enum Convention {
         /// by the count for people (`points_formula::people`), rather than
         /// over partner's hands dealt to fit the calls.
         told: bool,
+        /// How partner answers the judgement's ask for aces or key cards
+        /// before a slam, if it asks (`compete::asking`).
+        ask: Option<compete::asking::Scheme>,
     },
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
@@ -1296,7 +1299,7 @@ impl Convention {
         let auction = bids_string(actual_bids);
         let default = self.default_for(&auction, actual_bids);
         let mut found: Vec<Convention> = self
-            .candidates(&auction)
+            .candidates(actual_bids, &auction)
             .into_iter()
             .filter(|&i| self.entries()[i].matches(actual_bids))
             .filter_map(|i| self.resolve(i, actual_bids, default))
@@ -1313,7 +1316,7 @@ impl Convention {
     /// matches only when the contract rules give the bid a meaning.
     fn default_for(&self, auction: &str, bids: &[Bid]) -> Option<usize> {
         let mut default = None;
-        for i in self.candidates(auction) {
+        for i in self.candidates(bids, auction) {
             match &self.entries()[i] {
                 Convention::Simple { auctions, .. } | Convention::Rule { auctions, .. }
                     if auctions.matches(bids) =>
@@ -1358,11 +1361,20 @@ impl Convention {
         let mut table = Convention::new("judging as told");
         for entry in self.entries() {
             table.add(match entry {
-                Convention::Judged { the_name, auctions, caution, .. } => Convention::Judged { the_name, auctions: auctions.clone(), caution: *caution, told },
+                Convention::Judged { the_name, auctions, caution, ask, .. } => Convention::Judged { the_name, auctions: auctions.clone(), caution: *caution, told, ask: *ask },
                 other => other.clone(),
             });
         }
         table
+    }
+
+    /// How partner answers the judgement's ask for aces or key cards before
+    /// a slam (`Convention::Judged`'s `ask`), if it asks.
+    pub(crate) fn slam_ask(&self) -> Option<compete::asking::Scheme> {
+        self.entries().iter().find_map(|e| match e {
+            Convention::Judged { ask, .. } => *ask,
+            _ => None,
+        })
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -1436,7 +1448,18 @@ impl Convention {
                 if !is_default {
                     return None;
                 }
-                let situation = self.situation(&bids[..bids.len() - 1])?;
+                let (&call, history) = bids.split_last().unwrap();
+                if let Some((scheme, trumps)) = compete::answering(self, history) {
+                    let step = compete::asking::answers().iter().position(|&a| a == call)?;
+                    return Some(Convention::Rule {
+                        auctions: Auctions::empty(),
+                        the_description: format_as!(HTML, scheme.describe(step, trumps)),
+                        the_name: scheme.name(),
+                        fits: scheme.fits(step, trumps),
+                        forcing: Forcing::Passable,
+                    });
+                }
+                let situation = self.situation(history)?;
                 Some(Convention::Judging {
                     the_name,
                     call: *bids.last().unwrap(),
@@ -1636,8 +1659,10 @@ impl Convention {
             Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } => *forcing,
             Convention::Contract { .. }
             | Convention::Contracted { .. }
-            | Convention::Judged { .. }
-            | Convention::Judging { .. } => Forcing::Passable,
+            | Convention::Judged { .. } => Forcing::Passable,
+            // The judgement's ask: partner answers it.
+            Convention::Judging { call, situation, .. } if *call == compete::asking::ASK && situation.asks() => Forcing::Forcing,
+            Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
             Convention::SlamAsk { .. } => Forcing::Forcing,
@@ -1714,7 +1739,10 @@ impl Convention {
     }
     /// The indices of the entries that might describe the last bid of
     /// `auction`, in order.
-    fn candidates(&self, auction: &str) -> Vec<usize> {
+    /// The entries that may describe the last of `bids`, whose
+    /// `bids_string` is `auction`, in table order.  In the judgement's ask
+    /// for aces or key cards ([`compete::in_ask`]), only its own entries.
+    fn candidates(&self, bids: &[Bid], auction: &str) -> Vec<usize> {
         match self {
             Convention::Ordered { by_bid, .. } => {
                 let last = auction.rsplit(' ').next().unwrap_or("");
@@ -1725,6 +1753,9 @@ impl Convention {
                     .cloned()
                     .collect();
                 found.sort_unstable();
+                if bids.split_last().is_some_and(|(_, history)| compete::in_ask(self, history)) {
+                    found.retain(|&i| matches!(self.entries()[i], Convention::Judged { .. }));
+                }
                 found
             }
             _ => vec![0],
@@ -2259,7 +2290,7 @@ impl Convention {
 
     /// Passing and natural bids in a suit or notrump, up to game or of a
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
-    fn add_judged_bids(&mut self) {
+    fn add_judged_bids(&mut self, ask: Option<compete::asking::Scheme>) {
         self.explain(Explanation::new(
             "Judgement",
             [
@@ -2332,12 +2363,14 @@ impl Convention {
         let calls: Vec<String> = std::iter::once("P$".to_string())
             .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
             .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
+            .chain(ask.map(|_| "4N$".to_string()))
             .collect();
         self.add(Convention::Judged {
             the_name: "Judgement",
             auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
             caution: compete::CAUTION,
             told: false,
+            ask,
         });
     }
 
@@ -2487,7 +2520,14 @@ impl Convention {
         );
     }
 
+    /// The house conventions, asking for key cards by 1430.
     pub fn sheets() -> Self {
+        Convention::sheets_with(Some(compete::asking::Scheme::KeyCards1430))
+    }
+
+    /// The house conventions, with partner answering the judgement's ask
+    /// for aces or key cards by `ask`, or with no ask.
+    pub(crate) fn sheets_with(ask: Option<compete::asking::Scheme>) -> Self {
         let mut sheets = Convention::new("Sheets");
         use bridge_deck::Suit::*;
         let max = HandValuation::MAX;
@@ -3269,7 +3309,7 @@ impl Convention {
         // with the rest, its high bids would come before the table's lower
         // ones.
         let mut sheets = sheets.most_forcing_then_highest();
-        sheets.add_judged_bids();
+        sheets.add_judged_bids(ask);
         sheets
     }
 }

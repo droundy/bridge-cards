@@ -67,6 +67,7 @@
 use super::{Auctions, Convention, Fit, Forcing, ShapeRule, StrongTwo};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
+use super::compete::asking::Scheme;
 use display_as::{format_as, HTML};
 use ShapeRule::{AtLeastAsLong, Balanced, Longer};
 
@@ -74,13 +75,25 @@ use ShapeRule::{AtLeastAsLong, Balanced, Longer};
 const OPEN: &str = "(P )*";
 
 impl Convention {
-    /// Standard American Yellow Card.
+    /// Standard American Yellow Card, asking for aces by plain Blackwood,
+    /// as its booklet does.
     pub fn sayc() -> Self {
-        standard_american("SAYC", false)
+        Convention::sayc_with(Some(Scheme::Aces))
     }
-    /// Two-over-one game force, built on the same openings as SAYC.
+    /// Two-over-one game force, built on the same openings as SAYC, asking
+    /// for key cards by 1430.
     pub fn two_over_one() -> Self {
-        standard_american("2/1", true)
+        Convention::two_over_one_with(Some(Scheme::KeyCards1430))
+    }
+    /// SAYC with partner answering the judgement's ask for aces or key
+    /// cards by `ask`, or with no ask.
+    pub(crate) fn sayc_with(ask: Option<Scheme>) -> Self {
+        standard_american("SAYC", false, ask)
+    }
+    /// 2/1 with partner answering the judgement's ask by `ask`, or with no
+    /// ask.
+    pub(crate) fn two_over_one_with(ask: Option<Scheme>) -> Self {
+        standard_american("2/1", true, ask)
     }
 }
 
@@ -214,7 +227,7 @@ fn longest(mut fit: Fit, suit: Suit, others: impl Iterator<Item = Suit>) -> Fit 
     fit
 }
 
-fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
+fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>) -> Convention {
     let mut s = Sheet(Convention::new(name), Convention::new(""));
     // The notrump structure comes first, so that a balanced hand opens 2NT
     // or 3NT rather than 2C, and rebids 2NT over 2C-2D with 22-24 rather
@@ -250,7 +263,7 @@ fn standard_american(name: &'static str, two_over_one: bool) -> Convention {
     let explore = std::mem::replace(&mut s.1, Convention::new(""));
     s.0.append(explore);
     s.add_block(|t| {
-        t.add_judged_bids();
+        t.add_judged_bids(ask);
         t.add_forced_notrump();
     });
     // These come after everything, even the judged bids, because they are

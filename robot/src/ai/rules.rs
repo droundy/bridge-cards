@@ -830,7 +830,7 @@ impl Convention {
     /// `bids`?
     fn conventional(&self, bids: &[Bid]) -> bool {
         let auction = bids_string(bids);
-        self.candidates(&auction).into_iter().any(|i| {
+        self.candidates(bids, &auction).into_iter().any(|i| {
             matches!(
                 &self.entries()[i],
                 Convention::Simple { auctions, .. } | Convention::Rule { auctions, .. }
@@ -1350,7 +1350,7 @@ impl Convention {
     ) -> Vec<(HandValuation, HandValuation, Vec<super::ShapeRule>)> {
         let auction = bids_string(bids);
         let mut ways = Vec::new();
-        for i in self.candidates(&auction) {
+        for i in self.candidates(bids, &auction) {
             match &self.entries()[i] {
                 Convention::Simple {
                     auctions, min, max, ..

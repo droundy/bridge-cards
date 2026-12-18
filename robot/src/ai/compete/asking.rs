@@ -13,7 +13,7 @@ use bridge_deck::{HandValuation, Suit};
 
 /// How partner answers an ask for aces or key cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Scheme {
+pub enum Scheme {
     /// Plain Blackwood: the four aces, in steps of none or four, one, two
     /// and three.
     Aces,
@@ -59,6 +59,30 @@ impl Scheme {
         }
     }
 
+    /// The name of the ask in this scheme.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Scheme::Aces => "Blackwood",
+            Scheme::KeyCards1430 => "Key-card Blackwood 1430",
+            Scheme::KeyCards0314 => "Key-card Blackwood 0314",
+        }
+    }
+
+    /// What answering with `step` shows, in words, with `trumps` agreed.
+    pub(crate) fn describe(self, step: usize, trumps: Suit) -> String {
+        let counts: Vec<String> = self.shown(step).iter().filter(|&&(n, _)| n <= self.cards()).map(|(n, _)| n.to_string()).collect();
+        let what = match self {
+            Scheme::Aces => "aces".to_string(),
+            _ => format!("key cards (the aces and the king of {})", trumps.name()),
+        };
+        let queen = match self.shown(step)[0].1 {
+            Some(true) => format!(", with the queen of {}", trumps.name()),
+            Some(false) => format!(", without the queen of {}", trumps.name()),
+            None => String::new(),
+        };
+        format!("Answers partner's ask: {} {what}{queen}.", counts.join(" or "))
+    }
+
     /// What `step` shows: each count of the scheme's cards that it may
     /// mean, with whether partner holds the queen of trumps, where it says.
     pub(crate) fn shown(self, step: usize) -> Vec<(u8, Option<bool>)> {
@@ -91,19 +115,6 @@ impl Scheme {
             })
             .collect()
     }
-
-    /// The count of the scheme's cards that partner's answer `step` shows,
-    /// to the seat that holds `mine`, with `trumps` as trumps: of the counts
-    /// that it may mean, the one that, with the seat's own, makes no more
-    /// than the scheme has.  `None` if more than one does, as when a hand
-    /// with no ace hears "none or four" (all four, if our side has the
-    /// strength for a slam, but the asker must judge that).
-    pub(crate) fn partner_holds(self, step: usize, mine: &HandValuation, trumps: Suit) -> Option<u8> {
-        let held = self.held(mine, trumps);
-        let mut possible = self.shown(step).into_iter().map(|(n, _)| n).filter(|&n| n + held <= self.cards());
-        let first = possible.next()?;
-        possible.next().is_none().then_some(first)
-    }
 }
 
 /// The ask for aces or key cards.
@@ -112,6 +123,26 @@ pub(crate) const ASK: Bid = Bid::NT(4);
 /// The answers to the ask, by step: the four calls above it.
 pub(crate) fn answers() -> [Bid; 4] {
     std::array::from_fn(|step| Bid::from_index(ASK.index() + 1 + step))
+}
+
+/// Five of the agreed suit `trumps`, in which the asker stops short of a
+/// slam if the answer is below it.
+pub(crate) fn sign_off(trumps: Suit) -> Bid {
+    Bid::Suit(5, trumps)
+}
+
+/// Whether the asker may place the contract in `call` after partner's
+/// answer `step`, with `trumps` agreed: in five of the suit if the answer
+/// is not above it (which it is when it is that bid, by passing), or in a
+/// small or grand slam in the suit or in notrump.
+pub(crate) fn continues(step: usize, trumps: Suit, call: Bid) -> bool {
+    let answer = answers()[step];
+    match call {
+        Bid::Suit(5, suit) => suit == trumps && call >= answer,
+        Bid::Suit(6 | 7, suit) => suit == trumps,
+        Bid::NT(6 | 7) => true,
+        _ => false,
+    }
 }
 
 /// The suit that an ask after `history` counts key cards in: the last suit
@@ -186,18 +217,29 @@ mod tests {
         }
     }
 
+    /// A deal that the judgement of the Sheets table asks on: North has
+    /// agreed spades with South and holds three key cards; South answers
+    /// two with the queen, North bids the grand slam, and South passes it.
     #[test]
-    fn the_asker_tells_the_counts_apart() {
-        let one_ace = hand("♠A432♥5432♦32♣432");
-        let two = hand("♠K432♥5432♦32♣A32");
-        let none = hand("♠5432♥5432♦32♣432");
-        // 1430's first step is one or four key cards: one, to a hand with
-        // two, as five is all there are; either, to a hand with one.
-        assert_eq!(Scheme::KeyCards1430.partner_holds(0, &two, Suit::Spades), Some(1));
-        assert_eq!(Scheme::KeyCards1430.partner_holds(0, &one_ace, Suit::Spades), None);
-        assert_eq!(Scheme::KeyCards1430.partner_holds(0, &none, Suit::Spades), None);
-        // "None or four" aces, to a hand with an ace, is none.
-        assert_eq!(Scheme::Aces.partner_holds(0, &one_ace, Suit::Spades), Some(0));
+    fn it_asks_answers_and_places() {
+        use crate::ai::{Convention, Hand};
+        let table = Convention::sheets();
+        let south: Hand = "♠KQJ8♥AJ87♦64♣K82".parse::<Cards>().unwrap().into();
+        let north: Hand = "♠A9532♥3♦AK5♣A1054".parse::<Cards>().unwrap().into();
+        let mut bids = auction("1C P 1S P 1N P 3N P 4S P");
+        for (hand, call) in [(&north, "4N"), (&south, "5S"), (&north, "7S"), (&south, "P")] {
+            assert_eq!(table.bid_for(&bids, hand), parse_call(call).unwrap(), "after {bids:?}");
+            bids.extend([parse_call(call).unwrap(), Bid::Pass]);
+        }
+        // In 2/1, whose sorted table splits the judgement's entry by bid and
+        // whose contract rules take 5C for a game, partner still answers:
+        // one key card, the ace of diamonds.
+        let two_over_one = Convention::two_over_one();
+        let partner: Hand = "♠Q95♥9♦AT6432♣KQ3".parse::<Cards>().unwrap().into();
+        assert_eq!(two_over_one.bid_for(&auction("1S P 1N P 2H P 4S P 4N P"), &partner), Bid::Suit(5, Suit::Clubs));
+        // Without the ask, the same table does not bid 4NT.
+        let without = Convention::sheets_with(None);
+        assert_ne!(without.bid_for(&auction("1C P 1S P 1N P 3N P 4S P"), &north), ASK);
     }
 
     #[test]

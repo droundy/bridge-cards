@@ -793,8 +793,6 @@ fn count_partner_as_told() {
 #[test]
 #[ignore = "bids thousands of deals for minutes"]
 fn match_told_against_dealt() {
-    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
-    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
     let tables: Vec<(BiddingSystem, Convention, Convention)> = BiddingSystem::ALL
         .into_iter()
         .map(|system| {
@@ -802,17 +800,43 @@ fn match_told_against_dealt() {
             (system, table.judging_as_told(true), (*table).clone())
         })
         .collect();
+    team_match("told", &tables);
+}
+
+/// A team match like `match_told_against_dealt`, of each system's table,
+/// whose judgement asks for aces or key cards with 4NT, against the same
+/// table with no ask.  The IMPs are the asking team's.
+#[test]
+#[ignore = "bids thousands of deals for minutes"]
+fn match_asking_against_not() {
+    let tables: Vec<(BiddingSystem, Convention, Convention)> = vec![
+        (BiddingSystem::Sheets, Convention::sheets(), Convention::sheets_with(None)),
+        (BiddingSystem::Sayc, Convention::sayc(), Convention::sayc_with(None)),
+        (BiddingSystem::TwoOverOne, Convention::two_over_one(), Convention::two_over_one_with(None)),
+    ];
+    team_match("asking", &tables);
+}
+
+/// A team match on the test deals, at most `COMPETE_DEALS` of them, of the
+/// first of each system's two `tables` against the second: at one table the
+/// first sits North and South, at the other East and West.  The IMPs are
+/// the first team's, called `name`, scored double dummy as the data give
+/// the tricks, undoubled and doubled when two or more down.  Where the
+/// auctions part is written to `SCORE_OUT`, if set.
+fn team_match(name: &str, tables: &[(BiddingSystem, Convention, Convention)]) {
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
     let started = std::time::Instant::now();
     let gains: Vec<(BiddingSystem, Option<[i32; 2]>, Option<String>)> = records
         .par_iter()
         .map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
-            let (_, told, dealt) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
-            let bid = |told_side: Seat| {
+            let (_, first, second) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
+            let bid = |first_side: Seat| {
                 let mut bids: Vec<Bid> = Vec::new();
                 while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
                     let seat = dealer + bids.len();
-                    let by = if seat == told_side || seat == told_side + 2 { told } else { dealt };
+                    let by = if seat == first_side || seat == first_side + 2 { first } else { second };
                     bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
                 }
                 bids
@@ -820,25 +844,25 @@ fn match_told_against_dealt() {
             let (one, other) = (bid(Seat::South), bid(Seat::West));
             let gain = (one != other).then(|| [false, true].map(|penalised| imps(our_score(record, &one, dealer, Seat::South, penalised) - our_score(record, &other, dealer, Seat::South, penalised))));
             // Where the two auctions part: the same calls before, and the
-            // seat that calls next is judged as told at one table and with
-            // dealt partners at the other.
+            // seat that calls next bids by the first table at one table and by
+            // the second at the other.
             let parted = gain.map(|g| {
                 let at = one.iter().zip(&other).take_while(|(a, b)| a == b).count();
                 let seat = dealer + at;
-                let (told_calls, dealt_calls) = if seat == Seat::South || seat == Seat::North { (&one, &other) } else { (&other, &one) };
+                let (first_calls, second_calls) = if seat == Seat::South || seat == Seat::North { (&one, &other) } else { (&other, &one) };
                 format!(
                     "{}\t{:?}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     record.seed,
                     record.system,
                     crate::ai::bids_string(&one[..at]).trim(),
-                    told_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
-                    dealt_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
+                    first_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
+                    second_calls.get(at).map_or("-".to_string(), |b| crate::ai::bids_string(&[*b]).trim().to_string()),
                     g[0],
                     g[1],
                     hands[seat],
                     hands[seat + 2],
-                    crate::ai::bids_string(told_calls).trim(),
-                    crate::ai::bids_string(dealt_calls).trim(),
+                    crate::ai::bids_string(first_calls).trim(),
+                    crate::ai::bids_string(second_calls).trim(),
                     (0..4).map(|i| format!("{}", hands[dealer + i])).collect::<Vec<_>>().join(" "),
                 )
             });
@@ -850,13 +874,13 @@ fn match_told_against_dealt() {
         std::fs::write(path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
     }
     let gains: Vec<(BiddingSystem, Option<[i32; 2]>)> = gains.into_iter().map(|(s, g, _)| (s, g)).collect();
-    let report = |name: &str, of: &[Option<[i32; 2]>]| {
+    let report = |system: &str, of: &[Option<[i32; 2]>]| {
         for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
             // A deal whose auctions agree gains nothing.
             let gained: Vec<f64> = of.iter().map(|g| g.map_or(0.0, |g| f64::from(g[k]))).collect();
             let (mean, error) = crate::ai::fitting::mean_and_error(&gained);
             println!(
-                "{name}: {} deals in {:.0} s, scored {scoring}: {} auctions differ; the told team gains {mean:+.4} IMPs a deal (standard error {error:.4})",
+                "{system}: {} deals in {:.0} s, scored {scoring}: {} auctions differ; the {name} team gains {mean:+.4} IMPs a deal (standard error {error:.4})",
                 of.len(),
                 started.elapsed().as_secs_f64(),
                 of.iter().flatten().count(),
