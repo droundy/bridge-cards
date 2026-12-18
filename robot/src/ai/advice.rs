@@ -277,10 +277,7 @@ impl Convention {
 
     /// The bounds that the meaning of a call in a table states of the hand
     /// that made it.  `self` must be a meaning as `refine` gives it from a
-    /// table: a forced bid is then already reduced by what partner
-    /// and the bidder have shown, so the robot makes it only with a hand that
-    /// satisfies them, as for the other kinds of meaning.  A bid that shows
-    /// nothing, such as a slam ask, states nothing.
+    /// table.  A bid that shows nothing, such as a slam ask, states nothing.
     fn stated(&self) -> Option<(HandValuation, HandValuation)> {
         match self {
             Convention::Simple { .. }

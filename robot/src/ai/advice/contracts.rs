@@ -130,8 +130,7 @@ pub(super) fn together(hand: &HandValuation, partner: &Shown) -> Option<Text> {
 
 /// Is the partnership likely to have the trumps `contract` needs?  Partner
 /// is expected to have what they have shown in a suit, or an even share of
-/// their other cards in a suit they have said nothing about, which is what
-/// `adjust_for_earlier_bids` assumes too.
+/// their other cards in a suit they have said nothing about.
 fn likely_fit(contract: &Contract, hand: &HandValuation, partner: &Shown) -> bool {
     let suit = match contract.bid {
         Bid::Suit(_, suit) => suit,
