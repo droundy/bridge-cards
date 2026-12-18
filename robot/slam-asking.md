@@ -77,6 +77,24 @@ system, with the answers in a scheme that each system chooses.
   answer; 5NT for kings; asking in uncontested SAYC and 2/1 auctions, where
   the rules' Blackwood still decides (step 5).
 
+## Measured (December 18, 2026)
+
+`match_asking_against_not` on the 20,000 test deals of the slam data
+(`TRICKS_DATA=target/slam-dd/dd-80k.jsonl`), each table against itself
+without the ask: 85 auctions differ, and the asking team gains +0.0076 IMPs a
+deal undoubled (standard error 0.0033) and +0.0044 doubled when two or more
+down (0.0033); Sheets +0.003, SAYC +0.010, 2/1 +0.009. Of the 85:
+
+- 24 ask over the opponents' game and stop in five of our suit where the
+  other team passed it out at four: +158 IMPs.
+- 28 reach the same small slam: 0.
+- 3 bid a grand slam where the other team bid six: −42.
+- The rest are a few deals each.
+
+The ask is rare because the judgement decides little of a slam auction:
+in Sheets the table's entries do, and in uncontested SAYC and 2/1 auctions
+the contract rules do, with their own Blackwood (step 5).
+
 ## Steps
 
 1. Schemes, answers and the agreed suit (`compete/asking.rs`), with tests.
