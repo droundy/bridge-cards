@@ -468,10 +468,7 @@ impl Shown {
     /// promised, long or suit high card points too, as the contract rules do.
     fn range(&self, m: Measure) -> (u8, u8) {
         match m {
-            Measure::Hcp => (
-                most_points(&self.min).0,
-                Suit::ALL.into_iter().fold(self.max.hcp.min(self.max.lhcp).min(self.max.shcp2 / 2), |most, suit| most.min(self.max.shcp_in[suit])),
-            ),
+            Measure::Hcp => (most_points(&self.min).0, Measure::POINTS.iter().map(|m| m.of(&self.max)).min().expect("seven counts")),
             _ => (m.of(&self.min), m.of(&self.max)),
         }
     }
@@ -737,6 +734,18 @@ pub(super) enum Measure {
 }
 
 impl Measure {
+    /// The ways of counting the strength of the whole hand, plain high card
+    /// points first and the suits from spades down.
+    const POINTS: [Measure; 7] = [
+        Measure::Hcp,
+        Measure::Lhcp,
+        Measure::Shcp,
+        Measure::ShcpIn(Suit::Spades),
+        Measure::ShcpIn(Suit::Hearts),
+        Measure::ShcpIn(Suit::Diamonds),
+        Measure::ShcpIn(Suit::Clubs),
+    ];
+
     /// Every measure, in the order the advice mentions them.
     fn all() -> impl Iterator<Item = Measure> {
         let suits = || Suit::ALL.iter().rev().copied();
@@ -843,7 +852,7 @@ impl Measure {
     }
     /// Is this one of the ways of counting the strength of the whole hand?
     fn is_points(self) -> bool {
-        matches!(self, Measure::Hcp | Measure::Lhcp | Measure::Shcp | Measure::ShcpIn(_))
+        Measure::POINTS.contains(&self)
     }
     /// How much one card or point of this measure counts when looking for
     /// the bid that the hand comes closest to.
@@ -1213,19 +1222,17 @@ fn people_text(situation: &compete::Situation, hand: &super::Hand, call: Bid) ->
     let strain = trump(call);
     let noun = own_count_noun(strain);
     let signed = |x: f64| if x < 0.0 { format!("−{}", half_points(-x)) } else { format!("+{}", half_points(x)) };
-    let slam = compete::is_slam(call);
     let mut text = Text::from("Counting as a player can at the table, partner as the middle of what partner has shown: your")
         + count(halves(parts.own), noun)
         + format!(", partner's about {} high card points", half_points(parts.partner));
     if let Some(suit) = strain {
-        let beyond = f64::from(parts.partner_trumps.saturating_sub(2));
-        let short = 6u8.saturating_sub(parts.fit);
-        let (each, rate) = if slam { ("½", 0.5) } else { ("1", 1.0) };
-        if beyond > 0.0 {
-            text += format!(", {} for partner's {} {}, {each} for each beyond two", signed(rate * beyond), parts.partner_trumps, suit.name());
+        let beyond = parts.partner_trumps.saturating_sub(2);
+        if parts.beyond_two != 0.0 {
+            let each = half_points(parts.beyond_two / f64::from(beyond));
+            text += format!(", {} for partner's {} {}, {each} for each beyond two", signed(parts.beyond_two), parts.partner_trumps, suit.name());
         }
-        if !slam && short > 0 {
-            text += format!(", −{} as the fit is {short} short of six", 2 * short);
+        if parts.short_of_six != 0.0 {
+            text += format!(", {} as the fit is {} short of six", signed(-parts.short_of_six), 6u8.saturating_sub(parts.fit));
         }
     }
     if parts.short != 0.0 {
@@ -1294,15 +1301,12 @@ fn partner_holds(situation: &compete::Situation, hand: &super::Hand, call: Bid) 
     text + "."
 }
 
-/// The most points that `least` promises in any count, and that count: plain
-/// high card points where two promise as many.
+/// The most points that `least` promises in any count, and that count: the
+/// first of [`Measure::POINTS`] where two promise as many.
 fn most_points(least: &HandValuation) -> (u8, Measure) {
-    let in_suits = Suit::ALL.into_iter().rev().map(Measure::ShcpIn);
-    in_suits
-        .chain([Measure::Shcp, Measure::Lhcp, Measure::Hcp])
-        .map(|count| (count.of(least), count))
-        .max_by_key(|&(points, _)| points)
-        .expect("seven counts")
+    let most = Measure::POINTS.iter().map(|m| m.of(least)).max().expect("seven counts");
+    let count = Measure::POINTS.into_iter().find(|m| m.of(least) == most).expect("the most");
+    (most, count)
 }
 
 /// A count to the nearest half point, as "25" or "25½".
@@ -1459,11 +1463,7 @@ impl Need {
 /// Where the hand sits in the range of the first point count the bounds
 /// limit on both sides, when it is near one end.
 fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation) -> Option<Text> {
-    let in_suits = Suit::ALL.into_iter().rev().map(Measure::ShcpIn);
-    let m = [Measure::Hcp, Measure::Lhcp, Measure::Shcp]
-        .into_iter()
-        .chain(in_suits)
-        .find(|m| m.of(min) > 0 && m.of(max) < m.limit())?;
+    let m = Measure::POINTS.into_iter().find(|m| m.of(min) > 0 && m.of(max) < m.limit())?;
     let (lo, hi, have) = (m.of(min), m.of(max), m.of(hand));
     let third = hi.saturating_sub(lo) / 3;
     let end = if have <= lo + third {

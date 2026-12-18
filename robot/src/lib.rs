@@ -884,11 +884,10 @@ impl PlayableHand {
         self.hand + self.played_already
     }
     pub fn hcp(&self) -> usize {
-        (self.hand + self.played_already).high_card_points()
+        self.cards().high_card_points()
     }
     pub fn lhcp(&self) -> usize {
-        (self.hand + self.played_already).high_card_points()
-            + (self.hand + self.played_already).long_card_points()
+        self.cards().high_card_points() + self.cards().long_card_points()
     }
 }
 

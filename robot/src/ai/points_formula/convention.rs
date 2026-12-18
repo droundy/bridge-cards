@@ -417,7 +417,7 @@ fn first(n: usize) -> u64 {
 /// What one hand holds that may bear on slam, by name: its points and
 /// trumps first, then the rest.  In notrump the side suits are all four.
 fn hand_features(hand: &HandValuation, trumps: Option<Suit>) -> Vec<(&'static str, f64)> {
-    let side = || Suit::ALL.into_iter().filter(move |&s| Some(s) != trumps);
+    let side = || side_suits(trumps);
     let sum = |f: &dyn Fn(Suit) -> u8| f64::from(side().map(f).sum::<u8>());
     let of_trumps = |f: &dyn Fn(Suit) -> u8| f64::from(trumps.map_or(0, f));
     vec![
@@ -442,7 +442,7 @@ const HAND: usize = 13;
 
 /// What the two hands hold together that neither holds alone.
 fn joint_features(a: &HandValuation, b: &HandValuation, trumps: Option<Suit>) -> Vec<(&'static str, f64)> {
-    let side = || Suit::ALL.into_iter().filter(move |&s| Some(s) != trumps);
+    let side = || side_suits(trumps);
     let flag = |x: bool| if x { 1.0 } else { 0.0 };
     let keys = trumps.map_or(4 - (a.aces + b.aces).min(4), |t| 5 - (a.keycards[t] + b.keycards[t]).min(5));
     let uncontrolled = side().filter(|&s| a.first_round_control[s] + b.first_round_control[s] == 0).count();

@@ -19,8 +19,8 @@ for each trump you hold fewer than four, and never below 0.</p>
 <ul>
 <li>my SHCP in the trump suit,</li>
 <li>+ partner's high card points,</li>
-<li>+1 for each of partner's trumps beyond three,</li>
-<li>−2 for each trump our two hands hold fewer than six,</li>
+<li>+[% number(WEIGHTS[0][Part::PartnerTrumps as usize]) %] for each of partner's trumps beyond three,</li>
+<li>−[% off(&WEIGHTS, 0, Part::ShortFit) %] for each trump our two hands hold fewer than six,</li>
 <li>+ a short suit that partner has shown, as by a splinter: 3 for at most one card, or 4½
 for a known void, each less 1 for each of partner's trumps fewer than four.</li>
 </ul>
@@ -35,9 +35,9 @@ shown and add [% number(self.sheet.unshown) %].</p>
 <h[% self.level + 1 %]>When they declare a suit</h[% self.level + 1 %]>
 <ul>
 <li>their points are 40 less our high card points,</li>
-<li>−1 for each trump of a stack: half the difference between my trumps in their suit
+<li>−[% off(&WEIGHTS, 2, Part::Stack) %] for each trump of a stack: half the difference between my trumps in their suit
 and partner's, rounded down (4 opposite 2 is 1, 5 opposite 1 is 2, 3 opposite 2 is none),</li>
-<li>−2 for each trump their two hands hold fewer than six.</li>
+<li>−[% off(&WEIGHTS, 2, Part::ShortFit) %] for each trump their two hands hold fewer than six.</li>
 </ul>
 <h[% self.level + 1 %]>When they declare notrump</h[% self.level + 1 %]>
 <ul>
@@ -92,9 +92,9 @@ cash two tricks at once against a small slam, or one against a grand: count thos
 cannot stop with anything partner's calls allow, taking partner to have no void that has not
 been shown. Then count as above for a suit or notrump, and:</p>
 <ul>
-<li>at a suit, −½ for each point of an honour of partner's that is not protected outside
+<li>at a suit, −[% off(&SLAM_WEIGHTS, 0, Part::PartnerUnprotected) %] for each point of an honour of partner's that is not protected outside
 trumps, as for your own,</li>
-<li>−1½ for each side suit in which neither hand holds the ace or a void (at notrump, −1 for
+<li>−[% off(&SLAM_WEIGHTS, 0, Part::Uncontrolled) %] for each side suit in which neither hand holds the ace or a void (at notrump, −[% off(&SLAM_WEIGHTS, 1, Part::Uncontrolled) %] for
 each suit in which neither holds the ace).</li>
 </ul>
 <p>Count partner's short suit only where it has been shown, and count a suit as uncontrolled
@@ -140,10 +140,10 @@ contract makes when partner is counted that way.</p>
 <ul>
 <li>my SHCP in the trump suit, as above,</li>
 <li>+ the middle of partner's high card points,</li>
-<li>+[% number(people.trump) %] for each trump that partner has shown beyond two (count
+<li>+[% number(SHAPE[0].trump) %] for each trump that partner has shown beyond two (count
 partner's trumps as the most likely number: five for a five-card suit, four for a raise
 that shows four, and so on),</li>
-<li>−[% number(people.short_of_six) %] for each trump that our fit is short of six,</li>
+<li>−[% number(SHAPE[0].short_of_six) %] for each trump that our fit is short of six,</li>
 <li>+ a short suit that partner has shown, as above.</li>
 </ul>
 <h[% self.level + 1 %]>When we declare notrump</h[% self.level + 1 %]>
@@ -156,8 +156,8 @@ that shows four, and so on),</li>
 <ul>
 <li>their points are 40 less our high card points,</li>
 <li>−1 for each trump of a stack, as above,</li>
-<li>+[% number(people.trump) %] for each trump beyond two in the hand of theirs that has shown
-more of them (at least half their trumps), −[% number(people.short_of_six) %] for each that
+<li>+[% number(SHAPE[1].trump) %] for each trump beyond two in the hand of theirs that has shown
+more of them (at least half their trumps), −[% number(SHAPE[1].short_of_six) %] for each that
 their fit is short of six.</li>
 </ul>
 <h[% self.level + 1 %]>When they declare notrump</h[% self.level + 1 %]>
@@ -178,15 +178,15 @@ their fit is short of six.</li>
 </tbody>
 </table>
 [% } %]
-<p>For a slam, count our side as for a suit or notrump, but with [% number(people.slam_trump) %]
+<p>For a slam, count our side as for a suit or notrump, but with [% number(SLAM_TRUMP) %]
 for each of partner's trumps beyond two and nothing off for a fit short of six; then
-−[% number(people.missing) %] if a first-round control may be missing (at a suit, the ace of
+−[% number(MISSING_CONTROL[1]) %] if a first-round control may be missing (at a suit, the ace of
 trumps, or a side suit with no ace or void in either hand), and at notrump
-−[% number(people.missing) %] for each suit with no ace. An ace you lack that partner has not
-shown is partner's about as often as partner's points less [% number(people.ace_base) %] over the
-points you lack less [% number(3.0 * people.ace_base) %]: with 16, you lack 24, and opposite about
-15, partner holds a given ace (15 − [% number(people.ace_base) %]) / (24 −
-[% number(3.0 * people.ace_base) %]) = 4 times in 5. Take off the chance that some control is
+−[% number(MISSING_CONTROL[1]) %] for each suit with no ace. An ace you lack that partner has not
+shown is partner's about as often as partner's points less [% number(ACE_BASE) %] over the
+points you lack less [% number(3.0 * ACE_BASE) %]: with 16, you lack 24, and opposite about
+15, partner holds a given ace (15 − [% number(ACE_BASE) %]) / (24 −
+[% number(3.0 * ACE_BASE) %]) = 4 times in 5. Take off the chance that some control is
 missing, to the half point.</p>
 <table class="thresholds">
 <thead>

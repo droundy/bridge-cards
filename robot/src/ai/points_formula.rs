@@ -586,6 +586,11 @@ fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usiz
     Some(normal((points - line) / width))
 }
 
+/// What real play adds to a line at `fit` trumps (`None` at notrump).
+fn real_play(fit: Option<usize>) -> f64 {
+    if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP }
+}
+
 /// The line and the width in `table` of a contract of `tricks` tricks with
 /// `fit` trumps (`None` at notrump), and the points that real play costs,
 /// or `None` for no tricks or a contract above the five (at notrump, above
@@ -593,7 +598,7 @@ fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usiz
 /// lowest two.
 fn line<const S: usize, const N: usize>(table: &Table<S, N>, ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64, f64)> {
     let (lines, width) = table.column(ours, fit);
-    let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
+    let real = real_play(fit);
     let line = match tricks.checked_sub(FEWEST_TRICKS) {
         Some(above) => *lines.get(above)?,
         None if tricks > 0 => lines[0] - (FEWEST_TRICKS - tricks) as f64 * (lines[1] - lines[0]),

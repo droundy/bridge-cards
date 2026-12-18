@@ -568,6 +568,8 @@ impl Situation {
             .filter(|&&call| call != Bid::Pass && !is_slam(call) && self.long_enough(mine, call))
             .map(|&call| Weighed::new(call, call))
             .collect();
+        // Which bids invite, as partner makes of them what it will.
+        let invites: Vec<bool> = bids.iter().map(|w| invitation.is_some() && self.invites(w.call)).collect();
         let losers = self.standing_losers(mine);
         for &partner in partners {
             let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
@@ -580,11 +582,16 @@ impl Situation {
                 // Partner's contract is counted the same as our bids in its strain.
                 by_strain[trump(standing).map_or(4, |suit| suit as usize)] = Some(standing_count);
             }
-            let accepting = std::cell::OnceCell::new();
-            for w in &mut bids {
+            // An invitation is what partner makes of it: the game, or the
+            // raise itself.  Partner told is weighed apart, below.
+            let accepted = match partner {
+                Opposite::Dealt(dealt) => invitation.filter(|i| i.accepts(dealt)).map(|i| i.game),
+                Opposite::Told(_) => None,
+            };
+            for (w, &invites) in bids.iter_mut().zip(&invites) {
                 let strain = trump(w.call);
                 let our_fit = partner.fit(mine, strain, true);
-                if let (Opposite::Told(told), Some(invitation)) = (partner, invitation.filter(|_| self.invites(w.call))) {
+                if let (Opposite::Told(told), Some(invitation), true) = (partner, invitation, invites) {
                     // Partner told goes on to game with the upper half of
                     // its range and stops with the lower, each counted at
                     // its middle.
@@ -596,9 +603,7 @@ impl Situation {
                     continue;
                 }
                 let count = *by_strain[strain.map_or(4, |suit| suit as usize)].get_or_insert_with(|| self.counted(mine, partner, strain, true, without));
-                // An invitation is what partner makes of it: the game, or
-                // the raise itself.
-                let end = if self.invites(w.call) { accepting.get_or_init(|| invitation.filter(|i| partner.accepts(i))).map_or(w.call, |i| i.game) } else { w.call };
+                let end = if invites { accepted.unwrap_or(w.call) } else { w.call };
                 let (chance, gain) = self.gain_with(&mut worked.gains, end, doubling, (our_fit, count), standing_key, passed);
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
             }
@@ -630,7 +635,7 @@ impl Situation {
         let (fit, count, slam) = self.standing_counts(mine, partner, without);
         let standing_key = key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32);
         let value = worked.entry(standing_key).or_insert_with(|| {
-            let chances = standing_chances(self.told, self.ours, fit, count, slam, losers);
+            let chances = self.standing_chances(self.ours, fit, count, slam, losers);
             let passed = self.standing_outcomes(doubling, &chances);
             // Most outcomes of a contract have no chance at all, as the
             // sheet's chances reach 0% and 100% eight points either side of a
@@ -654,7 +659,7 @@ impl Situation {
     ) -> (f64, f64) {
         *worked
             .entry(call_key(contract) << 56 | key(fit, count) << 40 | standing_key)
-            .or_insert_with(|| self.gain_over_passing(contract, doubling, &game_chances(self.told, true, fit, count), passed))
+            .or_insert_with(|| self.gain_over_passing(contract, doubling, &self.game_chances(true, fit, count), passed))
     }
 
     /// The declaring side's count up to game of a contract in `strain`, ours
@@ -779,7 +784,7 @@ impl Situation {
                 .collect();
             slams.retain(|w| {
                 let tricks = w.call.level().unwrap() + 6;
-                let chance = |&(fit, count): &(Option<usize>, f64)| slam_chance(self.told, true, fit, tricks, count);
+                let chance = |&(fit, count): &(Option<usize>, f64)| self.slam_chance(true, fit, tricks, count);
                 share * counts.iter().map(chance).sum::<f64>() >= SLAM_HOPE
             });
             if slams.is_empty() {
@@ -788,7 +793,7 @@ impl Situation {
             slams.sort_by_key(|w| w.call);
             for (&partner, &(our_fit, slam)) in partners.iter().zip(&counts) {
                 let count = self.counted(mine, partner, strain, true, without);
-                let chances = trick_chances(self.told, true, our_fit, count, slam, losers);
+                let chances = self.trick_chances(true, our_fit, count, slam, losers);
                 let (standing_key, _, (_, passed)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
                 // What the contract below the slams in this strain gains over
                 // passing, and its outcomes; each slam gains over the one
@@ -838,7 +843,7 @@ impl Situation {
         let doubling = self.opponents_have_shown_strength();
         for &bidder in partners {
             let count = self.counted(mine, bidder, strain, true, None);
-            let chances = game_chances(self.told, true, bidder.fit(mine, strain, true), count);
+            let chances = self.game_chances(true, bidder.fit(mine, strain, true), count);
             let passed = competing_outcomes(standing, doubling, &chances);
             let stands = made(&passed, standing);
             pass.add(share, stands, -self.caution * (1.0 - stands), count);
@@ -1002,6 +1007,13 @@ impl Situation {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
     }
 
+    /// [`Situation::making`], with, for a game, the hands that go past it to
+    /// a slam in its strain, which would have bid the game too.
+    fn making_or_beyond(&self, call: Bid) -> impl Iterator<Item = &HandValuation> {
+        let makes = move |c: Bid| c == call || (is_game(call) && is_slam(c) && trump(c) == trump(call));
+        self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| makes(c)).map(|(seat, _)| seat)
+    }
+
     /// The IMPs charged against a contract of ours that goes down.
     pub(crate) fn caution(&self) -> f64 {
         self.caution
@@ -1025,14 +1037,10 @@ impl Situation {
         if call == Bid::Pass || is_slam(call) || !matches!(self.kind, Kind::Compete { .. }) || !self.calls.contains(&call) {
             return None;
         }
-        let hcp: Vec<u8> = self.making(call).map(|seat| seat.hcp).collect();
-        let (mut least, mut most) = (*hcp.iter().min()?, *hcp.iter().max()?);
         // The hands that go past a game to a slam in its strain would have
         // bid the game too, so they take nothing from what it shows.
-        if is_game(call) {
-            let beyond = self.public().seats.iter().zip(self.chosen()).filter(|&(_, &c)| is_slam(c) && trump(c) == trump(call));
-            most = beyond.map(|(seat, _)| seat.hcp).fold(most, u8::max);
-        }
+        let mut least = self.making(call).map(|seat| seat.hcp).min()?;
+        let mut most = self.making_or_beyond(call).map(|seat| seat.hcp).max()?;
         if self.forced && !is_game(call) {
             // Every hand that comes to the last resort makes one of them, so
             // a hand weaker or stronger than any in the deals makes the bid
@@ -1078,7 +1086,7 @@ impl Situation {
     /// probable range is what told partner and people read the bid as.
     fn probable(&self, call: Bid) -> Option<(u8, u8)> {
         let (least, most) = self.band(call)?;
-        let (mean, sd) = self.points(call)?;
+        let (mean, sd) = self.points_of(call);
         let point = |x: f64| (x.round().clamp(0.0, 40.0) as u8).clamp(least, most);
         Some((point(mean - sd), point(mean + sd)))
     }
@@ -1089,12 +1097,17 @@ impl Situation {
     /// the hands that go past it to a slam in its strain.
     pub(crate) fn points(&self, call: Bid) -> Option<(f64, f64)> {
         self.band(call)?;
-        let beyond = |c: Bid| is_game(call) && is_slam(c) && trump(c) == trump(call);
-        let hcp: Vec<f64> = self.public().seats.iter().zip(self.chosen()).filter(|&(_, &c)| c == call || beyond(c)).map(|(seat, _)| f64::from(seat.hcp)).collect();
-        let n = hcp.len() as f64;
-        let mean = hcp.iter().sum::<f64>() / n;
-        let sd = (hcp.iter().map(|h| (h - mean).powi(2)).sum::<f64>() / n).sqrt();
-        Some((mean, sd))
+        Some(self.points_of(call))
+    }
+
+    /// [`Situation::points`] of a call that shows a band.
+    fn points_of(&self, call: Bid) -> (f64, f64) {
+        let (n, sum, squares) = self.making_or_beyond(call).fold((0.0, 0.0, 0.0), |(n, sum, squares), seat| {
+            let hcp = f64::from(seat.hcp);
+            (n + 1.0, sum + hcp, squares + hcp * hcp)
+        });
+        let mean = sum / n;
+        (mean, (squares / n - mean * mean).max(0.0).sqrt())
     }
 
     /// What a call of `call` probably shows: [`Situation::bounds`], but with
@@ -1193,7 +1206,8 @@ impl Situation {
     /// `hand`: those without which it would make another call, with that
     /// call.
     pub(crate) fn deciding(&self, hand: &Hand, chosen: Bid) -> Vec<(Part, Bid)> {
-        if matches!(self.kind, Kind::Respond { .. }) {
+        // The count for people has no parts to leave out.
+        if matches!(self.kind, Kind::Respond { .. }) || self.told {
             return Vec::new();
         }
         let mut worked = Worked::default();
@@ -1206,6 +1220,60 @@ impl Situation {
                 })
                 .collect()
         })
+    }
+
+    /// The chances that the declaring side, with `fit` trumps, takes at least
+    /// none to thirteen tricks and one more, when a contract beyond what the
+    /// count up to game says ([`most_counted`]) is in question: those that it
+    /// counts by it, from `count`, and above them by the count for slams, from
+    /// `slam`; no chance of a slam that has fewer tricks to spare than the
+    /// quick `losers`.
+    fn trick_chances(&self, ours: bool, fit: Option<usize>, count: f64, slam: f64, losers: usize) -> Vec<f64> {
+        let most = most_counted(fit.is_some());
+        let mut least_so_far: f64 = 1.0;
+        (0..=14)
+            .map(|tricks| {
+                let chance = match tricks {
+                    0 => 1.0,
+                    14 => 0.0,
+                    t if too_many_losers(t, losers) => 0.0,
+                    t if t <= most => self.game_chance(ours, fit, t, count).unwrap_or(0.0),
+                    t => self.slam_chance(ours, fit, t, slam),
+                };
+                // The two counts need not agree, but no more tricks are likelier
+                // than fewer.
+                least_so_far = least_so_far.min(chance);
+                least_so_far
+            })
+            .collect()
+    }
+
+    /// The chances of the tricks of the contract that passing leaves, from what
+    /// [`Situation::standing_counts`] gives of it.
+    fn standing_chances(&self, ours: bool, fit: Option<usize>, count: f64, slam: Option<f64>, losers: usize) -> Vec<f64> {
+        match slam {
+            Some(slam) => self.trick_chances(ours, fit, count, slam, losers),
+            None => self.game_chances(ours, fit, count),
+        }
+    }
+
+    /// [`at_least`] by the count up to game, `count`: the whole count's, or
+    /// for partner told the count for people's.
+    fn game_chances(&self, ours: bool, fit: Option<usize>, count: f64) -> Vec<f64> {
+        at_least(fit, |t| self.game_chance(ours, fit, t, count))
+    }
+
+    /// The chance of `tricks` tricks by the count up to game, `count`: as the
+    /// sheet gives it for the whole count, or for partner told by the lines of
+    /// the count for people.
+    fn game_chance(&self, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
+        if self.told { people_chance(ours, fit, tricks, count) } else { chance_at(Counting::Whole, Play::Real, ours, fit, tricks, count) }
+    }
+
+    /// The chance of a slam of `tricks` tricks by the count for slams, `count`:
+    /// the robot's, or for partner told the count for people's.
+    fn slam_chance(&self, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> f64 {
+        if self.told { people_chance(ours, fit, tricks, count) } else { slam_chance_at(Play::Real, ours, fit, tricks, count) }.unwrap_or(0.0)
     }
 
     /// Whether either opponent's calls have shown any strength: a least
@@ -1317,60 +1385,6 @@ fn fit_of(mine: &HandValuation, partner: &HandValuation, strain: Option<Suit>, o
     })
 }
 
-/// The chances that the declaring side, with `fit` trumps, takes at least
-/// none to thirteen tricks and one more, when a contract beyond what the
-/// count up to game says ([`most_counted`]) is in question: those that it
-/// counts by it, from `count`, and above them by the count for slams, from
-/// `slam`; no chance of a slam that has fewer tricks to spare than the
-/// quick `losers`.
-fn trick_chances(told: bool, ours: bool, fit: Option<usize>, count: f64, slam: f64, losers: usize) -> Vec<f64> {
-    let most = most_counted(fit.is_some());
-    let mut least_so_far: f64 = 1.0;
-    (0..=14)
-        .map(|tricks| {
-            let chance = match tricks {
-                0 => 1.0,
-                14 => 0.0,
-                t if too_many_losers(t, losers) => 0.0,
-                t if t <= most => game_chance(told, ours, fit, t, count).unwrap_or(0.0),
-                t => slam_chance(told, ours, fit, t, slam),
-            };
-            // The two counts need not agree, but no more tricks are likelier
-            // than fewer.
-            least_so_far = least_so_far.min(chance);
-            least_so_far
-        })
-        .collect()
-}
-
-/// The chances of the tricks of the contract that passing leaves, from what
-/// [`Situation::standing_counts`] gives of it.
-fn standing_chances(told: bool, ours: bool, fit: Option<usize>, count: f64, slam: Option<f64>, losers: usize) -> Vec<f64> {
-    match slam {
-        Some(slam) => trick_chances(told, ours, fit, count, slam, losers),
-        None => game_chances(told, ours, fit, count),
-    }
-}
-
-/// [`at_least`] by the count up to game, `count`: the whole count's, or
-/// if `told` the count for people's.
-fn game_chances(told: bool, ours: bool, fit: Option<usize>, count: f64) -> Vec<f64> {
-    at_least(fit, |t| game_chance(told, ours, fit, t, count))
-}
-
-/// The chance of `tricks` tricks by the count up to game, `count`: as the
-/// sheet gives it for the whole count, or if `told` by the lines of the
-/// count for people.
-fn game_chance(told: bool, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
-    if told { people_chance(ours, fit, tricks, count) } else { chance_at(Counting::Whole, Play::Real, ours, fit, tricks, count) }
-}
-
-/// The chance of a slam of `tricks` tricks by the count for slams, `count`:
-/// the robot's, or if `told` the count for people's.
-fn slam_chance(told: bool, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> f64 {
-    if told { people_chance(ours, fit, tricks, count) } else { slam_chance_at(Play::Real, ours, fit, tricks, count) }.unwrap_or(0.0)
-}
-
 /// Partner, as the judgement weighs it: one of partner's hands dealt to fit
 /// the calls, or partner as the calls have told it.
 #[derive(Clone, Copy, Debug)]
@@ -1402,16 +1416,6 @@ impl Opposite<'_> {
         match self {
             Opposite::Dealt(partner) => f64::from(partner.length[suit]),
             Opposite::Told(told) => told.length[suit as usize],
-        }
-    }
-
-    /// Whether partner goes on to game after `invitation`: a dealt hand by
-    /// its rule, and partner told only with the upper half of its range,
-    /// which [`Situation::weigh_over`] weighs apart.
-    fn accepts(self, invitation: &Invitation) -> bool {
-        match self {
-            Opposite::Dealt(partner) => invitation.accepts(partner),
-            Opposite::Told(_) => false,
         }
     }
 }

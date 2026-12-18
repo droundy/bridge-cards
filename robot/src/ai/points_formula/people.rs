@@ -13,57 +13,32 @@
 //! fitted to the deals at which the judgement bids ([`TOLD`]), and slams,
 //! at the lines of 31½ and 35½ points at a suit and 30 and 34 at notrump.
 
-use super::{density, normal, own_count, short_halves, stack, Table, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT};
+use super::{density, normal, own_count, real_play, short_halves, stack, Table};
 use bridge_deck::{HandValuation, Suit};
 
-/// What a hand's calls have shown of its points, in high-card points: the
-/// ranges of every count that they bound, each taken 1 lower if it is in
-/// long or suit high card points, as the count for slams found
-/// (`robot/slam-model.md`), and put together.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Range {
-    /// At least the first and at most the second.
-    Between(f64, f64),
-    /// At least this, with no most.
-    AtLeast(f64),
-    /// At most this, with no least.
-    AtMost(f64),
-    /// Nothing.
-    Nothing,
-}
+/// The least and the most points of a hand: none and all 37 where nothing
+/// is shown.
+const ANY_POINTS: (f64, f64) = (0.0, 37.0);
 
-impl Range {
-    /// What the bounds `(min, max)` of a hand's calls show of its points.
-    pub(crate) fn of((min, max): &(HandValuation, HandValuation)) -> Range {
-        let most = HandValuation::MAX;
-        // Each count's least, most, most possible, and how far it reads
-        // above high-card points.
-        let mut counts = vec![
-            (f64::from(min.hcp), f64::from(max.hcp), f64::from(most.hcp), 0.0),
-            (f64::from(min.lhcp), f64::from(max.lhcp), f64::from(most.lhcp), 1.0),
-            (min.shcp(), max.shcp(), most.shcp(), 1.0),
-        ];
-        counts.extend(Suit::ALL.map(|suit| (f64::from(min.shcp_in[suit]), f64::from(max.shcp_in[suit]), f64::from(most.shcp_in[suit]), 1.0)));
-        let least = counts.iter().filter(|c| c.0 > 0.0).map(|&(lo, _, _, shift)| (lo - shift).max(0.0)).reduce(f64::max);
-        let most = counts.iter().filter(|c| c.1 < c.2).map(|&(_, hi, _, shift)| (hi - shift).max(0.0)).reduce(f64::min);
-        match (least, most) {
-            (Some(lo), Some(hi)) => Range::Between(lo, hi.max(lo)),
-            (Some(lo), None) => Range::AtLeast(lo),
-            (None, Some(hi)) => Range::AtMost(hi),
-            (None, None) => Range::Nothing,
-        }
-    }
-
-    /// The least and the most points, with none and all 37 where nothing
-    /// is shown.
-    fn bounds(self) -> (f64, f64) {
-        match self {
-            Range::Between(lo, hi) => (lo, hi),
-            Range::AtLeast(lo) => (lo, 37.0),
-            Range::AtMost(hi) => (0.0, hi),
-            Range::Nothing => (0.0, 37.0),
-        }
-    }
+/// What the bounds `(min, max)` of a hand's calls have shown of its points,
+/// in high-card points, as the least and the most ([`ANY_POINTS`] where
+/// they show neither): the ranges of every count that they bound, each
+/// taken 1 lower if it is in long or suit high card points, as the count
+/// for slams found (`robot/slam-model.md`), and put together.
+fn points_shown((min, max): &(HandValuation, HandValuation)) -> (f64, f64) {
+    let most = HandValuation::MAX;
+    // Each count's least, most, most possible, and how far it reads above
+    // high-card points.
+    let mut counts = vec![
+        (f64::from(min.hcp), f64::from(max.hcp), f64::from(most.hcp), 0.0),
+        (f64::from(min.lhcp), f64::from(max.lhcp), f64::from(most.lhcp), 1.0),
+        (min.shcp(), max.shcp(), most.shcp(), 1.0),
+    ];
+    counts.extend(Suit::ALL.map(|suit| (f64::from(min.shcp_in[suit]), f64::from(max.shcp_in[suit]), f64::from(most.shcp_in[suit]), 1.0)));
+    let least = counts.iter().filter(|c| c.0 > 0.0).map(|&(lo, _, _, shift)| (lo - shift).max(0.0)).reduce(f64::max);
+    let most = counts.iter().filter(|c| c.1 < c.2).map(|&(_, hi, _, shift)| (hi - shift).max(0.0)).reduce(f64::min);
+    let lo = least.unwrap_or(ANY_POINTS.0);
+    (lo, most.map_or(ANY_POINTS.1, |hi| hi.max(lo)))
 }
 
 /// The counts of the three hands that the seat does not see, their points
@@ -217,8 +192,7 @@ impl Told {
     /// them, the calls before it included.
     pub(crate) fn new(shown: &[(HandValuation, HandValuation); 4], judged: &[Option<(f64, f64)>; 3], mine: &HandValuation) -> Told {
         let left = 40.0 - f64::from(mine.hcp);
-        let ranges = [Range::of(&shown[0]), Range::of(&shown[1]), Range::of(&shown[2])];
-        let bounds = ranges.map(|range| range.bounds());
+        let bounds = [points_shown(&shown[0]), points_shown(&shown[1]), points_shown(&shown[2])];
         // A card's points, 4 for an ace down to 1 for a jack, have a mean
         // over the unseen cards of what the seat does not hold over 39, and
         // a mean square of their squares, of which the pack holds 120.
@@ -228,7 +202,7 @@ impl Told {
         let per_card = left / 39.0;
         let mut points = Normal::dealt(&[per_card], |_, _| squares / 39.0 - per_card * per_card);
         for (hand, range) in bounds.into_iter().enumerate() {
-            points.restrict(hand, range, Range::Nothing.bounds());
+            points.restrict(hand, range, ANY_POINTS);
         }
         // The judged bids' points, and then the ranges again, which the
         // judged hands keep to but which moving the other hands may not.
@@ -239,7 +213,7 @@ impl Told {
                 }
             }
             for (hand, range) in bounds.into_iter().enumerate() {
-                points.restrict(hand, range, Range::Nothing.bounds());
+                points.restrict(hand, range, ANY_POINTS);
             }
         }
         let spread = (2.0 / std::f64::consts::PI).sqrt() * points.covariance[1][1].max(0.0).sqrt();
@@ -367,9 +341,16 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
 
 /// What a hand's trumps beyond two add to the count up to game, less the
 /// fit's trumps short of six ([`SHAPE`]).
-fn shape_points(Shape { trump, short_of_six }: Shape, trumps_in_hand: u8, fit: Option<usize>) -> f64 {
+fn shape_points(shape: Shape, trumps_in_hand: u8, fit: Option<usize>) -> f64 {
+    let (beyond, short) = shape_parts(shape, trumps_in_hand, fit);
+    beyond - short
+}
+
+/// The two parts of [`shape_points`]: what the trumps beyond two add, and
+/// what the fit's trumps short of six take off.
+fn shape_parts(Shape { trump, short_of_six }: Shape, trumps_in_hand: u8, fit: Option<usize>) -> (f64, f64) {
     let fit = fit.unwrap_or(8) as u8;
-    halves(trump * f64::from(trumps_in_hand.saturating_sub(2)) - short_of_six * f64::from(6u8.saturating_sub(fit)))
+    (halves(trump * f64::from(trumps_in_hand.saturating_sub(2))), halves(short_of_six * f64::from(6u8.saturating_sub(fit))))
 }
 
 /// The parts of the count for people of our side ([`people_count`]): the
@@ -383,13 +364,16 @@ pub(crate) struct PeopleParts {
     pub(crate) own: f64,
     /// Partner's points as told.
     pub(crate) partner: f64,
-    /// Partner's trumps: beyond two, and up to game the fit short of six.
-    pub(crate) trumps: f64,
+    /// What partner's trumps beyond two add.
+    pub(crate) beyond_two: f64,
+    /// What the fit's trumps short of six take off, up to game.
+    pub(crate) short_of_six: f64,
     /// The short suits that partner has shown.
     pub(crate) short: f64,
     /// Less for missing controls, for a slam.
     pub(crate) controls: f64,
-    /// Partner's trumps as told, and the side's fit, that `trumps` counts.
+    /// Partner's trumps as told, and the side's fit, that `beyond_two` and
+    /// `short_of_six` count.
     pub(crate) partner_trumps: u8,
     pub(crate) fit: u8,
 }
@@ -397,7 +381,7 @@ pub(crate) struct PeopleParts {
 impl PeopleParts {
     /// The count.
     pub(crate) fn total(&self) -> f64 {
-        self.own + self.partner + self.trumps + self.short - self.controls
+        self.own + self.partner + self.beyond_two - self.short_of_six + self.short - self.controls
     }
 }
 
@@ -413,7 +397,7 @@ fn people_parts_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, sl
         // The suits with no ace in either hand, each as likely as partner's
         // share of the points makes it where partner has not shown its aces.
         let no_ace: f64 = Suit::ALL.into_iter().filter(|&suit| mine.ace_in_suit[suit] == 0).map(|suit| 1.0 - told.ace_chance(mine, suit)).sum();
-        return PeopleParts { own: f64::from(mine.hcp), partner: told.points, trumps: 0.0, short: 0.0, controls: halves(missing * no_ace), partner_trumps: 0, fit: 0 };
+        return PeopleParts { own: f64::from(mine.hcp), partner: told.points, beyond_two: 0.0, short_of_six: 0.0, short: 0.0, controls: halves(missing * no_ace), partner_trumps: 0, fit: 0 };
     };
     let partner_trumps = told.length[trumps as usize].round() as u8;
     let shown: f64 = Suit::ALL
@@ -426,10 +410,10 @@ fn people_parts_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, sl
         .sum();
     // Partner's trumps beyond two: a point each up to game, with the fit's
     // trumps short of six ([`SHAPE`]), and half a point each for a slam.
-    let trumps_counted = if slam {
-        halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2)))
+    let (beyond_two, short_of_six) = if slam {
+        (halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2))), 0.0)
     } else {
-        shape_points(shape[0], partner_trumps, told.fit(mine, strain, true))
+        shape_parts(shape[0], partner_trumps, told.fit(mine, strain, true))
     };
     // The chance that a first-round control is missing: the ace of trumps,
     // or a side suit with neither an ace nor a void in either hand, each of
@@ -442,7 +426,7 @@ fn people_parts_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, sl
     };
     let any_missing = 1.0 - Suit::ALL.into_iter().map(controlled).product::<f64>();
     let fit = told.fit(mine, strain, true).unwrap_or(8) as u8;
-    PeopleParts { own: own_count(mine, strain), partner: told.points, trumps: trumps_counted, short: shown, controls: halves(missing * any_missing), partner_trumps, fit }
+    PeopleParts { own: own_count(mine, strain), partner: told.points, beyond_two, short_of_six, short: shown, controls: halves(missing * any_missing), partner_trumps, fit }
 }
 
 /// The threshold of the count for people for the declaring side, ours if
@@ -464,11 +448,6 @@ fn slam_line(fit: Option<usize>, tricks: usize) -> (f64, f64) {
     let beyond = fit.map_or(0.0, |fit| fit.saturating_sub(8) as f64);
     let kind = usize::from(fit.is_none());
     (SLAM_LINES[kind][tricks - 12] - beyond + real_play(fit), SLAM_WIDTHS[kind][tricks - 12])
-}
-
-/// What real play adds to a line at `fit` trumps (`None` at notrump).
-fn real_play(fit: Option<usize>) -> f64 {
-    if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP }
 }
 
 /// The lines of the count for people for a small and a grand slam, at a

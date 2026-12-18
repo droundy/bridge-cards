@@ -764,9 +764,7 @@ impl Fit {
             shape.push_str("<br/>");
         }
         format_as!(HTML,
-            ValueRange::new(self.min.hcp, self.max.hcp, HandValuation::MAX.hcp, "hcp") ""
-            ValueRange::new(self.min.shcp2 / 2, self.max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp in the longest suit") ""
-            ValueRange::new(self.min.lhcp, self.max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
+            point_ranges(&self.min, &self.max) ""
             ValueRange::new(self.min.aces, self.max.aces, HandValuation::MAX.aces, "aces") ""
             ValueRange::new(self.min.kings, self.max.kings, HandValuation::MAX.kings, "kings") ""
             suit_ranges(&self.min, &self.max) ""
@@ -962,6 +960,17 @@ impl ValueRange {
             name: name.to_string(),
         }
     }
+}
+
+/// The ranges of the points of the whole hand: high card points, suit high
+/// card points in the longest suit and long high card points.
+fn point_ranges(min: &HandValuation, max: &HandValuation) -> FormattedString<HTML> {
+    let max_of_all = HandValuation::MAX;
+    format_as!(HTML,
+        ValueRange::new(min.hcp, max.hcp, max_of_all.hcp, "hcp") ""
+        ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, max_of_all.shcp2 / 2, "shcp in the longest suit") ""
+        ValueRange::new(min.lhcp, max.lhcp, max_of_all.lhcp, "lhcp")
+    )
 }
 
 /// The length, suit high card points, hcp in suit, hcp outside suit, control and key
@@ -1582,9 +1591,7 @@ impl Convention {
             } => {
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
-                ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp in the longest suit") ""
-                ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
+                point_ranges(min, max) ""
                 suit_ranges(min, max)
                 ""
                 the_description
@@ -1664,9 +1671,7 @@ impl Convention {
                 let (min, max) = self.bounds();
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
-                    ValueRange::new(min.hcp, max.hcp, HandValuation::MAX.hcp, "hcp") ""
-                    ValueRange::new(min.shcp2 / 2, max.shcp2 / 2, HandValuation::MAX.shcp2 / 2, "shcp in the longest suit") ""
-                    ValueRange::new(min.lhcp, max.lhcp, HandValuation::MAX.lhcp, "lhcp") ""
+                    point_ranges(&min, &max) ""
                     suit_ranges(&min, &max) ""
                     reason.text()
                 )

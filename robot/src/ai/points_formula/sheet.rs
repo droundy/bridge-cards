@@ -4,7 +4,7 @@
 //! bidder weighs, so it can never say other than what the bidder does.
 
 use super::people::{halves, people_threshold, ACE_BASE, MISSING_CONTROL, SHAPE, SLAM_TRUMP};
-use super::{chance_by_offset, count, normal, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::{chance_by_offset, count, normal, percent_by_offset, slam_threshold, threshold, Counting, Part, Play, FEWEST_TRICKS, PARTS, SLAM_WEIGHTS, WEIGHTS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -76,16 +76,6 @@ struct People {
     /// The widths of the curve at a suit, the least and the most by the
     /// trumps, up to game.
     widths: (f64, f64),
-    /// A point for each of partner's trumps beyond two, so much taken off
-    /// for each trump the fit is short of six, and for a slam so much for
-    /// each beyond two.
-    trump: f64,
-    short_of_six: f64,
-    slam_trump: f64,
-    /// What a missing control takes off a slam, and the points taken off
-    /// each unseen hand for the chance that partner holds an ace.
-    missing: f64,
-    ace_base: f64,
 }
 
 impl People {
@@ -105,11 +95,6 @@ impl People {
                 })
                 .collect(),
             widths: (widths.into_iter().fold(f64::MAX, f64::min), widths.into_iter().fold(0.0, f64::max)),
-            trump: SHAPE[0].trump,
-            short_of_six: SHAPE[0].short_of_six,
-            slam_trump: SLAM_TRUMP,
-            missing: MISSING_CONTROL[1],
-            ace_base: ACE_BASE,
         }
     }
 }
@@ -202,6 +187,13 @@ impl Example {
 /// eighths of one, as 26½.
 fn number(x: f64) -> String {
     super::in_eighths(x)
+}
+
+/// What `part` takes off the count in the `kind` of contract of `weights`
+/// ([`WEIGHTS`]: ours at a suit, ours at notrump, theirs at a suit, theirs
+/// at notrump), as a number.
+fn off(weights: &[[f64; PARTS]; 4], kind: usize, part: Part) -> String {
+    number(-weights[kind][part as usize])
 }
 
 /// An offset from the threshold, with its sign.

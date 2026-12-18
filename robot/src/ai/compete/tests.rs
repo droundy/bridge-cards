@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::datagen::{parse_call, records, Record};
+use crate::ai::datagen::{parse_call, records, table_auction, Record};
 use crate::ai::knowledge::imps;
 use crate::BiddingSystem;
 use crate::ai::Hand;
@@ -557,13 +557,11 @@ fn spread_of_judged_bids() {
         .map(|record| {
             let mut out: HashMap<String, Spread> = HashMap::new();
             let table = record.system.table();
-            let mut bids: Vec<Bid> = Vec::new();
-            while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-                let seat = record.dealer + bids.len();
-                let hand = Hand::from(record.hands[seat]);
-                let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hand) };
-                bids.push(bid);
-                let Some(Convention::Judging { situation, call, .. }) = table.refine(&bids) else { continue };
+            let auction = table_auction(table, record.hands, record.dealer);
+            for n in 1..=auction.len() {
+                let bids = &auction[..n];
+                let hand = Hand::from(record.hands[record.dealer + (n - 1)]);
+                let Some(Convention::Judging { situation, call, .. }) = table.refine(bids) else { continue };
                 if situation.responding_to().is_some() || call == Bid::Pass || situation.band(call).is_none() {
                     continue;
                 }
@@ -678,12 +676,13 @@ fn count_partner_as_told() {
             .par_iter()
             .flat_map_iter(|record| {
                 let table = &tables.iter().find(|(s, _)| *s == record.system).unwrap().1;
-                let mut bids: Vec<Bid> = Vec::new();
+                let auction = table_auction(table, record.hands, record.dealer);
                 let mut asked = Vec::new();
-                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-                    let seat = record.dealer + bids.len();
+                for n in 0..auction.len() {
+                    let bids = &auction[..n];
+                    let seat = record.dealer + n;
                     let hand = Hand::from(record.hands[seat]);
-                    if let Some(situation) = Situation::new(table, &bids, Vec::new()).filter(|s| matches!(s.kind, Kind::Compete { .. })) {
+                    if let Some(situation) = Situation::new(table, bids, Vec::new()).filter(|s| matches!(s.kind, Kind::Compete { .. })) {
                         let mine = record.hands[seat].values();
                         let exact = record.hands[seat + 2].values();
                         let told = Told::new(&situation.shown, &situation.judged, &mine);
@@ -717,7 +716,6 @@ fn count_partner_as_told() {
                             }
                         }
                     }
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hand) });
                 }
                 asked
             })
@@ -785,7 +783,7 @@ fn match_told_against_dealt() {
         .into_iter()
         .map(|system| {
             let table = system.convention();
-            (system, table.judging_as_told(true), table.judging_as_told(false))
+            (system, table.judging_as_told(true), (*table).clone())
         })
         .collect();
     let started = std::time::Instant::now();
@@ -838,18 +836,14 @@ fn match_told_against_dealt() {
     let gains: Vec<(BiddingSystem, Option<[i32; 2]>)> = gains.into_iter().map(|(s, g, _)| (s, g)).collect();
     let report = |name: &str, of: &[Option<[i32; 2]>]| {
         for (k, scoring) in ["undoubled", "doubled when two or more down"].into_iter().enumerate() {
-            let changed: Vec<f64> = of.iter().flatten().map(|g| f64::from(g[k])).collect();
-            let n = of.len() as f64;
-            let total: f64 = changed.iter().sum();
-            let mean = total / n;
-            let variance = (changed.iter().map(|g| g * g).sum::<f64>() / n - mean * mean) * n / (n - 1.0);
+            // A deal whose auctions agree gains nothing.
+            let gained: Vec<f64> = of.iter().map(|g| g.map_or(0.0, |g| f64::from(g[k]))).collect();
+            let (mean, error) = crate::ai::fitting::mean_and_error(&gained);
             println!(
-                "{name}: {} deals in {:.0} s, scored {scoring}: {} auctions differ; the told team gains {:+.4} IMPs a deal (standard error {:.4})",
+                "{name}: {} deals in {:.0} s, scored {scoring}: {} auctions differ; the told team gains {mean:+.4} IMPs a deal (standard error {error:.4})",
                 of.len(),
                 started.elapsed().as_secs_f64(),
-                changed.len(),
-                mean,
-                (variance / n).sqrt()
+                of.iter().flatten().count(),
             );
         }
     };
@@ -877,7 +871,7 @@ fn explain_told_partings() {
         let record = &records[&w[0].parse::<u64>().unwrap()];
         let history: Vec<Bid> = w[2].split_whitespace().map(|c| parse_call(c).unwrap()).collect();
         let table = record.system.convention();
-        let (told_table, dealt_table) = (table.judging_as_told(true), table.judging_as_told(false));
+        let (told_table, dealt_table) = (table.judging_as_told(true), (*table).clone());
         let seat = record.dealer + history.len();
         let hand: Hand = record.hands[seat].into();
         let partner = record.hands[seat + 2].values();
