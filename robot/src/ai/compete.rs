@@ -1467,5 +1467,8 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
 mod invites;
 use invites::Invitation;
 
+#[expect(dead_code, reason = "the judgement does not ask yet (robot/slam-asking.md, step 3)")]
+pub(crate) mod asking;
+
 #[cfg(test)]
 mod tests;
