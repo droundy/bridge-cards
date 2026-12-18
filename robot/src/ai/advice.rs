@@ -400,13 +400,16 @@ impl Convention {
         (shown.min, shown.max)
     }
 
-    /// What the bids of the player `offset` seats before the next bidder
-    /// probably show: [`Convention::shown_bounds`], but with each of the
-    /// judgement's bids by the probable range of the hands that make it
-    /// ([`Convention::probable`]).  The told judgement counts partner by it.
-    pub(super) fn probable_bounds(&self, history: &[Bid], offset: usize) -> (HandValuation, HandValuation) {
-        let shown = self.shown(history, offset);
-        (shown.min, shown.max)
+    /// The mean and standard deviation of the points of the hands that make
+    /// the last bid of the judgement's that the player `offset` seats before
+    /// the next bidder has made, if any (`compete::Situation::points`).  The
+    /// told judgement counts that player by them.
+    pub(super) fn judged_points(&self, history: &[Bid], offset: usize) -> Option<(f64, f64)> {
+        let n = history.len();
+        (0..n).rev().filter(|i| (n - i) % 4 == offset).find_map(|i| match self.refine(&history[..=i])? {
+            Convention::Judging { call, situation, .. } => situation.points(call),
+            _ => None,
+        })
     }
 
     /// A sentence on what `who` has shown with their bids, if they have bid

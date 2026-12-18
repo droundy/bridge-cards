@@ -686,7 +686,7 @@ fn count_partner_as_told() {
                     if let Some(situation) = Situation::new(table, &bids, Vec::new()).filter(|s| matches!(s.kind, Kind::Compete { .. })) {
                         let mine = record.hands[seat].values();
                         let exact = record.hands[seat + 2].values();
-                        let told = Told::new(&situation.shown, &mine);
+                        let told = Told::new(&situation.shown, &situation.judged, &mine);
                         let partners = situation.partners(hand.cards);
                         for (s, strain) in STRAINS.into_iter().enumerate() {
                             for ours in [true, false] {
@@ -892,7 +892,7 @@ fn explain_told_partings() {
         println!("  partner shown hcp {}-{}, lengths {:?}-{:?}, responding to a judged bid: {}", lo.hcp, hi.hcp, Suit::ALL.map(|s| lo.length[s]), Suit::ALL.map(|s| hi.length[s]), matches!(dealt.kind, Kind::Respond { .. }));
         let (dlo, dhi) = &dealt.shown[1];
         println!("  dealt table: partner shown hcp {}-{}, lengths {:?}-{:?}", dlo.hcp, dhi.hcp, Suit::ALL.map(|s| dlo.length[s]), Suit::ALL.map(|s| dhi.length[s]));
-        let t = Told::new(&told.shown, &mine);
+        let t = Told::new(&told.shown, &told.judged, &mine);
         println!("  told points {} spread {} lengths {:?}", t.points, t.spread, t.length);
         let partners = dealt.partners(hand.cards);
         let n = partners.len() as f64;
@@ -930,7 +930,7 @@ fn ace_chance_on_the_deals() {
             if mine.hcp + partner.hcp < 26 {
                 continue;
             }
-            let told = Told { points: f64::from(partner.hcp), ..Told::new(&[any; 4], &mine) };
+            let told = Told { points: f64::from(partner.hcp), ..Told::new(&[any; 4], &[None; 3], &mine) };
             for suit in Suit::ALL.into_iter().filter(|&s| mine.ace_in_suit[s] == 0) {
                 let chance = told.ace_chance(&mine, suit);
                 let bin = &mut bins[(chance * 20.0).round() as usize];

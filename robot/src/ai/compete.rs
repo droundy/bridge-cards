@@ -43,9 +43,10 @@
 //! those hands, and the judgement makes it only with a hand whose points are
 //! among theirs ([`Situation::choose`]).  It probably shows the mean of
 //! their points less and plus their standard deviation, about the middle two
-//! thirds of them ([`Situation::probable`]): that is what the told
-//! judgement counts partner by and what people are told it shows, while
-//! hands are dealt to fit the whole range.  After our judged bid and a pass,
+//! thirds of them ([`Situation::probable`]): that is what people are told
+//! it shows, and the told judgement counts partner by the same mean and
+//! standard deviation ([`Situation::points`]), while hands are dealt to fit
+//! the whole range.  After our judged bid and a pass,
 //! partner weighs passing against raising it.  Those deals, and so
 //! what a bid means, depend on the auction alone, so the robot, partner and
 //! the advice all read a bid the same way.  The responder knows its own
@@ -190,11 +191,11 @@ pub struct Situation {
     /// The least and the most that the calls have shown of the hands on the
     /// left, partner's, on the right and the seat's own.
     shown: [(HandValuation, HandValuation); 4],
-    /// What the calls have shown of the same hands, with each judged bid's
-    /// probable range in place of its whole range
-    /// ([`Convention::probable_bounds`]): what the judgement counts partner
-    /// by when it counts partner as told.
-    told_shown: [(HandValuation, HandValuation); 4],
+    /// For the hands on the left, partner's and on the right, the mean and
+    /// standard deviation of the points of the hands that make the last of
+    /// their bids that are the judgement's ([`Situation::points`]), which
+    /// the judgement counts partner by when it counts partner as told.
+    pub(crate) judged: [Option<(f64, f64)>; 3],
     calls: Vec<Bid>,
     /// A seed of the auction, for dealing it.
     seed: u64,
@@ -402,13 +403,13 @@ impl Situation {
         // called 3, 2, 1 and 4 calls before the seat.
         let shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
         let (caution, told) = (table.caution(), table.judges_as_told());
-        let told_shown = if told { [3, 2, 1, 0].map(|back| table.probable_bounds(history, back)) } else { shown };
+        let judged = if told { [3, 2, 1].map(|back| table.judged_points(history, back)) } else { [None; 3] };
         let calls = std::iter::once(Bid::Pass)
             .chain(calls.into_iter().filter(|&b| up_to_game(b) || is_slam(b)))
             .collect();
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, told_shown, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -537,7 +538,7 @@ impl Situation {
     /// to fit them ([`Situation::partners`]).
     fn with_partners<T>(&self, hand: &Hand, weigh: impl FnOnce(&[Opposite<'_>]) -> T) -> T {
         if self.told {
-            let told = Told::new(&self.told_shown, hand);
+            let told = Told::new(&self.shown, &self.judged, hand);
             weigh(&[Opposite::Told(&told)])
         } else {
             let dealt = self.partners(hand.cards);
@@ -960,7 +961,7 @@ impl Situation {
     /// hand of `values`.
     fn weigh_in_auction(&self, values: &HandValuation, worked: &mut Worked) -> Vec<Weighed> {
         if self.told {
-            let told = Told::new(&self.told_shown, values);
+            let told = Told::new(&self.shown, &self.judged, values);
             return self.weigh_over(values, &[Opposite::Told(&told)], None, worked);
         }
         let partners: Vec<Opposite> = self.public().partners.iter().map(Opposite::Dealt).collect();
@@ -1056,13 +1057,23 @@ impl Situation {
     /// probable range is what told partner and people read the bid as.
     fn probable(&self, call: Bid) -> Option<(u8, u8)> {
         let (least, most) = self.band(call)?;
+        let (mean, sd) = self.points(call)?;
+        let point = |x: f64| (x.round().clamp(0.0, 40.0) as u8).clamp(least, most);
+        Some((point(mean - sd), point(mean + sd)))
+    }
+
+    /// The mean and the standard deviation of the high-card points of the
+    /// hands with which the judgement makes `call` in the auction's deals,
+    /// for a call that shows a band ([`Situation::band`]); for a game, with
+    /// the hands that go past it to a slam in its strain.
+    pub(crate) fn points(&self, call: Bid) -> Option<(f64, f64)> {
+        self.band(call)?;
         let beyond = |c: Bid| is_game(call) && is_slam(c) && trump(c) == trump(call);
         let hcp: Vec<f64> = self.public().seats.iter().zip(self.chosen()).filter(|&(_, &c)| c == call || beyond(c)).map(|(seat, _)| f64::from(seat.hcp)).collect();
         let n = hcp.len() as f64;
         let mean = hcp.iter().sum::<f64>() / n;
         let sd = (hcp.iter().map(|h| (h - mean).powi(2)).sum::<f64>() / n).sqrt();
-        let point = |x: f64| (x.round().clamp(0.0, 40.0) as u8).clamp(least, most);
-        Some((point(mean - sd), point(mean + sd)))
+        Some((mean, sd))
     }
 
     /// What a call of `call` probably shows: [`Situation::bounds`], but with

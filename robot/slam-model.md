@@ -367,6 +367,20 @@ undoubled and +0.011 ± 0.010 doubled, paired (Sheets −0.029 ± 0.016, SAYC
 told splits partner for an invitation, which the split by the dealt hands'
 spread is to replace.
 
+So the told judgement now reads a judged bid not as that range, cut off
+sharply, but as the mean and standard deviation of the making hands'
+points (`Situation::points`): partner's points are set to that normal,
+the other hands moving with them by their covariances (`Normal::set`).
+And for an invitation, which partner accepts with the upper half of its
+hands, it counts partner at the means of the two halves of the normal of
+partner's points, ± √(2/π) of its standard deviation (`Told::spread`), in
+place of the middles of the two halves of partner's narrowest range.
+Against the probable range read as a range, that gains 0.017 ± 0.009 IMPs
+a deal undoubled and 0.008 ± 0.010 doubled (696 deals changed), and
+against the whole range 0.011 ± 0.010 and 0.019 ± 0.011: the told
+judgement now loses 0.075 ± 0.017 and 0.094 ± 0.020 (Sheets −0.11, SAYC
+−0.05, 2/1 −0.06 undoubled).
+
 **Which unit partner's range should be in.**  Told in ranges of 3 points in
 each unit in turn (`fit_told_units`, every part fitted freely, J at a suit
 with splinters / without them, and at notrump):
@@ -729,14 +743,12 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
-  but off, and loses about 0.09 IMPs a deal to the dealt one; where it stops in
+  but off, and loses 0.075 IMPs a deal to the dealt one; where it stops in
   a part score and the dealt judgement bids game, it gives the game about
   half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is
-  built to use; told invitations that
-  split partner's range by the spread of the dealt hands rather than by its
-  ends; and the sheet and the advice, which should print the count from
-  ranges.
+  built to use; and the sheet and the advice, which should print the count
+  from ranges.
 - **The dealt judgement's lines** (`fit.rs`) also go no lower than six
   trumps, as the count for people's did before its 2 off a trump short of
   six.

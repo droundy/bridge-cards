@@ -119,6 +119,25 @@ impl Normal {
         } else {
             (mean.clamp(lo, hi) - mean, 0.0)
         };
+        self.condition(i, shift, kept);
+    }
+
+    /// Conditions the distribution on the `i`th count having `mean` and
+    /// `variance`, as the hands with which a judged bid is made have
+    /// ([`Told::new`]): its distribution made that normal, no wider than it
+    /// was, and the others moved with it by their covariances.
+    fn set(&mut self, i: usize, mean: f64, variance: f64) {
+        let was = self.covariance[i][i];
+        if was <= 1e-9 {
+            return;
+        }
+        self.condition(i, mean - self.mean[i], (variance / was).min(1.0));
+    }
+
+    /// Moves the `i`th count's mean by `shift` and keeps `kept` of its
+    /// variance, moving the others with it by their covariances.
+    fn condition(&mut self, i: usize, shift: f64, kept: f64) {
+        let variance = self.covariance[i][i];
         let column: Vec<f64> = self.covariance.iter().map(|row| row[i]).collect();
         for (j, row) in self.covariance.iter_mut().enumerate() {
             self.mean[j] += column[j] / variance * shift;
@@ -163,9 +182,11 @@ pub(crate) struct Told {
     /// as people count.  An opener shown 11 to 21 counts about 13½, and a
     /// hand that has shown nothing what the passes of the others leave it.
     pub(crate) points: f64,
-    /// How far either way of `points` partner's points go: a quarter of
-    /// the width of its range, the middles of its lower and its upper half,
-    /// as for a range of 4 points where it has none.
+    /// How far either way of `points` the lower and the upper half of
+    /// partner's hands lie, for an invitation that partner accepts with the
+    /// upper half: the means of the two halves of a normal, √(2/π) of its
+    /// standard deviation, that of partner's points in the same
+    /// distribution as `points`.  A range from 12 to 14 counts ±0.7.
     pub(crate) spread: f64,
     /// Partner's cards in each suit, by the suit's number: their mean when
     /// the three other hands are dealt the cards that the seat does not
@@ -189,7 +210,12 @@ pub(crate) struct Told {
 impl Told {
     /// Partner as the calls have `shown` the hands on the left, partner's,
     /// on the right and the seat's own tell it, to the seat holding `mine`.
-    pub(crate) fn new(shown: &[(HandValuation, HandValuation); 4], mine: &HandValuation) -> Told {
+    /// A hand whose last bid of the judgement's is `judged` has the mean and
+    /// standard deviation of the points of the hands that make it
+    /// (`compete::Situation::points`), in place of the whole range that the
+    /// bid shows: they are partner's points as the auction's deals have
+    /// them, the calls before it included.
+    pub(crate) fn new(shown: &[(HandValuation, HandValuation); 4], judged: &[Option<(f64, f64)>; 3], mine: &HandValuation) -> Told {
         let left = 40.0 - f64::from(mine.hcp);
         let ranges = [Range::of(&shown[0]), Range::of(&shown[1]), Range::of(&shown[2])];
         let bounds = ranges.map(|range| range.bounds());
@@ -204,10 +230,19 @@ impl Told {
         for (hand, range) in bounds.into_iter().enumerate() {
             points.restrict(hand, range, Range::Nothing.bounds());
         }
-        let spread = match ranges[1] {
-            Range::Between(lo, hi) => (hi - lo) / 4.0,
-            _ => 1.0,
-        };
+        // The judged bids' points, and then the ranges again, which the
+        // judged hands keep to but which moving the other hands may not.
+        if judged.iter().any(Option::is_some) {
+            for (hand, &points_of) in judged.iter().enumerate() {
+                if let Some((mean, sd)) = points_of {
+                    points.set(hand, mean, sd * sd);
+                }
+            }
+            for (hand, range) in bounds.into_iter().enumerate() {
+                points.restrict(hand, range, Range::Nothing.bounds());
+            }
+        }
+        let spread = (2.0 / std::f64::consts::PI).sqrt() * points.covariance[1][1].max(0.0).sqrt();
         // The cards of each suit among the unseen 39, as a hand's 13 are
         // dealt from them.
         let share = Suit::ALL.map(|suit| f64::from(13 - mine.length[suit]) / 39.0);
