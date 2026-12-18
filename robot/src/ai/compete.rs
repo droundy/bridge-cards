@@ -542,12 +542,18 @@ impl Situation {
     /// to fit them ([`Situation::partners`]).
     fn with_partners<T>(&self, hand: &Hand, weigh: impl FnOnce(&[Opposite<'_>]) -> T) -> T {
         if self.told {
-            let shapes = Told::new(&self.shown, &self.judged, hand).shapes();
+            let shapes = self.told_shapes(hand);
             weigh(&shapes.iter().map(Opposite::Told).collect::<Vec<_>>())
         } else {
             let dealt = self.partners(hand.cards);
             weigh(&dealt.iter().map(Opposite::Dealt).collect::<Vec<_>>())
         }
+    }
+
+    /// Partner as the calls have told it to the seat holding `hand`, in each
+    /// of its likely shapes ([`Told::shapes`]).
+    fn told_shapes(&self, hand: &HandValuation) -> Vec<Told> {
+        Told::new(&self.shown, &self.judged, hand).shapes()
     }
 
     /// [`Situation::weigh_without`] where the seat competes, for a hand of
@@ -975,12 +981,12 @@ impl Situation {
     }
 
     /// [`Situation::weigh_over`] partner's hands in the auction's deals
-    /// ([`Situation::public`]), or partner as the calls have told it, for a
-    /// hand of `values`.
+    /// ([`Situation::public`]), or partner as the calls have told it, in each
+    /// of its shapes, for a hand of `values`.
     fn weigh_in_auction(&self, values: &HandValuation, worked: &mut Worked) -> Vec<Weighed> {
         if self.told {
-            let told = Told::new(&self.shown, &self.judged, values);
-            return self.weigh_over(values, &[Opposite::Told(&told)], None, worked);
+            let shapes = self.told_shapes(values);
+            return self.weigh_over(values, &shapes.iter().map(Opposite::Told).collect::<Vec<_>>(), None, worked);
         }
         let partners: Vec<Opposite> = self.public().partners.iter().map(Opposite::Dealt).collect();
         self.weigh_over(values, &partners, None, worked)

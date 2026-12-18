@@ -61,8 +61,10 @@ pub struct Sheet {
 type Thresholds = ([f64; 5], Option<f64>);
 
 /// The count for people, which counts partner as the middle of what its
-/// calls have shown ([`super::people`]): its thresholds, to the half point,
-/// and its rates, all from the tables that the told judgement weighs by.
+/// calls have shown ([`super::people`]), and gives the chance of making over
+/// the shapes and points that partner may have instead: its thresholds, to
+/// the half point, and its rates, all from the tables that the told
+/// judgement weighs by.
 struct People {
     /// For our side and theirs: for each level from 1 to 5, the thresholds
     /// at a suit by the declaring side's trumps (6 or fewer to 10 or more)
