@@ -1315,6 +1315,7 @@ fn part_text(part: compete::Part, ours: f64, theirs: f64, partners: Option<Bid>)
         compete::Part::Unprotected => "your unprotected honours",
         compete::Part::PartnerUnprotected => "partner's unprotected honours",
         compete::Part::Uncontrolled => "suits that neither of you controls",
+        compete::Part::ShortFit => "the trumps your fit is short of six",
     };
     // Partner's contract is counted as ours is, so a part that adds the
     // same to both is said once.
@@ -1863,7 +1864,7 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP in diamonds, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
+            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 2 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
             NT 1NT Judgement: makes about 95%, about 1 IMP worse than passing.

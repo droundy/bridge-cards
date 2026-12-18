@@ -176,14 +176,17 @@ pub(crate) enum Part {
     /// spare no other trick (more such suits are quick losers, which
     /// [`fewest_quick_losers`] counts).
     Uncontrolled,
+    /// The trumps that the declaring side's fit is short of six, which the
+    /// lines, going no lower than six trumps, cannot tell.
+    ShortFit,
 }
 
 /// How many [`Part`]s there are.
-pub(crate) const PARTS: usize = 7;
+pub(crate) const PARTS: usize = 8;
 
 impl Part {
     /// Every part, in the order of [`amounts`].
-    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Uncontrolled];
+    pub(crate) const ALL: [Part; PARTS] = [Part::Short, Part::PartnerTrumps, Part::Stack, Part::PartnerShort, Part::Unprotected, Part::PartnerUnprotected, Part::Uncontrolled, Part::ShortFit];
 }
 
 /// What the [`Sheet`] has a player add when partner may hold more trumps
@@ -203,7 +206,11 @@ pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
 }
 
 /// What each [`Part`] adds to the count up to game for each unit of its
-/// [`amounts`], by the [`kind`] of question.  The short suits' amounts are in
+/// [`amounts`], by the [`kind`] of question.  Each trump that the declaring
+/// side's fit is short of six takes 2 off, ours or theirs, as the lines go
+/// no lower than six trumps (left free, 2.12 and 2.42; it takes the log
+/// loss from 0.2327 a question to 0.2146, and the "6 or fewer" columns'
+/// lines down about 1.2 points, to those of six trumps).  The short suits' amounts are in
 /// half points, so their weight of ½ counts them in full.  A player can
 /// seldom tell partner's short suits, so they count only once shown, and
 /// partner's trumps beyond three stand for the rest (left free to fit, a
@@ -213,10 +220,10 @@ pub(crate) fn kind(notrump: bool, ours: bool) -> usize {
 /// suit (`shcp_in`), as players count it (left free, the ½ is 0.62).  The
 /// other parts for slams add little here.
 pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
-    [0.5, 1.0, 0.0, 0.5, -0.5, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0],
-    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.5, 1.0, 0.0, 0.5, -0.5, 0.0, 0.0, -2.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -2.0],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
 ];
 
 /// The [`WEIGHTS`] of the count for slams: those up to game, which take ½
@@ -276,6 +283,9 @@ pub(crate) fn amounts(mine: &HandValuation, partner: &HandValuation, shown: &Han
             Suit::ALL.into_iter().filter(|&suit| Some(suit) != strain && controls(mine, suit) + controls(partner, suit) == 0).count() as u8;
     }
     let Some(trumps) = strain else { return amounts };
+    let our_fit = mine.length[trumps] + partner.length[trumps];
+    let fit = if ours { our_fit } else { 13u8.saturating_sub(our_fit) };
+    amounts[Part::ShortFit as usize] = 6u8.saturating_sub(fit);
     if !ours {
         amounts[Part::Stack as usize] = stack(usize::from(mine.length[trumps]), usize::from(partner.length[trumps])) as u8;
         return amounts;
@@ -415,14 +425,14 @@ const HCP_SUIT: [([f64; 8], f64); 5] = [
 const WHOLE: Table = Table {
     suit: [
         [
-            ([17.4, 19.9, 22.3, 24.7, 27.1, 29.5, 31.8, 34.1], 3.14),
+            ([15.7, 18.3, 20.8, 23.3, 25.7, 28.2, 30.6, 32.9], 2.72),
             ([13.1, 15.5, 17.9, 20.2, 22.6, 25.0, 27.4, 29.8], 2.50),
             ([10.1, 12.7, 15.4, 18.0, 20.5, 23.0, 25.6, 28.3], 2.64),
             ([6.8, 9.8, 13.1, 16.0, 18.9, 21.7, 24.6, 27.4], 2.91),
             ([3.3, 7.2, 10.8, 14.5, 17.7, 20.8, 24.0, 27.2], 3.22),
         ],
         [
-            ([15.8, 18.4, 20.8, 23.2, 25.7, 28.1, 30.5, 32.8], 3.41),
+            ([14.2, 16.8, 19.2, 21.6, 24.0, 26.4, 28.8, 31.0], 2.70),
             ([10.4, 12.7, 15.1, 17.4, 19.7, 22.1, 24.4, 26.8], 2.42),
             ([6.8, 9.5, 12.1, 14.8, 17.3, 19.8, 22.4, 25.0], 2.73),
             ([2.0, 5.1, 8.4, 11.4, 14.4, 17.3, 20.1, 23.0], 3.20),
@@ -447,14 +457,14 @@ const WHOLE: Table = Table {
 const SLAM: Table<10, 10> = Table {
     suit: [
         [
-            ([15.2, 18.2, 21.1, 23.9, 26.7, 29.5, 32.3, 35.0, 37.8, 40.9], 3.82),
+            ([13.6, 16.6, 19.5, 22.4, 25.2, 27.9, 30.6, 33.3, 36.1, 39.1], 3.16),
             ([9.7, 12.5, 15.3, 18.1, 20.9, 23.7, 26.5, 29.4, 32.4, 35.4], 3.02),
             ([6.0, 8.9, 12.0, 15.1, 18.1, 21.0, 24.1, 27.2, 30.6, 34.0], 3.11),
             ([1.6, 5.1, 8.8, 12.2, 15.7, 19.0, 22.3, 25.6, 29.0, 32.7], 3.44),
             ([-3.1, 1.1, 5.2, 9.5, 13.4, 17.1, 20.9, 24.4, 28.2, 32.1], 4.00),
         ],
         [
-            ([16.7, 19.2, 21.7, 24.1, 26.4, 28.8, 31.2, 33.6, 36.0, 38.9], 3.30),
+            ([15.1, 17.6, 20.1, 22.5, 24.8, 27.2, 29.5, 31.8, 34.1, 36.9], 2.61),
             ([11.2, 13.5, 15.9, 18.2, 20.5, 22.8, 25.2, 27.6, 30.1, 33.0], 2.34),
             ([7.6, 10.2, 12.9, 15.5, 18.0, 20.6, 23.2, 25.9, 28.9, 32.2], 2.68),
             ([2.5, 5.6, 8.9, 12.0, 15.1, 18.0, 20.9, 23.9, 27.2, 31.0], 3.19),

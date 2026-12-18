@@ -743,6 +743,36 @@ systemd-run --user --scope -p MemoryMax=4G -p MemorySwapMax=0 --unit=slam-redeal
 name has failed before.)  About 7 seconds a side on 8 threads, peak about
 2 GB.
 
+## Fits short of six, and balanced hands
+
+**The whole count takes 2 off a trump short of six** (`Part::ShortFit`), ours
+and theirs, as the count for people does: its lines go no lower than six
+trumps, so a 4-card fit counted as a 6-card one.  Left free
+(`fit_points_formula`), the weight is −2.12 for ours and −2.42 for theirs,
+and at −2 the log loss falls from 0.2327 a question to 0.2146, nearly all
+of the 0.019 that freeing every weight gains; the "6 or fewer" columns'
+lines fall about 1.2 points, to six trumps' own (`WHOLE`, and `SLAM`
+likewise).  The robot's judgement seldom weighs such fits, so in the match
+it changed 130 deals by +0.002 ± 0.003 IMPs a deal undoubled and
+−0.006 ± 0.004 doubled, paired against the told team: noise.
+
+**Balanced hands** (`BALANCED=1`, both hands balanced, 7,580 suit cases and
+10,492 notrump of the 80,000 deals).  Every part fitted freely
+(`fit_told_slam_parts`, midpoint and least trumps, 12 / 13 tricks): the
+parts that read shape are worth about half as much as over all hands (the
+seat's short points 0.57 / 0.92 against 0.97 / 0.92, its unprotected
+honours −0.14 against −0.51, partner's trumps beyond three 0.07 against
+0.32, uncontrolled side suits −1.27 against −1.88), with lines a little
+lower (30.8 / 34.8 against 31.1 / 35.1); at notrump the 12-trick line is
+about a point higher (30.9 against 30.0), with less off for a suit with no
+ace (−0.61 against −1.33).  The count for people's own weights hold
+(`score_slam_count_with_partners_trumps`): partner's trumps beyond two,
+free, are worth 0.15 with flat lines (0.30 over all hands), and of the
+fixed lines, ½ a trump at 31½ and 35½ is still the best (J 0.428, against
+0.424 for no trumps at 31 and 35).  Balanced hands hold few of the
+features the count reads, so the count leans less on them there without
+needing a count of its own.
+
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
@@ -753,14 +783,10 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
   built to use.  The advice now does the count for people for the
   judgement's suggested bid (`people_text`), and the points sheet has a
   section on it with its own thresholds (`Sheet`'s `People`).
-- **The dealt judgement's lines** (`fit.rs`) also go no lower than six
-  trumps, as the count for people's did before its 2 off a trump short of
-  six.
 - **Partner's view.**  J here is for a seat that sees both hands.  How much
   the auction can tell (cue bids, key-card asks) is what the box conventions
   began to measure; a second round (ask, then answer) is not built.
 - **The true ceiling** on more sides, once the redeal job has run longer
   (5,033 of the 15,344 sides in range are solved).
-- The **balanced** context, as a check of the weights.
 - The first three columns of the table at 13 tricks rest on few deals with
   6 or 7 trumps; a grand there is rare and the gate rules most out.
