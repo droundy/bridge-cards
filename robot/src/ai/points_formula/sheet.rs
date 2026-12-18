@@ -3,7 +3,8 @@
 //! count is from the threshold.  It is written from the same tables that the
 //! bidder weighs, so it can never say other than what the bidder does.
 
-use super::{chance_by_offset, count, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
+use super::people::{people_threshold, ACE_BASE, MISSING_CONTROL, SHAPE, SLAM_TRUMP};
+use super::{chance_by_offset, count, normal, percent_by_offset, slam_threshold, threshold, Counting, Play, FEWEST_TRICKS, REAL_PLAY_NOTRUMP, REAL_PLAY_SUIT, SHEET_OFFSETS, SHEET_WIDTH};
 use crate::ai::knowledge::{Declarer, Knowledge};
 use bridge_deck::{Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML};
@@ -51,6 +52,67 @@ pub struct Sheet {
     /// What a player adds when partner may hold more trumps than shown.
     unshown: f64,
     example: Example,
+    /// Counting partner from the auction: the count for people.
+    people: People,
+}
+
+/// A level's thresholds of the count for people: at a suit by the declaring
+/// side's trumps, and at notrump if it has one there.
+type Thresholds = ([f64; 5], Option<f64>);
+
+/// The count for people, which counts partner as the middle of what its
+/// calls have shown ([`super::people`]): its thresholds, to the half point,
+/// and its rates, all from the tables that the told judgement weighs by.
+struct People {
+    /// For our side and theirs: for each level from 1 to 5, the thresholds
+    /// at a suit by the declaring side's trumps (6 or fewer to 10 or more)
+    /// and at notrump (up to the three level).
+    sides: [(bool, Vec<Thresholds>); 2],
+    /// Our small and grand slams: the level, at a suit and at notrump.
+    slams: [(usize, [f64; 5], f64); 2],
+    /// The offsets from the threshold, with the chance of making at a suit
+    /// with eight trumps and at notrump, in whole percent.
+    offsets: Vec<(i32, u8, u8)>,
+    /// The widths of the curve at a suit, the least and the most by the
+    /// trumps, up to game.
+    widths: (f64, f64),
+    /// A point for each of partner's trumps beyond two, so much taken off
+    /// for each trump the fit is short of six, and for a slam so much for
+    /// each beyond two.
+    trump: f64,
+    short_of_six: f64,
+    slam_trump: f64,
+    /// What a missing control takes off a slam, and the points taken off
+    /// each unseen hand for the chance that partner holds an ace.
+    missing: f64,
+    ace_base: f64,
+}
+
+impl People {
+    fn new() -> Self {
+        let halves = |x: f64| (2.0 * x).round() / 2.0;
+        let at = |ours: bool, fit: Option<usize>, tricks: usize| people_threshold(ours, fit, tricks).map(|(t, _)| halves(t));
+        let by_fit = |ours: bool, tricks: usize| [6, 7, 8, 9, 10].map(|fit| at(ours, Some(fit), tricks).unwrap());
+        let width = |fit: Option<usize>| people_threshold(true, fit, 10).unwrap().1;
+        let widths = [6, 7, 8, 9, 10].map(|fit| width(Some(fit)));
+        let (suit, notrump) = (width(Some(8)), people_threshold(true, None, 9).unwrap().1);
+        People {
+            sides: [true, false].map(|ours| (ours, (1..=5).map(|level| (by_fit(ours, level + 6), at(ours, None, level + 6).filter(|_| level <= 3))).collect())),
+            slams: [6, 7].map(|level| (level, by_fit(true, level + 6), at(true, None, level + 6).unwrap())),
+            offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS)
+                .map(|o| {
+                    let percent = |width: f64| (100.0 * normal(f64::from(o) / width)).round() as u8;
+                    (o, percent(suit), percent(notrump))
+                })
+                .collect(),
+            widths: (widths.into_iter().fold(f64::MAX, f64::min), widths.into_iter().fold(0.0, f64::max)),
+            trump: SHAPE[0].trump,
+            short_of_six: SHAPE[0].short_of_six,
+            slam_trump: SLAM_TRUMP,
+            missing: MISSING_CONTROL[1],
+            ace_base: ACE_BASE,
+        }
+    }
 }
 
 #[with_template("[%" "%]" "sheet.html")]
@@ -103,6 +165,7 @@ impl Sheet {
             half_below: 100.0 * chance_by_offset(-0.5),
             unshown: f64::from(super::UNSHOWN_TRUMPS),
             example: Example::new(),
+            people: People::new(),
         }
     }
 }

@@ -345,15 +345,13 @@ pub(crate) fn people_count(mine: &HandValuation, told: &Told, strain: Option<Sui
 /// fit of its weights asks it.
 pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, ours: bool, slam: bool, shape: [Shape; 2]) -> f64 {
     let ours_points = f64::from(mine.hcp) + told.points;
-    let missing = MISSING_CONTROL[usize::from(slam)];
     let Some(trumps) = strain else {
         if !ours {
             return 40.0 - ours_points;
         }
         // The suits with no ace in either hand, each as likely as partner's
         // share of the points makes it where partner has not shown its aces.
-        let no_ace: f64 = Suit::ALL.into_iter().filter(|&suit| mine.ace_in_suit[suit] == 0).map(|suit| 1.0 - told.ace_chance(mine, suit)).sum();
-        return ours_points - halves(missing * no_ace);
+        return people_parts_with(mine, told, None, slam, shape).total();
     };
     let partner_trumps = told.length[trumps as usize].round() as u8;
     let shaped = |trumps_in_hand: u8| {
@@ -376,6 +374,53 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
     }
     // The short suits that partner has shown, at the seat's rates, less
     // half the seat's honours below the ace there.
+    people_parts_with(mine, told, strain, slam, shape).total()
+}
+
+/// The parts of the count for people of our side ([`people_count`]): the
+/// seat's own count, partner's points, partner's trumps (beyond two, and
+/// the fit short of six), the short suits that partner has shown, and what
+/// a missing control takes off, for the advice to say.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PeopleParts {
+    /// The seat's [`own_count`]: its suit high card points in the trump
+    /// suit, or its high-card points at notrump.
+    pub(crate) own: f64,
+    /// Partner's points as told.
+    pub(crate) partner: f64,
+    /// Partner's trumps: beyond two, and up to game the fit short of six.
+    pub(crate) trumps: f64,
+    /// The short suits that partner has shown.
+    pub(crate) short: f64,
+    /// Less for missing controls, for a slam.
+    pub(crate) controls: f64,
+    /// Partner's trumps as told, and the side's fit, that `trumps` counts.
+    pub(crate) partner_trumps: u8,
+    pub(crate) fit: u8,
+}
+
+impl PeopleParts {
+    /// The count.
+    pub(crate) fn total(&self) -> f64 {
+        self.own + self.partner + self.trumps + self.short - self.controls
+    }
+}
+
+/// The parts of the count for people of our side in `strain`, at [`SHAPE`].
+pub(crate) fn people_parts(mine: &HandValuation, told: &Told, strain: Option<Suit>, slam: bool) -> PeopleParts {
+    people_parts_with(mine, told, strain, slam, SHAPE)
+}
+
+/// [`people_parts`] with the shape at `shape`.
+fn people_parts_with(mine: &HandValuation, told: &Told, strain: Option<Suit>, slam: bool, shape: [Shape; 2]) -> PeopleParts {
+    let missing = MISSING_CONTROL[usize::from(slam)];
+    let Some(trumps) = strain else {
+        // The suits with no ace in either hand, each as likely as partner's
+        // share of the points makes it where partner has not shown its aces.
+        let no_ace: f64 = Suit::ALL.into_iter().filter(|&suit| mine.ace_in_suit[suit] == 0).map(|suit| 1.0 - told.ace_chance(mine, suit)).sum();
+        return PeopleParts { own: f64::from(mine.hcp), partner: told.points, trumps: 0.0, short: 0.0, controls: halves(missing * no_ace), partner_trumps: 0, fit: 0 };
+    };
+    let partner_trumps = told.length[trumps as usize].round() as u8;
     let shown: f64 = Suit::ALL
         .into_iter()
         .filter(|&suit| suit != trumps && told.most[suit as usize] <= 1)
@@ -386,8 +431,13 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
         .sum();
     // Partner's trumps beyond two: a point each up to game, with the fit's
     // trumps short of six ([`SHAPE`]), and half a point each for a slam.
-    let trumps_counted = if slam { halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2))) } else { shaped(partner_trumps) };
-    let shape = trumps_counted + shown;
+    let trumps_counted = if slam {
+        halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2)))
+    } else {
+        let Shape { trump, short_of_six } = shape[0];
+        let fit = told.fit(mine, strain, true).unwrap_or(8) as u8;
+        halves(trump * f64::from(partner_trumps.saturating_sub(2)) - short_of_six * f64::from(6u8.saturating_sub(fit)))
+    };
     // The chance that a first-round control is missing: the ace of trumps,
     // or a side suit with neither an ace nor a void in either hand, each of
     // partner's that it has not shown as likely as its share of the points
@@ -398,7 +448,24 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
         if held > 0 || shown { 1.0 } else { told.ace_chance(mine, suit) }
     };
     let any_missing = 1.0 - Suit::ALL.into_iter().map(controlled).product::<f64>();
-    own_count(mine, strain) + told.points + shape - halves(missing * any_missing)
+    let fit = told.fit(mine, strain, true).unwrap_or(8) as u8;
+    PeopleParts { own: own_count(mine, strain), partner: told.points, trumps: trumps_counted, short: shown, controls: halves(missing * any_missing), partner_trumps, fit }
+}
+
+/// The threshold of the count for people for the declaring side, ours if
+/// `ours`, with `fit` trumps (`None` at notrump) to take `tricks` tricks in
+/// real play, the count at which it does half the time, and the width of
+/// its normal curve ([`people_chance`]): `None` where it has none.
+pub(crate) fn people_threshold(ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64)> {
+    let real = if fit.is_some() { REAL_PLAY_SUIT } else { REAL_PLAY_NOTRUMP };
+    match tricks {
+        12 | 13 if ours => {
+            let beyond = fit.map_or(0.0, |fit| fit.saturating_sub(8) as f64);
+            Some((SLAM_LINES[usize::from(fit.is_none())][tricks - 12] - beyond + real, SLAM_WIDTHS[usize::from(fit.is_none())][tricks - 12]))
+        }
+        12 | 13 => None,
+        _ => super::line(&TOLD, ours, fit, tricks).map(|(line, width, real)| (line + real, width)),
+    }
 }
 
 /// The lines of the count for people for a small and a grand slam, at a

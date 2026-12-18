@@ -59,7 +59,7 @@ pub(crate) use super::points_formula::Part;
 use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
 use super::datagen::{game_in, STRAINS};
-use super::points_formula::people::{people_chance, people_count, Told};
+use super::points_formula::people::{people_chance, people_count, people_parts, people_threshold, PeopleParts, Told};
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::{trump, Kind as ContractKind};
 use super::{Convention, Forcing, Hand};
@@ -194,7 +194,8 @@ pub struct Situation {
     /// For the hands on the left, partner's and on the right, the mean and
     /// standard deviation of the points of the hands that make the last of
     /// their bids that are the judgement's ([`Situation::points`]), which
-    /// the judgement counts partner by when it counts partner as told.
+    /// the judgement counts partner by when it counts partner as told, and
+    /// the advice by when it counts as people do.
     pub(crate) judged: [Option<(f64, f64)>; 3],
     calls: Vec<Bid>,
     /// A seed of the auction, for dealing it.
@@ -403,7 +404,7 @@ impl Situation {
         // called 3, 2, 1 and 4 calls before the seat.
         let shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
         let (caution, told) = (table.caution(), table.judges_as_told());
-        let judged = if told { [3, 2, 1].map(|back| table.judged_points(history, back)) } else { [None; 3] };
+        let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let calls = std::iter::once(Bid::Pass)
             .chain(calls.into_iter().filter(|&b| up_to_game(b) || is_slam(b)))
             .collect();
@@ -1044,6 +1045,21 @@ impl Situation {
             most = HandValuation::MAX.hcp;
         }
         Some((least, most))
+    }
+
+    /// The count for people of our `call` with `hand`, opposite partner as
+    /// the calls have told it ([`Told`]): its parts, our fit, the call's
+    /// threshold, and the chance that it makes ([`people_chance`]).  `None`
+    /// for a pass, or a call that the count has no threshold for.
+    pub(crate) fn counted_as_told(&self, hand: &HandValuation, call: Bid) -> Option<(PeopleParts, Option<usize>, f64, f64)> {
+        let tricks = call.level()? + 6;
+        let strain = trump(call);
+        let told = Told::new(&self.shown, &self.judged, hand);
+        let fit = told.fit(hand, strain, true);
+        let parts = people_parts(hand, &told, strain, is_slam(call));
+        let (threshold, _) = people_threshold(true, fit, tricks)?;
+        let chance = people_chance(true, fit, tricks, parts.total())?;
+        Some((parts, fit, threshold, chance))
     }
 
     /// The probable range of the high-card points of the hands with which

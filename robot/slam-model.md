@@ -747,8 +747,9 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
   a part score and the dealt judgement bids game, it gives the game about
   half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is
-  built to use; and the sheet and the advice, which should print the count
-  from ranges.
+  built to use.  The advice now does the count for people for the
+  judgement's suggested bid (`people_text`), and the points sheet has a
+  section on it with its own thresholds (`Sheet`'s `People`).
 - **The dealt judgement's lines** (`fit.rs`) also go no lower than six
   trumps, as the count for people's did before its 2 off a trump short of
   six.
