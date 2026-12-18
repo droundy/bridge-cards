@@ -1639,7 +1639,7 @@ fn advice_in_competition() {
             Your hand: 7 HCP, 7 LHCP and 8 SHCP in hearts, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
-            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%. Counting as a player can at the table, partner as the middle of what partner has shown: your 8½ suit high card points in hearts, partner's about 14 high card points, +3 for partner's 5 hearts, 1 for each beyond two: 25½ against 21 for 2♥, where it makes about 90%.
+            Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%. Counting as a player can at the table, partner as the middle of what partner has shown: your 8½ suit high card points in hearts, partner's about 14 high card points, +3 for partner's 5 hearts, 1 for each beyond two: 25½ against 20½ for 2♥, where it makes about 90%.
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♥, partner knows you have 3+ hearts and 5+ high card points, so they can bid it with 20+ high card points.
             ♥ 3♥ Judgement: makes about 76%, about 4 IMPs better than passing.
             ♥ 4♥ Judgement: makes about 41%, about 1 IMP better than passing.
@@ -1804,7 +1804,7 @@ fn advice_on_a_judged_raise() {
             Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
             Together you have 22–26 high card points and 10+ hearts.
             You should bid: if you passed, partner's 3♥ would make about 98%.
-            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, about 3 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 98%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25½ for 4♥, where it makes about 88%.
+            Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, about 3 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 98%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 8–12)."#]],
     );
 }
@@ -1863,7 +1863,7 @@ fn advice_on_a_judged_notrump() {
             Your hand: 13 HCP, 14 LHCP and 13 SHCP in diamonds, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
             You should bid: if you passed, their 1♠ would make about 5%.
-            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 74%.
+            Suggested: 3NT Judgement. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
             NT 1NT Judgement: makes about 95%, about 1 IMP worse than passing.

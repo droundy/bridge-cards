@@ -379,7 +379,9 @@ Against the probable range read as a range, that gains 0.017 ± 0.009 IMPs
 a deal undoubled and 0.008 ± 0.010 doubled (696 deals changed), and
 against the whole range 0.011 ± 0.010 and 0.019 ± 0.011: the told
 judgement now loses 0.075 ± 0.017 and 0.094 ± 0.020 (Sheets −0.11, SAYC
-−0.05, 2/1 −0.06 undoubled).
+−0.05, 2/1 −0.06 undoubled).  The `TOLD` lines refitted to this reading
+(log loss 0.3489 from 0.3495) changed 271 deals by −0.005 ± 0.005, paired:
+noise, leaving it at −0.080 ± 0.017 and −0.096 ± 0.020.
 
 **Which unit partner's range should be in.**  Told in ranges of 3 points in
 each unit in turn (`fit_told_units`, every part fitted freely, J at a suit
@@ -570,6 +572,7 @@ theirs):
 | the shortest suit that its shown suits leave it for sure | 0.3594 | 0.3580 | 0.3611 |
 | a table of how many suits it has shown by the cards in them | 0.3610 | 0.3606 | 0.3615 |
 | **trumps beyond two, and the fit short of six** | **0.3495** | **0.3488** | **0.3502** |
+| the same, refitted with judged bids read by their mean and SD and unshown aces by their chance | 0.3489 | 0.3482 | 0.3497 |
 | *(partner's hands dealt to fit the calls, the judgement today)* | | *0.3460* | *0.3508* |
 | *(partner's own hand)* | | *0.2264* | *0.2365* |
 
@@ -743,7 +746,7 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
-  but off, and loses 0.075 IMPs a deal to the dealt one; where it stops in
+  but off, and loses about 0.08 IMPs a deal to the dealt one; where it stops in
   a part score and the dealt judgement bids game, it gives the game about
   half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is
