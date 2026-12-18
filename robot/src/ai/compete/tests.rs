@@ -92,6 +92,18 @@ fn it_does_not_pass_a_forcing_bid() {
     assert!(forced > 0);
 }
 
+/// After a redouble of ours, the judgement weighs the calls, as it does after
+/// any other auction: the opponents' escape, and the bids over it.
+#[test]
+fn it_judges_the_bids_after_our_redouble() {
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+        let table = system.convention();
+        for auction in ["1S X XX 2H 3S", "1S X XX 2H P", "1S X XX 2H 4S"] {
+            assert!(weighs(&table, &calls(auction)), "{system:?} {auction}");
+        }
+    }
+}
+
 /// After a double, the judgement describes the bids that nothing else does.
 #[test]
 fn it_judges_the_bids_after_a_double() {
@@ -123,6 +135,8 @@ fn a_double_counts_where_it_would_stay() {
     assert_eq!((true, true, 2), times("1H X P P"));
     // They redoubled, and the doubler's side is to call.
     assert_eq!((false, true, 4), times("1H X XX P P"));
+    // We redoubled and they passed: the doubler is still to call.
+    assert_eq!((true, true, 1), times("1H X XX P"));
 }
 
 /// With the cards for a slam that nothing in the table describes, the
@@ -310,8 +324,7 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
-/// `table` without its `Judged` entry, which leaves its natural bids, if it
-/// has any, only after a redouble.
+/// `table` without its `Judged` entry.
 fn without_judgement(table: &Convention) -> Convention {
     let mut old = Convention::new("without judgement");
     for entry in table.entries().iter().filter(|e| !matches!(e, Convention::Judged { .. })) {
@@ -324,8 +337,7 @@ fn without_judgement(table: &Convention) -> Convention {
 /// (`datagen::records`), at most `COMPETE_DEALS` of them: each deal is bid by
 /// its system's table, with one side's seats using the table as it is and the
 /// other's the table without its `Judged` entries ([`without_judgement`]),
-/// which has natural bids only after a redouble, and the other way round,
-/// against all four without them; the final contracts are scored in double
+/// and the other way round, against all four without them; the final contracts are scored in double
 /// dummy as the data give them.
 #[test]
 #[ignore = "bids thousands of deals for minutes"]

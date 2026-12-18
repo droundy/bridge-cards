@@ -149,7 +149,7 @@ An entry holds min/max `HandValuation` bounds (`Simple`), or several `Fit`s whos
 The table's order is the robot's preference: `ConventionalBid` bids the first entry that matches a legal bid and fits the hand.
 Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Natural`, `Forced`, `Contract` and `Judged` entries are defaults, used only when no other entry matches.
 Natural bids and slams are the judgement's.
-Only SAYC and 2/1 still have `Natural` entries, for the bids after our side's redouble, which the judgement does not weigh since it never doubles (`compete::judges_call`).
+No system builds `Natural` entries any more: the judgement weighs the bids after our side's redouble too, with the table's penalty doubles for the escape left to the entries that describe them.
 `Convention::sheets()` builds the house convention set.
 It is long and generated programmatically, and was written for the most forcing bid that fits to win and then the highest, so `most_forcing_then_highest` sorts it into that order.
 It has no fallbacks (no two of its entries describe the same bid, which `sheets_entries_do_not_overlap` checks), so in that order it bids as it did before tables were read in order.

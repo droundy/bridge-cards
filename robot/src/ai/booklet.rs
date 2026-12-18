@@ -350,11 +350,14 @@ mod tests {
         assert!(explained.contains("Judgement\n"), "{explained}");
     }
 
+    /// The bids that no page describes are left to the contract rules, and no
+    /// system has natural entries to list among them.
     #[test]
-    fn natural_bids_say_what_the_side_needs() {
+    fn bids_that_no_page_describes_are_left_to_the_rules() {
         let html = html(BiddingSystem::Sayc);
         let natural = &html[html.find("<h2 id=\"natural\">").unwrap()..];
-        assert!(natural.contains("26+ high card points"), "{natural}");
+        assert!(natural.contains("a game in notrump or a major needs 25 points"), "{natural}");
+        assert!(!natural.contains("26+ high card points"), "{natural}");
     }
 
     /// A suit is always its coloured symbol, whether the booklet wrote it, the

@@ -2463,52 +2463,6 @@ impl Convention {
         });
     }
 
-    /// Natural bids up to game, for the auctions after our side's redouble,
-    /// which the judgement does not weigh since it never doubles, where
-    /// nothing else describes them.  Elsewhere they are not defaults
-    /// ([`compete::judges_call`]).
-    fn add_natural_bids_after_redoubles(&mut self) {
-        let min = HandValuation::MIN;
-        let long = |suit, length, hcp| {
-            let mut min = min.with_hcp(hcp);
-            min.length[suit] = length;
-            min
-        };
-        for suit in Suit::ALL {
-            for (level, length) in [(2, 8), (3, 9), (4, 10)] {
-                let before = if level == 2 { "[12]. [12]." } else { "[123]. [123]." };
-                self.add(Convention::Natural {
-                    the_name: "Law of total tricks",
-                    auctions: Auctions::new([&format!("{before} .*{level}{suit:?}$")]).unwrap(),
-                    min: long(suit, length, 0),
-                    max: HandValuation::MAX,
-                });
-            }
-            self.add(Convention::Natural {
-                the_name: "Natural",
-                auctions: Auctions::new([&format!("3{suit:?}$")]).unwrap(),
-                min: long(suit, 8, 24),
-                max: HandValuation::MAX,
-            });
-        }
-        self.add(Convention::Natural {
-            the_name: "Natural game",
-            auctions: Auctions::new(["3N$"]).unwrap(),
-            min: min.with_hcp(26),
-            max: HandValuation::MAX,
-        });
-        for (suits, level, hcp) in [([Suit::Hearts, Suit::Spades], 4, 26), ([Suit::Clubs, Suit::Diamonds], 5, 29)] {
-            for suit in suits {
-                self.add(Convention::Natural {
-                    the_name: "Natural game",
-                    auctions: Auctions::new([&format!("{level}{suit:?}$")]).unwrap(),
-                    min: long(suit, 8, hcp),
-                    max: HandValuation::MAX,
-                });
-            }
-        }
-    }
-
     /// Sheets' two-suited overcalls of a one-level `opening`: a Michaels
     /// cuebid, which over a minor shows both majors and over a major the
     /// other major and a minor, and the unusual 2NT for the two lowest unbid
@@ -5725,7 +5679,7 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
                     Pass,
                     Pass
                 ],
-                "S Q32 H K2 D KJ932 C A32"
+                "S Q32 H K2 D KJ932 C K32"
             ),
             "{system:?}"
         );
@@ -5748,9 +5702,10 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
             "{system:?}"
         );
         // Opener has five good diamonds and 14 points, and with three clubs
-        // too bids 3D, as it would without the double.
+        // too bids the game that the judgement expects to make, 3NT, rather
+        // than double.
         assert_eq!(
-            Suit(3, Diamonds),
+            NT(3),
             bid(
                 &[
                     Suit(1, Diamonds),
