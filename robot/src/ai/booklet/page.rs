@@ -195,7 +195,7 @@ impl Row {
                 .all(|call| meanings.entry(call.entry).said == *said)
         };
         let description = (!said.is_empty() && said != meaning.name && all_say(said))
-            .then(|| FormattedString::from_formatted(said.clone()));
+            .then(|| super::with_suit_symbols(said.clone()));
         let features = meaning.features(meanings.table, &calls[0].bids());
         Row {
             auctions,

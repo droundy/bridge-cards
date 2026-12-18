@@ -15,8 +15,8 @@ use super::advice::{describe, Feature};
 use super::points_formula::{Sheet, SheetBody};
 use super::{BiddingSystem, Convention, Explanation, Forcing};
 use crate::Bid;
-use bridge_deck::HandValuation;
-use display_as::{format_as, with_template, DisplayAs, HTML};
+use bridge_deck::{HandValuation, Suit};
+use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML};
 use std::collections::BTreeMap;
 use wording::{and, at_least, Text, Word};
 
@@ -26,6 +26,46 @@ mod walk;
 
 use page::Page;
 use walk::{walk, Meanings, Node, Openings, Stage};
+
+/// The name of a kind of call, written in words, with each suit that it
+/// names shown as its symbol, as the rest of the booklet shows suits.
+pub(super) fn named(name: &str) -> FormattedString<HTML> {
+    with_suit_symbols(format_as!(HTML, name).into_string())
+}
+
+/// Some HTML with each word outside its tags that names a suit changed to
+/// that suit's symbol, as in "5+ hearts" to "5+ ♥".
+pub(super) fn with_suit_symbols(html: String) -> FormattedString<HTML> {
+    let mut written = String::new();
+    let mut word = String::new();
+    let mut in_tag = false;
+    let flush = |word: &mut String, written: &mut String| {
+        let lower = word.to_lowercase();
+        let suit = Suit::ALL
+            .into_iter()
+            .find(|suit| lower == suit.name() || lower == suit.name().trim_end_matches('s'));
+        match suit {
+            Some(suit) => written.push_str(&format_as!(HTML, suit).into_string()),
+            None => written.push_str(word),
+        }
+        word.clear();
+    };
+    for c in html.chars() {
+        if in_tag || !c.is_alphabetic() {
+            flush(&mut word, &mut written);
+            written.push(c);
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ => {}
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    flush(&mut word, &mut written);
+    FormattedString::from_formatted(written)
+}
 
 /// A chapter of the booklet: the bidding after some opening bids.
 struct Part {
@@ -315,6 +355,39 @@ mod tests {
         let html = html(BiddingSystem::Sayc);
         let natural = &html[html.find("<h2 id=\"natural\">").unwrap()..];
         assert!(natural.contains("26+ high card points"), "{natural}");
+    }
+
+    /// A suit is always its coloured symbol, whether the booklet wrote it, the
+    /// legend or a label, and only the suit of a bid is coloured, never its
+    /// level.
+    #[test]
+    fn suits_are_formatted_the_same_everywhere() {
+        for system in BiddingSystem::ALL {
+            let html = html(system);
+            let mut plain = html.to_string();
+            for suit in Suit::ALL {
+                plain = plain.replace(&format_as!(HTML, suit).into_string(), "");
+            }
+            let loose = plain.matches(['♣', '♦', '♥', '♠']).count();
+            assert_eq!(0, loose, "{}: suits that are not coloured", system.name());
+            for suit in Suit::ALL {
+                for level in 1..=7 {
+                    let level = format!("<span class=\"{}\">{level}</span>", suit.name());
+                    assert!(!html.contains(&level), "{}: {level}", system.name());
+                }
+            }
+            for word in [" hcp", "high-card"] {
+                assert!(!words(html).contains(word), "{}: {word}", system.name());
+            }
+            let text = words(html.split_once("</style>").expect("a style").1);
+            for suit in Suit::ALL {
+                let name = suit.name().trim_end_matches('s');
+                if let Some(found) = text.find(name) {
+                    let near = &text[found.saturating_sub(20)..(found + 20).min(text.len())];
+                    panic!("{}: a suit written as a word: {near}", system.name());
+                }
+            }
+        }
     }
 
     /// Writes each system's booklet to `{BOOKLET_DIR}/{slug}.html`, to look at.

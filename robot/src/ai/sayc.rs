@@ -1422,7 +1422,7 @@ fn opener_rebids(s: &mut Sheet, two_over_one: bool) {
                 s.add(
                     "Jump rebid",
                     &format!("{after}2N$"),
-                    "Balanced, 18-19 hcp",
+                    "Balanced, 18-19 high card points",
                     Forcing::Passable,
                     [balanced_hcp(18, 19)],
                 );
@@ -1530,7 +1530,7 @@ fn opener_rebids(s: &mut Sheet, two_over_one: bool) {
             s.add(
                 "Rebid",
                 &format!("{after}2N$"),
-                "Balanced, 18-19 hcp",
+                "Balanced, 18-19 high card points",
                 Forcing::Passable,
                 [balanced_hcp(18, 19)],
             );
