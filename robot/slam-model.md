@@ -352,6 +352,21 @@ are dealt by; the probable range would be what the booklet, the hover text
 and the advice say a judged bid shows, and its midpoint what the count
 reads.
 
+As built (`Situation::probable`): the mean of the making hands' high-card
+points less and plus their standard deviation, each to the nearest point,
+within the hull; for a game, the hands that go on to a slam in its strain
+count too.  For a normal spread that is the middle 68%, and the measured
+standard deviation, 1.78, makes it 3.56 points wide, the measured middle
+two thirds.  The told judgement counts partner by it
+(`Convention::probable_bounds`), and the hover text and the advice say it
+(with the hull in the hover text, as what the robot makes the bid with);
+dealing, and what the judgement keeps to, still use the hull.  In the
+match it changed 672 deals and gained nothing: −0.007 ± 0.008 IMPs a deal
+undoubled and +0.011 ± 0.010 doubled, paired (Sheets −0.029 ± 0.016, SAYC
++0.001, 2/1 +0.009).  Its narrower range also halves the spread by which
+told splits partner for an invitation, which the split by the dealt hands'
+spread is to replace.
+
 **Which unit partner's range should be in.**  Told in ranges of 3 points in
 each unit in turn (`fit_told_units`, every part fitted freely, J at a suit
 with splinters / without them, and at notrump):
@@ -714,11 +729,11 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
-  but off, and loses 0.086 IMPs a deal to the dealt one; where it stops in
+  but off, and loses about 0.09 IMPs a deal to the dealt one; where it stops in
   a part score and the dealt judgement bids game, it gives the game about
   half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is
-  built to use; the probable range of a judged bid; told invitations that
+  built to use; told invitations that
   split partner's range by the spread of the dealt hands rather than by its
   ends; and the sheet and the advice, which should print the count from
   ranges.

@@ -330,9 +330,23 @@ impl Convention {
         }
     }
 
+    /// What the entry states outright, as [`Convention::stated`], but what
+    /// it probably shows ([`Convention::probable`]): for a bid of the
+    /// judgement's, the probable range of the hands that make it.
+    fn stated_probably(&self) -> Option<(HandValuation, HandValuation)> {
+        self.stated().map(|_| self.probable())
+    }
+
     /// The bids made by the player `offset` seats before the next bidder,
-    /// with the bounds that their table entries state outright.
+    /// with the bounds that their table entries state outright, and for the
+    /// judgement's bids their probable ranges: what the advice reads them as.
     fn shown(&self, history: &[Bid], offset: usize) -> Shown {
+        self.shown_with(history, offset, Convention::stated_probably)
+    }
+
+    /// The bids made by the player `offset` seats before the next bidder,
+    /// with the bounds that `stated` gives their table entries.
+    fn shown_with(&self, history: &[Bid], offset: usize, stated: impl Fn(&Convention) -> Option<(HandValuation, HandValuation)>) -> Shown {
         let n = history.len();
         let mut shown = Shown {
             bids: Vec::new(),
@@ -341,7 +355,7 @@ impl Convention {
         };
         for i in (0..n).filter(|i| (n - i) % 4 == offset) {
             shown.bids.push((i, history[i]));
-            if let Some((min, max)) = self.refine(&history[..=i]).and_then(|c| c.stated()) {
+            if let Some((min, max)) = self.refine(&history[..=i]).and_then(|c| stated(&c)) {
                 shown.min = shown.min.max(min);
                 shown.max = shown.max.min(max);
             }
@@ -382,6 +396,15 @@ impl Convention {
         history: &[Bid],
         offset: usize,
     ) -> (HandValuation, HandValuation) {
+        let shown = self.shown_with(history, offset, Convention::stated);
+        (shown.min, shown.max)
+    }
+
+    /// What the bids of the player `offset` seats before the next bidder
+    /// probably show: [`Convention::shown_bounds`], but with each of the
+    /// judgement's bids by the probable range of the hands that make it
+    /// ([`Convention::probable`]).  The told judgement counts partner by it.
+    pub(super) fn probable_bounds(&self, history: &[Bid], offset: usize) -> (HandValuation, HandValuation) {
         let shown = self.shown(history, offset);
         (shown.min, shown.max)
     }
@@ -459,7 +482,7 @@ impl Shown {
     /// What they will have shown after also making a bid that means `meaning`.
     fn and(&self, meaning: &Convention) -> Shown {
         let mut shown = self.clone();
-        if let Some((min, max)) = meaning.stated() {
+        if let Some((min, max)) = meaning.stated_probably() {
             shown.min = shown.min.max(min);
             shown.max = shown.max.min(max);
         }
@@ -1574,10 +1597,10 @@ fn advice_in_competition() {
             Together you have 20–28 high card points and 9+ hearts.
             You should bid: if you passed, their 1♠ would make about 90%.
             Suggested: 2♥ Judgement. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, about 5 IMPs better than passing, counting 3 IMPs against going down, where their 1♠ would make about 90%.
-            ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
+            ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♥, partner knows you have 3+ hearts and 5+ high card points, so they can bid it with 20+ high card points.
             ♥ 3♥ Judgement: makes about 76%, about 4 IMPs better than passing.
             ♥ 4♥ Judgement: makes about 41%, about 1 IMP better than passing.
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21).
+            NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♥, partner knows you have 5+ high card points, so they can bid it with 20+ high card points.
             NT 1NT Judgement: makes about 43%, about as good as passing.
             NT 2NT Judgement: makes about 23%, about 2 IMPs worse than passing.
             NT 3NT Judgement: makes about 15%, about 9 IMPs worse than passing."#]],
@@ -1733,13 +1756,13 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
-            Partner bid 3♥, showing 6+ hearts and 7–14 high card points.
+            Partner bid 3♥, showing 6+ hearts and 8–12 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
-            Together you have 21–28 high card points and 10+ hearts.
+            Together you have 22–26 high card points and 10+ hearts.
             You should bid: if you passed, partner's 3♥ would make about 98%.
             Suggested: 4♥ Judgement. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, about 3 IMPs better than passing, counting 3 IMPs against going down, where partner's 3♥ would make about 98%.
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 7–14)."#]],
+            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 8–12)."#]],
     );
 }
 

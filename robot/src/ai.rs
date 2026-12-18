@@ -1204,6 +1204,17 @@ impl Convention {
             }
         }
     }
+    /// What this bid probably shows: its [`Convention::bounds`], but for a
+    /// bid of the judgement's the probable range of the hands with which it
+    /// is made rather than all of them (`compete::Situation::probable`).
+    /// The told judgement counts partner by it, and people are told it.
+    fn probable(&self) -> (HandValuation, HandValuation) {
+        match self {
+            Convention::Judging { call, situation, .. } => situation.probable_bounds(*call),
+            Convention::Either(options) => hull(options.iter().map(|c| c.probable())),
+            _ => self.bounds(),
+        }
+    }
     /// Does `hand` fit this bid?
     fn fits(&self, hand: &Hand) -> bool {
         match self {
@@ -1629,7 +1640,7 @@ impl Convention {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
             Convention::Judging { the_name, call, situation } => {
-                let (min, max) = self.bounds();
+                let (min, max) = self.probable();
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
                 } else if situation.invites(*call) {
@@ -1637,10 +1648,18 @@ impl Convention {
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
+                // The probable range is what the bid is read as; the robot
+                // makes it with the whole band.
+                let (least, most) = self.bounds();
+                let band = if (least.hcp, most.hcp) == (min.hcp, max.hcp) || most.hcp == HandValuation::MAX.hcp {
+                    String::new()
+                } else {
+                    format!(" About two hands in three that make it hold those points; the robot makes it with {}–{} hcp.", least.hcp, most.hcp)
+                };
                 format_as!(HTML,
                     "<strong>" the_name "</strong><br/>"
                     suit_ranges(&min, &max) ""
-                    what
+                    what "" band
                 )
             }
             Convention::Contracted {
