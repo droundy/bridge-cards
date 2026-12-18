@@ -537,7 +537,7 @@ there, and:
 - up to game, a point for each of partner's trumps beyond two, and 2 off
   for each trump that the fit is short of six (`SHAPE`); against the `TOLD`
   lines by tricks and fit, fitted at the judgement's own decision points in
-  the auctions of the published data (`count_partner_as_told`);
+  the auctions of the published data (`fit_told_shapes`, below);
 - for a slam, ½ for each of partner's trumps beyond two (`SLAM_TRUMP`) and 1
   off if a first-round control is missing, against 31½ and 35½ less a point
   for each trump beyond eight (the seat's and partner's mean length).  A
@@ -586,10 +586,61 @@ Partner's shown short suits come up at only 90 of a million of the
 judgement's questions up to game, too few to fit, so they take the slams'
 rates.
 
+**Partner's shapes, and how well its points are known.**  Counted by
+partner's mean lengths with a fixed width for each column, the told
+judgement weighed games about half where the dealt one weighed them 0.6,
+and lost most where it stopped in a part score and the dealt one bid game.
+Two things that dealing partner's hands does without being told, and that
+the count for people did not:
+
+- **Partner's trumps are a spread, not a number.**  The count at a suit
+  steps with partner's trumps (a point a trump beyond two, 2 off a trump
+  short of six, and the column of the fit), so it is not linear in them,
+  and the count at partner's mean length, rounded, is not the mean of the
+  counts.  So partner as told is now partner's shapes (`Told::shapes`):
+  the normal distribution of its lengths that gives its means, taken at
+  each shape of whole lengths within what it has shown, with a twelfth
+  added to each variance for the rounding; the likeliest shapes that make
+  up all but a thousandth of the weight.  The judgement weighs each as it
+  weighs a dealt partner, by its weight.
+- **The width grows with what is not known of partner's points.**  A count
+  that knew partner's points would have a curve of some width w; partner's
+  points as told have a standard deviation `Told::sd`, from about 0.8 after
+  a 15–17 notrump to 3½ after a pass, and the curve of the count with them
+  is the convolution, of width √(w² + sd²).  The slams' widths were fitted
+  with partner told in ranges of three points, so they already hold that
+  range's variance, 2/3, which sd² takes the place of.
+
+The lines and the w of each column, refitted by maximum likelihood with
+both (`fit_told_shapes`, 2,000 training deals, the lines kept rising with
+the tricks), against the test deals' questions up to game:
+
+| Partner told as | Log loss | Ours | Theirs |
+|---|---|---|---|
+| its mean shape, one width a column (as before) | 0.3488 | 0.3481 | 0.3496 |
+| its mean shape, width √(w² + sd²) | 0.3479 | | |
+| **its shapes, width √(w² + sd²)** | **0.3415** | **0.3406** | **0.3425** |
+| *(the whole count over the dealt partners)* | *0.3439* | *0.3388 at a suit* | *0.3433 at a suit* |
+
+Most of the gain is the shapes: the chance at a suit averaged over
+partner's trump lengths, with the dealt partners' lengths, was 0.3373
+ours and 0.3419 theirs where the rounded length gave 0.3443 and 0.3482
+at best.  Told now beats dealing on these questions, as the count for
+people is fitted to them and the whole count is not.
+
 The match (`match_told_against_dealt`, 20,000 test deals, the told
-judgement's team against the dealt one, double dummy) loses: −0.086 ±
-0.016 IMPs a deal undoubled and −0.113 ± 0.019 doubled when two or more
-down (Sheets −0.12, SAYC −0.07, 2/1 −0.07 undoubled).  The chance by
+judgement's team against the dealt one, double dummy) loses −0.033 ±
+0.016 IMPs a deal undoubled and −0.043 ± 0.018 doubled when two or more
+down (Sheets −0.088, SAYC +0.015, 2/1 −0.024 undoubled).  By mean shape
+and fixed widths it lost −0.086 ± 0.016 and −0.113 ± 0.019 (Sheets
+−0.12, SAYC −0.07, 2/1 −0.07); the shapes and the widths up to game
+brought it to −0.038, and widening the slams' curves too gained 0.005 ±
+0.002, paired over the 11 deals it changes.  The lines must rise with the
+tricks: a first fit, which let a column's lines below the fewest tricks
+it reached fall freely, lost 0.71 a deal, as the lines below four tricks
+go on by the spacing of the lowest two and gave no chance of taking a
+trick at all.  What Sheets still loses is mostly slams (3NT where dealing
+bids 6NT, 0.06 a deal of its 0.09) and notrump games it passes.  The chance by
 Bayes in place of the base of 3 changed 7 deals, by −0.0006 ± 0.0014.  Before unshown
 controls counted by their chance it was −0.101: of that, slams cost
 0.056 a deal and missed games 0.033, by the final contracts of the deals
@@ -720,8 +771,10 @@ game.  The search for thresholds is a coordinate search.
 The count for people as the robot uses it is tested on real auctions by
 ignored tests in `compete/tests.rs`, which need only the published data:
 `count_partner_as_told` (`TOLD_DEALS`, log loss at the judgement's decision
-points up to game; prints the `TOLD` lines and the fit of `SHAPE`'s
-weights), `match_told_against_dealt` (`COMPETE_DEALS`, `SCORE_OUT`; ten
+points up to game by partner's mean shape; prints the fit of `SHAPE`'s
+weights), `fit_told_shapes` (`TOLD_DEALS`; fits the `TOLD` lines and widths
+with partner's shapes and the widths by sd, and prints them with the log
+loss; seven minutes), `match_told_against_dealt` (`COMPETE_DEALS`, `SCORE_OUT`; ten
 minutes for 20,000 deals) and `explain_told_partings` (`PARTED`).
 
 ## Heavy jobs
@@ -776,9 +829,10 @@ needing a count of its own.
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
-  but off, and loses about 0.08 IMPs a deal to the dealt one; where it stops in
-  a part score and the dealt judgement bids game, it gives the game about
-  half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
+  but off, and loses 0.033 ± 0.016 IMPs a deal to the dealt one, level in
+  SAYC and 2/1, and 0.09 in Sheets, mostly at slams, whose lines were fitted
+  to partner's mean shape on the slam data and not refitted with its
+  shapes.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is
   built to use.  The advice now does the count for people for the
   judgement's suggested bid (`people_text`), and the points sheet has a

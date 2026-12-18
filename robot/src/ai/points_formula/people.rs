@@ -163,6 +163,14 @@ pub(crate) struct Told {
     /// standard deviation, that of partner's points in the same
     /// distribution as `points`.  A range from 12 to 14 counts ±0.7.
     pub(crate) spread: f64,
+    /// The standard deviation of partner's points about `points`, which
+    /// widens the curve of the count for people up to game
+    /// ([`people_chance`]): the curve of a count that knew partner's points
+    /// convolved with their normal distribution.
+    pub(crate) sd: f64,
+    /// The share of partner's hands that this stands for: 1 for partner as
+    /// a whole, and less for one of its shapes ([`Told::shapes`]).
+    pub(crate) weight: f64,
     /// Partner's cards in each suit, by the suit's number: their mean when
     /// the three other hands are dealt the cards that the seat does not
     /// hold, each with the cards in each suit that its calls have shown
@@ -171,6 +179,11 @@ pub(crate) struct Told {
     /// The most cards that partner may hold in each suit, which say which
     /// short suits it has shown.
     pub(crate) most: [u8; 4],
+    /// The fewest cards that partner may hold in each suit.
+    pub(crate) least: [u8; 4],
+    /// The covariances of partner's cards in the suits, in the same
+    /// distribution as `length`.
+    pub(crate) length_covariance: [[f64; 4]; 4],
     /// The least cards that the opponents on the left and on the right
     /// have shown in each suit.
     pub(crate) opponents: [[u8; 4]; 2],
@@ -216,7 +229,8 @@ impl Told {
                 points.restrict(hand, range, ANY_POINTS);
             }
         }
-        let spread = (2.0 / std::f64::consts::PI).sqrt() * points.covariance[1][1].max(0.0).sqrt();
+        let sd = points.covariance[1][1].max(0.0).sqrt();
+        let spread = (2.0 / std::f64::consts::PI).sqrt() * sd;
         // The cards of each suit among the unseen 39, as a hand's 13 are
         // dealt from them.
         let share = Suit::ALL.map(|suit| f64::from(13 - mine.length[suit]) / 39.0);
@@ -230,8 +244,12 @@ impl Told {
         Told {
             points: halves(points.mean[1].clamp(bounds[1].0, bounds[1].1).clamp(0.0, left)),
             spread,
+            sd,
+            weight: 1.0,
             length: Suit::ALL.map(|suit| lengths.mean[4 + suit as usize].clamp(f64::from(min.length[suit]), f64::from(max.length[suit]))),
             most: Suit::ALL.map(|suit| max.length[suit]),
+            least: Suit::ALL.map(|suit| min.length[suit]),
+            length_covariance: std::array::from_fn(|k| std::array::from_fn(|l| lengths.covariance[4 + k][4 + l])),
             opponents: [&shown[0], &shown[2]].map(|(min, _)| Suit::ALL.map(|suit| min.length[suit])),
             controls: Suit::ALL.map(|suit| min.first_round_control[suit] > 0),
             aces: Suit::ALL.map(|suit| min.ace_in_suit[suit] > 0),
@@ -263,6 +281,65 @@ impl Told {
     /// The same partner with `by` more points.
     pub(crate) fn plus(self, by: f64) -> Told {
         Told { points: halves((self.points + by).max(0.0)), ..self }
+    }
+
+    /// The lower or the upper half of partner's hands by points, for an
+    /// invitation that partner accepts with the upper half: `spread` fewer
+    /// or more points, at the middle of the half, and the standard deviation
+    /// of a half of a normal, √(1 − 2/π) of the whole's.
+    pub(crate) fn half(self, upper: bool) -> Told {
+        let sd = self.sd * (1.0 - 2.0 / std::f64::consts::PI).sqrt();
+        Told { sd, ..self.plus(if upper { self.spread } else { -self.spread }) }
+    }
+
+    /// Partner's shapes within what its calls have shown, each a [`Told`]
+    /// with whole lengths and the share of partner's hands that have them
+    /// as its weight: the normal distribution of partner's lengths
+    /// (`length`, `length_covariance`) taken at each shape, the four lengths
+    /// adding up to 13, with a twelfth added to each variance for the
+    /// rounding to whole cards.  The likeliest shapes that make up all but
+    /// a thousandth of the weight are kept.  Partner itself, if no shape
+    /// is within its bounds.
+    pub(crate) fn shapes(&self) -> Vec<Told> {
+        // The first three suits' covariances fix the fourth's, which is what
+        // the others leave of 13.
+        let c: [[f64; 3]; 3] = std::array::from_fn(|k| std::array::from_fn(|l| self.length_covariance[k][l] + if k == l { 1.0 / 12.0 } else { 0.0 }));
+        let det = c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[0][1] * (c[1][0] * c[2][2] - c[1][2] * c[2][0]) + c[0][2] * (c[1][0] * c[2][1] - c[1][1] * c[2][0]);
+        let inverse: [[f64; 3]; 3] = std::array::from_fn(|k| {
+            std::array::from_fn(|l| {
+                // The cofactor of (l, k) over the determinant.
+                let (r, s) = ([0, 1, 2].into_iter().filter(|&i| i != l).collect::<Vec<_>>(), [0, 1, 2].into_iter().filter(|&i| i != k).collect::<Vec<_>>());
+                let minor = c[r[0]][s[0]] * c[r[1]][s[1]] - c[r[0]][s[1]] * c[r[1]][s[0]];
+                if (k + l) % 2 == 0 { minor / det } else { -minor / det }
+            })
+        });
+        let mut shapes: Vec<([u8; 4], f64)> = Vec::new();
+        for a in self.least[0]..=self.most[0] {
+            for b in self.least[1]..=self.most[1] {
+                for c in self.least[2]..=self.most[2] {
+                    let Some(d) = 13u8.checked_sub(a + b + c).filter(|d| (self.least[3]..=self.most[3]).contains(d)) else { continue };
+                    let x = [a, b, c].map(f64::from);
+                    let off: [f64; 3] = std::array::from_fn(|k| x[k] - self.length[k]);
+                    let q: f64 = (0..3).flat_map(|k| (0..3).map(move |l| (k, l))).map(|(k, l)| off[k] * inverse[k][l] * off[l]).sum();
+                    shapes.push(([a, b, c, d], (-q / 2.0).exp()));
+                }
+            }
+        }
+        let total: f64 = shapes.iter().map(|s| s.1).sum();
+        if !(total > 0.0 && det > 0.0) {
+            return vec![*self];
+        }
+        shapes.sort_by(|x, y| y.1.total_cmp(&x.1));
+        let mut kept = 0.0;
+        let count = shapes.iter().take_while(|s| {
+            let more = kept < 0.999 * total;
+            kept += s.1;
+            more
+        });
+        let count = count.count();
+        shapes.truncate(count);
+        let kept: f64 = shapes.iter().map(|s| s.1).sum();
+        shapes.into_iter().map(|(lengths, weight)| Told { length: lengths.map(f64::from), weight: self.weight * weight / kept, ..*self }).collect()
     }
 
     /// The trumps that the seat holding `mine` counts our side, or theirs
@@ -468,22 +545,31 @@ const SLAM_LINES: [[f64; 2]; 2] = [[31.5, 35.5], [30.0, 34.0]];
 /// averaged over the redeals).
 pub(crate) const SLAM_TRUMP: f64 = 0.5;
 
+/// The variance of partner's points in a range of three whole points, each
+/// as likely, as the slam data told them: 2/3.
+const RANGE_VARIANCE: f64 = 2.0 / 3.0;
+
 /// The widths of [`SLAM_LINES`], at a suit and at notrump.
 const SLAM_WIDTHS: [[f64; 2]; 2] = [[3.75, 4.25], [3.0, 3.75]];
 
 /// The chance that the declaring side, ours if `ours`, with `fit` trumps
 /// (`None` at notrump) and the count for people `count`, takes `tricks`
 /// tricks in real play: by the lines of [`TOLD`] up to eleven tricks at a
-/// suit and nine at notrump, and by [`SLAM_LINES`] for twelve and thirteen.
-/// `None` above that, or for no tricks.
-pub(crate) fn people_chance(ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
+/// suit and nine at notrump, each width widened by `sd`, the standard
+/// deviation of partner's points ([`Told::sd`]), as √(width² + sd²), and
+/// by [`SLAM_LINES`] for twelve and thirteen, whose widths were fitted with
+/// partner told in ranges of three points and so hold their variance
+/// ([`RANGE_VARIANCE`]), which `sd`'s takes the place of.  `None` above
+/// that, or for no tricks.
+pub(crate) fn people_chance(ours: bool, fit: Option<usize>, tricks: usize, count: f64, sd: f64) -> Option<f64> {
     match tricks {
         12 | 13 => {
             let (line, width) = slam_line(fit, tricks);
-            Some(normal((count - line) / width))
+            Some(normal((count - line) / (width * width - RANGE_VARIANCE + sd * sd).max(0.0).sqrt()))
         }
         _ => {
-            super::curve(&TOLD, super::Play::Real, ours, fit, tricks, count)
+            let (line, width, real) = super::line(&TOLD, ours, fit, tricks)?;
+            Some(normal((count - line - real) / width.hypot(sd)))
         }
     }
 }
@@ -496,30 +582,33 @@ pub(crate) fn told_line(ours: bool, fit: Option<usize>, tricks: usize) -> Option
 }
 
 /// The lines of the count for people up to game, as [`super::WHOLE`]'s
-/// are of the whole count, fitted by maximum likelihood to the questions of
-/// 2,000 training deals at the calls where the judgement bids
-/// (`count_partner_as_told`: log loss 0.3489 a question on the test
-/// deals, 0.3482 ours and 0.3497 theirs, where dealing partner's hands
-/// gives 0.3460 and 0.3508).  The widths are wider than the whole
-/// count's, as partner's hand is told only roughly: what the calls
-/// have shown, as each count of partner's is taken to be the mean of the
-/// hands that fit it ([`Told`]).
+/// are of the whole count, and the widths, fitted by maximum likelihood to
+/// the questions of 2,000 training deals at the calls where the judgement
+/// bids, with the chance as [`people_chance`] takes it opposite each of
+/// partner's shapes ([`Told::shapes`]), averaged over them, and each width
+/// widened by the standard deviation of partner's points (`fit_told_shapes`:
+/// log loss 0.3415 a question on the test deals, 0.3406 ours and 0.3425
+/// theirs, where dealing partner's hands gives 0.3439, and the lines fitted
+/// by partner's mean shape with fixed widths 0.3488).  Each column's lines
+/// rise with the tricks, as no more tricks may be likelier than fewer; those
+/// below the fewest tricks that its questions reach are far below any
+/// count, as the chances there are all but certain.
 pub(super) const TOLD: Table = Table {
     suit: [
         [
-            ([15.8, 18.4, 20.9, 23.5, 25.9, 28.4, 30.7, 32.6], 4.76),
-            ([14.4, 16.7, 19.0, 21.4, 23.8, 26.3, 28.8, 31.4], 4.75),
-            ([11.3, 13.9, 16.5, 19.1, 21.6, 24.2, 26.7, 29.9], 4.35),
-            ([8.6, 11.1, 14.5, 17.4, 20.2, 22.9, 25.4, 28.4], 3.73),
-            ([-11.9, -9.5, 11.6, 13.6, 18.3, 21.5, 24.7, 27.7], 4.13),
+            ([16.2, 18.8, 21.4, 24.0, 26.4, 28.9, 31.5, 33.3], 2.66),
+            ([14.2, 16.5, 18.8, 21.6, 23.9, 26.1, 28.2, 30.2], 1.91),
+            ([4.9, 12.2, 16.0, 18.8, 21.6, 24.0, 26.7, 29.6], 2.70),
+            ([-18.6, -15.8, 14.4, 17.2, 20.2, 23.3, 25.4, 28.2], 2.40),
+            ([-22.2, -20.5, 7.2, 12.4, 18.2, 21.4, 25.0, 28.1], 3.60),
         ],
         [
-            ([14.9, 17.4, 20.0, 22.5, 24.8, 27.1, 29.4, 31.3], 4.56),
-            ([12.6, 15.0, 17.4, 20.0, 22.5, 24.9, 27.3, 29.8], 4.86),
-            ([10.2, 12.5, 15.1, 17.5, 20.1, 22.8, 25.5, 28.3], 4.69),
-            ([8.1, 10.3, 13.1, 15.6, 18.4, 21.1, 23.9, 27.0], 4.22),
-            ([-15.2, 7.7, 10.7, 14.9, 17.9, 20.3, 22.8, 25.9], 4.25),
+            ([14.7, 17.2, 19.8, 22.6, 25.3, 28.2, 31.1, 33.3], 2.99),
+            ([13.4, 15.1, 17.0, 19.6, 21.6, 24.0, 26.4, 28.4], 1.96),
+            ([7.3, 11.8, 14.2, 16.5, 19.8, 21.7, 24.0, 26.7], 2.96),
+            ([-19.1, -18.4, 12.8, 15.0, 17.1, 20.8, 24.2, 27.3], 3.21),
+            ([-21.9, -19.9, 10.2, 14.8, 17.8, 20.1, 22.3, 25.4], 3.57),
         ],
     ],
-    notrump: [([14.7, 16.6, 18.3, 20.1, 21.9, 23.7], 3.49), ([14.8, 16.7, 18.4, 20.1, 21.9, 23.8], 3.44)],
+    notrump: [([14.7, 16.6, 18.4, 20.2, 22.0, 23.8], 2.86), ([14.7, 16.6, 18.3, 20.1, 21.9, 23.8], 2.77)],
 };

@@ -198,20 +198,23 @@ missing, to the half point.</p>
 </tbody>
 </table>
 <p>The chance by the count less the threshold is wider than above, since partner's hand is
-known only roughly:</p>
+known only roughly, and wider the less the calls have said of partner's points: a range of
+three, such as a notrump opening's 15 to 17, leaves them within about a point either way,
+and a pass or an opening bid of 12 to 21 within about three:</p>
 <div class="table-scroll"><table class="offsets">
-<thead><tr><th>Count − threshold</th>[% for (o, _, _) in people.offsets.iter() { %]<th>[% offset(*o) %]</th>[% } %]</tr></thead>
-<tbody>
-<tr><th>At a suit</th>[% for (o, p, _) in people.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% *p %]%</td>[% } %]</tr>
-<tr><th>At notrump</th>[% for (o, _, p) in people.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% *p %]%</td>[% } %]</tr>
+<thead><tr><th>Count − threshold</th>[% for (o, _) in people.offsets.iter() { %]<th>[% offset(*o) %]</th>[% } %]</tr></thead>
+<tbody>[% for (row, name) in ["At a suit, partner known within a point", "At notrump, within a point", "At a suit, within three", "At notrump, within three"].iter().enumerate() { %]
+<tr><th>[% *name %]</th>[% for (o, p) in people.offsets.iter() { %]<td[% if *o == 0 { %] class="zero"[% } %]>[% p[row / 2][row % 2] %]%</td>[% } %]</tr>[% } %]
 </tbody>
 </table></div>
-<p class="note">The row at a suit is for eight trumps; the curve's width at a suit runs from
+<p class="note">The rows at a suit are for eight trumps. The chances are the normal curve of
+the count less the threshold, over √(w² + s²): w is fitted, and runs at a suit from
 [% format!("{:.1}", people.widths.0) %] to [% format!("{:.1}", people.widths.1) %] points by
-the trumps, so the chances vary a little. These thresholds and widths are fitted, as those
-above, to the questions that the robots' judgement asks of 2,000 deals, with partner counted
-as the middle of what the calls had shown; the slams' are fitted to 80,000 deals with
-partner's range told in steps of three points.</p>
+the trumps, and s is how far partner's points may be from those counted. Where partner's
+suits are known only roughly, the chance is the average over the lengths it may hold, each
+with its own count. These thresholds and widths are fitted to the questions that the robots'
+judgement asks of 2,000 deals, with partner counted as the calls had shown it; the slams' are
+fitted to 80,000 deals with partner's range told in steps of three points.</p>
 </section>
 
 <section>

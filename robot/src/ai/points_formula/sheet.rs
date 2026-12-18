@@ -71,12 +71,19 @@ struct People {
     /// Our small and grand slams: the level, at a suit and at notrump.
     slams: [(usize, [f64; 5], f64); 2],
     /// The offsets from the threshold, with the chance of making at a suit
-    /// with eight trumps and at notrump, in whole percent.
-    offsets: Vec<(i32, u8, u8)>,
+    /// with eight trumps and at notrump, in whole percent, for each
+    /// standard deviation of partner's points in [`PARTNER_SDS`].
+    offsets: Vec<(i32, [[u8; 2]; 2])>,
     /// The widths of the curve at a suit, the least and the most by the
     /// trumps, up to game.
     widths: (f64, f64),
 }
+
+/// The standard deviations of partner's points for which the sheet gives
+/// the chances of the count for people: about that of a range of three
+/// points, such as a notrump opening's 15 to 17, and that of a pass or an
+/// opening bid of 12 to 21.
+const PARTNER_SDS: [f64; 2] = [1.0, 3.0];
 
 impl People {
     fn new() -> Self {
@@ -90,8 +97,8 @@ impl People {
             slams: [6, 7].map(|level| (level, by_fit(true, level + 6), at(true, None, level + 6).unwrap())),
             offsets: (-SHEET_OFFSETS..=SHEET_OFFSETS)
                 .map(|o| {
-                    let percent = |width: f64| (100.0 * normal(f64::from(o) / width)).round() as u8;
-                    (o, percent(suit), percent(notrump))
+                    let percent = |width: f64, sd: f64| (100.0 * normal(f64::from(o) / width.hypot(sd))).round() as u8;
+                    (o, PARTNER_SDS.map(|sd| [percent(suit, sd), percent(notrump, sd)]))
                 })
                 .collect(),
             widths: (widths.into_iter().fold(f64::MAX, f64::min), widths.into_iter().fold(0.0, f64::max)),
