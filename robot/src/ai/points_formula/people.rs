@@ -182,6 +182,14 @@ pub(crate) struct Told {
     pub(crate) controls: [bool; 4],
     /// The suits in which partner has shown the ace.
     pub(crate) aces: [bool; 4],
+    /// The suits in which partner has shown that it has no ace.
+    pub(crate) no_aces: [bool; 4],
+    /// The spread (standard deviation) of partner's high-card points, as
+    /// the calls leave them ([`Normal`]).
+    pub(crate) points_spread: f64,
+    /// The high-card points of the 39 cards that the seat does not see,
+    /// and the sum of their squares, for [`Told::ace_chance`].
+    pub(crate) unseen: (f64, f64),
 }
 
 impl Told {
@@ -224,7 +232,46 @@ impl Told {
             opponents: [&shown[0], &shown[2]].map(|(min, _)| Suit::ALL.map(|suit| min.length[suit])),
             controls: Suit::ALL.map(|suit| min.first_round_control[suit] > 0),
             aces: Suit::ALL.map(|suit| min.ace_in_suit[suit] > 0),
+            no_aces: Suit::ALL.map(|suit| max.ace_in_suit[suit] == 0),
+            points_spread: points.covariance[1][1].max(0.0).sqrt(),
+            unseen: (left, squares),
         }
+    }
+
+    /// The chance that partner holds the ace of `suit` when the seat does not:
+    /// 1 if partner has shown it and 0 if it has shown none there, and
+    /// otherwise by Bayes from partner's points.  The ace is in each of the
+    /// three hands the seat cannot see a third of the time; with it, partner
+    /// holds its 4 points and 12 cards of the other 38 unseen ones, and without
+    /// it 13 of those, the points of each normal as they are dealt (the same
+    /// mean and spread of a card as [`Normal`] uses); so the ace is likelier
+    /// the more points partner holds, and more steeply than partner's share of
+    /// the points, which a check on the deals found too flat
+    /// (`ace_chance_on_the_deals`: where partner's share was 0.59 it held the
+    /// ace 0.71 of the time, and this says 0.75).  Averaged over the spread of
+    /// partner's points, at three points (Gauss–Hermite).  For the controls of
+    /// a slam where partner has not shown them: an auction should find them
+    /// with a convention before a slam, but interference can stop one.
+    pub(crate) fn ace_chance(&self, suit: Suit) -> f64 {
+        if self.aces[suit as usize] {
+            return 1.0;
+        }
+        if self.no_aces[suit as usize] {
+            return 0.0;
+        }
+        let (points, squares) = self.unseen;
+        let mean = (points - 4.0) / 38.0;
+        let variance = ((squares - 16.0) / 38.0 - mean * mean).max(1e-6);
+        let with = (4.0 + 12.0 * mean, 12.0 * 26.0 / 37.0 * variance);
+        let without = (13.0 * mean, 13.0 * 25.0 / 37.0 * variance);
+        // The log of a normal density, but for the constant.
+        let log_density = |x: f64, (m, v): (f64, f64)| -(x - m).powi(2) / (2.0 * v) - 0.5 * v.ln();
+        let at = |p: f64| {
+            let odds = log_density(p, with) - log_density(p, without) + 0.5f64.ln();
+            1.0 / (1.0 + (-odds).exp())
+        };
+        let step = 3.0f64.sqrt() * self.points_spread;
+        (4.0 * at(self.points) + at(self.points - step) + at(self.points + step)) / 6.0
     }
 
     /// The same partner with `by` more points.
@@ -251,7 +298,9 @@ fn halves(x: f64) -> f64 {
 /// contracts up to game and for slams: nothing up to game, where it does
 /// not help (`ap_as_asp`), and for slams 1 if any first-round control is
 /// missing, the ace of trumps too, as a key-card ask finds, and 1 for each
-/// suit with no ace at notrump.
+/// suit with no ace at notrump.  A control that partner has not shown
+/// counts by the chance that partner holds it ([`Told::ace_chance`]), to
+/// the half point.
 pub(crate) const MISSING_CONTROL: [f64; 2] = [0.0, 1.0];
 
 /// The count for people of the declaring side in `strain` (`None` for
@@ -279,8 +328,10 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
         if !ours {
             return 40.0 - ours_points;
         }
-        let no_ace = Suit::ALL.into_iter().filter(|&suit| mine.ace_in_suit[suit] == 0 && !told.aces[suit as usize]).count() as f64;
-        return ours_points - missing * no_ace;
+        // The suits with no ace in either hand, each as likely as partner's
+        // share of the points makes it where partner has not shown its aces.
+        let no_ace: f64 = Suit::ALL.into_iter().filter(|&suit| mine.ace_in_suit[suit] == 0).map(|suit| 1.0 - told.ace_chance(suit)).sum();
+        return ours_points - halves(missing * no_ace);
     };
     let partner_trumps = told.length[trumps as usize].round() as u8;
     let shaped = |trumps_in_hand: u8| {
@@ -315,12 +366,17 @@ pub(crate) fn people_count_with(mine: &HandValuation, told: &Told, strain: Optio
     // trumps short of six ([`SHAPE`]), and half a point each for a slam.
     let trumps_counted = if slam { halves(SLAM_TRUMP * f64::from(partner_trumps.saturating_sub(2))) } else { shaped(partner_trumps) };
     let shape = trumps_counted + shown;
+    // The chance that a first-round control is missing: the ace of trumps,
+    // or a side suit with neither an ace nor a void in either hand, each of
+    // partner's that it has not shown as likely as its share of the points
+    // makes it (its unshown voids are not counted).
     let controlled = |suit: Suit| {
-        let mine = if suit == trumps { mine.ace_in_suit[suit] } else { mine.first_round_control[suit] };
-        mine > 0 || if suit == trumps { told.aces[suit as usize] } else { told.controls[suit as usize] }
+        let held = if suit == trumps { mine.ace_in_suit[suit] } else { mine.first_round_control[suit] };
+        let shown = if suit == trumps { told.aces[suit as usize] } else { told.controls[suit as usize] };
+        if held > 0 || shown { 1.0 } else { told.ace_chance(suit) }
     };
-    let any_missing = Suit::ALL.into_iter().any(|suit| !controlled(suit));
-    own_count(mine, strain) + told.points + shape - missing * f64::from(u8::from(any_missing))
+    let any_missing = 1.0 - Suit::ALL.into_iter().map(controlled).product::<f64>();
+    own_count(mine, strain) + told.points + shape - halves(missing * any_missing)
 }
 
 /// The lines of the count for people for a small and a grand slam, at a

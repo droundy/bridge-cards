@@ -911,3 +911,42 @@ fn explain_told_partings() {
         }
     }
 }
+
+/// `Told::ace_chance` against the deals: for each seat of the test deals
+/// with partner's high-card points known exactly, and each ace that the
+/// seat lacks, the chance it gives that partner holds it, binned, beside
+/// how often partner does, and beside partner's share of the points that
+/// the seat lacks.  Only where the two hands hold 26 or more, as for
+/// slams.
+#[test]
+#[ignore = "reads the published deals"]
+fn ace_chance_on_the_deals() {
+    use crate::ai::points_formula::people::Told;
+    let any = (HandValuation::MIN, HandValuation::MAX);
+    let mut bins = [(0usize, 0usize, 0.0f64, 0.0f64); 21];
+    for record in records().iter().filter(|r| r.is_test()).take(20_000) {
+        for seat in Seat::ALL {
+            let (mine, partner) = (record.hands[seat].values(), record.hands[seat + 2].values());
+            if mine.hcp + partner.hcp < 26 {
+                continue;
+            }
+            let told = Told { points: f64::from(partner.hcp), points_spread: 0.0, ..Told::new(&[any; 4], &mine) };
+            for suit in Suit::ALL.into_iter().filter(|&s| mine.ace_in_suit[s] == 0) {
+                let chance = told.ace_chance(suit);
+                let bin = &mut bins[(chance * 20.0).round() as usize];
+                bin.0 += 1;
+                bin.1 += usize::from(partner.ace_in_suit[suit] > 0);
+                bin.2 += chance;
+                bin.3 += f64::from(partner.hcp) / (40.0 - f64::from(mine.hcp));
+            }
+        }
+    }
+    println!("ROW chance  aces  share  formula  held");
+    let mut worst: f64 = 0.0;
+    for &(n, held, chance, share) in bins.iter().filter(|b| b.0 >= 300) {
+        let (held, chance, share) = (held as f64 / n as f64, chance / n as f64, share / n as f64);
+        println!("ROW {:6} {share:.3}  {chance:.3}  {held:.3}", n);
+        worst = worst.max((held - chance).abs());
+    }
+    assert!(worst < 0.06, "the chance of partner's ace is off by {worst:.3}");
+}

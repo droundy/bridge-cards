@@ -509,7 +509,16 @@ there, and:
   the auctions of the published data (`count_partner_as_told`);
 - for a slam, ½ for each of partner's trumps beyond two (`SLAM_TRUMP`) and 1
   off if a first-round control is missing, against 31½ and 35½ less a point
-  for each trump beyond eight (the seat's and partner's mean length).
+  for each trump beyond eight (the seat's and partner's mean length).  A
+  control that partner has not shown counts by the chance that it holds
+  it (`Told::ace_chance`): by Bayes from partner's points, as an ace's 4
+  points make partner's total likelier with it than without.  Partner's
+  share of the missing points is too flat a chance (where it was 0.59,
+  partner held the ace 0.71 of the time; the Bayes chance says 0.75,
+  `ace_chance_on_the_deals`).  Counting every unshown control as missing,
+  as the slam data's known controls had it, cost 0.016 ± 0.005 IMPs a deal
+  in the match.  An auction should find the controls with a convention
+  before a slam; the chance is for when interference stops one.
 
 At notrump it is the two hands' high-card points, against the `TOLD` lines
 up to game and 30 and 34 for slams, with 1 off a suit with no ace for a
@@ -544,9 +553,12 @@ judgement's questions up to game, too few to fit, so they take the slams'
 rates.
 
 The match (`match_told_against_dealt`, 20,000 test deals, the told
-judgement's team against the dealt one, double dummy) loses: −0.101 ±
-0.017 IMPs a deal undoubled and −0.126 ± 0.019 doubled when two or more
-down (Sheets −0.16, SAYC −0.07, 2/1 −0.07 undoubled).  With partner's
+judgement's team against the dealt one, double dummy) loses: −0.085 ±
+0.016 IMPs a deal undoubled and −0.113 ± 0.019 doubled when two or more
+down (Sheets −0.12, SAYC −0.07, 2/1 −0.07 undoubled).  Before unshown
+controls counted by their chance it was −0.101: of that, slams cost
+0.056 a deal and missed games 0.033, by the final contracts of the deals
+where the auctions part.  With partner's
 trumps counted up to game but not for slams it was −0.078 and −0.108, so
 the slam half point costs 0.023 ± 0.008 a deal, paired over the 241 deals
 it changes, where the slam data say it gains.  It is kept: the slam data
@@ -699,7 +711,9 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
-  but off, and loses 0.10 IMPs a deal to the dealt one.  Left: slam bidding
+  but off, and loses 0.085 IMPs a deal to the dealt one; where it stops in
+  a part score and the dealt judgement bids game, it gives the game about
+  half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is
   built to use; the probable range of a judged bid; told invitations that
   split partner's range by the spread of the dealt hands rather than by its
