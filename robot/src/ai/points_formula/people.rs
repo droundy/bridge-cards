@@ -488,6 +488,13 @@ pub(crate) fn people_chance(ours: bool, fit: Option<usize>, tricks: usize, count
     }
 }
 
+/// The line and the width of [`TOLD`] for `tricks`, double dummy, for the
+/// tests that weigh the count for people's chances.
+#[cfg(test)]
+pub(crate) fn told_line(ours: bool, fit: Option<usize>, tricks: usize) -> Option<(f64, f64)> {
+    super::line(&TOLD, ours, fit, tricks).map(|(line, width, _)| (line, width))
+}
+
 /// The lines of the count for people up to game, as [`super::WHOLE`]'s
 /// are of the whole count, fitted by maximum likelihood to the questions of
 /// 2,000 training deals at the calls where the judgement bids
