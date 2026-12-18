@@ -511,10 +511,12 @@ there, and:
   off if a first-round control is missing, against 31½ and 35½ less a point
   for each trump beyond eight (the seat's and partner's mean length).  A
   control that partner has not shown counts by the chance that it holds
-  it (`Told::ace_chance`): by Bayes from partner's points, as an ace's 4
-  points make partner's total likelier with it than without.  Partner's
-  share of the missing points is too flat a chance (where it was 0.59,
-  partner held the ace 0.71 of the time; the Bayes chance says 0.75,
+  it (`Told::ace_chance`): partner's points less 3 over the points the seat
+  lacks less 9 (`ACE_BASE`), so the three unseen hands' chances add up to
+  1.  Partner's share of the missing points (no base) is too flat a chance,
+  since an ace is a lump of 4 points: off by up to 0.17 on the test deals,
+  where a base of 3 is within 0.04 in every bin and as good by log loss as
+  Bayes from partner's points (0.6161 against 0.6152 a question;
   `ace_chance_on_the_deals`).  Counting every unshown control as missing,
   as the slam data's known controls had it, cost 0.016 ± 0.005 IMPs a deal
   in the match.  An auction should find the controls with a convention
@@ -553,9 +555,10 @@ judgement's questions up to game, too few to fit, so they take the slams'
 rates.
 
 The match (`match_told_against_dealt`, 20,000 test deals, the told
-judgement's team against the dealt one, double dummy) loses: −0.085 ±
+judgement's team against the dealt one, double dummy) loses: −0.086 ±
 0.016 IMPs a deal undoubled and −0.113 ± 0.019 doubled when two or more
-down (Sheets −0.12, SAYC −0.07, 2/1 −0.07 undoubled).  Before unshown
+down (Sheets −0.12, SAYC −0.07, 2/1 −0.07 undoubled).  The chance by
+Bayes in place of the base of 3 changed 7 deals, by −0.0006 ± 0.0014.  Before unshown
 controls counted by their chance it was −0.101: of that, slams cost
 0.056 a deal and missed games 0.033, by the final contracts of the deals
 where the auctions part.  With partner's
@@ -711,7 +714,7 @@ name has failed before.)  About 7 seconds a side on 8 threads, peak about
 ## What is left
 
 - **Bring the robot to the count for people.**  The told judgement is built
-  but off, and loses 0.085 IMPs a deal to the dealt one; where it stops in
+  but off, and loses 0.086 IMPs a deal to the dealt one; where it stops in
   a part score and the dealt judgement bids game, it gives the game about
   half where the dealt one gives 0.6, for reasons not yet found.  Left: slam bidding
   that shows controls, splinters and narrow ranges, which the slam count is

@@ -916,7 +916,7 @@ fn explain_told_partings() {
 /// with partner's high-card points known exactly, and each ace that the
 /// seat lacks, the chance it gives that partner holds it, binned, beside
 /// how often partner does, and beside partner's share of the points that
-/// the seat lacks.  Only where the two hands hold 26 or more, as for
+/// the seat lacks (the chance with no base).  Only where the two hands hold 26 or more, as for
 /// slams.
 #[test]
 #[ignore = "reads the published deals"]
@@ -930,9 +930,9 @@ fn ace_chance_on_the_deals() {
             if mine.hcp + partner.hcp < 26 {
                 continue;
             }
-            let told = Told { points: f64::from(partner.hcp), points_spread: 0.0, ..Told::new(&[any; 4], &mine) };
+            let told = Told { points: f64::from(partner.hcp), ..Told::new(&[any; 4], &mine) };
             for suit in Suit::ALL.into_iter().filter(|&s| mine.ace_in_suit[s] == 0) {
-                let chance = told.ace_chance(suit);
+                let chance = told.ace_chance(&mine, suit);
                 let bin = &mut bins[(chance * 20.0).round() as usize];
                 bin.0 += 1;
                 bin.1 += usize::from(partner.ace_in_suit[suit] > 0);
