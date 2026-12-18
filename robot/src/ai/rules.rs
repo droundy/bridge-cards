@@ -100,46 +100,50 @@ pub(crate) fn explanation() -> Explanation {
     Explanation::new(
         "When the opponents have only passed",
         [
-            format!(
+            Text::from(format!(
                 "A bid that no entry describes is about the contract your side can make. \
                  Between the two hands, a game in notrump or a major needs {game} points, a \
                  game in a minor {minor}, a small slam {small} and a grand slam {grand}, and \
                  a suit contract needs {TRUMPS} trumps as well."
-            ),
-            "Count high card points for notrump, short high card points for a suit that \
+            )),
+            Text::from("Count high card points for notrump, short high card points for a suit that \
              partner has shown, and long high card points for a suit of your own. Partner \
-             has shown a range of points, and what you bid goes by the fewest of them."
-                .to_string(),
-            "Bid the contract when your side has the points even if partner has the fewest \
-             they have shown."
-                .to_string(),
-            format!(
+             has shown a range of points, and what you bid goes by the fewest of them."),
+            Text::from("Bid the contract when your side has the points even if partner has the fewest \
+             they have shown."),
+            Text::from(format!(
                 "Invite it when your side has the points if partner has {INVITING} more than \
                  that. The invitation is the lowest bid in the same strain, below the \
                  contract, that no entry describes. Games in notrump and the majors are \
                  invited, a major only when one of you has shown {A_SUIT} cards in it, \
                  and a slam only in notrump, with 4NT, if no entry describes it. Notrump is a \
                  game only at 3NT: no higher bid in notrump places or invites anything."
-            ),
-            format!(
+            )),
+            Text::from(format!(
                 "With no bid left to invite with, as when partner has just invited, bid the \
                  contract when your side has the points if partner has {LAST_CHANCE} more \
                  than the fewest."
-            ),
-            "A slam in a suit is bid only when it is sure. A hand that would bid one asks \
-             for aces first, whether or not it has an ace, with Blackwood's 4NT, or \
-             Gerber's 4C directly over partner's notrump. The first step of the answer \
-             shows none or all four, and your own aces tell which: with one you know \
-             partner has none, and with none you know partner has all four. The slam is \
-             bid only if no more than one ace is missing, and a grand slam only after \
-             asking for kings as well, which needs a king. Blackwood's answers go up to \
-             5S, so a hand asks only if it can stop at the five level in its suit after any \
-             answer that leaves two aces missing: with clubs it needs two aces, with \
-             diamonds one, and with a major none. A hand that cannot ask bids the game \
-             instead. A slam in notrump is different, since its points are high card \
-             points: a hand without an ace bids the small slam without asking."
-                .to_string(),
-            format!(
+            )),
+            Text::from(
+                "A slam in a suit is bid only when it is sure. A hand that would bid one asks \
+                 for aces first, whether or not it has an ace, with Blackwood's 4NT, or \
+                 Gerber's",
+            ) + Bid::Suit(4, Suit::Clubs)
+                + "directly over partner's notrump. The first step of the answer \
+                 shows none or all four, and your own aces tell which: with one you know \
+                 partner has none, and with none you know partner has all four. The slam is \
+                 bid only if no more than one ace is missing, and a grand slam only after \
+                 asking for kings as well, which needs a king. Blackwood's answers go up to"
+                + Bid::Suit(5, Suit::Spades)
+                + ", so a hand asks only if it can stop at the five level in its suit after any \
+                 answer that leaves two aces missing: with"
+                + Suit::Clubs
+                + "it needs two aces, with"
+                + Suit::Diamonds
+                + "one, and with a major none. A hand that cannot ask bids the game \
+                 instead. A slam in notrump is different, since its points are high card \
+                 points: a hand without an ace bids the small slam without asking.",
+            Text::from(format!(
                 "When your side has forced to game, nothing is invited, and the cheapest bid \
                  that is true explores, with a raise of partner's suit that makes {TRUMPS} \
                  trumps, a suit of your own one longer than shown, or a new suit of {A_SUIT} \
@@ -148,14 +152,14 @@ pub(crate) fn explanation() -> Explanation {
                  explore first if you can. When you cannot, a suit you have shown you may \
                  insist on, and one you have not shown comes after any other game, such \
                  as 3NT."
-            ),
-            format!(
+            )),
+            Text::from(format!(
                 "Nothing is bid for a \
                  part-score: that is a call an entry describes, or a pass. When partner's \
                  last bid was a limit bid, one that is not forcing and whose points span at \
                  most {LIMIT_SPAN} values, you are the captain: placing the contract shows \
                  nothing more about your hand."
-            ),
+            )),
         ],
     )
 }

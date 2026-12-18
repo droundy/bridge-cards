@@ -95,15 +95,15 @@ means and the hand it shows.</p>
 <dt>X, Y, Z, W</dt>
 <dd>Any suit that can be bid there. Different letters are different suits, and a letter is
 never a suit that the same auction names. <strong>1X – 1Y – 2Y</strong> is
-1♣ – 1♥ – 2♥, or 1♦ – 1♠ – 2♠, and so on, and in <strong>1X – 2♣</strong> the opening is
-anything but 1♣.</dd>
+1<span class="clubs">♣</span> – 1<span class="hearts">♥</span> – 2<span class="hearts">♥</span>, or 1<span class="diamonds">♦</span> – 1<span class="spades">♠</span> – 2<span class="spades">♠</span>, and so on, and in <strong>1X – 2<span class="clubs">♣</span></strong> the opening is
+anything but 1<span class="clubs">♣</span>.</dd>
 <dt>M, m</dt>
-<dd>A major suit (♥ or ♠), and a minor suit (♣ or ♦).</dd>
-<dt>2♦/♥/♠</dt>
-<dd>2♦, 2♥ or 2♠.</dd>
+<dd>A major suit (<span class="hearts">♥</span> or <span class="spades">♠</span>), and a minor suit (<span class="clubs">♣</span> or <span class="diamonds">♦</span>).</dd>
+<dt>2<span class="diamonds">♦</span>/<span class="hearts">♥</span>/<span class="spades">♠</span></dt>
+<dd>2<span class="diamonds">♦</span>, 2<span class="hearts">♥</span> or 2<span class="spades">♠</span>.</dd>
 <dt>1X – 1Y – 1NT/2X – 2NT</dt>
 <dd>Either call: this is 1X – 1Y – 1NT – 2NT and 1X – 1Y – 2X – 2NT.</dd>
-<dt>(1♠), (Dbl), (Pass)</dt>
+<dt>(1<span class="spades">♠</span>), (Dbl), (Pass)</dt>
 <dd>A call in parentheses is an opponent's. When the opponents have only passed, their passes
 are left out.</dd>
 <dt><span class="note">or over (Dbl)</span></dt>
@@ -145,7 +145,7 @@ has. Fewer losers is a stronger hand.</dd>
 <thead><tr><th>Auction</th><th>Meaning</th><th>Shows</th></tr></thead>
 <tbody>[% for row in page.rows.iter() { %]
 <tr><th>[% for (i, auction) in row.auctions.iter().enumerate() { if i > 0 { %]<br>[% } auction } %]</th>
-<td class="meaning">[% row.name %][%
+<td class="meaning">[% named(row.name) %][%
   if row.forcing == Forcing::Forcing { %] <span class="forcing">forcing</span>[% }
   if row.forcing == Forcing::GameForcing { %] <span class="forcing">game forcing</span>[% }
   if let Some(d) = &row.description { %]<span class="says">[% d %]</span>[% } %]</td>
@@ -164,7 +164,7 @@ they are left to the rules.[% } %]</p>
 [% } } %][% if !self.natural.is_empty() { %]<table>
 <thead><tr><th>Bid</th><th>Meaning</th><th>Your side has</th></tr></thead>
 <tbody>[% for n in self.natural.iter() { %]
-<tr><th>[% for (i, bid) in n.bids.iter().enumerate() { if i > 0 { %], [% } bid } %]</th><td class="meaning">[% n.name %]</td><td>[% n.needs %]</td></tr>[% } %]
+<tr><th>[% for (i, bid) in n.bids.iter().enumerate() { if i > 0 { %], [% } Text::from(*bid) } %]</th><td class="meaning">[% named(n.name) %]</td><td>[% n.needs %]</td></tr>[% } %]
 </tbody>
 </table>
 [% } %][% if let Some(sheet) = &self.points { %]<h2 id="points">Points for a contract</h2>
