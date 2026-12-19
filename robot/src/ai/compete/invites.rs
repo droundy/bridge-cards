@@ -45,7 +45,7 @@ impl Situation {
     /// Whether a raise here can invite: the seat competes, the contract that
     /// passing leaves is partner's and not doubled, and the seat may pass it.
     fn may_invite(&self) -> bool {
-        matches!(self.kind, Kind::Compete { .. }) && self.ours && self.passable && !self.doubled
+        matches!(self.kind, Kind::Compete) && self.ours && self.passable && !self.doubled
     }
 
     /// The invitation that a raise makes here: where the seat

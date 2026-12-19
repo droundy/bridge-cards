@@ -119,6 +119,18 @@ fn legal_bids(history: &[Bid]) -> Vec<Bid> {
     candidates
 }
 
+/// The calls that the judgement may make, as the auctions that end in them:
+/// a pass, the bids in a suit and some in notrump, and if `doubles`, a
+/// penalty double.
+fn judged_auctions(doubles: bool) -> Auctions {
+    let calls: Vec<String> = std::iter::once("P$".to_string())
+        .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+        .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
+        .chain(doubles.then(|| "X$".to_string()))
+        .collect();
+    Auctions::new(calls.iter().map(String::as_str)).unwrap()
+}
+
 /// Every bid, in order, which is the order of `legal_bids`.
 fn all_bids() -> Vec<Bid> {
     (0..Bid::CALLS).map(Bid::from_index).collect()
@@ -1365,6 +1377,19 @@ impl Convention {
         table
     }
 
+    /// This table with its judgement making no penalty doubles.
+    #[cfg(test)]
+    pub(crate) fn without_penalty_doubles(&self) -> Convention {
+        let mut table = Convention::new("without penalty doubles");
+        for entry in self.entries() {
+            table.add(match entry {
+                Convention::Judged { the_name, caution, told, .. } => Convention::Judged { the_name, auctions: judged_auctions(false), caution: *caution, told: *told },
+                other => other.clone(),
+            });
+        }
+        table
+    }
+
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
     fn judges(&self) -> bool {
         self.entries().iter().any(|e| matches!(e, Convention::Judged { .. }))
@@ -1437,11 +1462,10 @@ impl Convention {
                     return None;
                 }
                 let situation = self.situation(&bids[..bids.len() - 1])?;
-                Some(Convention::Judging {
-                    the_name,
-                    call: *bids.last().unwrap(),
-                    situation,
-                })
+                let call = *bids.last().unwrap();
+                // A double that nothing else describes is for penalty.
+                let the_name = if call == Bid::Double { "Penalty double" } else { the_name };
+                Some(Convention::Judging { the_name, call, situation })
             }
             Convention::Forced { auctions, .. } if auctions.matches(bids) => {
                 if in_table && (!is_default || self.partner_forcing(bids) == Forcing::Passable) {
@@ -2329,13 +2353,9 @@ impl Convention {
                 compete::CAUTION
             )]),
         ));
-        let calls: Vec<String> = std::iter::once("P$".to_string())
-            .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
-            .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
-            .collect();
         self.add(Convention::Judged {
             the_name: "Judgement",
-            auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
+            auctions: judged_auctions(true),
             caution: compete::CAUTION,
             told: false,
         });
@@ -3420,7 +3440,10 @@ fn dump_auctions() {
     };
     let deals = std::env::var("AUCTION_DEALS").map_or(2000, |n| n.parse().unwrap());
     let mut out = String::new();
-    for (seed, hands, bids) in seeded_deals(system.convention(), deals) {
+    let table = system.convention();
+    // Without the judgement's penalty doubles, if `AUCTION_NO_PENALTY_DOUBLES` is set.
+    let table = if std::env::var("AUCTION_NO_PENALTY_DOUBLES").is_ok() { Arc::new(table.without_penalty_doubles()) } else { table };
+    for (seed, hands, bids) in seeded_deals(table, deals) {
         out.push_str(&format!("{} {}\n", seed, bids_string(&bids)));
         if std::env::var("AUCTION_HANDS").is_ok() {
             for (i, hand) in hands.iter().enumerate() {

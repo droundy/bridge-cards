@@ -367,6 +367,13 @@ impl Convention {
         (shown.min, shown.max)
     }
 
+    /// The bounds that the table's entries state of the hand of the next
+    /// bidder in each of its earlier calls (`stated`), oldest first.
+    pub(super) fn own_calls(&self, history: &[Bid]) -> Vec<(HandValuation, HandValuation)> {
+        let n = history.len();
+        (0..n).filter(|i| (n - i).is_multiple_of(4)).filter_map(|i| self.refine(&history[..=i]).and_then(|c| c.stated())).collect()
+    }
+
     /// The mean and standard deviation of the points of the hands that make
     /// the last bid of the judgement's that the player `offset` seats before
     /// the next bidder has made, if any (`compete::Situation::points`).  The
@@ -1057,6 +1064,17 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
     let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
     let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
+    // A penalty double leaves their contract in, doubled.
+    if call == Bid::Double {
+        let w = weighed.iter().find(|w| w.call == call)?;
+        let imps = w.score.abs().round() as u32;
+        let gain = if imps == 0 {
+            Text::from("doubling is about as good as passing")
+        } else {
+            "doubling is about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
+        };
+        return Some(Text::from("Their") + pass.contract + "would make about" + percent(pass.chance) + "," + gain);
+    }
     // An invitation of partner's is answered by its rule, not by the IMPs.
     if let Some(invitation) = situation.invited() {
         let what = if call == Bid::Pass {
@@ -1817,6 +1835,40 @@ fn advice_on_a_judged_notrump() {
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
             NT 1NT Judgement: makes about 95%, about 1 IMP worse than passing.
             NT 2NT Judgement: makes about 85%, about 2 IMPs worse than passing."#]],
+    );
+}
+
+#[test]
+fn advice_on_a_penalty_double() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::Spades;
+    // Partner's 1NT and their jump to 4♠, with 13 points and four spades
+    // opposite 15–17: they are unlikely to make it, so the judgement doubles.
+    check(
+        &[NT(1), Suit(4, Spades)],
+        "S KJ94 H K32 D A32 C Q32",
+        expect![[r#"
+            Partner opened 1NT, showing a balanced hand and 15–17 high card points.
+            Your right-hand opponent bid 4♠, showing 6+ spades and 15–17 high card points.
+            Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
+            Together you have 28–30 high card points.
+            You should bid: if you passed, their 4♠ would make about 0%.
+            Suggested: X Penalty double. Their 4♠ would make about 0%, doubling is about 16 IMPs better than passing.
+            NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
+    );
+    // When the 4♠ bidder's partner has passed, that hand is weak too, so the
+    // double is better still.
+    check(
+        &[Pass, NT(1), Suit(4, Spades)],
+        "S KJ94 H K32 D A32 C Q32",
+        expect![[r#"
+            Partner opened 1NT, showing a balanced hand and 15–17 high card points.
+            Your right-hand opponent bid 4♠, showing 6+ spades and exactly 18 high card points.
+            Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
+            Together you have 28–30 high card points.
+            You should bid: if you passed, their 4♠ would make about 0%.
+            Suggested: X Penalty double. Their 4♠ would make about 0%, doubling is about 16 IMPs better than passing.
+            NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
     );
 }
 
