@@ -132,6 +132,11 @@ auctions differ, and the asking team gains +0.0389 IMPs a deal undoubled
 (0.015), Sheets +0.008 (0.006). There, 109 small slams where the rules
 stopped in game gain 648 IMPs.
 
+Since the slam lines were refitted and the judgement counts quick losers
+against each hand it deals for partner (`slam-model.md`), the same match
+has 275 auctions differ: +0.0344 IMPs a deal undoubled (0.0073) on the
+published data and +0.0244 (0.0073) with the tricks from before the lead.
+
 ## Steps
 
 1. Schemes, answers and the agreed suit (`compete/asking.rs`), with tests.

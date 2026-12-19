@@ -783,6 +783,66 @@ fn count_partner_as_told() {
     }
     println!("ROW both sides: the shape, weights fitted: {shape_loss:.5}");
 }
+/// Writes the auction that each system's table bids on each test deal, at
+/// most `COMPETE_DEALS` of them, to `AUCTIONS_OUT`, a line of the seed and
+/// the calls for each deal, so that `match_written_auctions` can match two
+/// versions of the code, such as before and after a change to the count.
+#[test]
+#[ignore = "bids thousands of deals for minutes"]
+fn write_auctions() {
+    let path = std::env::var("AUCTIONS_OUT").expect("AUCTIONS_OUT names the file to write");
+    let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
+    let lines: Vec<String> = records
+        .par_iter()
+        .map(|record| format!("{}\t{}\n", record.seed, crate::ai::bids_string(&table_auction(record.system.table(), record.hands, record.dealer)).trim()))
+        .collect();
+    std::fs::write(path, lines.concat()).unwrap();
+}
+
+/// A match of the auctions written by `write_auctions` to `AUCTIONS_A`
+/// against those in `AUCTIONS_B`, scored double dummy as the data give the
+/// tricks, undoubled and doubled when two or more down.  Each version bids
+/// all four seats, so a deal is scored for the side that made the first call
+/// in which the two auctions differ, whose bidding the change is taken to
+/// have changed: A's score for that side less B's.
+#[test]
+#[ignore = "needs AUCTIONS_A and AUCTIONS_B"]
+fn match_written_auctions() {
+    let read = |name: &str| -> HashMap<u64, Vec<Bid>> {
+        let path = std::env::var(name).unwrap_or_else(|_| panic!("{name} names a file that write_auctions wrote"));
+        std::fs::read_to_string(path)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (seed, calls) = line.split_once('\t').unwrap();
+                (seed.parse().unwrap(), calls.split_whitespace().map(|c| parse_call(c).unwrap()).collect())
+            })
+            .collect()
+    };
+    let (a, b) = (read("AUCTIONS_A"), read("AUCTIONS_B"));
+    let records: Vec<Record> = records().into_iter().filter(|r| a.contains_key(&r.seed) && b.contains_key(&r.seed)).collect();
+    for system in [None, Some(BiddingSystem::Sheets), Some(BiddingSystem::Sayc), Some(BiddingSystem::TwoOverOne)] {
+        let of: Vec<&Record> = records.iter().filter(|r| system.is_none_or(|s| r.system == s)).collect();
+        for (penalised, scoring) in [(false, "undoubled"), (true, "doubled when two or more down")] {
+            let gained: Vec<f64> = of
+                .iter()
+                .map(|r| {
+                    let (one, other) = (&a[&r.seed], &b[&r.seed]);
+                    if one == other {
+                        return 0.0;
+                    }
+                    let side = r.dealer + one.iter().zip(other).take_while(|(a, b)| a == b).count();
+                    f64::from(imps(our_score(r, one, r.dealer, side, penalised) - our_score(r, other, r.dealer, side, penalised)))
+                })
+                .collect();
+            let (mean, error) = crate::ai::fitting::mean_and_error(&gained);
+            let differ = of.iter().filter(|r| a[&r.seed] != b[&r.seed]).count();
+            println!("{}: {} deals, scored {scoring}: {differ} auctions differ; A gains {mean:+.4} IMPs a deal (standard error {error:.4})", system.map_or("All systems".to_string(), |s| format!("{s:?}")), of.len());
+        }
+    }
+}
+
 /// A team match on the test deals, at most `COMPETE_DEALS` of them, of the
 /// judgement counting partner as the calls have told it (the count for
 /// people) against the judgement over partner's hands dealt to fit them:

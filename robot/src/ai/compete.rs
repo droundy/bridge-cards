@@ -28,9 +28,10 @@
 //! further calls and partner's other ones are left out.
 //!
 //! Slams are counted for slams ([`SLAM_WEIGHTS`]), with no chance of one
-//! that has more quick losers than it can spare against anything partner's
-//! calls allow, and each is weighed against the contract below it in its
-//! strain ([`Situation::weigh_slams`]).
+//! that has more quick losers than it can spare against the hand dealt for
+//! partner (against partner told, anything partner's calls allow), and each
+//! is weighed against the contract below it in its strain
+//! ([`Situation::weigh_slams`]).
 //!
 //! What each bid means is read from the auction dealt once, as anybody can,
 //! knowing none of the seat's cards ([`Situation::public`]): [`SEATS`] deals
@@ -59,7 +60,7 @@ use super::dealing::{deal, deal_three};
 use super::knowledge::{imps, score, score_times};
 use super::datagen::{game_in, STRAINS};
 use super::points_formula::people::{people_chance, people_count, people_parts, people_threshold, PeopleParts, Told};
-use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
+use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, quick_losers, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::{trump, Kind as ContractKind};
 use super::{Convention, Forcing, Hand};
 use asking::{answers, Scheme, ASK};
@@ -782,8 +783,8 @@ impl Situation {
             .collect();
         // Which bids invite, as partner makes of them what it will.
         let invites: Vec<bool> = bids.iter().map(|w| invitation.is_some() && self.invites(w.call)).collect();
-        let losers = self.standing_losers(mine);
         for &partner in partners {
+            let losers = self.standing_losers(mine, partner);
             let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
             let risk = if ours { self.caution * (1.0 - standing_made) } else { 0.0 };
             pass.add(share, standing_made, -risk, standing_count);
@@ -904,10 +905,23 @@ impl Situation {
         (partner.fit(mine, strain, ours), self.counted(mine, partner, strain, ours, without), slam)
     }
 
-    /// The quick losers that count against the contract that passing leaves:
-    /// those of partner's contract above game, and otherwise none.
-    fn standing_losers(&self, mine: &HandValuation) -> usize {
-        if self.ours && beyond_count(self.standing) { self.quick_losers(mine, trump(self.standing)) } else { 0 }
+    /// The quick losers that count against the contract that passing leaves,
+    /// with `partner` opposite: those of partner's contract above game, and
+    /// otherwise none.
+    fn standing_losers(&self, mine: &HandValuation, partner: Opposite<'_>) -> usize {
+        if self.ours && beyond_count(self.standing) { self.losers_with(mine, partner, trump(self.standing)) } else { 0 }
+    }
+
+    /// The quick losers in `strain` with `partner` opposite `mine`: exactly
+    /// against a hand dealt for partner, as the slam lines were fitted, which
+    /// leave out the slams that have more than they can spare
+    /// ([`quick_losers`]); against partner told, the fewest that any hand
+    /// within what the calls have shown allows.
+    fn losers_with(&self, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>) -> usize {
+        match partner {
+            Opposite::Dealt(dealt) => quick_losers(mine, dealt, strain),
+            Opposite::Told(_) => self.quick_losers(mine, strain),
+        }
     }
 
     /// Our side's scores of the contract that passing leaves, with their
@@ -974,7 +988,6 @@ impl Situation {
         let void = f64::from(short_halves(13, 0)) * WEIGHTS[0][Part::PartnerShort as usize];
         let most_shown_short = void * Suit::ALL.into_iter().filter(|&suit| self.shown[1].1.length[suit] <= 1).count() as f64;
         let (standing, doubling) = (self.standing, self.opponents_have_shown_strength());
-        let standing_losers = self.standing_losers(mine);
         for strain in STRAINS {
             let mut slams: Vec<Weighed> = slam_calls().filter(|&call| trump(call) == strain).map(|call| Weighed::new(call, call)).collect();
             if slams.is_empty() {
@@ -992,22 +1005,23 @@ impl Situation {
             // The count for slams alone says no less than what is weighed
             // below, so a slam that it gives too little chance is left out
             // before its outcomes are scored.
-            let counts: Vec<(Option<usize>, f64)> = partners
+            let counts: Vec<(Option<usize>, f64, usize)> = partners
                 .iter()
-                .map(|&partner| (partner.fit(mine, strain, true), self.slam_counted(mine, partner, strain, true, without)))
+                .map(|&partner| (partner.fit(mine, strain, true), self.slam_counted(mine, partner, strain, true, without), self.losers_with(mine, partner, strain)))
                 .collect();
             slams.retain(|w| {
                 let tricks = w.call.level().unwrap() + 6;
-                let chance = |&(fit, count): &(Option<usize>, f64)| self.slam_chance(true, fit, tricks, count);
+                let chance = |&(fit, count, losers): &(Option<usize>, f64, usize)| if too_many_losers(tricks, losers) { 0.0 } else { self.slam_chance(true, fit, tricks, count) };
                 !prune || share * counts.iter().map(chance).sum::<f64>() >= SLAM_HOPE
             });
             if slams.is_empty() {
                 continue;
             }
             slams.sort_by_key(|w| w.call);
-            for (&partner, &(our_fit, slam)) in partners.iter().zip(&counts) {
+            for (&partner, &(our_fit, slam, losers)) in partners.iter().zip(&counts) {
                 let count = self.counted(mine, partner, strain, true, without);
                 let chances = self.trick_chances(true, our_fit, count, slam, losers);
+                let standing_losers = self.standing_losers(mine, partner);
                 let (standing_key, _, (_, passed)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
                 // What the contract below the slams in this strain gains over
                 // passing, and its outcomes; each slam gains over the one

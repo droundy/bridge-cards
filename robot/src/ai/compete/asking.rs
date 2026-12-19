@@ -221,7 +221,8 @@ mod tests {
 
     /// A deal that the judgement of the Sheets table asks on: North has
     /// agreed spades with South and holds three key cards; South answers
-    /// two with the queen, North bids the grand slam, and South passes it.
+    /// two with the queen, North bids the small slam (the grand makes only
+    /// 12 tricks double dummy, one club or a ruff short), and South passes it.
     #[test]
     fn it_asks_answers_and_places() {
         use crate::ai::{Convention, Hand};
@@ -229,7 +230,7 @@ mod tests {
         let south: Hand = "♠KQJ8♥AJ87♦64♣K82".parse::<Cards>().unwrap().into();
         let north: Hand = "♠A9532♥3♦AK5♣A1054".parse::<Cards>().unwrap().into();
         let mut bids = auction("1C P 1S P 1N P 3N P 4S P");
-        for (hand, call) in [(&north, "4N"), (&south, "5S"), (&north, "7S"), (&south, "P")] {
+        for (hand, call) in [(&north, "4N"), (&south, "5S"), (&north, "6S"), (&south, "P")] {
             assert_eq!(table.bid_for(&bids, hand), parse_call(call).unwrap(), "after {bids:?}");
             bids.extend([parse_call(call).unwrap(), Bid::Pass]);
         }
