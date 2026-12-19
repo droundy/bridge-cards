@@ -2341,9 +2341,8 @@ impl Convention {
               partner's bid was not itself judged, invites.  Partner goes on to game with a hand whose own count in that strain, \
               its high card points and in a suit its short suits as above, is at least that of the middle one of the hands partner might hold by the calls so far, \
               and otherwise passes.  The judgement weighs the raise as partner will answer it.",
-                "It does not double.  It leaves to the other bids the pass that would end the \
-              auction with the opponents' contract not doubled, where a double may be better, \
-              and auctions in which our side has redoubled.",
+                "Against their contract of game or more it counts defence points instead, and \
+              doubles for penalty: see the next section.",
             ]
             .map(String::from)
             .into_iter()
@@ -2359,6 +2358,7 @@ impl Convention {
             caution: compete::CAUTION,
             told: false,
         });
+        self.explain(compete::defence_explanation());
     }
 
     /// A notrump bid that partner forced and nothing else describes, which

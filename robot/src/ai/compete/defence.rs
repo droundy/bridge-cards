@@ -22,12 +22,14 @@
 //! better than we do, and a contract that they chose makes more often than
 //! one that their points alone would say.  The judgement does not know
 //! partner's points, so it counts partner at the least that the calls have
-//! shown to double, and at the most to sacrifice: either is made only when
-//! the defence would set them, or they would make, opposite every hand that
-//! partner may hold.
+//! shown to double.  A bid over their contract is weighed with each hand
+//! dealt to partner, and has to gain with partner's weaker hands and with
+//! the stronger ([`Situation::weigh_over`]).  The booklet words all this
+//! from the constants ([`explanation`]).
 
 use super::*;
 use crate::ai::points_formula::normal;
+use crate::ai::Explanation;
 
 /// The kinds of the opponents' contract that the defence has lines for: a
 /// game in a major, a contract of five in a suit, a game or more in notrump
@@ -189,3 +191,82 @@ pub(crate) fn partner_most(shown: &[(HandValuation, HandValuation); 4], mine: &H
 
 #[cfg(test)]
 mod tests;
+
+/// `points` to the nearest half, as people write it: "7" or "7½".
+fn halves(points: f64) -> String {
+    let halves = (2.0 * points).round() as i64;
+    match (halves / 2, halves % 2) {
+        (0, 1) => "½".to_string(),
+        (whole, 1) => format!("{whole}½"),
+        (whole, _) => whole.to_string(),
+    }
+}
+
+/// `weight` times a count, in words: nothing for one.
+fn times(weight: f64) -> String {
+    if weight == 1.0 { String::new() } else { format!("{} times ", halves(weight)) }
+}
+
+/// The defence in words, for the booklet: how it is counted, the defence
+/// points at which each result of each kind of their contract is the
+/// likeliest ([`LINES`]), and how the judgement doubles and bids over it.
+pub(crate) fn explanation() -> Explanation {
+    let kinds = [(Kind::MajorGame, "four of a major"), (Kind::Five, "five of a suit"), (Kind::Notrump, "3NT, 4NT or 5NT"), (Kind::Slam, "a slam")];
+    let marks: Vec<String> = kinds
+        .iter()
+        .map(|&(kind, name)| {
+            let [make, one, two, three] = LINES[kind as usize].0.map(|line| line.round());
+            format!("against {name}, they make it with fewer than {make}, go down one from {make}, two from {one}, three from {two} and four or more from {three}")
+        })
+        .collect();
+    let mut widths: Vec<String> = kinds.iter().map(|&(kind, name)| format!("{} for {name}", halves(LINES[kind as usize].1))).collect();
+    let last = widths.pop().unwrap();
+    let widths = format!("{} and {last}", widths.join(", "));
+    let ([set, ..], spread) = LINES[Kind::MajorGame as usize];
+    let (set, spread) = (set.round(), spread.round());
+    Explanation::new(
+        "Against their game: defence points",
+        [
+            format!(
+                "Against the opponents' contract of game or more (four of a major, five of any suit, \
+                 3NT and up, or a slam), the judgement counts defence points instead of their points: \
+                 your suit high card points in their trump suit (at notrump, your high card points), \
+                 plus {}partner's high card points, plus {}your quick tricks.  A quick trick is an ace \
+                 outside their trumps, or a king outside them with its ace, and each card at the top of their \
+                 trump suit with all the higher ones, as the ace, or the ace and king; at notrump, the \
+                 top cards in a row of each suit.",
+                times(PARTNER),
+                times(QUICK)
+            ),
+            format!(
+                "The more defence points, the more tricks they lose.  Most likely, {}.  Each \
+                 mark is where they lose that many tricks as often as not, and the chance changes \
+                 gradually across it: against four of a major, with {set} defence points you set \
+                 them half the time, with {} one time in six, and with {} five times in six.  That \
+                 spread is {widths}.",
+                marks.join("; "),
+                set - spread,
+                set + spread
+            ),
+            "The marks come from the robots' own auctions in which the opponents bid game or more. \
+             Since they chose to bid it, knowing their own hands, their contract makes more often than their \
+             points alone would say: about three times in four."
+                .to_string(),
+            format!(
+                "A double that nothing else describes, of their game or more, is for penalty.  It \
+                 counts partner at the fewest high card points that the calls have shown, so that you \
+                 double only when partner's weakest hand would still set them; where partner's calls \
+                 have shown only long high card points, {LONG_POINTS} fewer than those.  Each hand's \
+                 high card points are held to what the calls of the other three leave of the 40.  \
+                 Doubled, their contract takes the same tricks, and the judgement doubles when that \
+                 gains more IMPs than passing and than any bid."
+            ),
+            "A bid of ours over their game is weighed with each hand dealt to partner, with \
+             that hand's high card points in the defence: when partner is weak their contract \
+             makes more often and ours less, and when partner is strong the other way round.  \
+             The bid counts the lesser of what it gains with the weaker half of those hands and \
+             with the stronger, so that it has to be good either way."
+                .to_string(),
+        ],
+    )
+}

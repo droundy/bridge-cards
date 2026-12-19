@@ -280,6 +280,9 @@ mod tests {
         let sheets = html(BiddingSystem::Sheets);
         assert!(!sheets.contains(rules));
         assert!(sheets.contains("<h3>Judgement</h3>"));
+        // The judgement's defence against their game, worded from its lines.
+        let defence = words(&sheets[sheets.find("<h3>Against their game: defence points</h3>").expect("no defence points")..]);
+        assert!(defence.contains("with 22 defence points you set them half the time"), "{defence}");
         let html = html(BiddingSystem::Sayc);
         let explained = words(&html[html.find(rules).expect("no contract rules")..]);
         assert!(

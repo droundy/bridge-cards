@@ -1729,6 +1729,7 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
 }
 
 mod defence;
+pub(crate) use defence::explanation as defence_explanation;
 mod invites;
 use invites::Invitation;
 
