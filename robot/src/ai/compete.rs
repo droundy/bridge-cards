@@ -136,12 +136,32 @@ pub(crate) struct Weighed {
     pub(crate) score: f64,
     /// The declaring side's count for the contract.
     pub(crate) count: f64,
+    /// For a bid over their game or more, which scores the lesser of its
+    /// gains with partner weak and with partner strong, each of those
+    /// ([`Situation::weigh_over`]).
+    pub(crate) ends: Option<[End; 2]>,
+}
+
+/// A bid over their game or more, weighed with the lower or the upper half
+/// of partner's hands by high-card points ([`Situation::weigh_over`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct End {
+    /// Partner's high-card points, the mean of the half.
+    pub(crate) partner: f64,
+    /// The chance that their contract makes, if we pass.
+    pub(crate) theirs: f64,
+    /// The IMPs that the bid gains over passing.
+    pub(crate) score: f64,
+    /// The tricks beyond the bid's contract, or short of it if negative,
+    /// that we most likely take: those that we take at least half the
+    /// time.  `None` for a slam, which is counted otherwise.
+    pub(crate) made_by: Option<i64>,
 }
 
 impl Weighed {
     /// `call`, leaving `contract`, with nothing yet counted.
     fn new(call: Bid, contract: Bid) -> Weighed {
-        Weighed { call, contract, chance: 0.0, score: 0.0, count: 0.0 }
+        Weighed { call, contract, chance: 0.0, score: 0.0, count: 0.0, ends: None }
     }
 
     /// Counts `share` of one hand's `chance`, `score` and `count` into the
@@ -588,13 +608,25 @@ impl Situation {
         if low.is_empty() {
             return self.weigh_over_all(mine, partners, without, worked);
         }
-        let low = self.weigh_over_all(mine, &low, without, worked);
-        let high = self.weigh_over_all(mine, &high, without, worked);
+        let mean = |half: &[Opposite<'_>]| half.iter().map(|p| p.points()).sum::<f64>() / half.len() as f64;
+        let points = [mean(&low), mean(&high)];
+        let (low, low_tricks) = self.weigh_over_tricks(mine, &low, without, worked, true);
+        let (high, high_tricks) = self.weigh_over_tricks(mine, &high, without, worked, true);
+        let theirs = [low[0].chance, high[0].chance];
+        let tricks = [low_tricks, high_tricks];
         low.into_iter()
             .zip(high)
             .map(|(l, h)| {
                 debug_assert_eq!(l.call, h.call);
-                Weighed { call: l.call, contract: l.contract, chance: (l.chance + h.chance) / 2.0, score: l.score.min(h.score), count: (l.count + h.count) / 2.0 }
+                let end = |w: &Weighed, i: usize| {
+                    let made_by = tricks[i].iter().find(|(call, _)| *call == w.call).map(|(_, at_least)| {
+                        let likely = at_least.iter().rposition(|&chance| chance >= 0.5).unwrap_or(0);
+                        likely as i64 - (w.contract.level().unwrap() + 6) as i64
+                    });
+                    End { partner: points[i], theirs: theirs[i], score: w.score, made_by }
+                };
+                let ends = (l.call != Bid::Pass && l.call != Bid::Double).then(|| [end(&l, 0), end(&h, 1)]);
+                Weighed { chance: (l.chance + h.chance) / 2.0, score: l.score.min(h.score), count: (l.count + h.count) / 2.0, ends, ..l }
             })
             .collect()
     }
@@ -602,6 +634,13 @@ impl Situation {
     /// [`Situation::weigh_over`], every bid scored by its mean gain over all
     /// of `partners`.
     fn weigh_over_all(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+        self.weigh_over_tricks(mine, partners, without, worked, false).0
+    }
+
+    /// [`Situation::weigh_over_all`], and if `tricks`, for each bid up to
+    /// game, the chances that we take at least each number of tricks, the
+    /// mean over `partners`.
+    fn weigh_over_tricks(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked, tricks: bool) -> (Vec<Weighed>, Vec<(Bid, Vec<f64>)>) {
         let share = 1.0 / partners.len() as f64;
         let (standing, ours) = (self.standing, self.ours);
         let doubling = self.opponents_have_shown_strength();
@@ -618,6 +657,7 @@ impl Situation {
             .collect();
         // Which bids invite, as partner makes of them what it will.
         let invites: Vec<bool> = bids.iter().map(|w| invitation.is_some() && self.invites(w.call)).collect();
+        let mut at_tricks: Vec<(Bid, Vec<f64>)> = if tricks { bids.iter().map(|w| (w.call, Vec::new())).collect() } else { Vec::new() };
         let losers = self.standing_losers(mine);
         for &partner in partners {
             let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
@@ -636,7 +676,7 @@ impl Situation {
                 Opposite::Dealt(dealt) => invitation.filter(|i| i.accepts(dealt)).map(|i| i.game),
                 Opposite::Told(_) => None,
             };
-            for (w, &invites) in bids.iter_mut().zip(&invites) {
+            for (i, (w, &invites)) in bids.iter_mut().zip(&invites).enumerate() {
                 let strain = trump(w.call);
                 let our_fit = partner.fit(mine, strain, true);
                 if let (Opposite::Told(told), Some(invitation), true) = (partner, invitation, invites) {
@@ -654,10 +694,16 @@ impl Situation {
                 let end = if invites { accepted.unwrap_or(w.call) } else { w.call };
                 let (chance, gain) = self.gain_with(&mut worked.gains, end, doubling, (our_fit, count), standing_key, passed);
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
+                if tricks {
+                    let at_least = self.game_chances(true, our_fit, count);
+                    let mean = &mut at_tricks[i].1;
+                    mean.resize(mean.len().max(at_least.len()), 0.0);
+                    mean.iter_mut().zip(at_least).for_each(|(m, c)| *m += share * c);
+                }
             }
         }
         bids.extend(self.weigh_slams(mine, partners, without, worked));
-        against_passing(std::iter::once(pass).chain(double).chain(bids).collect())
+        (against_passing(std::iter::once(pass).chain(double).chain(bids).collect()), at_tricks)
     }
 
     /// Whether a hand of values `mine` is long enough to bid `call`
@@ -736,7 +782,7 @@ impl Situation {
         let standing = self.standing;
         let need = standing.level()? + 6;
         let score = same_tricks(&passed_outcomes(standing, 2, &chances), &passed_outcomes(standing, 1, &chances));
-        Some(Weighed { call: Bid::Double, contract: standing, chance: chances[need], score, count: defence })
+        Some(Weighed { call: Bid::Double, contract: standing, chance: chances[need], score, count: defence, ends: None })
     }
 
     /// [`Situation::gain_over_passing`] of our `contract` by our trumps and

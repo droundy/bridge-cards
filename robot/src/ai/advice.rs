@@ -1107,14 +1107,52 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(theirs);
     }
     let w = weighed.iter().find(|w| w.call == call)?;
-    let imps = w.score.abs().round() as u32;
-    let gain = if imps == 0 {
-        Text::from("about as good as passing")
-    } else {
-        "about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
+    let gain_of = |score: f64| {
+        let imps = score.abs().round() as u32;
+        if imps == 0 {
+            Text::from("about as good as passing")
+        } else {
+            "about" + imps * IMP + if score >= 0.0 { "better" } else { "worse" } + "than passing"
+        }
     };
+    let gain = gain_of(w.score);
+    // Over their game, the bid has to be good with partner weak and with
+    // partner strong, and what most likely happens with each is told where
+    // the two differ: whether our contract makes, and whether theirs would.
+    let story = |end: &compete::End| Some((end.made_by? >= 0, end.theirs >= 0.5));
+    let ends = w.ends.as_ref().filter(|[weak, strong]| story(weak).is_some() && story(weak) != story(strong));
+    let told = ends.map(|[weak, strong]| {
+        let end = |end: &compete::End, partner: Text| {
+            let made_by = end.made_by.unwrap_or(0);
+            let ours = if made_by >= 0 {
+                Text::from("your") + call + "should make"
+            } else {
+                let down = match -made_by {
+                    1 => "one".to_string(),
+                    2 => "two".to_string(),
+                    3 => "three".to_string(),
+                    n => n.to_string(),
+                };
+                Text::from("your") + call + format!("would likely go down {down}")
+            };
+            let theirs = match (made_by >= 0, end.theirs >= 0.5) {
+                (true, true) => Text::from("so would their") + pass.contract,
+                (true, false) => Text::from("their") + pass.contract + "would go down",
+                (false, true) => Text::from("their") + pass.contract + "would make",
+                (false, false) => Text::from("their") + pass.contract + "would go down too",
+            };
+            let but = if made_by < 0 && end.theirs >= 0.5 { ", but" } else { ", and" };
+            let still = if made_by < 0 && end.score.round() > 0.0 { "still" } else { "" };
+            Text::from("If partner has") + partner + "," + ours + but + theirs + ":" + still + gain_of(end.score)
+        };
+        end(strong, Text::from(format!("about {:.0} high card points", strong.partner))) + "." + end(weak, Text::from(format!("about {:.0}", weak.partner)))
+    });
     if !full {
-        return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
+        let made = Text::from("makes about") + percent(w.chance);
+        return Some(match told {
+            Some(told) => made + "." + told,
+            None => made + "," + gain,
+        });
     }
     let threshold = situation.likely_threshold(hand, call)?;
     let partner = partner_holds(situation, hand, call);
@@ -1146,6 +1184,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let (standing, ours) = (pass.contract, situation.standing_is_ours());
     if situation.invites(call) {
         text = text + "." + Text::from("It invites partner to game, and counts as what partner will then do");
+    }
+    if let Some(told) = told {
+        text = text + "." + told + "." + Text::from("Over their game a bid has to be good either way, and counts the lesser");
     }
     for otherwise in instead {
         let parts = deciding.iter().filter(|&&(_, b)| b == otherwise).map(|&(part, _)| {
@@ -1879,6 +1920,35 @@ fn advice_on_a_penalty_double() {
             Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
             NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
     );
+}
+
+#[test]
+fn advice_on_bidding_over_their_game() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::{Hearts, Spades};
+    let auction = [Suit(1, Hearts), Suit(1, Spades), Suit(4, Hearts)];
+    // With partner strong 4♠ makes, and with partner weak it goes down but
+    // their 4♥ would have made: the advice tells both.
+    check(&auction, "S KJ864 H 2 D K9743 C 93", expect![[r#"
+            Partner bid 1♠, showing 5+ spades and 8–16 high card points.
+            Your right-hand opponent bid 4♥, showing 3+ hearts and 9–14 high card points.
+            Your left-hand opponent opened 1♥, showing 5+ hearts and 13–21 long high card points.
+            Your hand: 7 HCP, 9 LHCP and 11 SHCP in spades, with 5♠ 1♥ 5♦ 2♣.
+            Together you have 15–23 high card points and 10+ spades.
+            You should bid: if you passed, their 4♥ would make about 78%.
+            Suggested: 4♠ Judgement. Partner probably holds about 10 high card points. With your hand that counts 24 for 4♠, whose threshold is 25: it makes about 39%, about 3 IMPs better than passing, counting 3 IMPs against going down, where their 4♥ would make about 78%. If partner has about 12 high card points, your 4♠ should make, and so would their 4♥: about 7 IMPs better than passing. If partner has about 9, your 4♠ would likely go down one, but their 4♥ would make: still about 3 IMPs better than passing. Over their game a bid has to be good either way, and counts the lesser. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting as a player can at the table, partner as the middle of what partner has shown: your 11½ suit high card points in spades, partner's about 9½ high card points, +3 for partner's 5 spades, 1 for each beyond two: 24 against 25 for 4♠, where it makes about 39%.
+            X X Penalty double: You count 15 defence points (7 SHCP in hearts, at least 8 high card points from partner and 0 quick tricks), against which their 4♥ would make about 89%, doubling is about 4 IMPs worse than passing."#]]);
+    // With Q8642, 4♠ most likely goes down and their 4♥ makes
+    // whatever partner holds, so the advice gives only the lesser gain.
+    check(&auction, "S Q8642 H 2 D K9743 C 93", expect![[r#"
+            Partner bid 1♠, showing 5+ spades and 8–16 high card points.
+            Your right-hand opponent bid 4♥, showing 3+ hearts and 9–14 high card points.
+            Your left-hand opponent opened 1♥, showing 5+ hearts and 13–21 long high card points.
+            Your hand: 5 HCP, 7 LHCP and 9 SHCP in spades, with 5♠ 1♥ 5♦ 2♣.
+            Together you have 13–21 high card points and 10+ spades.
+            You should bid: if you passed, their 4♥ would make about 82%.
+            Suggested: 4♠ Judgement. Partner probably holds about 11 high card points. With your hand that counts 23 for 4♠, whose threshold is 25: it makes about 30%, about 1 IMP better than passing, counting 3 IMPs against going down, where their 4♥ would make about 82%. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting as a player can at the table, partner as the middle of what partner has shown: your 9½ suit high card points in spades, partner's about 10 high card points, +3 for partner's 5 spades, 1 for each beyond two: 22½ against 25 for 4♠, where it makes about 26%.
+            X X Penalty double: You count 13 defence points (5 SHCP in hearts, at least 8 high card points from partner and 0 quick tricks), against which their 4♥ would make about 94%, doubling is about 5 IMPs worse than passing."#]]);
 }
 
 #[test]
