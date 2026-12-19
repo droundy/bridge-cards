@@ -357,7 +357,6 @@ fn score_judged_entries() {
                 table = std::sync::Arc::new(table.judging_as_told(true));
             }
             // Compared with a table that has no penalty doubles, if `JUDGE_DOUBLES` is set.
-            // Compared with a table that has no penalty doubles, if `JUDGE_DOUBLES` is set.
             let old = if std::env::var("JUDGE_DOUBLES").is_ok() { table.without_penalty_doubles() } else { without_judgement(&table) };
             (system, table, old)
         })

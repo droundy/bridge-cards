@@ -1463,8 +1463,9 @@ impl Convention {
                 }
                 let situation = self.situation(&bids[..bids.len() - 1])?;
                 let call = *bids.last().unwrap();
-                // A double that nothing else describes is for penalty.
-                let the_name = if call == Bid::Double { "Penalty double" } else { the_name };
+                // A double that nothing else describes is for penalty where
+                // the judgement weighs one.
+                let the_name = if call == Bid::Double && situation.weighs_a_double() { "Penalty double" } else { the_name };
                 Some(Convention::Judging { the_name, call, situation })
             }
             Convention::Forced { auctions, .. } if auctions.matches(bids) => {

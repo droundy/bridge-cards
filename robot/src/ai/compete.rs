@@ -407,8 +407,9 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
 }
 
 /// Whether a pass after `history` would end the auction.  The judgement
-/// does not take that pass for its own: it never doubles, and the table's
-/// last resort there may be a double.
+/// does not take that pass for its own: it doubles only their game or more
+/// ([`Situation::doubled`]), and the table's last resort there may be a
+/// double.
 fn passes_out(history: &[Bid]) -> bool {
     history.len() >= 3 && history.ends_with(&[Bid::Pass, Bid::Pass]) && history[history.len() - 3].is_contract()
 }
@@ -416,7 +417,9 @@ fn passes_out(history: &[Bid]) -> bool {
 impl Situation {
     /// The situation after `history`, as `table` reads it, if the judgement
     /// weighs it ([`standing`]), weighing passing and those of `calls` that
-    /// are bids in a suit or notrump up to game or of a slam.
+    /// are bids in a suit or notrump up to game or of a slam, and a double
+    /// for penalty ([`doubles_for_penalty`]), which is weighed only of their
+    /// game or more ([`Situation::doubled`]).
     ///
     /// Or, when partner's last call was a bid of the judgement's and the
     /// opponent on the right has passed it, the situation in which the
@@ -614,12 +617,16 @@ impl Situation {
         let (high, high_tricks) = self.weigh_over_tricks(mine, &high, without, worked, true);
         let theirs = [low[0].chance, high[0].chance];
         let tricks = [low_tricks, high_tricks];
+        // A slam is weighed only where its count gives it hope enough
+        // ([`Situation::weigh_slams`]), so the two halves may weigh different
+        // calls; one that only a half weighs is not good either way.
         low.into_iter()
-            .zip(high)
-            .map(|(l, h)| {
-                debug_assert_eq!(l.call, h.call);
+            .filter_map(|l| Some((high.iter().find(|h| h.call == l.call)?.clone(), l)))
+            .map(|(h, l)| {
                 let end = |w: &Weighed, i: usize| {
-                    let made_by = tricks[i].iter().find(|(call, _)| *call == w.call).map(|(_, at_least)| {
+                    // A bid that partner told answers as an invitation has no
+                    // chances of its own tricks.
+                    let made_by = tricks[i].iter().find(|(call, at_least)| *call == w.call && !at_least.is_empty()).map(|(_, at_least)| {
                         let likely = at_least.iter().rposition(|&chance| chance >= 0.5).unwrap_or(0);
                         likely as i64 - (w.contract.level().unwrap() + 6) as i64
                     });
@@ -731,7 +738,9 @@ impl Situation {
         let (fit, count, slam) = self.standing_counts(mine, partner, without);
         let defended = self.defended(mine, partner.points());
         let standing_key = match defended {
-            Some((defence, _)) => key(None, (8.0 * defence).round() / 8.0) | 1 << 40,
+            // Bit 39 is above the losers and below where `gain_with` puts
+            // our contract's key, so it tells a defended key from a count.
+            Some((defence, _)) => key(None, (8.0 * defence).round() / 8.0) | 1 << 39,
             None => key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32),
         };
         let value = worked.entry(standing_key).or_insert_with(|| {
@@ -772,6 +781,12 @@ impl Situation {
         let strain = trump(self.standing);
         let partner = defence::partner_least(&self.shown, hand);
         Some((strain.map_or(hand.hcp, |suit| hand.shcp_in[suit]), partner, defence::quick_tricks(hand, strain), defence::defence(hand, partner, strain)))
+    }
+
+    /// Whether the judgement weighs a penalty double here: of their game or
+    /// more ([`Situation::doubled`]).
+    pub(crate) fn weighs_a_double(&self) -> bool {
+        self.calls.contains(&Bid::Double) && !self.ours && defence::Kind::of(self.standing).is_some()
     }
 
     /// A penalty double of their contract, by our defence with partner at
