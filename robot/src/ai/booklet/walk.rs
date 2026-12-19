@@ -121,7 +121,7 @@ pub(super) fn described(
         *bids.last_mut().unwrap() = bid;
         let auction = bids_string(&bids);
         let before = found.len();
-        for i in table.candidates(&auction) {
+        for i in table.candidates(&bids, &auction) {
             let entry = &entries[i];
             if matches!(entry, Convention::Simple { .. } | Convention::Rule { .. })
                 && entry.matches(&bids)

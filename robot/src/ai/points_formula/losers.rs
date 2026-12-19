@@ -8,7 +8,9 @@
 //! given no chance, and otherwise the count's, by lines fitted to every
 //! contract: nothing here is fitted.  A bidder counts them as a player does,
 //! from their own hand and what partner has shown
-//! ([`fewest_quick_losers`]), and not from hands dealt for partner.
+//! ([`fewest_quick_losers`]); the judgement, against each hand that it deals
+//! for partner, counts them exactly ([`quick_losers`]), as the slam lines
+//! were fitted.
 
 use bridge_deck::{HandValuation, Suit};
 
@@ -54,7 +56,6 @@ fn cashed(a: Holding, b: Holding, trumped: [bool; 2], strain: Option<Suit>, suit
 ///
 /// It takes it that the defenders can get the lead from one to the other as
 /// they need, which they cannot always.
-#[cfg(test)]
 pub(crate) fn quick_losers(a: &HandValuation, b: &HandValuation, strain: Option<Suit>) -> usize {
     let trumped = [a, b].map(|hand| strain.is_some_and(|trumps| hand.length[trumps] > 0));
     let losers: usize = Suit::ALL
