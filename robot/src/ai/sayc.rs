@@ -255,6 +255,12 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     // Natural invitations, games and slams when the opponents have only
     // passed or doubled, by the contract rules, then the bids that explore,
     // and the judgement's bids for when they have bid.
+    // The judgement's ask for aces or key cards comes before the contract
+    // rules, which give way to it when it would rather ask than make any
+    // of their bids.
+    if ask.is_some() {
+        s.0.add_judged_ask(ask);
+    }
     s.0.add(Convention::Contract {
         the_name: "Natural",
         auctions: Auctions::new(["[1-7][CDHSN]$"]).unwrap(),

@@ -199,7 +199,7 @@ impl Convention {
         // they know nothing.  Over partner's forcing bid, with nothing in the
         // table that fits, the judgement makes the best of its bids rather
         // than pass.
-        let judged = self.entries().iter().position(|e| matches!(e, Convention::Judged { .. }));
+        let judged = self.entries().iter().position(Convention::gives_way);
         self.first_fit_before(history, hand, judged.unwrap_or(usize::MAX))
             .or_else(|| self.contract_known(history, hand))
             .or_else(|| judged.and_then(|_| self.first_fit_before(history, hand, usize::MAX)))
@@ -394,7 +394,7 @@ impl CallMatcher {
             if stop(i) {
                 return None;
             }
-            if matches!(c, Convention::Judging { .. }) {
+            if matches!(c, Convention::Judging { call, .. } if *call != compete::asking::ASK) {
                 if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
                     return Some(k);
                 }
@@ -2374,6 +2374,27 @@ impl Convention {
         });
     }
 
+    /// The judgement's ask with 4NT alone, with partner answering by `ask`,
+    /// to put before entries that the judgement would otherwise give way to:
+    /// it asks where it would rather ask than make any natural call
+    /// (`compete::Situation::decide`).
+    fn add_judged_ask(&mut self, ask: Option<compete::asking::Scheme>) {
+        self.add(Convention::Judged {
+            the_name: "Judgement",
+            auctions: Auctions::new(["4N$"]).unwrap(),
+            caution: compete::CAUTION,
+            told: false,
+            ask,
+        });
+    }
+
+    /// Whether this is a `Judged` entry that gives way to the contract
+    /// rules: any but the ask alone (`add_judged_ask`), which they give way
+    /// to.
+    fn gives_way(&self) -> bool {
+        matches!(self, Convention::Judged { .. }) && self.bids_described() != ["4N"]
+    }
+
     /// A notrump bid that partner forced and nothing else describes, which
     /// shows nothing.
     fn add_forced_notrump(&mut self) {
@@ -3866,6 +3887,28 @@ fn robot_bids_are_what_the_server_accepts() {
     assert_eq!(legal_bids(&[NT(7)]), vec![Pass, Double]);
 }
 
+/// The bid `system` makes with `hand` after `auction` with its table built
+/// without the judgement's ask for aces or key cards, so that the contract
+/// rules ask with their own Blackwood, as they did before it.
+#[cfg(test)]
+fn rules_asking_bid(system: BiddingSystem, auction: &[Bid], hand: &str) -> Bid {
+    use std::str::FromStr;
+    ConventionalBid(rules_asking_table(system)).bid(auction, Cards::from_str(hand).unwrap())
+}
+
+/// `system`'s table without the judgement's ask ([`rules_asking_bid`]),
+/// built once.
+#[cfg(test)]
+fn rules_asking_table(system: BiddingSystem) -> Arc<Convention> {
+    static TABLES: [OnceLock<Arc<Convention>>; 2] = [const { OnceLock::new() }; 2];
+    match system {
+        BiddingSystem::Sayc => TABLES[0].get_or_init(|| Arc::new(Convention::sayc_with(None))),
+        BiddingSystem::TwoOverOne => TABLES[1].get_or_init(|| Arc::new(Convention::two_over_one_with(None))),
+        BiddingSystem::Sheets => panic!("the Sheets table has no contract rules"),
+    }
+    .clone()
+}
+
 /// The bid `system` makes with `hand` after `auction`.
 #[cfg(test)]
 fn system_bid(system: BiddingSystem, auction: &[Bid], hand: &str) -> Bid {
@@ -4982,15 +5025,17 @@ fn sayc_jumps_to_three_and_four_of_a_major_as_the_booklet_says() {
                 "S Q2 H AQ3 D KJ54 C K543",
                 Suit(4, Spades),
             ),
+            // The judgement asks for key cards with three of them, where the
+            // booklet would pass.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass, Suit(4, Spades), Pass],
                 "S AKJ432 H K2 D A32 C 32",
-                Pass,
+                NT(4),
             ),
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass, Suit(4, Spades), Pass],
                 "S AKJ432 H K2 D A32 C A2",
-                Suit(6, Spades),
+                NT(4),
             ),
         ] {
             assert_eq!(
@@ -5191,13 +5236,16 @@ fn sayc_jump_shifts_and_explores_in_a_game_force() {
                 "S A2 H 32 D K32 C AKQJ32",
                 Suit(4, Hearts),
             ),
-            // With a slam sure, Blackwood checks the aces.
-            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", NT(4)),
+            // With a slam sure and hearts not agreed, the slam: the
+            // judgement asks only in a suit that both have bid.
+            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", Suit(6, Hearts)),
             (&then(Suit(3, Spades)), "S A2 H 32 D K32 C AKQJ32", NT(3)),
+            // Over the raise, the judgement asks for key cards with three
+            // of them, where the booklet places the game.
             (
                 &then(Suit(4, Clubs)),
                 "S A2 H 32 D K32 C AKQJ32",
-                Suit(5, Clubs),
+                NT(4),
             ),
             (&then(Suit(4, Clubs)), "S A2 H K32 D A2 C AKJ432", NT(4)),
             (&then(NT(3)), "S A2 H 32 D K32 C AKQJ32", Pass),
@@ -5458,7 +5506,7 @@ fn sayc_asks_for_aces_and_kings_as_the_booklet_says() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, &auction, hand),
+                rules_asking_bid(system, &auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
@@ -5494,7 +5542,7 @@ fn sayc_answers_a_doubled_ask_for_aces() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, auction, hand),
+                rules_asking_bid(system, auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
@@ -5737,7 +5785,7 @@ fn sayc_blackwood_asks_only_when_it_can_stop() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, &auction, hand),
+                rules_asking_bid(system, &auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
@@ -5788,14 +5836,14 @@ fn sayc_slam_asks_need_the_cards_to_ask_with() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, auction, hand),
+                rules_asking_bid(system, auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
         // An ask holds what it asks with, as far as partner can tell: for
         // kings a king and every ace that partner did not show, and for aces
         // none, since a hand without an ace asks before a slam in a suit.
-        let convention = system.convention();
+        let convention = rules_asking_table(system);
         assert_eq!(0, convention.refine(&gerber[..3]).unwrap().bounds().0.aces);
         let kings = [
             Suit(1, Hearts),

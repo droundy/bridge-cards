@@ -1115,6 +1115,11 @@ impl Convention {
                 None => u8::MAX,
             }
         };
+        // Where the judgement asks before a slam in a suit, a small slam in
+        // a suit takes any hand stronger, and the grand slam waits for the
+        // ask (below): it is never bid unasked.
+        let judgement_asks = self.slam_ask().is_some() && strain.strain.is_some();
+        let most = if judgement_asks && Kind::of(contract) == Kind::SmallSlam { u8::MAX } else { most };
         if least > most {
             return None;
         }
@@ -1179,6 +1184,9 @@ impl Convention {
                     }
                 }
             }
+        }
+        if judgement_asks && slam == Kind::GrandSlam {
+            ask_first = Some(false);
         }
         // What a hand needs to ask with, if it asks before the contract:
         // for a small slam, for aces or kings, and for a game in a suit, for

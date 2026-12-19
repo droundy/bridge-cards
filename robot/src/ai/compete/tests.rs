@@ -805,7 +805,9 @@ fn match_told_against_dealt() {
 
 /// A team match like `match_told_against_dealt`, of each system's table,
 /// whose judgement asks for aces or key cards with 4NT, against the same
-/// table with no ask.  The IMPs are the asking team's.
+/// table without it: in SAYC and 2/1, the contract rules then ask with their
+/// own Blackwood and Gerber, as they did before; in Sheets nothing asks.
+/// The IMPs are the asking team's.
 #[test]
 #[ignore = "bids thousands of deals for minutes"]
 fn match_asking_against_not() {

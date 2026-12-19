@@ -212,6 +212,11 @@ pub struct Situation {
     /// suit, where the judgement weighs asking with 4NT
     /// ([`Situation::weigh_ask`]).
     ask: Option<(Scheme, Suit)>,
+    /// Where it may ask, the bids in a suit or notrump up to game or of a
+    /// slam that are not among its calls, as other entries of the table
+    /// describe them: it asks only if asking is better than these too, but
+    /// never makes them itself.
+    rivals: Vec<Bid>,
     kind: Kind,
 }
 
@@ -424,22 +429,29 @@ fn asked_by_judgement(table: &Convention, bids: &[Bid]) -> Option<Arc<Situation>
     }
 }
 
+/// Whether the opponent's call after one of ours leaves us the auction: a
+/// pass or a double.
+fn leaves(call: Bid) -> bool {
+    matches!(call, Bid::Pass | Bid::Double)
+}
+
 /// How the seat to call after `history` answers partner's ask, and in which
-/// suit, if partner asked as the judgement and the opponent passed.
+/// suit, if partner asked as the judgement and the opponent passed or
+/// doubled.
 pub(crate) fn answering(table: &Convention, history: &[Bid]) -> Option<(Scheme, Suit)> {
     let (&last, before) = history.split_last()?;
-    if last != Bid::Pass {
+    if !leaves(last) {
         return None;
     }
     asked_by_judgement(table, before)?.ask
 }
 
 /// Whether the seat to call after `history` asked with 4NT, as the
-/// judgement, and partner has answered, both with the opponents passing:
-/// the situation in which it asked, and the step of the answer.
+/// judgement, and partner has answered, both with the opponents passing or
+/// doubling: the situation in which it asked, and the step of the answer.
 fn placing(table: &Convention, history: &[Bid]) -> Option<(Arc<Situation>, usize)> {
     let n = history.len();
-    if n < 4 || history[n - 1] != Bid::Pass || history[n - 3] != Bid::Pass {
+    if n < 4 || !leaves(history[n - 1]) || !leaves(history[n - 3]) {
         return None;
     }
     let step = answers().iter().position(|&a| a == history[n - 2])?;
@@ -452,9 +464,9 @@ fn captained(table: &Convention, history: &[Bid]) -> bool {
     let n = history.len();
     n >= 6
         && history[n - 6] == ASK
-        && history[n - 1] == Bid::Pass
-        && history[n - 3] == Bid::Pass
-        && history[n - 5] == Bid::Pass
+        && leaves(history[n - 1])
+        && leaves(history[n - 3])
+        && leaves(history[n - 5])
         && history[n - 2].is_contract()
         && answers().contains(&history[n - 4])
         && matches!(table.refine(&history[..n - 1]), Some(Convention::Judging { situation, .. }) if matches!(situation.kind, Kind::Place { .. }))
@@ -496,6 +508,10 @@ impl Situation {
             Kind::Compete { .. } if calls.contains(&ASK) && !told => table.slam_ask().zip(asking::agreed_suit(history)),
             _ => None,
         };
+        let rivals: Vec<Bid> = match ask {
+            Some(_) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
+            None => Vec::new(),
+        };
         let calls: Vec<Bid> = match &kind {
             // After partner's answer, the contracts that the asker may place.
             Kind::Place { asked, step } => {
@@ -515,7 +531,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -742,7 +758,8 @@ impl Situation {
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        let mut weighed = self.weigh_calls(&self.calls, Weighing::Competing, mine, partners, without, worked);
+        let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied().collect();
+        let mut weighed = self.weigh_calls(&calls, Weighing::Competing, mine, partners, without, worked);
         if let (Some((scheme, trumps)), true) = (self.ask, self.calls.contains(&ASK)) {
             weighed.push(self.weigh_ask(scheme, trumps, mine, partners, without, worked));
         }
@@ -1334,7 +1351,26 @@ impl Situation {
     /// Over partner's forcing bid, it chooses only whether to bid one of
     /// those: its other bids are the table's last resort
     /// ([`Situation::forced_bid`]).
+    ///
+    /// Where it may ask for aces or key cards, it asks if asking is the best
+    /// of all it weighs, its rivals too ([`Situation::rivals`]); otherwise it
+    /// decides among its own calls.
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
+        if self.ask.is_some() && self.decide_among(weighed, &allowed) == ASK {
+            return ASK;
+        }
+        let own: Vec<Weighed> = weighed.iter().filter(|w| self.own(w.call)).cloned().collect();
+        self.decide_among(&own, allowed)
+    }
+
+    /// Whether `call` is one that the judgement may make here other than its
+    /// ask: one of its calls, not a rival.
+    fn own(&self, call: Bid) -> bool {
+        call != ASK && !self.rivals.contains(&call)
+    }
+
+    /// [`Situation::decide`] among `weighed`, whatever they are.
+    fn decide_among(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
         let places = |call: Bid| is_game(call) || is_slam(call) || call == ASK;
         let mut weighed: Vec<&Weighed> = weighed.iter().filter(|w| !self.forced || w.call == Bid::Pass || places(w.call)).collect();
         weighed.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -1362,7 +1398,7 @@ impl Situation {
     /// bid ([`Situation::decide`]); of the `allowed` ones if any is, or
     /// `None` if it weighs no bid.
     fn last_resort(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Option<Bid> {
-        let bids = || weighed.iter().filter(|w| w.call != Bid::Pass && !is_slam(w.call));
+        let bids = || weighed.iter().filter(|w| w.call != Bid::Pass && !is_slam(w.call) && self.own(w.call));
         let mut bids: Vec<&Weighed> = if bids().any(|w| !is_game(w.call)) { bids().filter(|w| !is_game(w.call)).collect() } else { bids().collect() };
         bids.sort_by(|a, b| b.score.total_cmp(&a.score));
         bids.iter().find(|w| allowed(w.call)).or(bids.first()).map(|w| w.call)

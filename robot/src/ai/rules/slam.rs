@@ -215,6 +215,9 @@ impl Convention {
     /// Gerber directly over partner's balanced 1NT or 2NT, and otherwise
     /// Blackwood for a slam `in_suit`, unless this side has bid notrump, when
     /// 4NT invites one.
+    ///
+    /// In a table whose judgement asks for aces or key cards itself, only
+    /// Gerber: the judgement asks before a slam in a suit.
     pub(super) fn ace_ask(&self, history: &[Bid], in_suit: bool) -> Option<Ask> {
         let n = history.len();
         let over_notrump = n >= 2
@@ -225,7 +228,7 @@ impl Convention {
                 .is_some_and(|m| m.bounds().0.length.iter().all(|&l| l >= 2));
         let ask = if over_notrump {
             Ask::Gerber
-        } else if !in_suit {
+        } else if !in_suit || self.slam_ask().is_some() {
             return None;
         } else {
             let notrump = history

@@ -147,7 +147,9 @@ pub(crate) fn continues(step: usize, trumps: Suit, call: Bid) -> bool {
 
 /// The suit that an ask after `history` counts key cards in: the last suit
 /// that the seat to call or partner has bid and the other has bid too.
-/// `None` if our side has agreed no suit.
+/// `None` if our side has agreed no suit.  (Partner's last suit would be
+/// asked in without support, as the judgement counts the table's forcing
+/// bids as contracts, which undervalues exploring.)
 pub(crate) fn agreed_suit(history: &[Bid]) -> Option<Suit> {
     let n = history.len();
     // Our side's calls, the latest first, each with whether it is the
@@ -252,5 +254,6 @@ mod tests {
         assert_eq!(agreed_suit(&auction("1S P 2H P 3H P 4S P")), Some(Suit::Spades));
         // Nothing agreed, and the opponents' suits count for nothing.
         assert_eq!(agreed_suit(&auction("1S 2H 3C 3H")), None);
+        assert_eq!(agreed_suit(&auction("1H P 3C P 3H P")), None);
     }
 }

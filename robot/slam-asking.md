@@ -95,6 +95,37 @@ The ask is rare because the judgement decides little of a slam auction:
 in Sheets the table's entries do, and in uncontested SAYC and 2/1 auctions
 the contract rules do, with their own Blackwood (step 5).
 
+## Uncontested SAYC and 2/1 (December 18, 2026)
+
+In a table whose judgement asks, the judgement's 4NT comes just before the
+contract rules' entry (`add_judged_ask`), and the rules give way to it.
+The judgement asks only if asking is the best of everything it weighs,
+including the natural bids that other entries describe (`rivals`).
+Otherwise it decides among its own calls, as before. The rules no longer ask
+with Blackwood. Gerber stays, as the judged ask needs an agreed suit, which
+an auction over 1NT or 2NT rarely has. A small slam of the rules in a suit
+takes any stronger hand, and their grand slam in a suit is never bid
+unasked. Partner answers a doubled ask too. A table built without the ask
+(`sayc_with(None)`) still asks with the rules' Blackwood, which the match
+compares against, and the tests of the rules' ask use it.
+
+Asking in partner's last suit, when no suit has been bid by both, was tried
+and dropped. Opener asked in partner's clubs with two of them, because the
+judgement counts the table's forcing bids as contracts, which undervalues
+exploring.
+
+The match on the slam data, against the rules' Blackwood: 318 auctions differ,
++0.0216 IMPs a deal undoubled (standard error 0.0079), +0.0177 doubled
+(0.0080); SAYC +0.032 (0.017), 2/1 +0.029 (0.016). Of the SAYC and 2/1 deals:
+
+- 108 reach a small slam where the rules stopped in game: +418 IMPs.
+- 41 stop in five where the rules bid game: +103.
+- 43 reach the same small slam: −40.
+- 7 bid six where the rules bid seven: −52.
+- The rest are small.
+
+The slam data is chosen for slam-range deals, which favours bidding slams.
+
 ## Steps
 
 1. Schemes, answers and the agreed suit (`compete/asking.rs`), with tests.
@@ -104,6 +135,7 @@ the contract rules do, with their own Blackwood (step 5).
    answers. Done.
 4. The placement after the answer. Done.
 5. Each system's scheme; then the rules' Blackwood and Gerber go.
+   Blackwood is off in tables that ask; Gerber stays.
 6. Measuring: on slam-range test deals and in self-play, against the same
    tables without the ask.
 7. Told partner.
