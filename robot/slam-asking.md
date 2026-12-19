@@ -79,8 +79,9 @@ system, with the answers in a scheme that each system chooses.
 
 ## Measured (December 18, 2026)
 
-`match_asking_against_not` on the 20,000 test deals of the slam data
-(`TRICKS_DATA=target/slam-dd/dd-80k.jsonl`), each table against itself
+`match_asking_against_not` on 20,000 test deals of the data with the tricks
+solved from before the lead (`TRICKS_DATA=target/slam-dd/dd-80k.jsonl`,
+ordinary deals, the published deals solved again), each table against itself
 without the ask: 85 auctions differ, and the asking team gains +0.0076 IMPs a
 deal undoubled (standard error 0.0033) and +0.0044 doubled when two or more
 down (0.0033); Sheets +0.003, SAYC +0.010, 2/1 +0.009. Of the 85:
@@ -114,7 +115,7 @@ and dropped. Opener asked in partner's clubs with two of them, because the
 judgement counts the table's forcing bids as contracts, which undervalues
 exploring.
 
-The match on the slam data, against the rules' Blackwood: 318 auctions differ,
+The match with the tricks from before the lead, against the rules' Blackwood: 318 auctions differ,
 +0.0216 IMPs a deal undoubled (standard error 0.0079), +0.0177 doubled
 (0.0080); SAYC +0.032 (0.017), 2/1 +0.029 (0.016). Of the SAYC and 2/1 deals:
 
@@ -124,7 +125,12 @@ The match on the slam data, against the rules' Blackwood: 318 auctions differ,
 - 7 bid six where the rules bid seven: −52.
 - The rest are small.
 
-The slam data is chosen for slam-range deals, which favours bidding slams.
+On the published data (the same deals, double dummy after the robot's
+opening lead; `TRICKS_DATA` unset, `COMPETE_DEALS=20000`) the same 318
+auctions differ, and the asking team gains +0.0389 IMPs a deal undoubled
+(0.0079) and +0.0350 doubled (0.0080): SAYC +0.054 (0.017), 2/1 +0.054
+(0.015), Sheets +0.008 (0.006). There, 109 small slams where the rules
+stopped in game gain 648 IMPs.
 
 ## Steps
 
@@ -136,6 +142,6 @@ The slam data is chosen for slam-range deals, which favours bidding slams.
 4. The placement after the answer. Done.
 5. Each system's scheme; then the rules' Blackwood and Gerber go.
    Blackwood is off in tables that ask; Gerber stays.
-6. Measuring: on slam-range test deals and in self-play, against the same
-   tables without the ask.
+6. Measuring: in the team match, against the same tables without the ask.
+   Done for now.
 7. Told partner.
