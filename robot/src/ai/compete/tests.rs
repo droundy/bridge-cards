@@ -1119,7 +1119,15 @@ fn calibrate_their_contracts() {
                     continue;
                 }
                 let hand: Hand = record.hands[record.dealer + i].into();
-                let chance = situation.weigh(&hand)[0].chance;
+                let weighed = situation.weigh(&hand);
+                // With `CALIBRATE_DOUBLE`, the chance that a penalty double is
+                // weighed by, where one is.
+                let chance = if std::env::var("CALIBRATE_DOUBLE").is_ok() {
+                    let Some(double) = weighed.iter().find(|w| w.call == Bid::Double) else { continue };
+                    double.chance
+                } else {
+                    weighed[0].chance
+                };
                 let strain = match contract {
                     Bid::Suit(_, suit) => Some(suit),
                     _ => None,
@@ -1565,5 +1573,135 @@ fn find_seeds_of_an_auction() {
         if crate::ai::bids_string(&bids) == want {
             println!("seed {seed}");
         }
+    }
+}
+
+/// Prints, for the judgement's penalty doubles in the test deals, what the
+/// double was weighed by ([`Against`]): the opponents' judged bids and
+/// whether they show a band, how many deals were kept, their count over
+/// those deals against their count from their real hands, and the chance
+/// that the contract makes against whether it did.  `DIAGNOSE_DEALS` deals.
+#[test]
+#[ignore = "prints"]
+fn diagnose_penalty_doubles() {
+    let deals: usize = std::env::var("DIAGNOSE_DEALS").map_or(400, |d| d.parse().unwrap());
+    let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
+    let tables: Vec<(BiddingSystem, std::sync::Arc<Convention>)> = BiddingSystem::ALL.into_iter().map(|s| (s, s.convention())).collect();
+    let lines: Vec<String> = records
+        .par_iter()
+        .flat_map(|record| {
+            let (_, table) = tables.iter().find(|(s, _)| *s == record.system).unwrap();
+            let auction = table_auction(table, record.hands, record.dealer);
+            let mut out = Vec::new();
+            for at in 0..auction.len() {
+                if auction[at] != Bid::Double {
+                    continue;
+                }
+                let Some(Convention::Judging { call: Bid::Double, .. }) = table.refine(&auction[..=at]) else { continue };
+                let history = &auction[..at];
+                let Some(situation) = table.situation(history) else { continue };
+                let Some(against) = &situation.against else { continue };
+                let seat = record.dealer + at;
+                let hand: Hand = record.hands[seat].into();
+                let deals = situation.partners(hand.cards);
+                let (right, left) = (record.hands[seat + 3].values(), record.hands[seat + 1].values());
+                let mut worked = HashMap::default();
+                let real = situation.doubled(&mut worked, &[right, left]);
+                let n = deals.opponents.len() as f64;
+                let (mut made, mut count) = (0.0, 0.0);
+                for o in &deals.opponents {
+                    let (m, _, c) = situation.doubled(&mut worked, o);
+                    made += m / n;
+                    count += c / n;
+                }
+                let judged: Vec<String> = against.made.iter().map(|j| match j {
+                    Some(Maker::Judged(call, s)) => format!("{call:?} band {:?}", s.band(*call)),
+                    Some(Maker::Placed(min, max)) => format!("placed {}–{} hcp", min.hcp, max.hcp),
+                    None => "none".to_string(),
+                }).collect();
+                let (contract, declarer, _) = final_contract(history, record.dealer).unwrap();
+                let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == trump(contract)).unwrap();
+                let tricks = record.tricks(declarer)[s];
+                let mut text = format!(
+                    "{} {:?} {}: left declares {}, judged [right, left] {judged:?}; {} deals; their count {count:.1} (real hands {:.1}), makes {:.0}% (real hands {:.0}%), took {tricks} of {}\n",
+                    record.seed,
+                    record.system,
+                    crate::ai::bids_string(history),
+                    against.left_declares,
+                    deals.opponents.len(),
+                    real.2,
+                    100.0 * made,
+                    100.0 * real.0,
+                    contract.level().unwrap() + 6
+                );
+                let weighed = situation.weigh(&hand);
+                let score = |call: Bid| weighed.iter().find(|w| w.call == call).map_or(f64::NAN, |w| w.score);
+                let fit = |h: &HandValuation, (min, max): &(HandValuation, HandValuation)| h.within(*min, *max);
+                let fitting = deals.opponents.iter().zip(deals.partners.iter()).filter(|([r, l], p)| fit(r, &situation.shown[2]) && fit(l, &situation.shown[0]) && fit(p, &situation.shown[1])).count();
+                text += &format!("  {fitting} of the {} deals fit every seat's shown bounds; the real hands {}\n", deals.partners.len(), if fit(&right, &situation.shown[2]) && fit(&left, &situation.shown[0]) && fit(&record.hands[seat + 2].values(), &situation.shown[1]) { "do" } else { "do not" });
+                text += &format!("  weighed: double {:+.2} IMPs over passing; pass says their contract makes {:.0}%\n", score(Bid::Double), 100.0 * weighed[0].chance);
+                // Each hand: real, its shown bounds, and the mean of the deals.
+                let strain = trump(contract);
+                let mean = |f: &dyn Fn(usize) -> f64| (0..deals.partners.len()).map(f).sum::<f64>() / n;
+                let shcp = |h: &HandValuation| strain.map_or(f64::from(h.hcp), |t| f64::from(h.shcp_in[t]));
+                let length = |h: &HandValuation| strain.map_or(0, |t| h.length[t]);
+                for (name, offset, shown) in [("own", 0, 3), ("left", 1, 0), ("partner", 2, 1), ("right", 3, 2)] {
+                    let real = record.hands[seat + offset].values();
+                    let (min, max) = situation.shown[shown];
+                    let dealt: Option<&dyn Fn(usize) -> HandValuation> = match name {
+                        "left" => Some(&|k| deals.opponents[k][1]),
+                        "partner" => Some(&|k| deals.partners[k]),
+                        "right" => Some(&|k| deals.opponents[k][0]),
+                        _ => None,
+                    };
+                    text += &format!(
+                        "  {name:>7}: {} | real {} hcp, {} in trumps, shcp {:.0} | shown {}–{} hcp, trumps {}–{}",
+                        record.hands[seat + offset],
+                        real.hcp,
+                        length(&real),
+                        shcp(&real),
+                        min.hcp,
+                        max.hcp,
+                        length(&min),
+                        length(&max)
+                    );
+                    if let Some(dealt) = dealt {
+                        text += &format!(
+                            " | dealt {:.1} hcp, {:.1} in trumps, shcp {:.1}",
+                            mean(&|k| f64::from(dealt(k).hcp)),
+                            mean(&|k| f64::from(length(&dealt(k)))),
+                            mean(&|k| shcp(&dealt(k)))
+                        );
+                    }
+                    text += "\n";
+                }
+                out.push(text);
+            }
+            out
+        })
+        .collect();
+    for line in &lines {
+        println!("{line}");
+    }
+}
+
+/// Prints how `SHOW_SYSTEM` reads each call of `SHOW_AUCTION` (as
+/// `bids_string` writes it): which entry describes it and what it shows.
+#[test]
+#[ignore = "prints"]
+fn show_how_calls_are_read() {
+    let system = std::env::var("SHOW_SYSTEM").unwrap_or("Sheets".to_string());
+    let system = BiddingSystem::ALL.into_iter().find(|s| format!("{s:?}") == system).unwrap();
+    let table = system.convention();
+    let bids: Vec<Bid> = std::env::var("SHOW_AUCTION").unwrap().split_whitespace().map(|c| parse_call(c).unwrap()).collect();
+    for i in 0..bids.len() {
+        let meaning = table.refine(&bids[..=i]).map_or("nothing".to_string(), |m| meaning_text(&m));
+        println!("{}: {meaning}", crate::ai::bids_string(&bids[..=i]));
+    }
+    // What all of each seat's calls show together, and whether any hand can.
+    for back in 0..4 {
+        let (min, max) = table.shown_bounds(&bids, back);
+        let empty = format!("{min:?}") != format!("{:?}", min.min(max));
+        println!("seat {back} calls before the next: hcp {}–{}, lhcp {}–{}, shcp2 {}–{}, lengths {:?}–{:?}{}", min.hcp, max.hcp, min.lhcp, max.lhcp, min.shcp2, max.shcp2, min.length, max.length, if empty { ", which no hand fits" } else { "" });
     }
 }
