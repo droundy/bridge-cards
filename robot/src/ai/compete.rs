@@ -677,6 +677,20 @@ impl Situation {
         Some((defence, defence::chances(self.standing, defence)?))
     }
 
+    /// What our defence counts of `hand` against their contract when it
+    /// weighs a double ([`defence`]): the hand's suit high card points in
+    /// their trumps, or high-card points at notrump; the least high-card
+    /// points that the calls let partner hold; the hand's quick tricks; and
+    /// the defence.  `None` for partner's contract or theirs below game.
+    pub(crate) fn double_defence(&self, hand: &HandValuation) -> Option<(u8, f64, u8, f64)> {
+        if self.ours || defence::Kind::of(self.standing).is_none() {
+            return None;
+        }
+        let strain = trump(self.standing);
+        let partner = defence::partner_least(&self.shown, hand);
+        Some((strain.map_or(hand.hcp, |suit| hand.shcp_in[suit]), partner, defence::quick_tricks(hand, strain), defence::defence(hand, partner, strain)))
+    }
+
     /// A penalty double of their contract, by our defence with partner at
     /// the least that the calls have shown: doubled, it takes the same
     /// tricks.  `None` below game, which the defence does not count.

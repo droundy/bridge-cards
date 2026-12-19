@@ -41,6 +41,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
+    #[cfg(test)]
     pub(crate) const ALL: [Kind; 4] = [Kind::MajorGame, Kind::Five, Kind::Notrump, Kind::Slam];
 
     /// The kind of the contract `contract`, if it is a game or more.

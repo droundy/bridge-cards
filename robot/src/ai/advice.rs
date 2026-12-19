@@ -1064,16 +1064,25 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
     let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
     let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
-    // A penalty double leaves their contract in, doubled.
+    // A penalty double leaves their contract in, doubled, and is weighed by
+    // our defence, counted with partner at the least that the calls show.
     if call == Bid::Double {
         let w = weighed.iter().find(|w| w.call == call)?;
+        let (own, partner, quick, defence) = situation.double_defence(hand)?;
+        let own = match super::rules::trump(w.contract) {
+            Some(suit) => Text::from(own) + "SHCP in" + suit,
+            None => Text::from(own) + "high card points",
+        };
+        let partner = format!("at least {partner:.0} high card points from partner");
+        let quick = format!("{quick} quick trick{}", if quick == 1 { "" } else { "s" });
         let imps = w.score.abs().round() as u32;
         let gain = if imps == 0 {
             Text::from("doubling is about as good as passing")
         } else {
             "doubling is about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
         };
-        return Some(Text::from("Their") + pass.contract + "would make about" + percent(pass.chance) + "," + gain);
+        let counted = Text::from("You count") + format!("{defence:.0}") + "defence points (" + own + "," + partner + "and" + quick + ")";
+        return Some(counted + ", against which their" + w.contract + "would make about" + percent(w.chance) + "," + gain);
     }
     // An invitation of partner's is answered by its rule, not by the IMPs.
     if let Some(invitation) = situation.invited() {
@@ -1852,8 +1861,8 @@ fn advice_on_a_penalty_double() {
             Your right-hand opponent bid 4♠, showing 6+ spades and 15–17 high card points.
             Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
             Together you have 28–30 high card points.
-            You should bid: if you passed, their 4♠ would make about 0%.
-            Suggested: X Penalty double. Their 4♠ would make about 0%, doubling is about 16 IMPs better than passing.
+            You should bid: if you passed, their 4♠ would make about 25%.
+            Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
             NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
     );
     // When the 4♠ bidder's partner has passed, that hand is weak too, so the
@@ -1866,8 +1875,8 @@ fn advice_on_a_penalty_double() {
             Your right-hand opponent bid 4♠, showing 6+ spades and exactly 18 high card points.
             Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
             Together you have 28–30 high card points.
-            You should bid: if you passed, their 4♠ would make about 0%.
-            Suggested: X Penalty double. Their 4♠ would make about 0%, doubling is about 16 IMPs better than passing.
+            You should bid: if you passed, their 4♠ would make about 44%.
+            Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
             NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
     );
 }
