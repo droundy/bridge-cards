@@ -309,50 +309,6 @@ fn is_game(bid: Bid) -> bool {
     bid.level().is_some_and(|level| level + 6 == game_tricks(trump(bid)))
 }
 
-/// What the judgement counts of the chance that their contract goes down,
-/// when it weighs a double of it: the chances are estimates, and a double
-/// rests on the contract failing, so it counts only this part of that
-/// chance, which makes it the rarer.  (Counting only this part of the chance
-/// that it makes, when weighing a sacrifice, gained nothing on the test deals:
-/// +4.19 and +4.25 IMPs a changed auction with or without, +1.55 and +1.48 a
-/// deal.)
-const DOUBT: f64 = 0.7;
-
-/// [`DOUBT`], for the tests to try others.
-fn doubt() -> f64 {
-    #[cfg(test)]
-    if let Ok(doubt) = std::env::var("DOUBT") {
-        return doubt.parse().unwrap();
-    }
-    DOUBT
-}
-
-/// The chances that the declaring side takes at least each number of
-/// tricks, `at_least`, when a contract that needs `need` of them is counted
-/// to make with the chance `made` instead of the one they give: the chances
-/// of the tricks short of it, and of those that make it, are each kept in
-/// the proportions they had.
-fn making(at_least: &[f64], need: usize, made: f64) -> Vec<f64> {
-    let at_need = at_least.get(need).copied().unwrap_or(0.0);
-    let (down, down_now) = (1.0 - at_need, 1.0 - made);
-    at_least
-        .iter()
-        .enumerate()
-        .map(|(tricks, &chance)| match tricks {
-            _ if at_need <= 0.0 || down <= 0.0 => chance,
-            t if t <= need => 1.0 - (1.0 - chance) * down_now / down,
-            _ => chance * made / at_need,
-        })
-        .collect()
-}
-
-/// [`making`] with the chance of going down counted [`DOUBT`] as great as
-/// they give it, for a double.
-fn doubted(at_least: &[f64], need: usize) -> Vec<f64> {
-    let down = 1.0 - at_least.get(need).copied().unwrap_or(0.0);
-    making(at_least, need, 1.0 - doubt() * down)
-}
-
 /// Whether a double after `history`, of the contract `bid`, is for penalty
 /// where no other entry describes it: of a game or more, or when somebody has
 /// redoubled.  A double of a part-score is understood as for takeout.
@@ -455,7 +411,8 @@ impl Situation {
         };
         // The hands on the left, partner's, on the right and the seat's own
         // called 3, 2, 1 and 4 calls before the seat.
-        let shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
+        let mut shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
+        defence::within_forty(&mut shown);
         let (caution, told) = table.judgement();
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let calls = std::iter::once(Bid::Pass)
@@ -612,8 +569,9 @@ impl Situation {
         let doubling = self.opponents_have_shown_strength();
         let invitation = self.invitation();
         let mut pass = Weighed::new(Bid::Pass, standing);
-        // A penalty double of their contract, which leaves it doubled.
-        let mut double = self.calls.contains(&Bid::Double).then(|| Weighed::new(Bid::Double, standing));
+        // A penalty double of their contract, which leaves it doubled, by our
+        // defence with partner at the least that the calls have shown.
+        let double = self.calls.contains(&Bid::Double).then(|| self.doubled(mine)).flatten();
         let mut bids: Vec<Weighed> = self
             .calls
             .iter()
@@ -624,12 +582,9 @@ impl Situation {
         let invites: Vec<bool> = bids.iter().map(|w| invitation.is_some() && self.invites(w.call)).collect();
         let losers = self.standing_losers(mine);
         for &partner in partners {
-            let (standing_key, standing_count, &(standing_made, ref passed, doubled_gain)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
+            let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
             let risk = if ours { self.caution * (1.0 - standing_made) } else { 0.0 };
             pass.add(share, standing_made, -risk, standing_count);
-            if let Some(double) = &mut double {
-                double.add(share, standing_made, doubled_gain, standing_count);
-            }
             // Each strain's count, once for all its levels, the suits by
             // their number and notrump after them.
             let mut by_strain: [Option<f64>; 5] = Default::default();
@@ -676,57 +631,61 @@ impl Situation {
 
     /// What passing leaves with `partner`: its [`key`] in [`Worked`], the
     /// declarer's count up to game, and the chance that it makes with its
-    /// outcomes that have a chance, and the IMPs that doubling it would gain
-    /// over passing if the judgement weighs a double, which are kept in
-    /// `worked`.  `losers` are those of [`Situation::standing_losers`].
+    /// outcomes that have a chance, which are kept in `worked`.  `losers` are
+    /// those of [`Situation::standing_losers`].  Their contract of game or
+    /// more is weighed by our defence instead ([`defence`]), with partner at
+    /// the most that the calls have shown, so that a sacrifice is made only
+    /// where they would make it opposite any hand of partner's.
     fn passed_with<'a>(
         &self,
-        worked: &'a mut HashMap<u64, (f64, Outcomes, f64), Mixed>,
+        worked: &'a mut HashMap<u64, (f64, Outcomes), Mixed>,
         mine: &HandValuation,
         partner: Opposite<'_>,
         without: Option<Part>,
         losers: usize,
         doubling: bool,
-    ) -> (u64, f64, &'a (f64, Outcomes, f64)) {
+    ) -> (u64, f64, &'a (f64, Outcomes)) {
         let (fit, count, slam) = self.standing_counts(mine, partner, without);
-        let extra = if self.calls.contains(&Bid::Double) { self.strongest_opponents(mine, partner) } else { 0 };
-        let standing_key = key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32) | u64::from(extra) << 36;
+        let defended = self.defended(mine, defence::partner_most(&self.shown, mine));
+        let standing_key = match defended {
+            Some((defence, _)) => key(None, defence) | 1 << 40,
+            None => key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32),
+        };
         let value = worked.entry(standing_key).or_insert_with(|| {
-            let chances = self.standing_chances(self.ours, fit, count, slam, losers);
-            let need = self.standing.level().unwrap() + 6;
-            let passed = self.standing_outcomes(doubling, &chances);
-            // Doubled, their contract takes the same tricks, but as they may
-            // fail less often than that, it is weighed by those of [`doubted`],
-            // counting them as strong as they may be.
-            let doubled_gain = if self.calls.contains(&Bid::Double) {
-                let extra = f64::from(extra);
-                let strong = self.standing_chances(self.ours, fit, count + extra, slam.map(|slam| slam + extra), losers);
-                let doubted = doubted(&strong, need);
-                same_tricks(&passed_outcomes(self.standing, 2, &doubted), &passed_outcomes(self.standing, 1, &doubted))
-            } else {
-                0.0
+            let chances = match defended {
+                Some((_, chances)) => chances,
+                None => self.standing_chances(self.ours, fit, count, slam, losers),
             };
+            let passed = self.standing_outcomes(doubling, &chances);
             // Most outcomes of a contract have no chance at all, as the
             // sheet's chances reach 0% and 100% eight points either side of a
             // threshold, so only the others are scored against each other.
-            (made(&passed, self.standing), passed.into_iter().filter(|&(q, _)| q > 0.0).collect(), doubled_gain)
+            (made(&passed, self.standing), passed.into_iter().filter(|&(q, _)| q > 0.0).collect())
         });
         (standing_key, count, value)
     }
 
-    /// How many more high-card points than the deal gives, with partner's
-    /// hand as dealt, to count their contract as having when weighing a
-    /// double of it, which rests on their contract failing: the opponents are
-    /// taken to hold the most their calls have shown of each of them, though
-    /// not more than is left of 40 when partner holds the fewest it has
-    /// shown.  Dealt partner only: partner told is the mean of the hands.
-    fn strongest_opponents(&self, mine: &HandValuation, partner: Opposite<'_>) -> u8 {
-        let Opposite::Dealt(partner) = partner else { return 0 };
-        let [left, partner_shown, right, _] = &self.shown;
-        let left_over = 40 - i32::from(mine.hcp) - i32::from(partner_shown.0.hcp);
-        let strongest = (i32::from(left.1.hcp) + i32::from(right.1.hcp)).min(left_over);
-        let dealt = 40 - i32::from(mine.hcp) - i32::from(partner.hcp);
-        (strongest - dealt).clamp(0, 15) as u8
+    /// Their contract of game or more as our defence counts it, with partner
+    /// holding `partner` high-card points: the defence, and the chances that
+    /// they take at least each number of tricks ([`defence::chances`]).
+    /// `None` for partner's contract or theirs below game.
+    fn defended(&self, mine: &HandValuation, partner: f64) -> Option<(f64, Vec<f64>)> {
+        if self.ours {
+            return None;
+        }
+        let defence = defence::defence(mine, partner, trump(self.standing));
+        Some((defence, defence::chances(self.standing, defence)?))
+    }
+
+    /// A penalty double of their contract, by our defence with partner at
+    /// the least that the calls have shown: doubled, it takes the same
+    /// tricks.  `None` below game, which the defence does not count.
+    fn doubled(&self, mine: &HandValuation) -> Option<Weighed> {
+        let (defence, chances) = self.defended(mine, defence::partner_least(&self.shown, mine))?;
+        let standing = self.standing;
+        let need = standing.level()? + 6;
+        let score = same_tricks(&passed_outcomes(standing, 2, &chances), &passed_outcomes(standing, 1, &chances));
+        Some(Weighed { call: Bid::Double, contract: standing, chance: chances[need], score, count: defence })
     }
 
     /// [`Situation::gain_over_passing`] of our `contract` by our trumps and
@@ -878,7 +837,7 @@ impl Situation {
             for (&partner, &(our_fit, slam)) in partners.iter().zip(&counts) {
                 let count = self.counted(mine, partner, strain, true, without);
                 let chances = self.trick_chances(true, our_fit, count, slam, losers);
-                let (standing_key, _, (_, passed, _)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
+                let (standing_key, _, (_, passed)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
                 // What the contract below the slams in this strain gains over
                 // passing, and its outcomes; each slam gains over the one
                 // below it.  Where the game cannot be bid, the first slam is
@@ -1538,9 +1497,9 @@ fn key(fit: Option<usize>, count: f64) -> u64 {
 /// their [`key`]s.
 #[derive(Default)]
 struct Worked {
-    /// The chance that their contract makes, its outcomes that have a
-    /// chance, and the IMPs that doubling it gains over passing, by its key.
-    passed: HashMap<u64, (f64, Outcomes, f64), Mixed>,
+    /// The chance that their contract makes and its outcomes that have a
+    /// chance, by its key.
+    passed: HashMap<u64, (f64, Outcomes), Mixed>,
     /// The chance that each of our calls makes and the IMPs it is expected
     /// to gain over passing, by the call's place among the calls, its key
     /// and that of their contract.
@@ -1672,6 +1631,7 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
     outcomes[need..].iter().map(|(p, _)| p).sum()
 }
 
+mod defence;
 mod invites;
 use invites::Invitation;
 
