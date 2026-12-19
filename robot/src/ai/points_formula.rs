@@ -42,7 +42,7 @@ mod losers;
 pub(crate) mod people;
 mod sheet;
 
-pub(crate) use losers::{fewest_quick_losers, quick_losers};
+pub(crate) use losers::fewest_quick_losers;
 
 pub use sheet::{Sheet, SheetBody};
 

@@ -201,9 +201,9 @@ pub struct Situation {
     seed: u64,
     /// The call that the judgement makes with each hand asked about so far.
     best: Mutex<HashMap<Cards, Bid>>,
-    /// The hands dealt from the cards that each hand asked about so far
-    /// does not hold ([`Situation::partners`]).
-    dealt: Mutex<HashMap<Cards, Arc<Deals>>>,
+    /// Partner's hands dealt from the cards that each hand asked about so
+    /// far does not hold ([`Situation::partners`]).
+    dealt: Mutex<HashMap<Cards, Arc<Vec<HandValuation>>>>,
     /// The invitation that a raise makes ([`Situation::invitation`]), found
     /// once, as it depends on the situation alone.
     invitation: OnceLock<Option<Invitation>>,
@@ -218,90 +218,7 @@ pub struct Situation {
     /// The hands that make a call, and whether that counts those that go
     /// past a game to a slam ([`Situation::making_hands`]), once found.
     made_by: Mutex<Vec<Made>>,
-    /// What a penalty double of the opponents' contract is weighed by, if
-    /// the judgement weighs one.
-    against: Option<Against>,
     kind: Kind,
-}
-
-/// Hands dealt to fit an auction: partner's, and in each of those deals the
-/// opponents' on the right and on the left.  It reads as partner's hands.
-#[derive(Clone, Debug, Default)]
-pub(crate) struct Deals {
-    partners: Vec<HandValuation>,
-    opponents: Vec<[HandValuation; 2]>,
-    /// Whether every hand fits what its calls have shown, rather than
-    /// looser bounds, when none could be dealt to fit them all.
-    fitted: bool,
-}
-
-impl std::ops::Deref for Deals {
-    type Target = [HandValuation];
-    fn deref(&self) -> &[HandValuation] {
-        &self.partners
-    }
-}
-
-impl Deals {
-    /// The deals of the three other hands as [`deal_three`] gives them, in
-    /// the order partner, right, left.
-    fn from_three(deals: Vec<[HandValuation; 3]>) -> Deals {
-        let (partners, opponents) = deals.into_iter().map(|[partner, right, left]| (partner, [right, left])).unzip();
-        Deals { partners, opponents, fitted: true }
-    }
-
-    /// The opponents' hands, if a penalty double may be weighed by them: a
-    /// double rests on their hands alone, so not when they could not be
-    /// dealt to fit their calls, nor when fewer than [`ENOUGH`] deals are
-    /// left of those that make their bids.
-    fn for_doubling(&self) -> Option<&[[HandValuation; 2]]> {
-        (self.fitted && self.opponents.len() >= ENOUGH).then_some(&self.opponents)
-    }
-
-    /// The deals in which `keep` holds of partner's hand and the opponents'.
-    fn kept(&self, keep: &mut Keep<'_>) -> Deals {
-        let (partners, opponents) = self.partners.iter().zip(&self.opponents).filter(|(p, o)| keep(p, o)).map(|(p, o)| (*p, *o)).unzip();
-        Deals { partners, opponents, fitted: self.fitted }
-    }
-
-    /// Adds the deals of `more`.
-    fn extend(&mut self, more: Deals) {
-        self.partners.extend(more.partners);
-        self.opponents.extend(more.opponents);
-    }
-}
-
-/// Whether to keep a deal of partner's hand and the opponents' on the right
-/// and on the left ([`Situation::keep`]).
-type Keep<'a> = Box<dyn FnMut(&HandValuation, &[HandValuation; 2]) -> bool + 'a>;
-
-/// What a penalty double of the opponents' contract is weighed by: their
-/// contract is counted as they count it, from their two hands dealt to fit
-/// the auction, by the declarer, the first of them to name its strain; and
-/// as their last bids were chosen with their hands, only the deals in which
-/// they would have made those bids are kept, as a response to partner's
-/// judged bid keeps partner's hands ([`Situation::partners`]).  So a game
-/// that they bid on shape is counted with the shape that it takes, which no
-/// count of our hands sees, and a contract that the rules placed, which
-/// shows nothing to partner, with the strength that it was placed with.
-#[derive(Debug)]
-struct Against {
-    /// Whether the opponent on the left declares their contract, rather than
-    /// the one on the right.
-    left_declares: bool,
-    /// How the last bids of the opponents on the right and on the left were
-    /// made, where that says more than their table entries show.
-    made: [Option<Maker>; 2],
-}
-
-/// How an opponent's bid was made ([`Against`]).
-#[derive(Debug)]
-enum Maker {
-    /// By the judgement, in the situation of the auction.
-    Judged(Bid, Arc<Situation>),
-    /// By the contract rules, with hands within these bounds, which a
-    /// placement does not show (`Convention::Contracted`).
-    Placed(HandValuation, HandValuation),
 }
 
 /// Something of partner's that may be held to no more than the calls have
@@ -335,8 +252,7 @@ type Made = (Bid, bool, Arc<Vec<HandValuation>>);
 /// the values of partner's hand and of the seat's in each.
 #[derive(Debug)]
 struct Public {
-    /// Partner's hands, with the opponents' in the same deals.
-    partners: Deals,
+    partners: Vec<HandValuation>,
     seats: Vec<HandValuation>,
     /// The fraction of the deals tried that fit what the calls have shown:
     /// how likely the auction's bounds are, of all deals.  Of the bounds
@@ -472,26 +388,6 @@ fn too_many_losers(tricks: usize, losers: usize) -> bool {
     tricks >= 12 && tricks + losers > 13
 }
 
-/// What a penalty double after `history` of the opponents' contract `bid` is
-/// weighed by ([`Against`]).
-fn against(table: &Convention, history: &[Bid], bid: Bid) -> Against {
-    let n = history.len();
-    // The opponents on the right and on the left called 1 and 3 calls
-    // before the seat, and 4 calls before each of those.
-    let theirs = |i: usize| (n - i) % 4 == 1 || (n - i) % 4 == 3;
-    let strain = trump(bid);
-    let first = (0..n).find(|&i| theirs(i) && history[i].level().is_some() && trump(history[i]) == strain).expect("their contract was bid by one of them");
-    let made = [1, 3].map(|back| {
-        let last = (0..n).rev().find(|&i| (n - i) % 4 == back && history[i].level().is_some())?;
-        match table.refine(&history[..=last])? {
-            Convention::Judging { call, situation, .. } => Some(Maker::Judged(call, situation)),
-            Convention::Contracted { min, max, .. } => Some(Maker::Placed(min, max)),
-            _ => None,
-        }
-    });
-    Against { left_declares: (n - first) % 4 == 3, made }
-}
-
 /// The bid of partner's that the seat to call after `history` would respond
 /// to, if partner's last call was a bid that the judgement made against the
 /// opponents ([`Kind::Compete`]), below game, and the opponent on the right
@@ -562,13 +458,12 @@ impl Situation {
         let shown = [3, 2, 1, 0].map(|back| table.shown_bounds(history, back));
         let (caution, told) = table.judgement();
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
-        let calls: Vec<Bid> = std::iter::once(Bid::Pass)
-            .chain(calls.into_iter().filter(|&b| if b == Bid::Double { !ours && !told && doubles_for_penalty(history, bid) } else { up_to_game(b) || is_slam(b) }))
+        let calls = std::iter::once(Bid::Pass)
+            .chain(calls.into_iter().filter(|&b| if b == Bid::Double { !ours && doubles_for_penalty(history, bid) } else { up_to_game(b) || is_slam(b) }))
             .collect();
-        let against = calls.contains(&Bid::Double).then(|| against(table, history, bid));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), against, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -654,17 +549,16 @@ impl Situation {
         (self.seed, hand.cards).hash(&mut hasher);
         let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
         let mut cards: Vec<Card> = (Cards::ALL - hand.cards).into_iter().collect();
-        let mut deals = deal_three(&mut cards, [&partner, right, left], DEALT, DEALT * ATTEMPTS, &mut rng);
-        if deals.is_empty() {
-            deals = deal_three(&mut cards, [&partner, &any, &any], DEALT, DEALT * ATTEMPTS, &mut rng);
+        let mut partners = deal_three(&mut cards, [&partner, right, left], DEALT, DEALT * ATTEMPTS, &mut rng);
+        if partners.is_empty() {
+            partners = deal_three(&mut cards, [&partner, &any, &any], DEALT, DEALT * ATTEMPTS, &mut rng);
         }
-        if deals.is_empty() {
+        if partners.is_empty() {
             return None;
         }
-        let deals = Deals::from_three(deals);
-        let partners: Vec<Opposite> = deals.iter().map(Opposite::Dealt).collect();
+        let partners: Vec<Opposite> = partners.iter().map(Opposite::Dealt).collect();
         let weighed = match &self.kind {
-            Kind::Compete => self.weigh_over(hand, &partners, deals.for_doubling(), None, &mut Worked::default()),
+            Kind::Compete => self.weigh_over(hand, &partners, None, &mut Worked::default()),
             Kind::Respond { .. } => self.weigh_raises(hand, &partners),
         };
         let instead = self.choose(&weighed, &hand.values);
@@ -687,23 +581,22 @@ impl Situation {
     /// [`Situation::weigh`] with the count's `without` part left out, to tell
     /// whether it made the choice.
     pub(crate) fn weigh_without(&self, hand: &Hand, without: Option<Part>) -> Vec<Weighed> {
-        self.with_partners(hand, |partners, opponents| match &self.kind {
-            Kind::Compete => self.weigh_over(hand, partners, opponents, without, &mut Worked::default()),
+        self.with_partners(hand, |partners| match &self.kind {
+            Kind::Compete => self.weigh_over(hand, partners, without, &mut Worked::default()),
             Kind::Respond { .. } => self.weigh_raises(hand, partners),
         })
     }
 
     /// `weigh` of the partners that the judgement weighs against for
     /// `hand`: partner as the calls have told it, or partner's hands dealt
-    /// to fit them ([`Situation::partners`]), with the opponents' hands in
-    /// the same deals.
-    fn with_partners<T>(&self, hand: &Hand, weigh: impl FnOnce(&[Opposite<'_>], Option<&[[HandValuation; 2]]>) -> T) -> T {
+    /// to fit them ([`Situation::partners`]).
+    fn with_partners<T>(&self, hand: &Hand, weigh: impl FnOnce(&[Opposite<'_>]) -> T) -> T {
         if self.told {
             let told = Told::new(&self.shown, &self.judged, hand);
-            weigh(&[Opposite::Told(&told)], None)
+            weigh(&[Opposite::Told(&told)])
         } else {
             let dealt = self.partners(hand.cards);
-            weigh(&dealt.iter().map(Opposite::Dealt).collect::<Vec<_>>(), dealt.for_doubling())
+            weigh(&dealt.iter().map(Opposite::Dealt).collect::<Vec<_>>())
         }
     }
 
@@ -712,17 +605,15 @@ impl Situation {
     /// `partners`.  What a pair of hands gives
     /// depends only on the counts and fits of the standing contract and ours, which
     /// come round again and again, so it is worked out once for each and
-    /// kept in `worked`.  A penalty double is weighed by the opponents'
-    /// hands in the same deals as `partners`, `opponents` ([`Against`]).
-    fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], opponents: Option<&[[HandValuation; 2]]>, without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+    /// kept in `worked`.
+    fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
         let share = 1.0 / partners.len() as f64;
         let (standing, ours) = (self.standing, self.ours);
         let doubling = self.opponents_have_shown_strength();
         let invitation = self.invitation();
         let mut pass = Weighed::new(Bid::Pass, standing);
-        // A penalty double of their contract, which leaves it doubled, if
-        // the opponents' hands could be dealt to weigh it by.
-        let mut double = (self.calls.contains(&Bid::Double) && opponents.is_some()).then(|| Weighed::new(Bid::Double, standing));
+        // A penalty double of their contract, which leaves it doubled.
+        let mut double = self.calls.contains(&Bid::Double).then(|| Weighed::new(Bid::Double, standing));
         let mut bids: Vec<Weighed> = self
             .calls
             .iter()
@@ -732,13 +623,12 @@ impl Situation {
         // Which bids invite, as partner makes of them what it will.
         let invites: Vec<bool> = bids.iter().map(|w| invitation.is_some() && self.invites(w.call)).collect();
         let losers = self.standing_losers(mine);
-        for (k, &partner) in partners.iter().enumerate() {
-            let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
+        for &partner in partners {
+            let (standing_key, standing_count, &(standing_made, ref passed, doubled_gain)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
             let risk = if ours { self.caution * (1.0 - standing_made) } else { 0.0 };
             pass.add(share, standing_made, -risk, standing_count);
-            if let (Some(double), Some(opponents)) = (&mut double, opponents) {
-                let (made, gain, count) = self.doubled(&mut worked.doubled, &opponents[k]);
-                double.add(share, made, gain, count);
+            if let Some(double) = &mut double {
+                double.add(share, standing_made, doubled_gain, standing_count);
             }
             // Each strain's count, once for all its levels, the suits by
             // their number and notrump after them.
@@ -786,55 +676,57 @@ impl Situation {
 
     /// What passing leaves with `partner`: its [`key`] in [`Worked`], the
     /// declarer's count up to game, and the chance that it makes with its
-    /// outcomes that have a chance, which are kept in `worked`.  `losers` are
-    /// those of [`Situation::standing_losers`].
+    /// outcomes that have a chance, and the IMPs that doubling it would gain
+    /// over passing if the judgement weighs a double, which are kept in
+    /// `worked`.  `losers` are those of [`Situation::standing_losers`].
     fn passed_with<'a>(
         &self,
-        worked: &'a mut HashMap<u64, (f64, Outcomes), Mixed>,
+        worked: &'a mut HashMap<u64, (f64, Outcomes, f64), Mixed>,
         mine: &HandValuation,
         partner: Opposite<'_>,
         without: Option<Part>,
         losers: usize,
         doubling: bool,
-    ) -> (u64, f64, &'a (f64, Outcomes)) {
+    ) -> (u64, f64, &'a (f64, Outcomes, f64)) {
         let (fit, count, slam) = self.standing_counts(mine, partner, without);
-        let standing_key = key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32);
+        let extra = if self.calls.contains(&Bid::Double) { self.strongest_opponents(mine, partner) } else { 0 };
+        let standing_key = key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32) | u64::from(extra) << 36;
         let value = worked.entry(standing_key).or_insert_with(|| {
             let chances = self.standing_chances(self.ours, fit, count, slam, losers);
+            let need = self.standing.level().unwrap() + 6;
             let passed = self.standing_outcomes(doubling, &chances);
+            // Doubled, their contract takes the same tricks, but as they may
+            // fail less often than that, it is weighed by those of [`doubted`],
+            // counting them as strong as they may be.
+            let doubled_gain = if self.calls.contains(&Bid::Double) {
+                let extra = f64::from(extra);
+                let strong = self.standing_chances(self.ours, fit, count + extra, slam.map(|slam| slam + extra), losers);
+                let doubted = doubted(&strong, need);
+                same_tricks(&passed_outcomes(self.standing, 2, &doubted), &passed_outcomes(self.standing, 1, &doubted))
+            } else {
+                0.0
+            };
             // Most outcomes of a contract have no chance at all, as the
             // sheet's chances reach 0% and 100% eight points either side of a
             // threshold, so only the others are scored against each other.
-            (made(&passed, self.standing), passed.into_iter().filter(|&(q, _)| q > 0.0).collect())
+            (made(&passed, self.standing), passed.into_iter().filter(|&(q, _)| q > 0.0).collect(), doubled_gain)
         });
         (standing_key, count, value)
     }
 
-    /// A penalty double of their contract, with the opponents' hands
-    /// `[right, left]` of one deal ([`Against`]): the chance that it makes,
-    /// the IMPs that doubling gains over passing, and their count, kept in
-    /// `worked` by their trumps and counts.  Their contract is counted as the
-    /// declarer counts it, as ours is counted from the seat, with the dummy's
-    /// short suits that the dummy's calls have shown, and above game with
-    /// the quick losers of the two hands.  Doubled it takes the same tricks,
-    /// weighed by those of [`doubted`].
-    fn doubled(&self, worked: &mut HashMap<u64, (f64, f64, f64), Mixed>, &[right, left]: &[HandValuation; 2]) -> (f64, f64, f64) {
-        let against = self.against.as_ref().expect("a double is weighed against the opponents' hands");
-        let (declarer, dummy, dummy_shown) = if against.left_declares { (left, right, &self.shown[2].1) } else { (right, left, &self.shown[0].1) };
-        let strain = trump(self.standing);
-        let fit = fit_of(&declarer, &dummy, strain, true);
-        let count = count_by(&WEIGHTS, &declarer, &dummy, dummy_shown, strain, true, None);
-        let beyond = beyond_count(self.standing);
-        let slam = beyond.then(|| count_by(&SLAM_WEIGHTS, &declarer, &dummy, dummy_shown, strain, true, None));
-        let losers = if beyond { crate::ai::points_formula::quick_losers(&declarer, &dummy, strain) } else { 0 };
-        let doubled_key = key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32);
-        *worked.entry(doubled_key).or_insert_with(|| {
-            let chances = self.standing_chances(true, fit, count, slam, losers);
-            let need = self.standing.level().unwrap() + 6;
-            let made = chances.get(need).copied().unwrap_or(0.0);
-            let doubted = doubted(&chances, need);
-            (made, same_tricks(&passed_outcomes(self.standing, 2, &doubted), &passed_outcomes(self.standing, 1, &doubted)), count)
-        })
+    /// How many more high-card points than the deal gives, with partner's
+    /// hand as dealt, to count their contract as having when weighing a
+    /// double of it, which rests on their contract failing: the opponents are
+    /// taken to hold the most their calls have shown of each of them, though
+    /// not more than is left of 40 when partner holds the fewest it has
+    /// shown.  Dealt partner only: partner told is the mean of the hands.
+    fn strongest_opponents(&self, mine: &HandValuation, partner: Opposite<'_>) -> u8 {
+        let Opposite::Dealt(partner) = partner else { return 0 };
+        let [left, partner_shown, right, _] = &self.shown;
+        let left_over = 40 - i32::from(mine.hcp) - i32::from(partner_shown.0.hcp);
+        let strongest = (i32::from(left.1.hcp) + i32::from(right.1.hcp)).min(left_over);
+        let dealt = 40 - i32::from(mine.hcp) - i32::from(partner.hcp);
+        (strongest - dealt).clamp(0, 15) as u8
     }
 
     /// [`Situation::gain_over_passing`] of our `contract` by our trumps and
@@ -986,7 +878,7 @@ impl Situation {
             for (&partner, &(our_fit, slam)) in partners.iter().zip(&counts) {
                 let count = self.counted(mine, partner, strain, true, without);
                 let chances = self.trick_chances(true, our_fit, count, slam, losers);
-                let (standing_key, _, (_, passed)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
+                let (standing_key, _, (_, passed, _)) = self.passed_with(&mut worked.passed, mine, partner, without, standing_losers, doubling);
                 // What the contract below the slams in this strain gains over
                 // passing, and its outcomes; each slam gains over the one
                 // below it.  Where the game cannot be bid, the first slam is
@@ -1086,33 +978,17 @@ impl Situation {
             let mut hasher = std::hash::DefaultHasher::new();
             self.seed.hash(&mut hasher);
             let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
-            let (mut partners, mut seats, mut tried) = (Deals::default(), Vec::with_capacity(SEATS), 0);
-            // Where the judgement weighs a penalty double, partner's hands are
-            // those dealt with opponents' hands that make their judged bids,
-            // if any are.
-            let (mut keep, mut kept) = (self.against_keep(), Deals::default());
-            for (tier, bounds) in [[partner, right, left, own], [partner, &any, &any, &any], [&any; 4]].into_iter().enumerate() {
+            let (mut partners, mut seats, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(SEATS), 0);
+            for bounds in [[partner, right, left, own], [partner, &any, &any, &any], [&any; 4]] {
                 if partners.is_empty() {
-                    (partners.fitted, kept.fitted) = (tier == 0, tier == 0);
                     tried = deal(&mut cards, &bounds, SHUFFLES, &mut rng, |hands| {
-                        let opponents = [hands[1], hands[2]];
                         if partners.len() < DEALT {
-                            partners.partners.push(hands[0]);
-                            partners.opponents.push(opponents);
-                        }
-                        if let Some(keep) = &mut keep {
-                            if kept.len() < DEALT && kept.fitted && keep(&hands[0], &opponents) {
-                                kept.partners.push(hands[0]);
-                                kept.opponents.push(opponents);
-                            }
+                            partners.push(hands[0]);
                         }
                         seats.push(hands[3]);
                         seats.len() < SEATS
                     });
                 }
-            }
-            if !kept.is_empty() {
-                partners = kept;
             }
             let fraction = seats.len() as f64 / tried as f64;
             Public { partners, seats, fraction }
@@ -1135,7 +1011,7 @@ impl Situation {
     /// dealt first if none is found.  A bid that the judgement makes with
     /// none of the hands in the auction's deals ([`Situation::band`]) shows
     /// only its length, so all the hands dealt stand for it.
-    fn partners(&self, held: Cards) -> Arc<Deals> {
+    fn partners(&self, held: Cards) -> Arc<Vec<HandValuation>> {
         if let Some(partners) = self.dealt.lock().unwrap().get(&held) {
             return partners.clone();
         }
@@ -1145,99 +1021,55 @@ impl Situation {
         (self.seed, held).hash(&mut hasher);
         let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
-        let mut deal = |bounds| Deals::from_three(deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng));
-        let (mut bounds, mut deals) = ([partner, right, left], Deals::default());
-        for (tier, looser) in [bounds, [partner, &any, &any], [&any; 3]].into_iter().enumerate() {
-            if deals.is_empty() {
-                (bounds, deals) = (looser, deal(looser));
-                deals.fitted = tier == 0;
+        let mut deal = |bounds| deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+        let (mut bounds, mut partners) = ([partner, right, left], Vec::new());
+        for looser in [bounds, [partner, &any, &any], [&any; 3]] {
+            if partners.is_empty() {
+                (bounds, partners) = (looser, deal(looser));
             }
         }
-        if let Some(mut keep) = self.keep() {
-            let mut kept = deals.kept(&mut keep);
-            for _ in 1..DEALINGS {
-                if kept.len() >= ENOUGH {
-                    break;
+        if let Kind::Respond { bidder } = &self.kind {
+            if bidder.band(self.standing).is_some() {
+                let mut worked = Worked::default();
+                let mut makes = |hand: &HandValuation| {
+                    let weighed = bidder.weigh_in_auction(bidder.public(), hand, &mut worked);
+                    bidder.with_last_resort(&weighed, |call| bidder.shows(call, hand)) == self.standing
+                };
+                let mut making: Vec<HandValuation> = partners.iter().copied().filter(&mut makes).collect();
+                for _ in 1..DEALINGS {
+                    if making.len() >= ENOUGH {
+                        break;
+                    }
+                    making.extend(deal(bounds).into_iter().filter(&mut makes));
                 }
-                kept.extend(deal(bounds).kept(&mut keep));
-            }
-            if !kept.is_empty() {
-                deals = kept;
+                if !making.is_empty() {
+                    partners = making;
+                }
             }
         }
-        let deals = Arc::new(deals);
+        let partners = Arc::new(partners);
         let mut remembered = self.dealt.lock().unwrap();
         if remembered.len() >= REMEMBERED {
             remembered.clear();
         }
-        remembered.insert(held, deals.clone());
-        deals
-    }
-
-    /// Which deals [`Situation::partners`] keeps, if not all: in response to
-    /// partner's judged bid that shows a band, those in which partner's hand
-    /// makes it, and where the judgement weighs a penalty double, those in
-    /// which the opponents' hands make their last bids of the judgement's
-    /// ([`Situation::against_keep`]).
-    fn keep(&self) -> Option<Keep<'_>> {
-        match &self.kind {
-            Kind::Respond { bidder } if bidder.band(self.standing).is_some() => {
-                let (call, mut worked) = (self.standing, Worked::default());
-                Some(Box::new(move |partner, _| bidder.makes(partner, call, &mut worked)))
-            }
-            _ => self.against_keep(),
-        }
-    }
-
-    /// Where the judgement weighs a penalty double, the deals in which each
-    /// opponent's hand would have made its last bid ([`Against`]): a bid of
-    /// the judgement's that some hand in its auction's deals makes, or a
-    /// placement of the rules.
-    fn against_keep(&self) -> Option<Keep<'_>> {
-        let against = self.against.as_ref()?;
-        let makers: Vec<(usize, &Maker)> = against
-            .made
-            .iter()
-            .enumerate()
-            .filter_map(|(k, made)| made.as_ref().map(|m| (k, m)))
-            .filter(|(_, made)| match made {
-                Maker::Judged(call, situation) => !situation.making_hands(*call, false).is_empty(),
-                Maker::Placed(..) => true,
-            })
-            .collect();
-        if makers.is_empty() {
-            return None;
-        }
-        let mut worked: Vec<Worked> = makers.iter().map(|_| Worked::default()).collect();
-        Some(Box::new(move |_, opponents| {
-            makers.iter().zip(&mut worked).all(|(&(k, made), worked)| match made {
-                Maker::Judged(call, situation) => situation.makes(&opponents[k], *call, worked),
-                Maker::Placed(min, max) => opponents[k].within(*min, *max),
-            })
-        }))
-    }
-
-    /// Whether the judgement makes `call` here with a hand of values `hand`,
-    /// weighed in the auction's deals, as the other seats read it.
-    fn makes(&self, hand: &HandValuation, call: Bid, worked: &mut Worked) -> bool {
-        let weighed = self.weigh_in_auction(self.public(), hand, worked);
-        self.with_last_resort(&weighed, |c| self.shows(c, hand)) == call
+        remembered.insert(held, partners.clone());
+        partners
     }
 
     /// [`Situation::weigh_over`] partner's hands in the auction's deals
     /// ([`Situation::public`]), or partner as the calls have told it, for a
     /// hand of `values`.
     fn weigh_in_auction(&self, public: &Public, values: &HandValuation, worked: &mut Worked) -> Vec<Weighed> {
-        let weigh = |partners: &[Opposite<'_>], opponents, worked: &mut Worked| match &self.kind {
-            Kind::Compete => self.weigh_over(values, partners, opponents, None, worked),
+        let weigh = |partners: &[Opposite<'_>], worked: &mut Worked| match &self.kind {
+            Kind::Compete => self.weigh_over(values, partners, None, worked),
             Kind::Respond { .. } => self.weigh_raises(values, partners),
         };
         if self.told {
             let told = Told::new(&self.shown, &self.judged, values);
-            return weigh(&[Opposite::Told(&told)], None, worked);
+            return weigh(&[Opposite::Told(&told)], worked);
         }
         let partners: Vec<Opposite> = public.partners.iter().map(Opposite::Dealt).collect();
-        weigh(&partners, public.partners.for_doubling(), worked)
+        weigh(&partners, worked)
     }
 
     /// The call that the judgement, weighing against partner's hands in the
@@ -1539,11 +1371,11 @@ impl Situation {
             return Vec::new();
         }
         let mut worked = Worked::default();
-        self.with_partners(hand, |partners, opponents| {
+        self.with_partners(hand, |partners| {
             Part::ALL
                 .into_iter()
                 .filter_map(|part| {
-                    let instead = self.choose(&self.weigh_over(hand, partners, opponents, Some(part), &mut worked), &hand.values);
+                    let instead = self.choose(&self.weigh_over(hand, partners, Some(part), &mut worked), &hand.values);
                     (instead != chosen).then_some((part, instead))
                 })
                 .collect()
@@ -1706,12 +1538,9 @@ fn key(fit: Option<usize>, count: f64) -> u64 {
 /// their [`key`]s.
 #[derive(Default)]
 struct Worked {
-    /// The chance that their contract makes and its outcomes that have a
-    /// chance, by its key.
-    passed: HashMap<u64, (f64, Outcomes), Mixed>,
-    /// What a penalty double of their contract gives with the opponents'
-    /// hands ([`Situation::doubled`]), by the key of their count.
-    doubled: HashMap<u64, (f64, f64, f64), Mixed>,
+    /// The chance that their contract makes, its outcomes that have a
+    /// chance, and the IMPs that doubling it gains over passing, by its key.
+    passed: HashMap<u64, (f64, Outcomes, f64), Mixed>,
     /// The chance that each of our calls makes and the IMPs it is expected
     /// to gain over passing, by the call's place among the calls, its key
     /// and that of their contract.
