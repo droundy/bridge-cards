@@ -1049,8 +1049,10 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// likely high-card points, the count and the threshold that the chance
 /// comes from (in response to partner's judged bid, the count alone, over
 /// the hands that partner bids it with), the contract that passing leaves, and the
-/// parts of the count without which the hand would call otherwise.  For a
-/// pass, how often the contract that passing leaves makes.
+/// parts of the count without which the hand would call otherwise.  For the
+/// ask for aces or key cards, how often the contract placed after the answer
+/// makes, and what it gains.  For a pass, how often the contract that
+/// passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
@@ -1086,6 +1088,26 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     } else {
         "about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
     };
+    // The ask is no contract: what it is worth is the contract placed after
+    // each answer, against the hands of partner's that give it.
+    if let (true, Some((scheme, trumps))) = (call == compete::asking::ASK, situation.asking()) {
+        let asks = Text::from(format!("asks for {} in {} ({}); placed after the answer, the contract makes about", compete::asking::scheme_cards(scheme), trumps.name(), scheme.name())) + percent(w.chance) + "," + gain;
+        if !full {
+            return Some(asks);
+        }
+        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in five of")
+            + trumps
+            + ", or six or seven of it or of notrump";
+        return Some(
+            partner_holds(situation, hand, call)
+                + compete::asking::ASK
+                + asks
+                + format!(", counting {} IMPs against going down, where", situation.caution())
+                + theirs
+                + "."
+                + placed,
+        );
+    }
     if !full {
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
     }
@@ -1765,6 +1787,17 @@ fn advice_on_an_invitation_says_the_rule() {
     let text = advice_text(Convention::sheets(), &[NT(1), Pass, NT(2), Pass], "S AQ2 H KJ3 D KJ32 C Q32");
     assert!(text.contains("Suggested: 3NT"), "{text}");
     assert!(text.contains("Partner's raise invites game: bid it with 16+ high card points"), "{text}");
+}
+
+#[test]
+fn advice_says_what_the_ask_is_worth() {
+    // Sheets deal 304: North has agreed spades with South and asks.
+    let bids: Vec<Bid> = "1C P 1S P 1N P 3N P 4S P".split_whitespace().map(|c| super::datagen::parse_call(c).unwrap()).collect();
+    let text = advice_text(Convention::sheets(), &bids, "S A9532 H 3 D AK5 C A1054");
+    assert!(text.contains("Suggested: 4NT"), "{text}");
+    assert!(text.contains("4NT asks for key cards in spades (Key-card Blackwood 1430); placed after the answer, the contract makes about"), "{text}");
+    assert!(text.contains("After each answer you would place the contract"), "{text}");
+    assert!(!text.contains("for 4NT, whose threshold"), "{text}");
 }
 
 #[test]

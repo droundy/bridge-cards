@@ -7,9 +7,10 @@
 //! than one count, which the asker's own cards tell apart: a hand that
 //! holds an ace knows partner cannot hold all four.
 
-use super::super::Fit;
+use super::super::{Explanation, Fit};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
+use wording::{and, or, Text};
 
 /// How partner answers an ask for aces or key cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -117,6 +118,55 @@ impl Scheme {
     }
 }
 
+/// What a table whose judgement asks by `scheme` says of the ask, its
+/// answers and the placement after them, worded from the scheme itself.
+pub(crate) fn explanation(scheme: Scheme) -> Explanation {
+    let what = match scheme {
+        Scheme::Aces => "aces",
+        Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards, the four aces and the king of the agreed suit,",
+    };
+    let steps = answers().into_iter().enumerate().map(|(step, answer)| {
+        let shown = scheme.shown(step);
+        let counts = or(shown.iter().filter(|&&(n, _)| n <= scheme.cards()).map(|(n, _)| n.to_string()));
+        let queen = match shown[0].1 {
+            Some(true) => "with the queen of trumps",
+            Some(false) => "without the queen of trumps",
+            None => "",
+        };
+        Text::from(answer) + counts + queen
+    });
+    Explanation::new(
+        "Asking for aces or key cards",
+        [
+            Text::from(format!(
+                "When your side has agreed a suit, one that you have both bid, 4NT asks partner how many {what} \
+                 they hold, by {}. It is the judgement's: the hand asks when it expects asking, and \
+                 then placing the contract, to gain more IMPs than any other call it weighs, against the \
+                 hands that it deals partner. It does not ask in response to partner's judged bid.",
+                scheme.name(),
+            )),
+            Text::from("Partner answers in steps:")
+                + and(steps)
+                + format!(". Where a step may mean either of two counts, the asker's own {} tell which.", scheme_cards(scheme)),
+            Text::from(
+                "The asker then places the contract against the hands it dealt partner that give that \
+                 answer: in five of the agreed suit, if the answer is no higher (passing an answer that \
+                 is that bid), or in six or seven of the suit or of notrump, whichever gains most. \
+                 Partner passes it. A double of the ask or of the answer changes nothing: partner \
+                 still answers, and the asker still places the contract.",
+            ),
+        ],
+    )
+}
+
+/// What the ask of `scheme` counts, in words.
+pub(crate) fn scheme_cards(scheme: Scheme) -> &'static str {
+    match scheme {
+        Scheme::Aces => "aces",
+        Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards",
+    }
+}
+
 /// The ask for aces or key cards.
 pub(crate) const ASK: Bid = Bid::NT(4);
 
@@ -177,6 +227,25 @@ mod tests {
 
     fn auction(calls: &str) -> Vec<Bid> {
         calls.split_whitespace().map(|c| parse_call(c).unwrap()).collect()
+    }
+
+    /// The booklet says what each table's judgement asks by, and the
+    /// contract rules say Blackwood only where they still ask with it.
+    #[test]
+    fn the_booklet_says_how_each_table_asks() {
+        use crate::ai::Convention;
+        use display_as::{format_as, UTF8};
+        let words = |table: &Convention| -> String {
+            table.explanations().iter().flat_map(|e| std::iter::once(e.title.to_string()).chain(e.paragraphs.iter().map(|p| format_as!(UTF8, p).into_string()))).collect::<Vec<_>>().join("\n")
+        };
+        let (sayc, two_over_one, sheets, old) = (words(&Convention::sayc()), words(&Convention::two_over_one()), words(&Convention::sheets()), words(&Convention::sayc_with(None)));
+        assert!(sayc.contains("by Blackwood.") && sayc.contains("5♣ 0 or 4"), "{sayc}");
+        assert!(two_over_one.contains("by Key-card Blackwood 1430") && two_over_one.contains("5♥ 2 or 5 without the queen of trumps"), "{two_over_one}");
+        assert!(sheets.contains("by Key-card Blackwood 1430"), "{sheets}");
+        for (name, text) in [("sayc", &sayc), ("two_over_one", &two_over_one)] {
+            assert!(!text.contains("Blackwood's answers go up to") && text.contains("is the judgement's to ask for first"), "{name}: {text}");
+        }
+        assert!(old.contains("Blackwood's answers go up to") && !old.contains("Asking for aces or key cards"), "{old}");
     }
 
     #[test]

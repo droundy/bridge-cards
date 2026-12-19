@@ -1661,7 +1661,7 @@ impl Convention {
             | Convention::Contracted { .. }
             | Convention::Judged { .. } => Forcing::Passable,
             // The judgement's ask: partner answers it.
-            Convention::Judging { call, situation, .. } if *call == compete::asking::ASK && situation.asks() => Forcing::Forcing,
+            Convention::Judging { call, situation, .. } if *call == compete::asking::ASK && situation.asking().is_some() => Forcing::Forcing,
             Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
@@ -2291,6 +2291,9 @@ impl Convention {
     /// Passing and natural bids in a suit or notrump, up to game or of a
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
     fn add_judged_bids(&mut self, ask: Option<compete::asking::Scheme>) {
+        if let Some(scheme) = ask {
+            self.explain(compete::asking::explanation(scheme));
+        }
         self.explain(Explanation::new(
             "Judgement",
             [
@@ -2325,9 +2328,11 @@ impl Convention {
               counts it doubled where the double would stay: when it is theirs, or when your \
               pass ends the auction.",
                 "For a slam, count as for slams on the points sheet, which takes off honours \
-              that are not protected or that the other hand could ruff anyway.  Never bid a \
-              small slam when the opponents can surely cash two tricks, whatever partner holds \
-              of what has been shown, nor a grand slam when they can cash one.  A small slam \
+              that are not protected or that the other hand could ruff anyway, and set the \
+              count against the slam lines as they were fitted, which the sheet prints to the \
+              whole point.  A small slam has no chance against a hand dealt partner with which \
+              the opponents can cash two tricks at once, nor a grand slam against one with \
+              which they can cash one.  A small slam \
               is weighed by what it gains over the game in its strain, and a grand slam by \
               what it gains over the small slam, and neither is bid unless it makes at least \
               two times in five.",

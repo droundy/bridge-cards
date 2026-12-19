@@ -559,9 +559,10 @@ impl Situation {
         self.weigh_without(hand, None)
     }
 
-    /// Whether the judgement may ask for aces or key cards with 4NT here.
-    pub(crate) fn asks(&self) -> bool {
-        self.ask.is_some()
+    /// The scheme and the agreed suit by which the judgement may ask for
+    /// aces or key cards with 4NT here, if it may.
+    pub(crate) fn asking(&self) -> Option<(Scheme, Suit)> {
+        self.ask
     }
 
     /// The least that partner's calls have shown.

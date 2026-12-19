@@ -265,7 +265,7 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
         the_name: "Natural",
         auctions: Auctions::new(["[1-7][CDHSN]$"]).unwrap(),
     });
-    s.0.explain(super::rules::explanation());
+    s.0.explain(super::rules::explanation(ask));
     let explore = std::mem::replace(&mut s.1, Convention::new(""));
     s.0.append(explore);
     s.add_block(|t| {

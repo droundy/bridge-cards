@@ -90,8 +90,10 @@ const QUANTITATIVE: Bid = Bid::NT(4);
 const LIMIT_SPAN: u8 = 4;
 
 /// The rules in words, for a table that bids by them to say of itself (see
-/// `Convention::explain`), with the numbers the rules use.
-pub(crate) fn explanation() -> Explanation {
+/// `Convention::explain`), with the numbers the rules use; `ask` is the
+/// scheme by which the table's judgement asks for aces or key cards, if it
+/// does, in place of the rules' Blackwood.
+pub(crate) fn explanation(ask: Option<super::compete::asking::Scheme>) -> Explanation {
     let needs = |bid| contract_points(bid).expect("a game or a slam");
     let game = needs(Bid::NT(3));
     let minor = needs(Bid::Suit(5, Suit::Clubs));
@@ -124,25 +126,7 @@ pub(crate) fn explanation() -> Explanation {
                  contract when your side has the points if partner has {LAST_CHANCE} more \
                  than the fewest."
             )),
-            Text::from(
-                "A slam in a suit is bid only when it is sure. A hand that would bid one asks \
-                 for aces first, whether or not it has an ace, with Blackwood's 4NT, or \
-                 Gerber's",
-            ) + Bid::Suit(4, Suit::Clubs)
-                + "directly over partner's notrump. The first step of the answer \
-                 shows none or all four, and your own aces tell which: with one you know \
-                 partner has none, and with none you know partner has all four. The slam is \
-                 bid only if no more than one ace is missing, and a grand slam only after \
-                 asking for kings as well, which needs a king. Blackwood's answers go up to"
-                + Bid::Suit(5, Suit::Spades)
-                + ", so a hand asks only if it can stop at the five level in its suit after any \
-                 answer that leaves two aces missing: with"
-                + Suit::Clubs
-                + "it needs two aces, with"
-                + Suit::Diamonds
-                + "one, and with a major none. A hand that cannot ask bids the game \
-                 instead. A slam in notrump is different, since its points are high card \
-                 points: a hand without an ace bids the small slam without asking.",
+            slam_paragraph(ask),
             Text::from(format!(
                 "When your side has forced to game, nothing is invited, and the cheapest bid \
                  that is true explores, with a raise of partner's suit that makes {TRUMPS} \
@@ -162,6 +146,50 @@ pub(crate) fn explanation() -> Explanation {
             )),
         ],
     )
+}
+
+/// The rules' paragraph on slams, for a table whose judgement asks for aces
+/// or key cards by `ask` (`Convention::slam_ask`), or with `None` for one
+/// whose rules ask with Blackwood themselves ([`slam::Ask`]).
+fn slam_paragraph(ask: Option<super::compete::asking::Scheme>) -> Text {
+    let gerber = Text::from("Gerber's") + Bid::Suit(4, Suit::Clubs) + "directly over partner's notrump";
+    let answers = "The first step of the answer \
+         shows none or all four, and your own aces tell which: with one you know \
+         partner has none, and with none you know partner has all four. The slam is \
+         bid only if no more than one ace is missing, and a grand slam only after \
+         asking for kings as well, which needs a king.";
+    let notrump = "A slam in notrump is different, since its points are high card \
+         points: a hand without an ace bids the small slam without asking.";
+    match ask {
+        None => Text::from(
+            "A slam in a suit is bid only when it is sure. A hand that would bid one asks \
+             for aces first, whether or not it has an ace, with Blackwood's 4NT, or",
+        ) + gerber
+            + "."
+            + answers
+            + "Blackwood's answers go up to"
+            + Bid::Suit(5, Suit::Spades)
+            + ", so a hand asks only if it can stop at the five level in its suit after any \
+               answer that leaves two aces missing: with"
+            + Suit::Clubs
+            + "it needs two aces, with"
+            + Suit::Diamonds
+            + "one, and with a major none. A hand that cannot ask bids the game \
+               instead."
+            + notrump,
+        Some(scheme) => Text::from(format!(
+            "A slam in a suit is the judgement's to ask for first, with 4NT by {} (see \
+             \"Asking for aces or key cards\"), which comes before these rules: a small slam in a \
+             suit is bid here only when it is sure and the judgement would rather not ask, or \
+             cannot, with no suit that you have both bid, and a grand slam in a suit only after \
+             it has asked. A hand that would bid a slam asks for aces first, whether or not it \
+             has an ace, with",
+            scheme.name()
+        )) + gerber
+            + "."
+            + answers
+            + notrump,
+    }
 }
 
 mod slam;
