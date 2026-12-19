@@ -564,6 +564,44 @@ impl Situation {
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
+        if self.ours || defence::Kind::of(self.standing).is_none() {
+            return self.weigh_over_all(mine, partners, without, worked);
+        }
+        // Over their game or more, a bid has to gain with partner weak and
+        // with partner strong: with few points between us they would make
+        // their contract and we go down in ours, and with many the other way
+        // round.  It is weighed with the lower and the upper half of
+        // partner's hands, by high-card points, and scores the lesser gain.
+        let ends: [Told; 2];
+        let (low, high): (Vec<Opposite<'_>>, Vec<Opposite<'_>>) = match partners {
+            [Opposite::Told(told)] => {
+                ends = [told.plus(-told.spread), told.plus(told.spread)];
+                (vec![Opposite::Told(&ends[0])], vec![Opposite::Told(&ends[1])])
+            }
+            _ => {
+                let mut low = partners.to_vec();
+                low.sort_by(|a, b| a.points().total_cmp(&b.points()));
+                let high = low.split_off(low.len() / 2);
+                (low, high)
+            }
+        };
+        if low.is_empty() {
+            return self.weigh_over_all(mine, partners, without, worked);
+        }
+        let low = self.weigh_over_all(mine, &low, without, worked);
+        let high = self.weigh_over_all(mine, &high, without, worked);
+        low.into_iter()
+            .zip(high)
+            .map(|(l, h)| {
+                debug_assert_eq!(l.call, h.call);
+                Weighed { call: l.call, contract: l.contract, chance: (l.chance + h.chance) / 2.0, score: l.score.min(h.score), count: (l.count + h.count) / 2.0 }
+            })
+            .collect()
+    }
+
+    /// [`Situation::weigh_over`], every bid scored by its mean gain over all
+    /// of `partners`.
+    fn weigh_over_all(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
         let share = 1.0 / partners.len() as f64;
         let (standing, ours) = (self.standing, self.ours);
         let doubling = self.opponents_have_shown_strength();
@@ -633,9 +671,8 @@ impl Situation {
     /// declarer's count up to game, and the chance that it makes with its
     /// outcomes that have a chance, which are kept in `worked`.  `losers` are
     /// those of [`Situation::standing_losers`].  Their contract of game or
-    /// more is weighed by our defence instead ([`defence`]), with partner at
-    /// the most that the calls have shown, so that a sacrifice is made only
-    /// where they would make it opposite any hand of partner's.
+    /// more is weighed by our defence instead ([`defence`]), with this hand
+    /// of partner's, the same as our contracts are counted with.
     fn passed_with<'a>(
         &self,
         worked: &'a mut HashMap<u64, (f64, Outcomes), Mixed>,
@@ -646,9 +683,9 @@ impl Situation {
         doubling: bool,
     ) -> (u64, f64, &'a (f64, Outcomes)) {
         let (fit, count, slam) = self.standing_counts(mine, partner, without);
-        let defended = self.defended(mine, defence::partner_most(&self.shown, mine));
+        let defended = self.defended(mine, partner.points());
         let standing_key = match defended {
-            Some((defence, _)) => key(None, defence) | 1 << 40,
+            Some((defence, _)) => key(None, (8.0 * defence).round() / 8.0) | 1 << 40,
             None => key(fit, count) | slam.map_or(0, |slam| key(fit, slam) << 16 | (losers.min(3) as u64 + 1) << 32),
         };
         let value = worked.entry(standing_key).or_insert_with(|| {

@@ -1861,7 +1861,7 @@ fn advice_on_a_penalty_double() {
             Your right-hand opponent bid 4♠, showing 6+ spades and 15–17 high card points.
             Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
             Together you have 28–30 high card points.
-            You should bid: if you passed, their 4♠ would make about 25%.
+            You should bid: if you passed, their 4♠ would make about 10%.
             Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
             NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
     );
@@ -1875,7 +1875,7 @@ fn advice_on_a_penalty_double() {
             Your right-hand opponent bid 4♠, showing 6+ spades and exactly 18 high card points.
             Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
             Together you have 28–30 high card points.
-            You should bid: if you passed, their 4♠ would make about 44%.
+            You should bid: if you passed, their 4♠ would make about 10%.
             Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
             NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
     );

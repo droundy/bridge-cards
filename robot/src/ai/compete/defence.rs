@@ -180,6 +180,7 @@ pub(crate) fn partner_least(shown: &[(HandValuation, HandValuation); 4], mine: &
 
 /// The most high-card points that partner may hold when the seat holds
 /// `mine`, by `shown` ([`within_forty`]).
+#[cfg(test)]
 pub(crate) fn partner_most(shown: &[(HandValuation, HandValuation); 4], mine: &HandValuation) -> f64 {
     let [left, partner, right, _] = shown;
     let left_over = 40i32 - i32::from(mine.hcp) - i32::from(left.0.hcp) - i32::from(right.0.hcp);
