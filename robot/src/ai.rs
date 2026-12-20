@@ -3358,13 +3358,13 @@ impl Convention {
             }
         }
 
-        sheets.add_cue_bids();
         sheets.add_forced_notrump();
         // The judgement comes after everything, as in the other systems, so
         // that it bids only when nothing in the sorted table fits: sorted
         // with the rest, its high bids would come before the table's lower
         // ones.
         let mut sheets = sheets.most_forcing_then_highest();
+        sheets.add_cue_bids();
         sheets.add_judged_bids(ask);
         sheets
     }

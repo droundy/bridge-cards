@@ -217,6 +217,15 @@ mod tests {
         assert!(html(BiddingSystem::Sheets) == again);
     }
 
+    #[test]
+    fn every_system_explains_cue_bids() {
+        for system in BiddingSystem::ALL {
+            let booklet = html(system);
+            assert!(booklet.contains("<h3>Cue bids</h3>"), "{}", system.name());
+            assert!(booklet.contains("first-round control"), "{}", system.name());
+        }
+    }
+
     /// The booklet is one small file, not a page for every auction.
     #[test]
     fn a_booklet_is_small() {

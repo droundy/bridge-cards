@@ -1572,6 +1572,17 @@ fn advice_follows_every_seeded_auction() {
 }
 
 #[test]
+fn advice_explains_cue_bids_in_every_system() {
+    use crate::Bid::*;
+    let after_a_three_heart_raise = [Suit(1, bridge_deck::Suit::Hearts), Pass, Suit(3, bridge_deck::Suit::Hearts), Pass];
+    for system in super::BiddingSystem::ALL {
+        let text = advice_text((*system.convention()).clone(), &after_a_three_heart_raise, "S AKQ32 H A32 D 432 C A2");
+        assert!(text.contains("Suggested: 4♣ Cue bid"), "{}: {text}", system.name());
+        assert!(text.contains("first-round control"), "{}: {text}", system.name());
+    }
+}
+
+#[test]
 fn advice_on_a_rebid_after_one_notrump() {
     use crate::Bid::*;
     use bridge_deck::Suit::Hearts;
