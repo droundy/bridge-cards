@@ -609,6 +609,7 @@ use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF
 mod advice;
 mod auction;
 mod compete;
+mod cue;
 mod dealing;
 #[cfg(feature = "benchmarks")]
 mod benches;
@@ -2288,35 +2289,6 @@ impl Convention {
         }
     }
 
-    /// Cue bid a first-round control after a jump raise to three of a suit.
-    /// The cue is forcing to game for slam exploration; it is in a side suit
-    /// and promises an ace or a void there.  The partner's later calls remain
-    /// available to the judgement and contract rules.
-    fn add_cue_bids(&mut self) {
-        use bridge_deck::Suit;
-        self.explain(Explanation::new(
-            "Cue bids",
-            ["After a jump raise to three of a suit, a bid of a side suit at the four level shows first-round control there: an ace or a void. It is forcing to game and starts looking for a slam. A cue bid skips a side suit without first-round control; 4NT remains the judgement's ask for aces or key cards."],
-        ));
-        for trumps in Suit::ALL {
-            for control in Suit::ALL.into_iter().filter(|&suit| suit != trumps) {
-                let mut min = HandValuation::MIN;
-                min.first_round_control[control] = 1;
-                self.add(Convention::Simple {
-                    the_name: "Cue bid",
-                    auctions: Auctions::new([&format!(
-                        "^(P )*1{trumps:?} [PX] 3{trumps:?} [PX] 4{control:?}$"
-                    )])
-                    .unwrap(),
-                    the_description: format_as!(HTML, "first-round control"),
-                    max: HandValuation::MAX,
-                    min,
-                    forcing: Forcing::GameForcing,
-                });
-            }
-        }
-    }
-
     /// Passing and natural bids in a suit or notrump, up to game or of a
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
     fn add_judged_bids(&mut self, ask: Option<compete::asking::Scheme>) {
@@ -3152,12 +3124,12 @@ impl Convention {
                 min: min_jacoby.with_shcp_in(opening, 13),
                 forcing: Forcing::GameForcing,
             });
-            // Likewise, opener bids game over Jacoby 2NT.
+            // The uncontested rebid is in add_cue_bids. After a double,
+            // opener goes straight to game.
             sheets.add(Convention::Simple {
                 the_name: "Game after Jacoby 2NT",
-                auctions: Auctions::new([&format!(
-                    "^(P )*1{:?} [PX] 2N [PX] 4{:?}$",
-                    opening, opening
+                auctions: Auctions::new([format!(
+                    "^(P )*1{opening:?} (X 2N [PX]|P 2N X) 4{opening:?}$"
                 )])
                 .unwrap(),
                 the_description: format_as!(HTML, ""),
@@ -3359,13 +3331,12 @@ impl Convention {
         }
 
         sheets.add_forced_notrump();
-        // The judgement comes after everything, as in the other systems, so
-        // that it bids only when nothing in the sorted table fits: sorted
-        // with the rest, its high bids would come before the table's lower
-        // ones.
+        // The judgement comes after the sorted entries and opener's cues.
+        // Responder's sign-off comes last so that the judgement can ask first.
         let mut sheets = sheets.most_forcing_then_highest();
-        sheets.add_cue_bids();
+        sheets.add_cue_bids(ask.is_some());
         sheets.add_judged_bids(ask);
+        sheets.add_cue_signoffs();
         sheets
     }
 }
@@ -4819,9 +4790,9 @@ fn sheets_splinters_in_any_short_suit() {
     assert_eq!(Suit(4, Hearts), sheets(&spades, "S KJ32 H 2 D K32 C AJ432"));
 }
 
-/// A game force has to be answered.  Opener bids game over Jacoby 2NT and a
-/// splinter whatever the hand, where it used to pass: the natural bids asked
-/// for 26 points of its own.
+/// A game force has to be answered. Opener bids game over Jacoby 2NT or a
+/// splinter, with the option to cue after Jacoby even on a hand with few
+/// high card points and enough suit high card points.
 #[test]
 fn sheets_opener_bids_game_after_a_game_forcing_raise() {
     use bridge_deck::Suit::*;
@@ -4843,17 +4814,24 @@ fn sheets_opener_bids_game_after_a_game_forcing_raise() {
     for (major, hands) in [
         (
             Hearts,
-            ["S K3 H AJ872 D Q92 C 854", "S K3 H AKJ72 D Q92 C J54"],
+            [
+                ("S K3 H AJ872 D Q92 C 854", Suit(4, Hearts)),
+                ("S K3 H AKJ72 D Q92 C J54", Suit(4, Hearts)),
+            ],
         ),
         (
             Spades,
-            ["S AJ1073 H A5 D K542 C Q8", "S AKJ72 H K4 D Q92 C J54"],
+            [
+                ("S AJ1073 H A5 D K542 C Q8", Suit(4, Hearts)),
+                ("S AKJ72 H K4 D Q92 C J54", Suit(4, Spades)),
+            ],
         ),
     ] {
         for force in forcing_raises(major) {
-            for hand in hands {
+            for (hand, over_jacoby) in hands {
                 let auction = [Suit(1, major), Pass, force, Pass];
-                assert_eq!(Suit(4, major), sheets(&auction, hand), "{auction:?} {hand}");
+                let expected = if force == NT(2) { over_jacoby } else { Suit(4, major) };
+                assert_eq!(expected, sheets(&auction, hand), "{auction:?} {hand}");
             }
         }
     }

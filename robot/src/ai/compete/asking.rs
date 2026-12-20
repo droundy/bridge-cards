@@ -139,7 +139,8 @@ pub(crate) fn explanation(scheme: Scheme) -> Explanation {
         "Asking for aces or key cards",
         [
             Text::from(format!(
-                "When your side has agreed a suit, one that you have both bid, 4NT asks partner how many {what} \
+                "When your side has agreed a suit by both bidding it, or by Jacoby 2NT followed by a cue bid, \
+                 4NT asks partner how many {what} \
                  they hold, by {}. It is the judgement's: the hand asks when it expects asking, and \
                  then placing the contract, to gain more IMPs than any other call it weighs, against the \
                  hands that it deals partner. It does not ask in response to partner's judged bid.",

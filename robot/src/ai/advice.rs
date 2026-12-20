@@ -1082,11 +1082,19 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(theirs);
     }
     let w = weighed.iter().find(|w| w.call == call)?;
-    let imps = w.score.abs().round() as u32;
+    let signoff = situation.cue_signoff()
+        .filter(|_| call == compete::asking::ASK)
+        .and_then(|game| weighed.iter().find(|w| w.call == game));
+    let score = w.score - signoff.map_or(0.0, |game| game.score);
+    let alternative = signoff.map_or_else(
+        || Text::from("passing"),
+        |game| Text::from("signing off in") + game.contract,
+    );
+    let imps = score.abs().round() as u32;
     let gain = if imps == 0 {
-        Text::from("about as good as passing")
+        Text::from("about as good as") + alternative
     } else {
-        "about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
+        "about" + imps * IMP + if score >= 0.0 { "better" } else { "worse" } + "than" + alternative
     };
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
@@ -1098,12 +1106,15 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in five of")
             + trumps
             + ", or six or seven of it or of notrump";
+        let comparison = signoff.map_or(theirs, |game| {
+            Text::from(game.contract) + "would make about" + percent(game.chance)
+        });
         return Some(
             partner_holds(situation, hand, call)
                 + compete::asking::ASK
                 + asks
                 + format!(", counting {} IMPs against going down, where", situation.caution())
-                + theirs
+                + comparison
                 + "."
                 + placed,
         );
@@ -1573,12 +1584,40 @@ fn advice_follows_every_seeded_auction() {
 
 #[test]
 fn advice_explains_cue_bids_in_every_system() {
+    use super::Hand;
     use crate::Bid::*;
-    let after_a_three_heart_raise = [Suit(1, bridge_deck::Suit::Hearts), Pass, Suit(3, bridge_deck::Suit::Hearts), Pass];
+    use bridge_deck::Suit::{Clubs, Hearts};
+
+    let opener: Cards = "S A32 H AKQ432 D 43 C A2".parse().unwrap();
+    let responder: Cards = "S KQJ H T987 D QJ5 C KJ3".parse().unwrap();
+    let opening = [Suit(1, Hearts), Pass];
+    let jacoby = [Suit(1, Hearts), Pass, NT(2), Pass];
+    let cue = [Suit(1, Hearts), Pass, NT(2), Pass, Suit(4, Clubs), Pass];
     for system in super::BiddingSystem::ALL {
-        let text = advice_text((*system.convention()).clone(), &after_a_three_heart_raise, "S AKQ32 H A32 D 432 C A2");
+        let table = system.convention();
+        assert_eq!(
+            table.bid_for(&[], &Hand::from(opener)), Suit(1, Hearts), "{}", system.name()
+        );
+        assert_eq!(
+            table.bid_for(&opening, &Hand::from(responder)), NT(2), "{}", system.name()
+        );
+
+        let text = format_as!(UTF8, table.advice(&jacoby, opener)).into_string();
         assert!(text.contains("Suggested: 4♣ Cue bid"), "{}: {text}", system.name());
-        assert!(text.contains("first-round control"), "{}: {text}", system.name());
+        assert!(
+            text.contains("and first-round control of clubs"), "{}: {text}", system.name()
+        );
+
+        let text = format_as!(UTF8, table.advice(&cue, responder)).into_string();
+        assert!(
+            text.contains("Suggested: 4♥ Sign-off after a cue bid"), "{}: {text}", system.name()
+        );
+        assert!(text.contains("first-round control of clubs"), "{}: {text}", system.name());
+
+        let strong = "S A54 H AKJ9 D AK5 C QJ3".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&cue, strong)).into_string();
+        assert!(text.contains("Suggested: 4NT Judgement"), "{}: {text}", system.name());
+        assert!(text.contains("signing off in 4♥"), "{}: {text}", system.name());
     }
 }
 

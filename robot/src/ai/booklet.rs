@@ -222,7 +222,18 @@ mod tests {
         for system in BiddingSystem::ALL {
             let booklet = html(system);
             assert!(booklet.contains("<h3>Cue bids</h3>"), "{}", system.name());
-            assert!(booklet.contains("first-round control"), "{}", system.name());
+            let cue = row(booklet, "Cue bid");
+            assert!(
+                cue.contains("2NT") && cue.contains("first-round control"),
+                "{}: {cue}",
+                system.name()
+            );
+            let signoff = row(booklet, "Sign-off after a cue bid");
+            assert!(
+                signoff.contains("2NT") && signoff.contains("To play"),
+                "{}: {signoff}",
+                system.name()
+            );
         }
     }
 

@@ -213,6 +213,8 @@ pub struct Situation {
     /// suit, where the judgement weighs asking with 4NT
     /// ([`Situation::weigh_ask`]).
     ask: Option<(Scheme, Suit)>,
+    /// Responder can stop in this game instead of asking after a cue bid.
+    cue_signoff: Option<Bid>,
     /// Where it may ask, the bids in a suit or notrump up to game or of a
     /// slam that are not among its calls, as other entries of the table
     /// describe them: it asks only if asking is better than these too, but
@@ -396,6 +398,9 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     if captained(table, history) {
         return call == Bid::Pass;
     }
+    if super::cue::trumps(table, history).is_some() {
+        return call == ASK && table.slam_ask().is_some() && !table.judgement().1;
+    }
     if call == ASK {
         return standing(history).is_some_and(|s| s.bid < ASK)
             && table.slam_ask().is_some()
@@ -505,13 +510,18 @@ impl Situation {
         };
         // Where the judgement may ask: the table's scheme, an agreed suit,
         // and 4NT among its calls, against the opponents.
+        let cue_trumps = super::cue::trumps(table, history);
+        let cue_signoff = cue_trumps.map(|trumps| Bid::Suit(4, trumps));
         let ask = match &kind {
-            Kind::Compete { .. } if calls.contains(&ASK) && !told => table.slam_ask().zip(asking::agreed_suit(history)),
+            Kind::Compete { .. } if calls.contains(&ASK) && !told => {
+                table.slam_ask().zip(cue_trumps.or_else(|| asking::agreed_suit(history)))
+            }
             _ => None,
         };
-        let rivals: Vec<Bid> = match ask {
-            Some(_) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
-            None => Vec::new(),
+        let rivals: Vec<Bid> = match (ask, cue_signoff) {
+            (Some(_), Some(game)) => vec![game],
+            (Some(_), None) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
+            (None, _) => Vec::new(),
         };
         let calls: Vec<Bid> = match &kind {
             // After partner's answer, the contracts that the asker may place.
@@ -532,7 +542,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, cue_signoff, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -563,6 +573,11 @@ impl Situation {
     /// aces or key cards with 4NT here, if it may.
     pub(crate) fn asking(&self) -> Option<(Scheme, Suit)> {
         self.ask
+    }
+
+    /// The game that responder compares with the ask after a cue bid.
+    pub(crate) fn cue_signoff(&self) -> Option<Bid> {
+        self.cue_signoff
     }
 
     /// The least that partner's calls have shown.
@@ -1371,6 +1386,17 @@ impl Situation {
     /// of all it weighs, its rivals too ([`Situation::rivals`]); otherwise it
     /// decides among its own calls.
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
+        if let Some(game) = self.cue_signoff {
+            let ask = weighed.iter().find(|w| w.call == ASK);
+            let signoff = weighed.iter().find(|w| w.call == game);
+            if ask.zip(signoff).is_some_and(|(ask, signoff)| ask.score > signoff.score)
+                && allowed(ASK)
+            {
+                return ASK;
+            }
+            // The table has the sign-off.
+            return Bid::Pass;
+        }
         if self.ask.is_some() && self.decide_among(weighed, &allowed) == ASK {
             return ASK;
         }
