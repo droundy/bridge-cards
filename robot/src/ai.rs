@@ -276,9 +276,13 @@ impl Convention {
             entries.extend(found.into_iter().map(|(i, c)| (i, b, c)));
         }
         entries.sort_by_key(|&(i, _, _)| i);
+        let cue = cue::natural_fit(history)
+            .filter(|_| entries.iter().any(|(_, _, meaning)| meaning.is_cue()))
+            .map(|trumps| (trumps, self.situation(history)));
         CallMatcher {
             entries: entries.into_iter().map(|(_, b, c)| (b, c)).collect(),
             known,
+            cue,
         }
     }
 
@@ -331,7 +335,13 @@ impl Convention {
                 continue;
             }
             if let Some(c) = self.resolve(i, bids, default) {
-                if c.fits(hand) {
+                if c.fits(hand)
+                    && (!c.is_cue()
+                        || cue::natural_fit(&bids[..bids.len() - 1]).is_none_or(|trumps| {
+                            self.situation(&bids[..bids.len() - 1])
+                                .is_some_and(|s| s.worth_cueing(hand, trumps))
+                        }))
+                {
                     return Some((i, c));
                 }
             }
@@ -355,6 +365,8 @@ pub(crate) struct CallMatcher {
     entries: Vec<(Bid, Convention)>,
     /// What the contract rules make of each legal bid, highest bid first.
     known: Vec<(Bid, Convention)>,
+    /// After a natural raise, cue bidding needs game and a plausible slam.
+    cue: Option<(Suit, Option<Arc<compete::Situation>>)>,
 }
 
 #[cfg(any(test, feature = "benchmarks"))]
@@ -399,7 +411,12 @@ impl CallMatcher {
                     return Some(k);
                 }
             }
-            if c.fits(hand) {
+            if c.fits(hand)
+                && (!c.is_cue()
+                    || self.cue.as_ref().is_none_or(|(trumps, situation)| {
+                        situation.as_ref().is_some_and(|s| s.worth_cueing(hand, *trumps))
+                    }))
+            {
                 return Some(*b);
             }
         }

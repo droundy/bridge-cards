@@ -580,6 +580,25 @@ impl Situation {
         self.cue_signoff
     }
 
+    /// A cue commits us to game. Check that game gains over passing and
+    /// that the slam model would consider six of the agreed major.
+    pub(super) fn worth_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
+        let game = Bid::Suit(4, trumps);
+        let slam = Bid::Suit(6, trumps);
+        self.with_partners(hand, |partners| {
+            let weighed = self.weigh_calls(
+                &[game, slam],
+                Weighing::Placing { prune: true },
+                hand,
+                partners,
+                None,
+                &mut Worked::default(),
+            );
+            weighed.iter().any(|w| w.call == game && w.score > 0.0)
+                && weighed.iter().any(|w| w.call == slam)
+        })
+    }
+
     /// The least that partner's calls have shown.
     pub(crate) fn promised(&self) -> &HandValuation {
         &self.shown[1].0

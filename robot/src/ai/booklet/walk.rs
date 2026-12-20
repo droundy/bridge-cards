@@ -103,8 +103,8 @@ impl Meaning {
 
 /// What says outright what a call after `history` shows, each with its
 /// call: the entries of `table` by their place in it, in its order, and then
-/// each invitation that its contract rules make of a response to an opening
-/// bid that no entry describes, which goes on the end of `invitations` and
+/// the contract rules' opening responses that invite game and the judgement's
+/// direct major raises. Each goes on the end of `invitations` and
 /// is numbered from the end of the table.  That leaves out the `Forced`,
 /// `Contract` and `Judged` entries, which are defaults for any auction, the contracts that
 /// the rules place, and their invitations later in the auction, which would
@@ -133,7 +133,22 @@ pub(super) fn described(
             continue;
         }
         let meaning = table.refine(&bids);
-        if let Some(invitation) = meaning.as_ref().and_then(Meaning::of_invitation) {
+        let invitation = meaning
+            .as_ref()
+            .and_then(Meaning::of_invitation)
+            .or_else(|| {
+                let trumps = super::super::cue::natural_raise(&bids)?;
+                let Some(Convention::Judging { situation, .. }) = meaning else {
+                    return None;
+                };
+                situation.invites(bid).then(|| Meaning {
+                    name: "Limit raise",
+                    said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
+                    forcing: Forcing::Passable,
+                    fits: Vec::new(),
+                })
+            });
+        if let Some(invitation) = invitation {
             found.push((entries.len() + invitations.len(), bid));
             invitations.push(invitation);
         }
@@ -164,12 +179,15 @@ pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
             continue;
         }
         let described = described(table, &history, &mut invitations);
-        // An invitation is answered by the contract rules, like any natural
-        // bid, so the auctions after one are not followed.
-        let in_table = |&&(i, _): &&(usize, Bid)| i < table.entries().len();
+        // Follow direct major raises, including the invitations that are
+        // answered by a cue bid. Other natural invitations need no page.
+        let has_continuation = |&&(i, bid): &&(usize, Bid)| {
+            i < table.entries().len()
+                || super::super::cue::natural_raise(&followed_by(&history, bid)).is_some()
+        };
         let mut calls: Vec<Bid> = described
             .iter()
-            .filter(in_table)
+            .filter(has_continuation)
             .map(|&(_, bid)| bid)
             .collect();
         calls.sort();

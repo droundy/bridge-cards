@@ -1,4 +1,4 @@
-//! First-round control bids after an uncontested Jacoby 2NT raise.
+//! First-round control bids after uncontested raises of a one-major opening.
 
 use super::{Auctions, Convention, Explanation, Forcing};
 use crate::Bid;
@@ -13,38 +13,64 @@ fn jacoby(trumps: Suit) -> String {
     format!("^(P )*1{trumps:?} P 2N P")
 }
 
+fn cue_start(trumps: Suit) -> String {
+    format!("^(P )*1{trumps:?} P (2N|[23]{trumps:?}) P")
+}
+
 fn after_cue(trumps: Suit) -> String {
     let sides = if trumps == Suit::Hearts { "CD" } else { "CDH" };
-    format!("{} 4[{sides}] P", jacoby(trumps))
+    format!("{} 4[{sides}] P", cue_start(trumps))
+}
+
+/// An undoubled single or limit raise, with the raise the last call.
+pub(super) fn natural_raise(bids: &[Bid]) -> Option<Suit> {
+    let [leading @ .., Bid::Suit(1, trumps), Bid::Pass, Bid::Suit(2 | 3, raised)] = bids else {
+        return None;
+    };
+    (trumps == raised && MAJORS.contains(trumps) && leading.iter().all(|&b| b == Bid::Pass))
+        .then_some(*trumps)
+}
+
+/// The trump suit for the model check just before opener can cue.
+pub(super) fn natural_fit(history: &[Bid]) -> Option<Suit> {
+    let (Bid::Pass, bids) = history.split_last()? else {
+        return None;
+    };
+    natural_raise(bids)
 }
 
 /// The agreed major when responder is about to answer opener's cue.
 pub(super) fn trumps(table: &Convention, history: &[Bid]) -> Option<Suit> {
-    let [leading @ .., Bid::Suit(1, trumps), Bid::Pass, Bid::NT(2), Bid::Pass, Bid::Suit(4, side), Bid::Pass] =
+    let [leading @ .., Bid::Suit(1, trumps), Bid::Pass, raise, Bid::Pass, Bid::Suit(4, side), Bid::Pass] =
         history
     else {
         return None;
     };
     (MAJORS.contains(trumps)
+        && (*raise == Bid::NT(2) || matches!(raise, Bid::Suit(2 | 3, suit) if suit == trumps))
         && side < trumps
         && leading.iter().all(|&bid| bid == Bid::Pass)
-        && matches!(
-            table.refine(&history[..history.len() - 1]),
-            Some(Convention::Simple { the_name: CUE, .. })
-        ))
+        && table
+            .refine(&history[..history.len() - 1])
+            .is_some_and(|bid| bid.is_cue()))
     .then_some(*trumps)
 }
 
 impl Convention {
+    pub(super) fn is_cue(&self) -> bool {
+        matches!(self, Convention::Simple { the_name: CUE, .. })
+    }
+
     /// Opener shows the cheapest first-round control below four of trumps.
-    /// A direct return to game is available with any hand.
+    /// Over Jacoby 2NT a direct return to game is available with any hand.
     pub(super) fn add_cue_bids(&mut self, asks: bool) {
         let mut explanation = vec![format!(
-            "After an uncontested Jacoby 2NT raise, opener looks for a slam with at least \
-             {SLAM_INTEREST} suit high card points in trumps. At the four level, opener \
-             bids the cheapest side suit below game in the agreed major in which they \
-             hold an ace or a void. A skipped suit below the cue has neither. \
-             With no cue to make, opener bids four of the major."
+            "After an uncontested single raise, limit raise or Jacoby 2NT raise of a major, \
+             opener can look for a slam with at least {SLAM_INTEREST} suit high card points \
+             in trumps. Over a single or limit raise, the judgement also checks whether game \
+             is worth bidding and a small slam is in reach. A cue is the cheapest bid at the \
+             four level below game in the agreed major in which opener has an ace or a void. \
+             A skipped suit below the cue has neither."
         )];
         let mut reply = String::from("Responder can sign off in four of the agreed major.");
         if asks {
@@ -68,7 +94,7 @@ impl Convention {
             for trumps in MAJORS.into_iter().filter(|&trumps| side < trumps) {
                 self.add(Convention::Simple {
                     the_name: CUE,
-                    auctions: Auctions::new([format!("{} 4{side:?}$", jacoby(trumps))]).unwrap(),
+                    auctions: Auctions::new([format!("{} 4{side:?}$", cue_start(trumps))]).unwrap(),
                     the_description: format_as!(HTML, "first-round control"),
                     max,
                     min: min.with_shcp_in(trumps, SLAM_INTEREST),
@@ -120,12 +146,12 @@ mod tests {
     use bridge_deck::{Cards, Suit::*};
 
     #[test]
-    fn cue_bids_require_jacoby_and_show_skipped_controls() {
+    fn cue_bids_require_an_uncontested_fit_and_show_skipped_controls() {
         let diamonds = [Suit(1, Hearts), Pass, NT(2), Pass, Suit(4, Diamonds)];
         let not_a_cue = [
             [
                 Suit(1, Hearts),
-                Pass,
+                Double,
                 Suit(3, Hearts),
                 Pass,
                 Suit(4, Diamonds),
@@ -149,6 +175,57 @@ mod tests {
                     system.name()
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_major_raise_can_start_a_cue_bid() {
+        let strong = Hand::from("S AKQJ32 H AJ32 D A32".parse::<Cards>().unwrap());
+        let minimum = Hand::from("S QJ432 H KQ32 D KJ32".parse::<Cards>().unwrap());
+        for system in BiddingSystem::ALL {
+            let table = system.convention();
+            assert_eq!(
+                table.bid_for(&[], &strong),
+                Suit(1, Spades),
+                "{}",
+                system.name()
+            );
+            for level in [2, 3] {
+                let raise = [Suit(1, Spades), Pass, Suit(level, Spades), Pass];
+                assert_eq!(
+                    table.bid_for(&raise, &strong),
+                    Suit(4, Clubs),
+                    "{} {raise:?}",
+                    system.name()
+                );
+                assert_eq!(
+                    table.matcher(&raise).bid_for(&strong),
+                    Suit(4, Clubs),
+                    "{} {raise:?}",
+                    system.name()
+                );
+                assert_ne!(
+                    table.bid_for(&raise, &minimum),
+                    Suit(4, Clubs),
+                    "{} {raise:?}",
+                    system.name()
+                );
+
+                let cue = [raise.as_slice(), &[Suit(4, Clubs), Pass]].concat();
+                assert_eq!(table.situation(&cue).unwrap().asking().unwrap().1, Spades);
+                assert!(table.refine2(Suit(4, Spades), &cue).is_some());
+            }
+            let single_raise = [Suit(1, Spades), Pass, Suit(2, Spades), Pass];
+            let cue = table.refine2(Suit(4, Clubs), &single_raise).unwrap();
+            assert!(cue.fits(&minimum), "{}", system.name());
+            assert!(
+                !table
+                    .situation(&single_raise)
+                    .unwrap()
+                    .worth_cueing(&minimum, Spades),
+                "{}",
+                system.name()
+            );
         }
     }
 

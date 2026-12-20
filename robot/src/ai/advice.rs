@@ -478,6 +478,11 @@ impl Candidate {
     fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>) -> Self {
         let (min, _) = meaning.bounds();
         let (misses, distance) = closest_misses(&meaning, hand);
+        let (misses, distance) = if rank.is_none() && meaning.is_cue() && distance == 0 {
+            (Text::from("game to be worth bidding and a small slam to be in reach"), 1)
+        } else {
+            (and(misses.into_iter().map(Miss::text)), distance)
+        };
         let judged = match &meaning {
             Convention::Judging { call, situation, .. } => judged_text(*call, situation, hand, rank.is_some()),
             _ => None,
@@ -485,7 +490,7 @@ impl Candidate {
         Candidate {
             bid,
             rank,
-            misses: and(misses.into_iter().map(Miss::text)),
+            misses,
             distance,
             strain: Strain::of(bid, &min),
             meaning,

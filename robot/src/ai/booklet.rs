@@ -234,6 +234,24 @@ mod tests {
                 "{}: {signoff}",
                 system.name()
             );
+            let cues = booklet
+                .split("<tr>")
+                .filter(|row| row.contains("<td class=\"meaning\">Cue bid"))
+                .map(words)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let raises: Vec<_> = cues
+                .lines()
+                .filter_map(|line| line.split(" – ").nth(1))
+                .flat_map(|bids| bids.split('/'))
+                .collect();
+            for choices in [["2♠", "2M"], ["3♠", "3M"]] {
+                assert!(
+                    raises.iter().any(|bid| choices.contains(bid)),
+                    "{}: {cues}",
+                    system.name()
+                );
+            }
         }
     }
 
