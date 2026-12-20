@@ -479,7 +479,7 @@ impl Candidate {
         let (min, _) = meaning.bounds();
         let (misses, distance) = closest_misses(&meaning, hand);
         let (misses, distance) = if rank.is_none() && meaning.is_cue() && distance == 0 {
-            (Text::from("game to be worth bidding and a small slam to be in reach"), 1)
+            (Text::from("game to be worth bidding and a small slam to be in reach if partner covers the missing controls"), 1)
         } else {
             (and(misses.into_iter().map(Miss::text)), distance)
         };
@@ -1088,7 +1088,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     let w = weighed.iter().find(|w| w.call == call)?;
     let signoff = situation.cue_signoff()
-        .filter(|_| call == compete::asking::ASK)
+        .filter(|_| call == compete::asking::ASK || compete::is_slam(call))
         .and_then(|game| weighed.iter().find(|w| w.call == game));
     let score = w.score - signoff.map_or(0.0, |game| game.score);
     let alternative = signoff.map_or_else(
@@ -1126,6 +1126,14 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     }
     if !full {
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
+    }
+    if let Some(game) = signoff {
+        return Some(
+            Text::from("The side suits are controlled. The slam makes about")
+                + percent(w.chance) + "," + gain
+                + format!(", counting {} IMPs against going down, where", situation.caution())
+                + game.contract + "would make about" + percent(game.chance),
+        );
     }
     let threshold = situation.likely_threshold(hand, call)?;
     let partner = partner_holds(situation, hand, call);
@@ -1591,13 +1599,13 @@ fn advice_follows_every_seeded_auction() {
 fn advice_explains_cue_bids_in_every_system() {
     use super::Hand;
     use crate::Bid::*;
-    use bridge_deck::Suit::{Clubs, Hearts};
+    use bridge_deck::Suit::{Clubs, Diamonds, Hearts};
 
     let opener: Cards = "S A32 H AKQ432 D 43 C A2".parse().unwrap();
     let responder: Cards = "S KQJ H T987 D QJ5 C KJ3".parse().unwrap();
     let opening = [Suit(1, Hearts), Pass];
     let jacoby = [Suit(1, Hearts), Pass, NT(2), Pass];
-    let cue = [Suit(1, Hearts), Pass, NT(2), Pass, Suit(4, Clubs), Pass];
+    let cue = [Suit(1, Hearts), Pass, NT(2), Pass, Suit(3, Clubs), Pass];
     for system in super::BiddingSystem::ALL {
         let table = system.convention();
         assert_eq!(
@@ -1608,7 +1616,7 @@ fn advice_explains_cue_bids_in_every_system() {
         );
 
         let text = format_as!(UTF8, table.advice(&jacoby, opener)).into_string();
-        assert!(text.contains("Suggested: 4♣ Cue bid"), "{}: {text}", system.name());
+        assert!(text.contains("Suggested: 3♣ Cue bid"), "{}: {text}", system.name());
         assert!(
             text.contains("and first-round control of clubs"), "{}: {text}", system.name()
         );
@@ -1619,9 +1627,20 @@ fn advice_explains_cue_bids_in_every_system() {
         );
         assert!(text.contains("first-round control of clubs"), "{}: {text}", system.name());
 
+        let returning = "S KQJ H T987 D A54 C KQ3".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&cue, returning)).into_string();
+        assert!(text.contains("Suggested: 3♦ Return cue"), "{}: {text}", system.name());
+        assert!(text.contains("It shows first-round control of diamonds"), "{}: {text}", system.name());
+
+        let returned = [cue.as_slice(), &[Suit(3, Diamonds), Pass]].concat();
+        let no_spades = "S K32 H AKQ432 D 43 C A2".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&returned, no_spades)).into_string();
+        assert!(text.contains("Suggested: 4♥ Sign-off after a cue bid"), "{}: {text}", system.name());
+        assert!(text.contains("no first-round control of spades"), "{}: {text}", system.name());
+
         let strong = "S A54 H AKJ9 D AK5 C QJ3".parse().unwrap();
         let text = format_as!(UTF8, table.advice(&cue, strong)).into_string();
-        assert!(text.contains("Suggested: 4NT Judgement"), "{}: {text}", system.name());
+        assert!(text.contains("Suggested: 4NT") || text.contains("Suggested: 6♥"), "{}: {text}", system.name());
         assert!(text.contains("signing off in 4♥"), "{}: {text}", system.name());
     }
 }

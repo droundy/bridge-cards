@@ -20,6 +20,42 @@ fn no_small_slam_is_likely_below_the_count_that_looks_for_one() {
 }
 
 #[test]
+fn cue_bid_slam_check_conditions_on_the_missing_controls() {
+    let table = BiddingSystem::Sheets.convention();
+    let situation = table.situation(&calls("1S P 2N P")).unwrap();
+    let values = |cards: &str| cards.parse::<Cards>().unwrap().values();
+    let hand = Hand::from("S AKQ432 H A32 D KQ C 32".parse::<Cards>().unwrap());
+    let good = values("S JT98 H K4 D AJ3 C AQ65");
+    let bad = values("S JT98 H KQ4 D JT43 C KQ");
+    let dealt: Vec<_> = std::iter::repeat_n(good, ENOUGH)
+        .chain(std::iter::repeat_n(bad, 9 * ENOUGH))
+        .collect();
+    let original: Vec<_> = dealt.iter().map(Opposite::Dealt).collect();
+    let slam = Bid::Suit(6, Suit::Spades);
+    let weighed = situation.weigh_calls(
+        &[slam], Weighing::Placing { prune: false }, &hand, &original, None, &mut Worked::default(),
+    );
+    assert!(weighed.iter().find(|w| w.call == slam).unwrap().chance < SLAM_HOPE);
+    let chance = situation.slam_with_controls(&hand, Suit::Spades, &dealt).unwrap();
+    assert!(chance >= SLAM_HOPE, "conditional slam chance: {chance}");
+}
+
+#[test]
+fn cue_bid_partner_deals_respect_the_return_cue() {
+    let table = BiddingSystem::Sheets.convention();
+    let hand = Hand::from("S AQ2 H AKQ432 D 43 C A2".parse::<Cards>().unwrap());
+    let after_return = calls("1H P 2N P 3C P 3D P");
+    let situation = table.situation(&after_return).unwrap();
+    let partners = situation.partners(hand.cards);
+    assert!(!partners.is_empty());
+    assert!(partners.iter().all(|p| p.first_round_control[Suit::Diamonds] == 1));
+
+    let signoff = calls("1H P 2N P 3C P 3D P 4H P");
+    let (_, max) = table.shown_bounds(&signoff, 2);
+    assert_eq!(max.first_round_control[Suit::Spades], 0);
+}
+
+#[test]
 fn it_weighs_passing_against_our_suits_up_to_game() {
     let table = BiddingSystem::Sayc.convention();
     // Partner opened 1H and the opponent on the right overcalled 2S; we hold

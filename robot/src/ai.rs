@@ -276,7 +276,7 @@ impl Convention {
             entries.extend(found.into_iter().map(|(i, c)| (i, b, c)));
         }
         entries.sort_by_key(|&(i, _, _)| i);
-        let cue = cue::natural_fit(history)
+        let cue = cue::starting_fit(history)
             .filter(|_| entries.iter().any(|(_, _, meaning)| meaning.is_cue()))
             .map(|trumps| (trumps, self.situation(history)));
         CallMatcher {
@@ -337,7 +337,7 @@ impl Convention {
             if let Some(c) = self.resolve(i, bids, default) {
                 if c.fits(hand)
                     && (!c.is_cue()
-                        || cue::natural_fit(&bids[..bids.len() - 1]).is_none_or(|trumps| {
+                        || cue::starting_fit(&bids[..bids.len() - 1]).is_none_or(|trumps| {
                             self.situation(&bids[..bids.len() - 1])
                                 .is_some_and(|s| s.worth_cueing(hand, trumps))
                         }))
@@ -406,7 +406,9 @@ impl CallMatcher {
             if stop(i) {
                 return None;
             }
-            if matches!(c, Convention::Judging { call, .. } if *call != compete::asking::ASK) {
+            if matches!(c, Convention::Judging { call, situation, .. }
+                if *call != compete::asking::ASK && situation.cue_signoff().is_none())
+            {
                 if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
                     return Some(k);
                 }
@@ -2412,10 +2414,11 @@ impl Convention {
     }
 
     /// Whether this is a `Judged` entry that gives way to the contract
-    /// rules: any but the ask alone (`add_judged_ask`), which they give way
-    /// to.
+    /// rules. An ask or a slam after a cue bid comes before those rules.
     fn gives_way(&self) -> bool {
-        matches!(self, Convention::Judged { .. }) && self.bids_described() != ["4N"]
+        matches!(self, Convention::Judged { .. })
+            && !self.is_judged_cue_slam()
+            && self.bids_described() != ["4N"]
     }
 
     /// A notrump bid that partner forced and nothing else describes, which
@@ -3348,12 +3351,16 @@ impl Convention {
         }
 
         sheets.add_forced_notrump();
-        // The judgement comes after the sorted entries and opener's cues.
-        // Responder's sign-off comes last so that the judgement can ask first.
+        // In a cue auction, asking and bidding slam come before the
+        // sign-off. The general judgement comes last.
         let mut sheets = sheets.most_forcing_then_highest();
         sheets.add_cue_bids(ask.is_some());
+        if ask.is_some() {
+            sheets.add_judged_ask(ask);
+        }
+        sheets.add_judged_cue_slams(ask);
+        sheets.add_cue_replies();
         sheets.add_judged_bids(ask);
-        sheets.add_cue_signoffs();
         sheets
     }
 }

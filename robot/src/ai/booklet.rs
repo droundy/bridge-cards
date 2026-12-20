@@ -234,6 +234,8 @@ mod tests {
                 "{}: {signoff}",
                 system.name()
             );
+            let returned = row(booklet, "Return cue");
+            assert!(returned.contains("first-round control"), "{}: {returned}", system.name());
             let cues = booklet
                 .split("<tr>")
                 .filter(|row| row.contains("<td class=\"meaning\">Cue bid"))

@@ -213,8 +213,8 @@ pub struct Situation {
     /// suit, where the judgement weighs asking with 4NT
     /// ([`Situation::weigh_ask`]).
     ask: Option<(Scheme, Suit)>,
-    /// Responder can stop in this game instead of asking after a cue bid.
-    cue_signoff: Option<Bid>,
+    /// The side controls already established in a cue auction.
+    cue: Option<super::cue::Exchange>,
     /// Where it may ask, the bids in a suit or notrump up to game or of a
     /// slam that are not among its calls, as other entries of the table
     /// describe them: it asks only if asking is better than these too, but
@@ -398,8 +398,9 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     if captained(table, history) {
         return call == Bid::Pass;
     }
-    if super::cue::trumps(table, history).is_some() {
-        return call == ASK && table.slam_ask().is_some() && !table.judgement().1;
+    if let Some(cue) = super::cue::active(table, history) {
+        return call == Bid::Suit(6, cue.trumps)
+            || (call == ASK && table.slam_ask().is_some() && !table.judgement().1);
     }
     if call == ASK {
         return standing(history).is_some_and(|s| s.bid < ASK)
@@ -510,16 +511,15 @@ impl Situation {
         };
         // Where the judgement may ask: the table's scheme, an agreed suit,
         // and 4NT among its calls, against the opponents.
-        let cue_trumps = super::cue::trumps(table, history);
-        let cue_signoff = cue_trumps.map(|trumps| Bid::Suit(4, trumps));
+        let cue = super::cue::active(table, history);
         let ask = match &kind {
             Kind::Compete { .. } if calls.contains(&ASK) && !told => {
-                table.slam_ask().zip(cue_trumps.or_else(|| asking::agreed_suit(history)))
+                table.slam_ask().zip(cue.map(|cue| cue.trumps).or_else(|| asking::agreed_suit(history)))
             }
             _ => None,
         };
-        let rivals: Vec<Bid> = match (ask, cue_signoff) {
-            (Some(_), Some(game)) => vec![game],
+        let rivals: Vec<Bid> = match (ask, cue) {
+            (_, Some(cue)) => vec![Bid::Suit(4, cue.trumps)],
             (Some(_), None) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
             (None, _) => Vec::new(),
         };
@@ -542,7 +542,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, cue_signoff, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -575,28 +575,68 @@ impl Situation {
         self.ask
     }
 
-    /// The game that responder compares with the ask after a cue bid.
+    /// The game that either partner compares with asking or bidding slam.
     pub(crate) fn cue_signoff(&self) -> Option<Bid> {
-        self.cue_signoff
+        self.cue.map(|cue| Bid::Suit(4, cue.trumps))
     }
 
-    /// A cue commits us to game. Check that game gains over passing and
-    /// that the slam model would consider six of the agreed major.
+    /// A cue commits us to game. Then see whether slam makes often enough
+    /// if partner holds every side control that our hand lacks.
     pub(super) fn worth_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
         let game = Bid::Suit(4, trumps);
-        let slam = Bid::Suit(6, trumps);
-        self.with_partners(hand, |partners| {
-            let weighed = self.weigh_calls(
-                &[game, slam],
-                Weighing::Placing { prune: true },
-                hand,
-                partners,
-                None,
-                &mut Worked::default(),
-            );
-            weighed.iter().any(|w| w.call == game && w.score > 0.0)
-                && weighed.iter().any(|w| w.call == slam)
-        })
+        let dealt = self.partners(hand.cards);
+        if !self.forced {
+            let partners: Vec<_> = dealt.iter().map(Opposite::Dealt).collect();
+            if !self.weigh_calls(
+                &[game], Weighing::Placing { prune: true }, hand, &partners, None, &mut Worked::default(),
+            ).iter().any(|w| w.call == game && w.score > 0.0) {
+                return false;
+            }
+        }
+        self.slam_with_controls(hand, trumps, &dealt).is_some_and(|chance| chance >= SLAM_HOPE)
+    }
+
+    /// Six of trumps against the hands consistent with the auction and
+    /// with all the side controls this hand lacks. The bounds still
+    /// describe actual hands: a required control can be an ace or a void.
+    fn slam_with_controls(&self, hand: &Hand, trumps: Suit, dealt: &[HandValuation]) -> Option<f64> {
+        let [left, (mut min, max), right, _] = self.shown;
+        for suit in Suit::ALL.into_iter().filter(|&suit| suit != trumps) {
+            if hand.first_round_control[suit] == 0 {
+                if max.first_round_control[suit] == 0 {
+                    return None;
+                }
+                min.first_round_control[suit] = 1;
+            }
+        }
+        let mut partners: Vec<_> = dealt.iter().copied().filter(|p| p.within(min, max)).collect();
+        // All the favorable controls together can be rare in the original
+        // sample. Deal for them explicitly, keeping the auction's bounds.
+        if partners.len() < ENOUGH {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (self.seed, hand.cards, trumps).hash(&mut hasher);
+            let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+            let mut cards: Vec<Card> = (Cards::ALL - hand.cards).into_iter().collect();
+            let conditioned = deal_three(&mut cards, [&(min, max), &right, &left], DEALT, DEALT * ATTEMPTS, &mut rng);
+            if conditioned.len() > partners.len() {
+                partners = conditioned;
+            }
+        }
+        if partners.is_empty() {
+            return None;
+        }
+        let strain = Some(trumps);
+        let chance: f64 = partners.iter().map(|partner| {
+            let partner = Opposite::Dealt(partner);
+            let losers = self.losers_with(hand, partner, strain);
+            if too_many_losers(12, losers) {
+                return 0.0;
+            }
+            let fit = partner.fit(hand, strain, true);
+            let count = self.slam_counted(hand, partner, strain, true, None);
+            self.slam_chance(true, fit, 12, count)
+        }).sum();
+        Some(chance / partners.len() as f64)
     }
 
     /// The least that partner's calls have shown.
@@ -794,9 +834,14 @@ impl Situation {
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied().collect();
+        if partners.is_empty() {
+            return vec![Weighed::new(Bid::Pass, self.standing)];
+        }
+        let controls = self.cue.is_none_or(|cue| cue.covers_unshown(mine));
+        let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied()
+            .filter(|&call| controls || !is_slam(call)).collect();
         let mut weighed = self.weigh_calls(&calls, Weighing::Competing, mine, partners, without, worked);
-        if let (Some((scheme, trumps)), true) = (self.ask, self.calls.contains(&ASK)) {
+        if let (Some((scheme, trumps)), true) = (self.ask, controls && self.calls.contains(&ASK)) {
             weighed.push(self.weigh_ask(scheme, trumps, mine, partners, without, worked));
         }
         weighed
@@ -1196,11 +1241,15 @@ impl Situation {
         let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
         let mut deal = |bounds| deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
-        let (mut bounds, mut partners) = ([partner, right, left], Vec::new());
-        for looser in [bounds, [partner, &any, &any], [&any; 3]] {
-            if partners.is_empty() {
-                (bounds, partners) = (looser, deal(looser));
-            }
+        let mut bounds = [partner, right, left];
+        let mut partners = deal(bounds);
+        if partners.is_empty() {
+            bounds = [partner, &any, &any];
+            partners = deal(bounds);
+        }
+        if partners.is_empty() && self.cue.is_none() {
+            bounds = [&any; 3];
+            partners = deal(bounds);
         }
         if let Kind::Respond { bidder } = &self.kind {
             if bidder.band(self.standing).is_some() {
@@ -1297,7 +1346,7 @@ impl Situation {
     /// most.  A pass shows nothing, and a slam, which places the contract,
     /// only its length, so they are answered without working out the deals.
     fn band(&self, call: Bid) -> Option<(u8, u8)> {
-        if call == Bid::Pass || is_slam(call) || !matches!(self.kind, Kind::Compete { .. }) || !self.calls.contains(&call) {
+        if call == Bid::Pass || is_slam(call) || (call == ASK && self.cue.is_some()) || !matches!(self.kind, Kind::Compete { .. }) || !self.calls.contains(&call) {
             return None;
         }
         // The hands that go past a game to a slam in its strain would have
@@ -1405,16 +1454,13 @@ impl Situation {
     /// of all it weighs, its rivals too ([`Situation::rivals`]); otherwise it
     /// decides among its own calls.
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
-        if let Some(game) = self.cue_signoff {
-            let ask = weighed.iter().find(|w| w.call == ASK);
-            let signoff = weighed.iter().find(|w| w.call == game);
-            if ask.zip(signoff).is_some_and(|(ask, signoff)| ask.score > signoff.score)
-                && allowed(ASK)
-            {
-                return ASK;
-            }
-            // The table has the sign-off.
-            return Bid::Pass;
+        if let Some(game) = self.cue_signoff() {
+            return weighed.iter().find(|w| w.call == game).map_or(Bid::Pass, |signoff| {
+                weighed.iter()
+                    .filter(|w| (w.call == ASK || is_slam(w.call)) && w.score > signoff.score && allowed(w.call))
+                    .max_by(|a, b| a.score.total_cmp(&b.score))
+                    .map_or(Bid::Pass, |w| w.call)
+            });
         }
         if self.ask.is_some() && self.decide_among(weighed, &allowed) == ASK {
             return ASK;
@@ -1592,6 +1638,9 @@ impl Situation {
         let (mut min, mut max) = self.length_bounds(call);
         if let Some((least, most)) = self.band(call) {
             (min.hcp, max.hcp) = (least, most);
+        }
+        if let Some(cue) = self.cue.filter(|_| call == ASK || is_slam(call)) {
+            cue.require_unshown(&mut min);
         }
         (min, max)
     }

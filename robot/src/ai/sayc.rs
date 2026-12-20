@@ -262,7 +262,8 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     if ask.is_some() {
         s.0.add_judged_ask(ask);
     }
-    s.0.add_cue_signoffs();
+    s.0.add_judged_cue_slams(ask);
+    s.0.add_cue_replies();
     s.0.add(Convention::Contract {
         the_name: "Natural",
         auctions: Auctions::new(["[1-7][CDHSN]$"]).unwrap(),

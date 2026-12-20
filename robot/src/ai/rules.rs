@@ -904,7 +904,7 @@ impl Convention {
     /// it: `Some(None)` when it means nothing.
     fn rules_meaning(&self, bids: &[Bid], the_name: &'static str) -> Option<Option<Convention>> {
         let (&bid, history) = bids.split_last()?;
-        if !bid.is_contract() || !uncontested(&bids_string(bids)) || super::cue::trumps(self, history).is_some() {
+        if !bid.is_contract() || !uncontested(&bids_string(bids)) || super::cue::active(self, history).is_some() {
             return None;
         }
         let asked = self.asked(history);

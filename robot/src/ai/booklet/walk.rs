@@ -124,6 +124,8 @@ pub(super) fn described(
         for i in table.candidates(&bids, &auction) {
             let entry = &entries[i];
             if matches!(entry, Convention::Simple { .. } | Convention::Rule { .. })
+                // The cue convention already explains passing a sign-off.
+                && !entry.is_cue_pass()
                 && entry.matches(&bids)
             {
                 found.push((i, bid));
