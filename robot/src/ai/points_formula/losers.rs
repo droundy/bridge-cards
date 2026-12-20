@@ -40,6 +40,8 @@ impl Holding {
 /// defenders' after them wins too.
 fn cashed(a: Holding, b: Holding, trumped: [bool; 2], strain: Option<Suit>, suit: Suit) -> u8 {
     let run = a.honours.into_iter().zip(b.honours).take_while(|&(a, b)| !a && !b).count() as u8;
+    // Public judgement can pair hands from different deals. Treat a suit
+    // they overfill as having no cards left for the defenders.
     let half = 13u8.saturating_sub(a.length + b.length).div_ceil(2);
     match strain {
         Some(trumps) if trumps != suit => {
