@@ -247,6 +247,7 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     // Splinters come before the other raises, such as Jacoby 2NT, which
     // would take their hands too.  Five trumps raise 1C, as in `responses`.
     s.add_block(|t| t.add_splinters(5));
+    s.0.add_cue_bids();
     responses(&mut s, two_over_one);
     after_takeout_double(&mut s);
     opener_rebids(&mut s, two_over_one);

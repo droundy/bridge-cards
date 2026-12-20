@@ -2288,6 +2288,35 @@ impl Convention {
         }
     }
 
+    /// Cue bid a first-round control after a jump raise to three of a suit.
+    /// The cue is forcing to game for slam exploration; it is in a side suit
+    /// and promises an ace or a void there.  The partner's later calls remain
+    /// available to the judgement and contract rules.
+    fn add_cue_bids(&mut self) {
+        use bridge_deck::Suit;
+        self.explain(Explanation::new(
+            "Cue bids",
+            ["After a jump raise to three of a suit, a bid of a side suit at the four level shows first-round control there: an ace or a void. It is forcing to game and starts looking for a slam. A cue bid skips a side suit without first-round control; 4NT remains the judgement's ask for aces or key cards."],
+        ));
+        for trumps in Suit::ALL {
+            for control in Suit::ALL.into_iter().filter(|&suit| suit != trumps) {
+                let mut min = HandValuation::MIN;
+                min.first_round_control[control] = 1;
+                self.add(Convention::Simple {
+                    the_name: "Cue bid",
+                    auctions: Auctions::new([&format!(
+                        "^(P )*1{trumps:?} [PX] 3{trumps:?} [PX] 4{control:?}$"
+                    )])
+                    .unwrap(),
+                    the_description: format_as!(HTML, "first-round control"),
+                    max: HandValuation::MAX,
+                    min,
+                    forcing: Forcing::GameForcing,
+                });
+            }
+        }
+    }
+
     /// Passing and natural bids in a suit or notrump, up to game or of a
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
     fn add_judged_bids(&mut self, ask: Option<compete::asking::Scheme>) {
@@ -3329,6 +3358,7 @@ impl Convention {
             }
         }
 
+        sheets.add_cue_bids();
         sheets.add_forced_notrump();
         // The judgement comes after everything, as in the other systems, so
         // that it bids only when nothing in the sorted table fits: sorted
