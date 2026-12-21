@@ -119,6 +119,19 @@ fn legal_bids(history: &[Bid]) -> Vec<Bid> {
     candidates
 }
 
+/// The calls that the judgement may make, as the auctions that end in them:
+/// a pass, the bids in a suit and some in notrump, if `doubles`, a penalty
+/// double, and if `asks`, the ask for aces or key cards with 4NT.
+fn judged_auctions(doubles: bool, asks: bool) -> Auctions {
+    let calls: Vec<String> = std::iter::once("P$".to_string())
+        .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+        .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
+        .chain(doubles.then(|| "X$".to_string()))
+        .chain(asks.then(|| "4N$".to_string()))
+        .collect();
+    Auctions::new(calls.iter().map(String::as_str)).unwrap()
+}
+
 /// Every bid, in order, which is the order of `legal_bids`.
 fn all_bids() -> Vec<Bid> {
     (0..Bid::CALLS).map(Bid::from_index).collect()
@@ -842,6 +855,11 @@ pub enum Convention {
         the_name: &'static str,
         call: Bid,
         situation: Arc<compete::Situation>,
+        /// Whether a call that no hand in the auction's deals makes is read
+        /// from deals made again for it (`compete::Situation::making_hands`),
+        /// which is slow; the advice reads the calls that the robot would
+        /// not make from the auction's deals alone.
+        deal_again: bool,
     },
     /// What the contract rules make of a bid: the hands that make it, and
     /// why.  Placing a contract opposite a limit bid shows nothing, so then
@@ -1203,7 +1221,7 @@ impl Convention {
                 (*min, *max)
             }
             Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
-            Convention::Judging { call, situation, .. } => situation.bounds(*call),
+            Convention::Judging { call, situation, deal_again, .. } => situation.bounds(*call, *deal_again),
             Convention::Ordered { .. } | Convention::Contract { .. } | Convention::Judged { .. } => {
                 (HandValuation::MIN, HandValuation::MAX)
             }
@@ -1215,7 +1233,7 @@ impl Convention {
     /// The told judgement counts partner by it, and people are told it.
     fn probable(&self) -> (HandValuation, HandValuation) {
         match self {
-            Convention::Judging { call, situation, .. } => situation.probable_bounds(*call),
+            Convention::Judging { call, situation, deal_again, .. } => situation.probable_bounds(*call, *deal_again),
             Convention::Either(options) => hull(options.iter().map(|c| c.probable())),
             _ => self.bounds(),
         }
@@ -1368,6 +1386,19 @@ impl Convention {
         table
     }
 
+    /// This table with its judgement making no penalty doubles.
+    #[cfg(test)]
+    pub(crate) fn without_penalty_doubles(&self) -> Convention {
+        let mut table = Convention::new("without penalty doubles");
+        for entry in self.entries() {
+            table.add(match entry {
+                Convention::Judged { the_name, caution, told, ask, .. } if entry.gives_way() => Convention::Judged { the_name, auctions: judged_auctions(false, ask.is_some()), caution: *caution, told: *told, ask: *ask },
+                other => other.clone(),
+            });
+        }
+        table
+    }
+
     /// How partner answers the judgement's ask for aces or key cards before
     /// a slam (`Convention::Judged`'s `ask`), if it asks.
     pub(crate) fn slam_ask(&self) -> Option<compete::asking::Scheme> {
@@ -1460,11 +1491,10 @@ impl Convention {
                     });
                 }
                 let situation = self.situation(history)?;
-                Some(Convention::Judging {
-                    the_name,
-                    call: *bids.last().unwrap(),
-                    situation,
-                })
+                // A double that nothing else describes is for penalty where
+                // the judgement weighs one.
+                let the_name = if call == Bid::Double && situation.weighs_a_double() { "Penalty double" } else { the_name };
+                Some(Convention::Judging { the_name, call, situation, deal_again: true })
             }
             Convention::Forced { auctions, .. } if auctions.matches(bids) => {
                 if in_table && (!is_default || self.partner_forcing(bids) == Forcing::Passable) {
@@ -1559,7 +1589,7 @@ impl Convention {
             Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, situation } => {
+            Convention::Judging { the_name, call, situation, .. } => {
                 let (min, max) = self.probable();
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
@@ -2353,9 +2383,8 @@ impl Convention {
               partner's bid was not itself judged, invites.  Partner goes on to game with a hand whose own count in that strain, \
               its high card points and in a suit its short suits as above, is at least that of the middle one of the hands partner might hold by the calls so far, \
               and otherwise passes.  The judgement weighs the raise as partner will answer it.",
-                "It does not double.  It leaves to the other bids the pass that would end the \
-              auction with the opponents' contract not doubled, where a double may be better, \
-              and auctions in which our side has redoubled.",
+                "Against their contract of game or more it counts defence points instead, and \
+              doubles for penalty: see the next section.",
             ]
             .map(String::from)
             .into_iter()
@@ -2365,18 +2394,14 @@ impl Convention {
                 compete::CAUTION
             )]),
         ));
-        let calls: Vec<String> = std::iter::once("P$".to_string())
-            .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
-            .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
-            .chain(ask.map(|_| "4N$".to_string()))
-            .collect();
         self.add(Convention::Judged {
             the_name: "Judgement",
-            auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
+            auctions: judged_auctions(true, ask.is_some()),
             caution: compete::CAUTION,
             told: false,
             ask,
         });
+        self.explain(compete::defence_explanation());
     }
 
     /// The judgement's ask with 4NT alone, with partner answering by `ask`,
@@ -3486,7 +3511,10 @@ fn dump_auctions() {
     };
     let deals = std::env::var("AUCTION_DEALS").map_or(2000, |n| n.parse().unwrap());
     let mut out = String::new();
-    for (seed, hands, bids) in seeded_deals(system.convention(), deals) {
+    let table = system.convention();
+    // Without the judgement's penalty doubles, if `AUCTION_NO_PENALTY_DOUBLES` is set.
+    let table = if std::env::var("AUCTION_NO_PENALTY_DOUBLES").is_ok() { Arc::new(table.without_penalty_doubles()) } else { table };
+    for (seed, hands, bids) in seeded_deals(table, deals) {
         out.push_str(&format!("{} {}\n", seed, bids_string(&bids)));
         if std::env::var("AUCTION_HANDS").is_ok() {
             for (i, hand) in hands.iter().enumerate() {
