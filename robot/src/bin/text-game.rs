@@ -38,7 +38,8 @@ use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
 use robot::knowledge::score_times;
 use robot::{
-    datagen, Action, AuctionTable, Bid, BiddingSystem, BridgeAi, GameState, Seat, TrickCards,
+    datagen, Action, AuctionTable, Bid, BiddingSystem, BridgeAi, GameState, PlayerName, Seat,
+    TrickCards,
 };
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
@@ -154,6 +155,11 @@ impl Session {
         game.original_hands = hands;
         game.dealer = dealer;
         game.system = table.system;
+        // The robots read a human's opening lead as no one's convention, as
+        // the server tells them to (`GameState::starting`).
+        for &seat in &table.humans {
+            game.names[seat] = PlayerName::Human(seat.long_name().to_string());
+        }
         let moves = std::mem::take(&mut table.moves);
         let mut session = Session { table, game };
         for action in &moves {
