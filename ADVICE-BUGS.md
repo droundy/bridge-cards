@@ -57,3 +57,12 @@ These came from AI players' reports and have not been looked at.
 - Seed 1155134864, SAYC. East after N 3NT: the advice gave "their 3NT would
   make about 61%" in one place and "about 100%" in another for the penalty
   double.
+- Bid board tooltips for West's judged bids (first run, before the board was
+  replaced) gave "robot makes it with…" ranges that did not match the hand.
+- The advice calls the opponents "right-hand" and "left-hand" in ways that
+  were confusing from North or South.
+- No competitive 2H was listed after a 1NT overcall, for a hand with 16 points
+  and five hearts that passed.
+- "Every bid" gives no Stayman or transfer rationale for a passed hand.
+- North's 5D jump had no tooltip marking it as a sign-off, and the 3D limit
+  raise's said only that it "places the contract".
