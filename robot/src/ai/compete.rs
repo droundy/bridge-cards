@@ -1467,11 +1467,6 @@ impl Situation {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
     }
 
-    /// The IMPs charged against a contract of ours that goes down.
-    pub(crate) fn caution(&self) -> f64 {
-        self.caution
-    }
-
     /// Whether `hand` is one that the table's bid `call` shows: its
     /// high-card points are in the call's band ([`Situation::band`]), which
     /// any hand is when it shows none.
@@ -1969,7 +1964,7 @@ fn made(outcomes: &[(f64, i32)], contract: Bid) -> f64 {
 mod defence;
 pub(crate) use defence::explanation as defence_explanation;
 mod invites;
-use invites::Invitation;
+pub(crate) use invites::Invitation;
 
 pub(crate) mod asking;
 
