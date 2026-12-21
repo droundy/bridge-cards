@@ -18,7 +18,7 @@ text-game show t.json --seat north --wait        # blocks until it is north's mo
 text-game act  t.json --seat north 1H            # prints the new view
 ```
 
-`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `<div class="status">`: `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Don't read the table file: it holds every hand.
+`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots), `none` (robots only: `new` plays the whole hand, and `show t.json` with no `--seat` shows it; `text-game --humans none --hands 20` does it without a file) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `<div class="status">`: `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Don't read the table file: it holds every hand.
 
 ## Reading the output
 
