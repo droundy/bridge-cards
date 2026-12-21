@@ -86,7 +86,10 @@ impl ModelFile {
                 let (model, n) = reader.model(path);
                 let steps = reader.number();
                 let adam = (steps > 0).then(|| {
-                    let mut moments = || model.shape.unpack(reader.floats(n)).unwrap();
+                    let mut moments = || {
+                        let name = model.shape.name;
+                        model.shape.unpack(reader.floats(n)).unwrap_or_else(|| panic!("{path}: wrong number of Adam moments for {name}"))
+                    };
                     Adam::from_parts(moments(), moments(), steps)
                 });
                 Learner { model, adam }

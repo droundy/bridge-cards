@@ -197,7 +197,8 @@ mod tests {
     #[test]
     fn models_play_the_same_when_scrambled() {
         use super::super::{View, V2_BIG, V2_TRUMPS_HISTORY_LATER2, V2_TRUMPS_HISTORY_LATER2_ROLES};
-        let model = super::super::random_model(10);
+        let shapes = [&V2_BIG, &V2_TRUMPS_HISTORY_LATER2, &V2_TRUMPS_HISTORY_LATER2_ROLES];
+        let models: Vec<Model> = shapes.iter().zip(10..).map(|(&shape, seed)| super::super::random_model_of(shape, seed)).collect();
         let mut rng = StdRng::seed_from_u64(4);
         for mut game in deals(6, 12) {
             let convention = game.system.table();
@@ -208,12 +209,14 @@ mod tests {
                     if let Some(view) = View::new(&game, convention) {
                         let shuffled = View::new(&seen, convention).unwrap();
                         for &card in &legal {
-                            for shape in [&V2_BIG, &V2_TRUMPS_HISTORY_LATER2, &V2_TRUMPS_HISTORY_LATER2_ROLES] {
+                            for shape in shapes {
                                 assert_eq!(view.entries(card, shape), shuffled.entries(card, shape));
                             }
                         }
                     }
-                    assert_eq!(model_card(&model, &game, convention), model_card(&model, &seen, convention));
+                    for model in &models {
+                        assert_eq!(model_card(model, &game, convention), model_card(model, &seen, convention), "{}", model.shape.name);
+                    }
                 }
                 game.play(legal[rng.gen_range(0..legal.len())]);
             }

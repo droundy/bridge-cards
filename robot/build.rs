@@ -25,11 +25,13 @@ fn main() {
             let n = number(24 + length)?;
             let model = bytes.get(20..28 + length + 4 * n)?;
             // Compact the published v2-big release here so the unused
-            // weights never reach the browser. Its 5,980 entries have
-            // Trumps after the 2,900 base entries and 360 of Later.
+            // weights never reach the browser. The constants describe its
+            // layout (and the weight count, 391,388), and the lib's
+            // tests check them against its shape.
             if &bytes[24..24 + length] == b"v2-big" && n == 391_388 {
                 let weights = bytes[28 + length..28 + length + 4 * n].as_chunks::<4>().0;
-                let compact = trumps::compact(weights, 5980, 2900 + 360, 64);
+                let compact =
+                    trumps::compact(weights, trumps::RELEASE_ENTRIES, trumps::RELEASE_TRUMPS_AT, trumps::RELEASE_WIDTH);
                 let mut result = bytes[20..24 + length].to_vec();
                 result.extend((compact.len() as u32).to_le_bytes());
                 result.extend_from_slice(compact.as_flattened());

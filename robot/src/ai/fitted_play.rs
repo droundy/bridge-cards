@@ -193,6 +193,15 @@ const NO_ENTRY: usize = usize::MAX;
 /// How many plays there are: see [`Table`].
 const PLAYS: usize = 10;
 
+// The build script compacts the published `v2-big` model by the constants of
+// `trumps`, which have to describe the shape that reads it.
+const _: () = {
+    assert!(PLAYS == trumps::PLAYS);
+    assert!(V2_BIG.entries() + trumps::REMOVED == trumps::RELEASE_ENTRIES);
+    assert!(matches!(V2_BIG.entries_before_trumps(), Some(at) if at == trumps::RELEASE_TRUMPS_AT));
+    assert!(V2_BIG.layers[0] == trumps::RELEASE_WIDTH);
+};
+
 /// The play of a card in `place` played as `how` (see [`Table`]), or `None`
 /// if no card is played so.
 fn play_of(place: usize, how: usize) -> Option<usize> {
@@ -871,6 +880,20 @@ impl Shape {
         entries
     }
 
+    /// How many entries come before its trump table, if it has one.
+    const fn entries_before_trumps(&self) -> Option<usize> {
+        let mut entries = 0;
+        let mut i = 0;
+        while i < self.tables.len() {
+            if matches!(self.tables[i], Table::Trumps) {
+                return Some(entries);
+            }
+            entries += self.tables[i].size();
+            i += 1;
+        }
+        None
+    }
+
     /// Whether it reads the players' beliefs about where the hidden cards
     /// lie, which only self-play keeps.
     #[cfg(test)]
@@ -884,8 +907,7 @@ impl Shape {
             return Some(values);
         }
         let width = self.layers.first().copied().unwrap_or(0);
-        let start = self.tables.iter().position(|&t| t == Table::Trumps)?;
-        let offset = self.tables[..start].iter().map(|t| t.size()).sum();
+        let offset = self.entries_before_trumps()?;
         (values.len() == self.size() + trumps::REMOVED * (1 + width))
             .then(|| trumps::compact(&values, self.entries() + trumps::REMOVED, offset, width))
     }
@@ -3139,10 +3161,16 @@ pub(crate) fn model_card<C>(model: &Model, game: &GameState<C>, convention: &Con
 /// A model with random weights, for tests of what uses a model.
 #[cfg(test)]
 pub(crate) fn random_model(seed: u64) -> Model {
-    use rand::{Rng, SeedableRng};
     const SMALL: Shape = Shape { name: "small", tables: V2.tables, layers: &[4, 3], heads: Heads::One };
+    random_model_of(&SMALL, seed)
+}
+
+/// A model of `shape` with random weights, so that cards differ in score.
+#[cfg(test)]
+pub(crate) fn random_model_of(shape: &'static Shape, seed: u64) -> Model {
+    use rand::{Rng, SeedableRng};
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-    let mut model = Model::new(&SMALL, 3);
+    let mut model = Model::new(shape, 3);
     for p in &mut model.network.params {
         *p = rng.gen_range(-1.0..1.0);
     }
@@ -3200,6 +3228,15 @@ mod tests {
             let after = model.network.score(entries);
             assert!((after - before - 1.25).abs() < 1e-12, "{before} became {after}");
         }
+    }
+
+    /// What the build script reads the published release by.
+    #[test]
+    fn the_build_scripts_release_is_the_layout_of_v2_big() {
+        assert_eq!(V2_BIG.name, "v2-big");
+        let old = Network::size(V2_BIG.entries() + trumps::REMOVED, V2_BIG.layers, V2_BIG.heads.count());
+        assert_eq!(old, 391_388, "the weight count that build.rs tells the release by");
+        assert_eq!(V2_BIG.size() + trumps::REMOVED * (1 + trumps::RELEASE_WIDTH), old);
     }
 
     #[test]
@@ -5647,7 +5684,7 @@ mod tests {
             }
         }
         // The learners that the file lacks take the shapes in turn.
-        let mut sources = start.iter().cycle();
+        let mut sources = start.iter().cycle().skip(learners.len());
         let mut requested = shapes.into_iter().cycle().skip(learners.len());
         while learners.len() < population {
             let source = sources.next();
