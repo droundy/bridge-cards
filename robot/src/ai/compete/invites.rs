@@ -29,6 +29,15 @@ pub(crate) struct Invitation {
 }
 
 impl Invitation {
+    /// What partner does with the invitation, as a player can follow it.
+    pub(crate) fn asks(&self) -> String {
+        let count = if self.strain.is_some() { "high card points and short suits" } else { "high card points" };
+        format!(
+            "Partner goes on to game with a count of at least {} ({count}), the middle of what partner might hold; with less, partner passes.",
+            crate::ai::points_formula::in_eighths(self.threshold)
+        )
+    }
+
     /// Whether partner goes on to game with `hand`.
     pub(super) fn accepts(&self, hand: &HandValuation) -> bool {
         own_count(hand, self.strain) >= self.threshold
@@ -45,12 +54,12 @@ impl Situation {
     /// Whether a raise here can invite: the seat competes, the contract that
     /// passing leaves is partner's and not doubled, and the seat may pass it.
     fn may_invite(&self) -> bool {
-        matches!(self.kind, Kind::Compete { .. }) && self.ours && self.passable && !self.doubled
+        matches!(self.kind, Kind::Compete) && self.ours && self.passable && !self.doubled
     }
 
     /// The invitation that a raise makes here: where the seat
     /// [`may_invite`](Situation::may_invite) and the contract is below game.
-    pub(super) fn invitation(&self) -> Option<Invitation> {
+    pub(crate) fn invitation(&self) -> Option<Invitation> {
         *self.invitation.get_or_init(|| self.find_invitation())
     }
 
@@ -64,6 +73,11 @@ impl Situation {
         own.sort_by(f64::total_cmp);
         let threshold = *own.get(own.len() / 2)?;
         Some(Invitation { strain, threshold, game })
+    }
+
+    /// The invitation that bidding `call` makes here, if it invites.
+    pub(crate) fn invitation_by(&self, call: Bid) -> Option<Invitation> {
+        self.invites(call).then(|| self.invitation()).flatten()
     }
 
     /// Whether bidding `call` here invites partner to game.

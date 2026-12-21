@@ -463,9 +463,9 @@ pub(crate) fn lead_facts<C>(game: &GameState<C>) -> Option<LeadFact> {
         None if game.ns_tricks + game.ew_tricks == 0 => *game.played.first()?,
         None => return None,
     };
-    let bounds = [leader + 1, leader + 2, leader + 3].map(|seat| game.system.table().shown_by(game, seat));
+    let (partner, _) = game.system.table().shown_by(game, leader + 2);
     let (trump, _, _) = contract(&game.bids);
-    let shows = if partners_suit(bounds[PARTNER].0.length[card.suit()]) {
+    let shows = if partners_suit(partner.length[card.suit()]) {
         LeadShows::Highest
     } else if trump.is_none() && card.rank() <= 11 {
         LeadShows::FourthBest
@@ -540,6 +540,23 @@ mod tests {
         // The robot leads only what the conventions allow.
         let auction = auction_with(None, 0);
         assert!(likely_opening_leads(&auction, hand).iter().all(|&c| lead_allowed(&auction, hand, c)));
+    }
+
+    #[test]
+    fn a_synthetic_contract_sets_the_trump_but_shows_no_cards() {
+        use Bid::{Pass, Suit};
+        use bridge_deck::Suit::{Hearts, Spades};
+        let mut game = GameState::<()>::new();
+        game.dealer = Seat::South;
+        game.bids = vec![Suit(1, Hearts), Pass, Suit(4, Spades), Pass, Pass, Pass];
+        game.lead = Some(Seat::East);
+        game.hands[Seat::East] = "S 2".parse().unwrap();
+        game.known_calls = Some(1);
+        let auction = Auction::new(&game).unwrap();
+        assert_eq!(auction.trump, Some(Spades));
+        assert_eq!(auction.level, 4);
+        assert!(auction.showed(DUMMY, Hearts, 5));
+        assert_eq!(auction.shown[DECLARER], HandShown::from_bounds(&HandValuation::MIN, &HandValuation::MAX));
     }
 
     /// The robot's leads keep the conventions, and what lead_facts says that

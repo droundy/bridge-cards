@@ -119,6 +119,19 @@ fn legal_bids(history: &[Bid]) -> Vec<Bid> {
     candidates
 }
 
+/// The calls that the judgement may make, as the auctions that end in them:
+/// a pass, the bids in a suit and some in notrump, if `doubles`, a penalty
+/// double, and if `asks`, the ask for aces or key cards with 4NT.
+fn judged_auctions(doubles: bool, asks: bool) -> Auctions {
+    let calls: Vec<String> = std::iter::once("P$".to_string())
+        .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
+        .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
+        .chain(doubles.then(|| "X$".to_string()))
+        .chain(asks.then(|| "4N$".to_string()))
+        .collect();
+    Auctions::new(calls.iter().map(String::as_str)).unwrap()
+}
+
 /// Every bid, in order, which is the order of `legal_bids`.
 fn all_bids() -> Vec<Bid> {
     (0..Bid::CALLS).map(Bid::from_index).collect()
@@ -721,6 +734,11 @@ impl ShapeRule {
 }
 
 /// What separates the ways a bid can be described.
+/// The name of the entry for the competitive judgement.  It is how the robot
+/// chooses, not a convention that a player knows by name, so the advice and
+/// the hover text leave the name out.
+const JUDGEMENT: &str = "Judgement";
+
 const OR: &str = "<br/><em>or</em><br/>";
 
 /// One way that a hand can fit a bid: bounds on its values, and rules about
@@ -862,6 +880,11 @@ pub enum Convention {
         the_name: &'static str,
         call: Bid,
         situation: Arc<compete::Situation>,
+        /// Whether a call that no hand in the auction's deals makes is read
+        /// from deals made again for it (`compete::Situation::making_hands`),
+        /// which is slow; the advice reads the calls that the robot would
+        /// not make from the auction's deals alone.
+        deal_again: bool,
     },
     /// What the contract rules make of a bid: the hands that make it, and
     /// why.  Placing a contract opposite a limit bid shows nothing, so then
@@ -1223,7 +1246,7 @@ impl Convention {
                 (*min, *max)
             }
             Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
-            Convention::Judging { call, situation, .. } => situation.bounds(*call),
+            Convention::Judging { call, situation, deal_again, .. } => situation.bounds(*call, *deal_again),
             Convention::Ordered { .. } | Convention::Contract { .. } | Convention::Judged { .. } => {
                 (HandValuation::MIN, HandValuation::MAX)
             }
@@ -1235,7 +1258,7 @@ impl Convention {
     /// The told judgement counts partner by it, and people are told it.
     fn probable(&self) -> (HandValuation, HandValuation) {
         match self {
-            Convention::Judging { call, situation, .. } => situation.probable_bounds(*call),
+            Convention::Judging { call, situation, deal_again, .. } => situation.probable_bounds(*call, *deal_again),
             Convention::Either(options) => hull(options.iter().map(|c| c.probable())),
             _ => self.bounds(),
         }
@@ -1388,6 +1411,19 @@ impl Convention {
         table
     }
 
+    /// This table with its judgement making no penalty doubles.
+    #[cfg(test)]
+    pub(crate) fn without_penalty_doubles(&self) -> Convention {
+        let mut table = Convention::new("without penalty doubles");
+        for entry in self.entries() {
+            table.add(match entry {
+                Convention::Judged { the_name, caution, told, ask, .. } if entry.gives_way() => Convention::Judged { the_name, auctions: judged_auctions(false, ask.is_some()), caution: *caution, told: *told, ask: *ask },
+                other => other.clone(),
+            });
+        }
+        table
+    }
+
     /// How partner answers the judgement's ask for aces or key cards before
     /// a slam (`Convention::Judged`'s `ask`), if it asks.
     pub(crate) fn slam_ask(&self) -> Option<compete::asking::Scheme> {
@@ -1480,11 +1516,10 @@ impl Convention {
                     });
                 }
                 let situation = self.situation(history)?;
-                Some(Convention::Judging {
-                    the_name,
-                    call: *bids.last().unwrap(),
-                    situation,
-                })
+                // A double that nothing else describes is for penalty where
+                // the judgement weighs one.
+                let the_name = if call == Bid::Double && situation.weighs_a_double() { "Penalty double" } else { the_name };
+                Some(Convention::Judging { the_name, call, situation, deal_again: true })
             }
             Convention::Forced { auctions, .. } if auctions.matches(bids) => {
                 if in_table && (!is_default || self.partner_forcing(bids) == Forcing::Passable) {
@@ -1579,12 +1614,20 @@ impl Convention {
             Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, situation } => {
+            Convention::Judging { the_name, call, situation, .. } => {
+                // The judgement is how the robot chooses, not a convention a
+                // player knows by name, so only an invitation and a penalty
+                // double have a heading.
                 let (min, max) = self.probable();
+                if let Some(invitation) = situation.invitation_by(*call) {
+                    return format_as!(HTML,
+                        "<strong>Invites " invitation.game "</strong><br/>"
+                        suit_ranges(&min, &max) ""
+                        invitation.asks()
+                    );
+                }
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
-                } else if situation.invites(*call) {
-                    "It invites game: partner goes on with the better half of the hands partner might hold."
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
@@ -1596,11 +1639,15 @@ impl Convention {
                 } else {
                     format!(" About two hands in three that make it hold those points; the robot makes it with {}–{} hcp.", least.hcp, most.hcp)
                 };
-                format_as!(HTML,
-                    "<strong>" the_name "</strong><br/>"
-                    suit_ranges(&min, &max) ""
-                    what "" band
-                )
+                if *the_name == JUDGEMENT {
+                    format_as!(HTML, suit_ranges(&min, &max) "" what "" band)
+                } else {
+                    format_as!(HTML,
+                        "<strong>" the_name "</strong><br/>"
+                        suit_ranges(&min, &max) ""
+                        what "" band
+                    )
+                }
             }
             Convention::Contracted {
                 the_name, reason, ..
@@ -2315,88 +2362,43 @@ impl Convention {
             self.explain(compete::asking::explanation(scheme));
         }
         self.explain(Explanation::new(
-            "Judgement",
+            "Passing, bidding and competing",
             [
-                "When somebody has bid, a pass or a natural bid in a suit or notrump, up to \
-              game or of a slam, that nothing else describes is a matter of \
-              judgement: of those calls, the hand makes the one that it expects to gain the \
-              most IMPs over passing.  It bids notrump with any hand, and a suit where it \
-              holds six cards, or eight with the fewest that partner has shown.  Over \
-              partner's forcing bid, or below game once your side has forced to it, it \
-              weighs only games and slams.  Where it may not pass but would rather, there or when a \
-              pass would let the opponents play, it bids the game or slam that gains most of those \
-              that make more often than not, or leaves the call to the rest of the system.  \
-              Over a forcing bid, when nothing else in the system fits, it does not pass \
-              but makes its bid below game that gains most.",
-                "It counts by the points sheet, for each of two hundred hands that it deals \
-              partner from the cards you do not hold, each fitting what partner's calls and \
-              the opponents' have shown; the chances and the scores are the means over them.  \
-              For a contract of ours in a suit: our two hands' high card points; your short \
-              suits, a doubleton 1½, a singleton 3 and a void 4½, each less one for each \
-              trump you hold fewer than four, and never below nothing; one more for each of \
-              partner's trumps beyond three; and each side suit that the calls have shown \
-              partner to have at most one card of, counted as your own are, by partner's \
-              trumps.  At notrump: our two hands' high card points.  For theirs: 40 less our \
-              high card points, and in a suit, one less for each trump of a stack, more than \
-              half of our trumps in their suit in one hand.  Each count, set against the \
-              thresholds of each number of tricks, those of fewer than seven included, gives \
-              the chances of each number of tricks, and so the score of our contract and of \
-              letting theirs be played.  Their contract counts without its overtricks, since \
-              they would show the strength that takes them by bidding on.  Partner's contract counts as ours does, and a bid in \
-              its strain takes the same tricks as it.  A game or slam of ours that fails counts as \
-              doubled, once the opponents have shown any strength.  Passing a doubled contract \
-              counts it doubled where the double would stay: when it is theirs, or when your \
-              pass ends the auction.",
-                "For a slam, count as for slams on the points sheet, which takes off honours \
-              that are not protected or that the other hand could ruff anyway, and set the \
-              count against the slam lines as they were fitted, which the sheet prints to the \
-              whole point.  A small slam has no chance against a hand dealt partner with which \
-              the opponents can cash two tricks at once, nor a grand slam against one with \
-              which they can cash one.  A small slam \
-              is weighed by what it gains over the game in its strain, and a grand slam by \
-              what it gains over the small slam, and neither is bid unless it makes at least \
-              two times in five.",
-                "What a judged bid shows is read from a thousand deals of the auction, made \
-              knowing none of the bidder's cards: the hands in them with which the judgement \
-              would make it.  It shows their fewest to most high card points, and the \
-              judgement makes it only with a hand within them; if no hand in the deals makes \
-              it, it shows only its length.",
-                "When partner's judged bid is below game and the next opponent passes, you weigh \
-              passing it against raising it in its strain up to game, by the IMPs that each \
-              raise is expected to gain, with a game that fails doubled as above.  Of the \
-              hands dealt partner from the cards you do not hold, only those with which the \
-              judgement would make partner's bid are counted, with more dealt while they are \
-              few; where the bid shows only its length, all of them are counted.  Each is counted with yours as \
-              above, from your seat, and the two hands' trumps are the fit.  Your pass or \
-              raise shows nothing more.",
-                "Raising partner's suit or notrump short of game, when you could have passed and \
-              partner's bid was not itself judged, invites.  Partner goes on to game with a hand whose own count in that strain, \
-              its high card points and in a suit its short suits as above, is at least that of the middle one of the hands partner might hold by the calls so far, \
-              and otherwise passes.  The judgement weighs the raise as partner will answer it.",
-                "It does not double.  It leaves to the other bids the pass that would end the \
-              auction with the opponents' contract not doubled, where a double may be better, \
-              and auctions in which our side has redoubled.",
-            ]
-            .map(String::from)
-            .into_iter()
-            .chain([format!(
-                "It would rather make its contracts than gain the most: it counts a contract \
-              of ours that goes down {} IMPs worse than its score.",
-                compete::CAUTION
-            )]),
+                "When somebody has bid and no page describes your call, the robots choose \
+              between passing and a natural bid in a suit or notrump, up to game, or of a \
+              slam: the one that they expect to score best against passing.  They bid \
+              notrump with any hand, and a suit where they hold six cards, or eight with the \
+              fewest that partner has shown.  The chances come from the points sheet below.  \
+              A bid is made only with a hand whose high card points are among those that it \
+              shows, so that partner can rely on what it says.",
+                "Over partner's forcing bid, or below game once your side has forced to it, \
+              only games and slams are weighed.  Where they may not pass but would rather, \
+              there or when a pass would let the opponents play, they bid the game or slam that \
+              gains most of those that make more often than not, or leave the call to the \
+              rest of the system.  Over a forcing bid, when nothing else in the system fits, \
+              they do not pass but make the best bid below game.",
+                "A slam is bid only when it makes at least two times in five.  A small slam is \
+              weighed by what it gains over the game in its strain, and a grand slam by what \
+              it gains over the small slam.  They never bid a small slam when the opponents \
+              can surely cash two tricks, whatever partner holds of what has been shown, nor \
+              a grand slam when they can cash one.",
+                "Raising partner's suit or notrump short of game, when you could have passed, \
+              invites partner to bid game: see Invitations below.",
+                "Against their contract of game or more they count defence points instead, and \
+              double for penalty: see the next section.",
+                "They would rather make their contracts than score the most: they count a \
+              contract of ours that goes down as somewhat worse than its score, so that they \
+              go down less often.",
+            ],
         ));
-        let calls: Vec<String> = std::iter::once("P$".to_string())
-            .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
-            .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
-            .chain(ask.map(|_| "4N$".to_string()))
-            .collect();
         self.add(Convention::Judged {
-            the_name: "Judgement",
-            auctions: Auctions::new(calls.iter().map(String::as_str)).unwrap(),
+            the_name: JUDGEMENT,
+            auctions: judged_auctions(true, ask.is_some()),
             caution: compete::CAUTION,
             told: false,
             ask,
         });
+        self.explain(compete::defence_explanation());
     }
 
     /// The judgement's ask with 4NT alone, with partner answering by `ask`,
@@ -2405,7 +2407,7 @@ impl Convention {
     /// (`compete::Situation::decide`).
     fn add_judged_ask(&mut self, ask: Option<compete::asking::Scheme>) {
         self.add(Convention::Judged {
-            the_name: "Judgement",
+            the_name: JUDGEMENT,
             auctions: Auctions::new(["4N$"]).unwrap(),
             caution: compete::CAUTION,
             told: false,
@@ -3512,7 +3514,10 @@ fn dump_auctions() {
     };
     let deals = std::env::var("AUCTION_DEALS").map_or(2000, |n| n.parse().unwrap());
     let mut out = String::new();
-    for (seed, hands, bids) in seeded_deals(system.convention(), deals) {
+    let table = system.convention();
+    // Without the judgement's penalty doubles, if `AUCTION_NO_PENALTY_DOUBLES` is set.
+    let table = if std::env::var("AUCTION_NO_PENALTY_DOUBLES").is_ok() { Arc::new(table.without_penalty_doubles()) } else { table };
+    for (seed, hands, bids) in seeded_deals(table, deals) {
         out.push_str(&format!("{} {}\n", seed, bids_string(&bids)));
         if std::env::var("AUCTION_HANDS").is_ok() {
             for (i, hand) in hands.iter().enumerate() {
