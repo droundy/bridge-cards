@@ -4,9 +4,11 @@
 //! ```text
 //! tournament setup  RUN --label LABEL [--boards N] [--offset N] [--sides ns,ew]
 //!                       [--system SYSTEM] [--advice full|short|none] [--binary PATH]
-//!                       [--boards-file FILE] [--force]
+//!                       [--boards-file FILE] [--harness NAME] [--force]
 //! tournament status RUN
 //! tournament score  RUN
+//! tournament compare RUN RUN... [--out FILE]
+//! tournament list   [ROOT]
 //! ```
 //!
 //! A tournament has each player pair (two players of one model and setting)
@@ -25,11 +27,23 @@
 //! at an effort of the experimenter's choice, is up to the harness that has
 //! the players, and `tournament` does not start them.
 //!
-//! **`status`** says how many of the tables are finished.
+//! **`status`** says how many of the tables are finished, and for each that
+//! is not, whose move it is, so that the player whose prompt is to be started
+//! again (after a rate limit, say) is known: a table keeps every move, and a
+//! player who starts again from its prompt carries on from them.
 //!
 //! **`score`** reads the finished tables with `text-game result` and writes
-//! `RUN/results.jsonl` and a summary.  The robots with the play model are
-//! deterministic, so one baseline serves every tournament on the board set.
+//! `RUN/results.jsonl` and `RUN/report.md`, which it also prints, always in
+//! the same form.  The robots with the play model are deterministic, so one
+//! baseline serves every tournament on the board set.
+//!
+//! **`compare`** puts scored runs on the same boards side by side, with the
+//! difference of each pair of players on the tables that they all finished,
+//! so that the difficulty of a board cancels, and prints it as markdown.
+//!
+//! **`list`** names the tournaments in a directory (by default
+//! `~/bridge-tournaments`, where `setup` is meant to put them, so that every
+//! tool that runs one finds the others' results) and their progress.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -50,6 +64,9 @@ struct Manifest {
     sides: Vec<String>,
     binary: String,
     commit: Option<String>,
+    /// What ran the players, such as `codex` or `claude-code`.
+    #[serde(default)]
+    harness: Option<String>,
     /// The seed of each board, from the first.
     boards: Vec<u64>,
 }
@@ -101,6 +118,8 @@ struct Options {
     label: Option<String>,
     binary: Option<String>,
     boards_file: Option<String>,
+    harness: Option<String>,
+    out: Option<String>,
     force: bool,
 }
 
@@ -120,6 +139,8 @@ impl Options {
                 "--label" => options.label = Some(value()),
                 "--binary" => options.binary = Some(value()),
                 "--boards-file" => options.boards_file = Some(value()),
+                "--harness" => options.harness = Some(value()),
+                "--out" => options.out = Some(value()),
                 "--force" => options.force = true,
                 flag if flag.starts_with("--") => die(format!("unknown flag {flag}")),
                 _ => options.words.push(arg),
@@ -206,7 +227,7 @@ fn setup(options: &Options) {
         }
     }
     let commit = Command::new("git").args(["rev-parse", "--short", "HEAD"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let manifest = Manifest { label, system, advice, sides, binary, commit, boards: seeds };
+    let manifest = Manifest { label, system, advice, sides, binary, commit, harness: options.harness.clone(), boards: seeds };
     std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap_or_else(|e| die(e));
     println!(
         "{} boards, {} tables and {} prompts in {}",
@@ -239,10 +260,27 @@ fn prompt(seat: &str, binary: &str, table: &str, advice: &str) -> String {
         .replace("{seat}", seat)
 }
 
-/// Whether the hand at `table` is over.
-fn finished(binary: &str, table: &Path) -> bool {
+/// How far the hand at `table` has got.
+enum State {
+    Over,
+    /// The seat, in lower case, that has to move.
+    ToMove(String),
+    Unknown,
+}
+
+fn state(binary: &str, table: &Path) -> State {
     let (ok, out) = run(binary, &["show", &table.display().to_string()]);
-    ok && out.contains("Status: The hand is over.")
+    if !ok {
+        return State::Unknown;
+    }
+    if out.contains("Status: The hand is over.") {
+        return State::Over;
+    }
+    // "Status: Waiting for N (north)."
+    match out.split("Waiting for ").nth(1).and_then(|rest| rest.split('(').nth(1)).and_then(|rest| rest.split(')').next()) {
+        Some(seat) => State::ToMove(seat.to_string()),
+        None => State::Unknown,
+    }
 }
 
 /// The names of the tables of the run, board by board and side by side.
@@ -256,17 +294,22 @@ fn status(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
     let tables = tables(&manifest);
-    let waiting: Vec<&str> = tables
-        .iter()
-        .filter(|(_, _, file)| !finished(&manifest.binary, &dir.join("tables").join(file)))
-        .map(|(_, _, file)| file.trim_end_matches(".json"))
-        .collect();
-    println!(
-        "{} of {} tables finished{}",
-        tables.len() - waiting.len(),
-        tables.len(),
-        if waiting.is_empty() { String::new() } else { format!(", waiting: {}", waiting.join(" ")) }
-    );
+    let mut waiting = Vec::new();
+    for (board, side, file) in &tables {
+        match state(&manifest.binary, &dir.join("tables").join(file)) {
+            State::Over => {}
+            State::ToMove(seat) => waiting.push(format!(
+                "{}-{side}: {seat} to move; to restart that player, use prompts/{}-{side}-{seat}.txt",
+                board_name(*board),
+                board_name(*board)
+            )),
+            State::Unknown => waiting.push(format!("{}-{side}: unreadable", board_name(*board))),
+        }
+    }
+    println!("{} of {} tables finished", tables.len() - waiting.len(), tables.len());
+    for line in waiting {
+        println!("{line}");
+    }
 }
 
 /// The difference of two scores in IMPs, with the sign of the difference.
@@ -316,6 +359,14 @@ struct Scored {
     baseline: Value,
 }
 
+/// The mean of `values` and its standard error.
+fn mean_and_error(values: &[f64]) -> (f64, f64) {
+    let n = values.len() as f64;
+    let mean = values.iter().sum::<f64>() / n;
+    let error = if values.len() > 1 { (values.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() / n.sqrt() } else { f64::NAN };
+    (mean, error)
+}
+
 fn score(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
@@ -345,9 +396,18 @@ fn score(options: &Options) {
     let mut lines = String::new();
     let mut all: Vec<f64> = Vec::new();
     let mut by_side = [(0, 0), (0, 0)];
-    let (mut players, mut robots) = ([0; 2], [0; 2]);
-    println!("{}: {} of {} tables finished ({}, advice {})", manifest.label, found.len(), tables.len(), manifest.system, manifest.advice);
-    println!("{:<6} {:<4} {:<26} {:<26} {:>5}", "board", "side", "players", "robots", "IMPs");
+    let mut costs = [0; 2];
+    let mut report = format!("# {}\n\n", manifest.label);
+    report += &format!(
+        "{} of {} tables finished. System {}, advice {}{}{}.\n\n",
+        found.len(),
+        tables.len(),
+        manifest.system,
+        manifest.advice,
+        manifest.harness.as_ref().map_or(String::new(), |h| format!(", run by {h}")),
+        manifest.commit.as_ref().map_or(String::new(), |c| format!(", commit {c}")),
+    );
+    report += "| board | side | players | robots | IMPs |\n|---|---|---|---|---|\n";
     for (_, scored) in &found {
         let north_south = scored.side == "ns";
         let (a, b) = (seen(&scored.table, north_south), seen(&scored.baseline, north_south));
@@ -356,11 +416,9 @@ fn score(options: &Options) {
         let slot = &mut by_side[usize::from(!north_south)];
         slot.0 += imps;
         slot.1 += 1;
-        players[0] += a.bidding;
-        players[1] += a.play;
-        robots[0] += b.bidding;
-        robots[1] += b.play;
-        println!("{:<6} {:<4} {:<26} {:<26} {:>5}", board_name(scored.board), scored.side, a.contract, b.contract, imps);
+        costs[0] += a.bidding - b.bidding;
+        costs[1] += a.play - b.play;
+        report += &format!("| {} | {} | {} | {} | {:+} |\n", board_name(scored.board), scored.side, a.contract, b.contract, imps);
         lines += &json!({
             "board": board_name(scored.board), "seed": manifest.boards[scored.board - 1], "label": manifest.label,
             "side": scored.side, "imps": imps, "players": scored.table, "robots": scored.baseline,
@@ -368,31 +426,121 @@ fn score(options: &Options) {
         .to_string();
         lines.push('\n');
     }
-    std::fs::write(dir.join("results.jsonl"), lines).unwrap_or_else(|e| die(e));
     let n = all.len() as f64;
-    let total: f64 = all.iter().sum();
-    let mean = total / n;
-    let error = if all.len() > 1 { (all.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() / n.sqrt() } else { f64::NAN };
-    println!("Total {total:+} IMPs for the players over {} tables: {mean:+.2} a table (standard error {error:.2}).", all.len());
+    let (mean, error) = mean_and_error(&all);
+    report += &format!(
+        "\n**Total {:+} IMPs** for the players over {} tables: {mean:+.2} a table, standard error {error:.2}.\n\n",
+        all.iter().sum::<f64>() as i32,
+        all.len()
+    );
     for (name, (imps, tables)) in ["North-South", "East-West"].iter().zip(by_side) {
         if tables > 0 {
-            println!("  {name}: {imps:+} IMPs over {tables} tables");
+            report += &format!("- {name}: {imps:+} IMPs over {tables} tables\n");
         }
     }
-    println!("Cost a table, in points against best play by everyone (lower is better):");
-    println!("  bidding: players {:.0}, robots {:.0}", f64::from(players[0]) / n, f64::from(robots[0]) / n);
-    println!("  play:    players {:.0}, robots {:.0}", f64::from(players[1]) / n, f64::from(robots[1]) / n);
-    println!("Written to {}", dir.join("results.jsonl").display());
+    report += "\nPoints a table that the players lost to best play by everyone more than the robots did on the same side of the same board (negative is better than the robots):\n\n";
+    report += &format!("- bidding: {:+.0}\n- play: {:+.0}\n", f64::from(costs[0]) / n, f64::from(costs[1]) / n);
+    std::fs::write(dir.join("results.jsonl"), lines).unwrap_or_else(|e| die(e));
+    std::fs::write(dir.join("report.md"), &report).unwrap_or_else(|e| die(e));
+    print!("{report}");
+}
+
+/// The IMPs of each scored table of a run, by board and side, and its label.
+fn read_results(dir: &Path) -> (String, std::collections::BTreeMap<(String, String), f64>) {
+    let file = dir.join("results.jsonl");
+    let text = std::fs::read_to_string(&file).unwrap_or_else(|e| die(format!("{}: {e} (run score first)", file.display())));
+    let mut label = String::new();
+    let mut imps = std::collections::BTreeMap::new();
+    for line in text.lines() {
+        let value: Value = serde_json::from_str(line).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
+        label = value["label"].as_str().unwrap_or("").to_string();
+        imps.insert(
+            (value["board"].as_str().unwrap_or("").to_string(), value["side"].as_str().unwrap_or("").to_string()),
+            value["imps"].as_f64().unwrap_or(0.0),
+        );
+    }
+    (label, imps)
+}
+
+fn compare(options: &Options) {
+    if options.words.len() < 2 {
+        die("compare needs two or more scored runs");
+    }
+    let runs: Vec<_> = options.words.iter().map(|dir| read_results(Path::new(dir))).collect();
+    let common: Vec<&(String, String)> = runs[0].1.keys().filter(|key| runs.iter().all(|(_, imps)| imps.contains_key(*key))).collect();
+    if common.is_empty() {
+        die("the runs have no table in common");
+    }
+    let mut report = format!("# Comparison on {} tables that every run finished\n\n", common.len());
+    report += "| board | side |";
+    for (label, _) in &runs {
+        report += &format!(" {label} |");
+    }
+    report += "\n|---|---|";
+    report += &"---|".repeat(runs.len());
+    report += "\n";
+    for key in &common {
+        report += &format!("| {} | {} |", key.0, key.1);
+        for (_, imps) in &runs {
+            report += &format!(" {:+} |", imps[*key]);
+        }
+        report += "\n";
+    }
+    report += "\nIMPs against the robots a table (standard error):\n\n";
+    for (label, imps) in &runs {
+        let (mean, error) = mean_and_error(&common.iter().map(|key| imps[*key]).collect::<Vec<_>>());
+        report += &format!("- {label}: {mean:+.2} ({error:.2})\n");
+    }
+    report += "\nDifference of each pair on the same tables, which cancels how hard a board is:\n\n";
+    for (i, (a, ia)) in runs.iter().enumerate() {
+        for (b, ib) in &runs[i + 1..] {
+            let (mean, error) = mean_and_error(&common.iter().map(|key| ia[*key] - ib[*key]).collect::<Vec<_>>());
+            let verdict = if error.is_nan() || mean.abs() < 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
+            report += &format!("- {a} minus {b}: {mean:+.2} IMPs a table (standard error {error:.2}), {verdict}\n");
+        }
+    }
+    print!("{report}");
+    if let Some(out) = &options.out {
+        std::fs::write(out, &report).unwrap_or_else(|e| die(format!("{out}: {e}")));
+    }
+}
+
+fn list(options: &Options) {
+    let root = options.words.first().map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| die("no HOME"))).join("bridge-tournaments")
+    });
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+        .unwrap_or_else(|e| die(format!("{}: {e}", root.display())))
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.join("manifest.json").exists())
+        .collect();
+    dirs.sort();
+    println!("| run | label | harness | boards | sides | scored |\n|---|---|---|---|---|---|");
+    for dir in dirs {
+        let manifest = read_manifest(&dir);
+        let scored = if dir.join("report.md").exists() { "report.md" } else { "no" };
+        println!(
+            "| {} | {} | {} | {} | {} | {} |",
+            dir.file_name().unwrap().to_string_lossy(),
+            manifest.label,
+            manifest.harness.as_deref().unwrap_or("?"),
+            manifest.boards.len(),
+            manifest.sides.join(","),
+            scored
+        );
+    }
 }
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let command = args.next().unwrap_or_else(|| die("setup, status or score"));
+    let command = args.next().unwrap_or_else(|| die("setup, status, score, compare or list"));
     let options = Options::parse(args);
     match command.as_str() {
         "setup" => setup(&options),
         "status" => status(&options),
         "score" => score(&options),
-        other => die(format!("no command {other}: setup, status or score")),
+        "compare" => compare(&options),
+        "list" => list(&options),
+        other => die(format!("no command {other}: setup, status, score, compare or list")),
     }
 }

@@ -15,26 +15,36 @@ Ask the user's permission to run `./fetch-play-model.sh` (it downloads the robot
 cargo build --release -p robot --bin text-game --bin tournament
 ```
 
-Keep the run directory outside the repository (`mktemp -d`, or a folder the user names).
+Keep runs outside the repository, in `~/bridge-tournaments/`, one directory for each run named `YYYYMMDD-label` (such as `20261221-haiku-high`). Every tool that runs a tournament (Claude Code, Codex) uses that directory, so that each finds the others' results: `target/release/tournament list` shows the runs and whether they are scored.
 
 ## 2. Set up
 
 ```sh
-target/release/tournament setup RUN --label haiku-high --boards 16 [--advice full|short|none] [--system sayc|sheets|two-over-one]
+target/release/tournament setup ~/bridge-tournaments/20261221-haiku-high --label haiku-high --harness claude-code --boards 16 [--advice full|short|none] [--system sayc|sheets|two-over-one]
 ```
 
-A tournament has a pair of players of one model and setting play against the robots, not against other players, since players cost tokens. On each board the pair plays both sides, North-South at one table and East-West at another (`--sides ns` or `ew` for one), so each board needs four players. `--label` names the players (a model and its settings) and is kept in the table files and the results. `--advice` is an experimental setting: `none` measures the player and not the advice. To compare two labels, give both the same boards (`--offset N` takes later ones) and the same advice. It writes `RUN/prompts/bNNN-side-seat.txt`, one for each player.
+A tournament has a pair of players of one model and setting play against the robots, not against other players, since players cost tokens. On each board the pair plays both sides, North-South at one table and East-West at another (`--sides ns` or `ew` for one), so each board needs four players. `--label` names the players (a model and its settings) and `--harness` the tool that runs them (`claude-code` or `codex`); both are kept in the table files and the results. `--advice` is an experimental setting: `none` measures the player and not the advice. To compare two labels, give both the same boards (`--offset N` takes later ones) and the same advice. It writes `RUN/prompts/bNNN-side-seat.txt`, one for each player.
 
 ## 3. Run the players
 
 Start one player for each prompt file, in the model and at the effort that the label says, in whatever way your harness starts an agent (a sub-agent, a headless run of another CLI), with the file's text as its whole prompt and nothing added. The two players at a table must run at the same time, since each waits for the other; different tables may run in parallel. Never tell a player a seed, and never let one open a table file: they hold every hand. Players should report only what the prompt asks for.
 
-`tournament status RUN` says how many tables are finished. A player that stops early leaves its table unfinished, and an unfinished table is not scored.
+`tournament status RUN` says how many tables are finished and, for each that is not, whose move it is and which prompt file starts that player. A table keeps every move, so a player that was stopped (by a rate limit, say) is restarted by giving a new agent the same prompt again: it looks at the table, sees the play so far and carries on. Do that until every table is finished, and say which could not be.
 
-## 4. Score
+## 4. Score and report
 
 ```sh
 target/release/tournament score RUN
 ```
 
-It prints each table's contract for the players and for the robots, the IMPs, the total with its standard error and the total for each side, and what the bidding and the play cost against best play by everyone, and writes `RUN/results.jsonl`. Report the IMPs with the number of tables and the standard error: a few boards say little. Add what the players reported about the advice or the output that looked wrong; known advice problems are in `ADVICE-BUGS.md`.
+It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, the total with its standard error, the total for each side, and how much more than the robots the players lost in the bidding and in the play. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few boards say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
+
+## 5. Compare players
+
+To compare players (such as one model at three efforts), run steps 2 to 4 once for each, with the same `--boards`, `--offset`, `--advice` and `--system`, then:
+
+```sh
+target/release/tournament compare RUN1 RUN2 RUN3 --out ~/bridge-tournaments/comparison.md
+```
+
+It lists the IMPs of each table side by side and, for each pair, the difference on the tables that every run finished, with its standard error and whether it is clear. Show that to the user as it is. Check that the runs finished the same number of tables.

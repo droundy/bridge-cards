@@ -758,9 +758,13 @@ fn show_table(options: &Options) {
     let limit = Duration::from_secs(options.timeout.unwrap_or(600));
     loop {
         let session = load(file);
-        if options.seat.is_none() && session.actor().is_none() {
+        if options.seat.is_none() {
+            // Whoever has no seat sees only whose move it is, and the result
+            // of a finished hand.
             session.header(false);
-            session.show_over();
+            if session.actor().is_none() {
+                session.show_over();
+            }
             return println!("Status: {}", session.whose_move());
         }
         let me = options.seat_of(&session);
