@@ -8,6 +8,9 @@
 //! file, or one that is cut short, nothing is included, and the model's
 //! player plays as the robot does.
 
+#[path = "src/ai/fitted_play/trumps.rs"]
+mod trumps;
+
 fn main() {
     let source = std::path::Path::new("src/ai/play_model.bin");
     println!("cargo:rerun-if-changed={}", source.display());
@@ -20,7 +23,19 @@ fn main() {
         (|| {
             let length = number(20)?;
             let n = number(24 + length)?;
-            Some(bytes.get(20..28 + length + 4 * n)?.to_vec())
+            let model = bytes.get(20..28 + length + 4 * n)?;
+            // Compact the published v2-big release here so the unused
+            // weights never reach the browser. Its 5,980 entries have
+            // Trumps after the 2,900 base entries and 360 of Later.
+            if &bytes[24..24 + length] == b"v2-big" && n == 391_388 {
+                let weights = bytes[28 + length..28 + length + 4 * n].as_chunks::<4>().0;
+                let compact = trumps::compact(weights, 5980, 2900 + 360, 64);
+                let mut result = bytes[20..24 + length].to_vec();
+                result.extend((compact.len() as u32).to_le_bytes());
+                result.extend_from_slice(compact.as_flattened());
+                return Some(result);
+            }
+            Some(model.to_vec())
         })()
     } else {
         if !bytes.is_empty() {

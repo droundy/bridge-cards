@@ -16,8 +16,9 @@
 //!     --start FILE] [--force]
 //! ```
 //!
-//! The learners that the file lacks take the shapes in turn (see `Shape` in
-//! `robot/src/ai/fitted_play.rs`).  With `--from-scratch` every learner starts
+//! A release with no saved learners seeds them all from its game model.
+//! Without `--shapes`, each learner keeps its starting shape or uses `v2`
+//! when starting from scratch. With `--from-scratch` every learner starts
 //! from nothing, and with `--from-old` every learner starts from the old model,
 //! grown into its shape (the entries of tables the old model lacks start at
 //! 0, so it plays as the old one did until it learns to use them), so that
@@ -40,7 +41,7 @@ struct Options {
     rounds: usize,
     threads: usize,
     learners: usize,
-    shapes: String,
+    shapes: Option<String>,
     from_scratch: bool,
     from_old: bool,
     start: Option<PathBuf>,
@@ -53,7 +54,7 @@ impl Options {
             rounds: 500,
             threads: std::thread::available_parallelism().map_or(4, |n| n.get()),
             learners: 4,
-            shapes: "v2".into(),
+            shapes: None,
             from_scratch: false,
             from_old: false,
             start: None,
@@ -67,7 +68,7 @@ impl Options {
                 "--rounds" => options.rounds = number(value()?)?,
                 "--threads" => options.threads = number(value()?)?,
                 "--learners" => options.learners = number(value()?)?,
-                "--shapes" => options.shapes = value()?,
+                "--shapes" => options.shapes = Some(value()?),
                 "--from-scratch" => options.from_scratch = true,
                 "--from-old" => options.from_old = true,
                 "--start" => {
@@ -119,8 +120,10 @@ fn main() {
         .env("PLAY_SELF_WATCH", dir.join("watch.html"))
         .env("PLAY_SELF_ROUNDS", options.rounds.to_string())
         .env("PLAY_THREADS", options.threads.to_string())
-        .env("PLAY_SELF_LEARNERS", options.learners.to_string())
-        .env("PLAY_SELF_SHAPES", &options.shapes);
+        .env("PLAY_SELF_LEARNERS", options.learners.to_string());
+    if let Some(shapes) = &options.shapes {
+        training.env("PLAY_SELF_SHAPES", shapes);
+    }
     for (name, value) in [
         ("PLAY_SELF_REPORT", "20"),
         ("PLAY_SELF_ROUND_ROBIN", "1"),

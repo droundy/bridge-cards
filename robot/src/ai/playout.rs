@@ -133,9 +133,23 @@ pub(crate) fn one_of_each_run<C>(game: &GameState<C>) -> Cards {
         .hands
         .iter()
         .copied()
-        .chain(game.played.iter().map(|&card| Cards::singleton(card)))
+        .chain(game.current_trick().iter().map(|&card| Cards::singleton(card)))
         .fold(Cards::EMPTY, |all, cards| all + cards);
     game.could_be_played().lowest_of_sequences(all)
+}
+
+#[test]
+fn only_the_current_trick_can_split_a_run() {
+    let mut game = GameState::<()>::new();
+    let cards = |s: &str| s.parse::<Cards>().unwrap();
+    game.hands = [cards("S AQ"), Cards::EMPTY, Cards::EMPTY, Cards::EMPTY].into();
+    game.lead = Some(Seat::East);
+    game.played = cards("S K").collect();
+    assert_eq!(one_of_each_run(&game), cards("S AQ"));
+    // South now leads after the trick containing the king.
+    game.lead = Some(Seat::South);
+    game.played = cards("S K432").collect();
+    assert_eq!(one_of_each_run(&game), cards("S Q"));
 }
 
 /// The index in `runs` (see [`one_of_each_run`]) of the run of `card`: the

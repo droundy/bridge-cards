@@ -97,14 +97,6 @@ pub(crate) struct Network {
     pub(crate) params: Vec<f64>,
 }
 
-/// What a network works out on the way to a candidate's score.
-struct Forward {
-    /// Each layer's sums, and the larger of each and 0.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only fitting reads the sums"))]
-    sums: Vec<Vec<f64>>,
-    active: Vec<Vec<f64>>,
-}
-
 impl Network {
     /// How many parameters a network of these sizes has.
     pub(crate) fn size(entries: usize, layers: &[usize], heads: usize) -> usize {
@@ -313,16 +305,15 @@ impl Network {
         }
     }
 
-    /// The layers' sums and outputs for a candidate with `entries`.
+    /// The layers' outputs for a candidate with `entries`.
     #[cfg(test)]
-    fn forward(&self, entries: &[usize]) -> Forward {
+    fn forward(&self, entries: &[usize]) -> Vec<Vec<f64>> {
         self.forward_with(entries, &[], 0)
     }
 
     /// [`Network::forward`] of `one` entries and `weighted` ones, each
     /// counted its weight times, by `head`.
-    fn forward_with(&self, one: &[usize], weighted: &[(usize, f64)], head: usize) -> Forward {
-        let mut sums: Vec<Vec<f64>> = Vec::with_capacity(self.layers.len());
+    fn forward_with(&self, one: &[usize], weighted: &[(usize, f64)], head: usize) -> Vec<Vec<f64>> {
         let mut active: Vec<Vec<f64>> = Vec::with_capacity(self.layers.len());
         for (layer, &width) in self.layers.iter().enumerate() {
             let biases = self.biases(layer, head);
@@ -341,10 +332,10 @@ impl Network {
                 }
                 Some(before) => before.iter().enumerate().filter(|&(_, &a)| a != 0.0).for_each(|(i, &a)| add(i, a)),
             }
-            active.push(sum.iter().map(|s| s.max(0.0)).collect());
-            sums.push(sum);
+            sum.iter_mut().for_each(|s| *s = s.max(0.0));
+            active.push(sum);
         }
-        Forward { sums, active }
+        active
     }
 
     /// The score of a candidate with `entries`.
@@ -368,7 +359,7 @@ impl Network {
             one.iter().map(|&e| self.params[e]).sum::<f64>() + weighted.iter().map(|&(e, w)| w * self.params[e]).sum::<f64>();
         let forward = self.forward_with(one, weighted, head);
         let outputs = &self.params[self.outputs(head)..];
-        let units: f64 = forward.active.last().map_or(0.0, |last| last.iter().zip(outputs).map(|(a, o)| a * o).sum());
+        let units: f64 = forward.last().map_or(0.0, |last| last.iter().zip(outputs).map(|(a, o)| a * o).sum());
         linear + units
     }
 
@@ -396,16 +387,16 @@ impl Network {
         let Some(&last) = self.layers.last() else { return };
         let forward = self.forward_with(one, weighted, head);
         let outputs = self.outputs(head);
-        for (k, &a) in forward.active[self.layers.len() - 1].iter().enumerate() {
+        for (k, &a) in forward[self.layers.len() - 1].iter().enumerate() {
             gradient[outputs + k] += coefficient * a;
         }
         // How much the score moves with each unit's output of the layer.
         let mut through: Vec<f64> = (0..last).map(|k| coefficient * self.params[outputs + k]).collect();
         for layer in (0..self.layers.len()).rev() {
             let width = self.layers[layer];
-            // And with each unit's sum.
+            // A ReLU's input is positive exactly when its output is.
             let into: Vec<f64> =
-                through.iter().zip(&forward.sums[layer]).map(|(&t, &sum)| if sum > 0.0 { t } else { 0.0 }).collect();
+                through.iter().zip(&forward[layer]).map(|(&t, &output)| if output > 0.0 { t } else { 0.0 }).collect();
             let biases = self.biases(layer, head);
             for (k, &t) in into.iter().enumerate() {
                 gradient[biases + k] += t;
@@ -424,7 +415,7 @@ impl Network {
                 }
             } else {
                 let mut before = vec![0.0; self.layers[layer - 1]];
-                for (unit, (&a, b)) in forward.active[layer - 1].iter().zip(&mut before).enumerate() {
+                for (unit, (&a, b)) in forward[layer - 1].iter().zip(&mut before).enumerate() {
                     for (k, &t) in into.iter().enumerate() {
                         let w = weights + unit * width + k;
                         gradient[w] += t * a;
@@ -453,7 +444,7 @@ impl Network {
     /// `entries`, the first layer first.
     #[cfg(test)]
     pub(crate) fn active_units(&self, entries: &[usize]) -> Vec<Vec<bool>> {
-        self.forward(entries).active.iter().map(|layer| layer.iter().map(|&v| v > 0.0).collect()).collect()
+        self.forward(entries).iter().map(|layer| layer.iter().map(|&v| v > 0.0).collect()).collect()
     }
 
     /// The mean value of the candidate it chooses, over `choices`.
@@ -463,7 +454,7 @@ impl Network {
         total / choices.len() as f64
     }
 
-    /// The parameters, one a line, to be read back with [`Network::read`].
+    /// The parameters, one per line.
     #[cfg(test)]
     pub(crate) fn write(&self, path: &str) {
         let text: String = self.params.iter().map(|w| format!("{w}\n")).collect();
@@ -485,13 +476,6 @@ impl Network {
                 *p *= factor;
             }
         }
-    }
-
-    /// The network of these sizes written to the file `path`.
-    #[cfg(test)]
-    pub(crate) fn read(path: &str, entries: usize, layers: &[usize], heads: usize) -> Network {
-        let text = std::fs::read_to_string(path).unwrap();
-        Network::with_params(entries, layers, heads, text.lines().map(|l| l.parse().unwrap()).collect())
     }
 }
 

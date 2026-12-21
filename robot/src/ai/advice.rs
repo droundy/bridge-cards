@@ -346,14 +346,14 @@ impl Convention {
         }
     }
 
-    /// The bounds that the calls `seat` has made in `game` show.
+    /// The bounds that the known calls in `game` show of the hand at `seat`.
     pub(super) fn shown_by<C>(
         &self,
         game: &crate::GameState<C>,
         seat: crate::Seat,
     ) -> (HandValuation, HandValuation) {
-        let next_bidder = game.dealer + game.bids.len();
-        self.shown_bounds(&game.bids, next_bidder - seat)
+        let bids = game.known_bids();
+        self.shown_bounds(bids, game.dealer + bids.len() - game.hand_called_by(seat))
     }
 
     /// [`Convention::shown_bounds`], found afresh from the meaning of each

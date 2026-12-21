@@ -13,6 +13,7 @@ pub mod contest;
 #[cfg(test)]
 mod model_file;
 mod suit_play;
+mod trumps;
 use super::Convention;
 use crate::{Bid, GameState, Seat, Seated};
 use bridge_deck::{Card, Cards, Suit};
@@ -223,7 +224,7 @@ impl Table {
             Table::FirstLength | Table::SecondLength => PLAYS * 20,
             Table::FirstPoints | Table::SecondPoints => 4 * 4 * 20 * 2,
             Table::History => 4 * PLAYS * 5 * 4,
-            Table::Trumps => PLAYS * 4 * 4 * 4 * 2,
+            Table::Trumps => PLAYS * 65,
             Table::Later => 4 * PLAYS * 3 * 3,
             Table::Later2 | Table::Later3 => 4 * PLAYS * 4 * 4,
             Table::Later3Knots => 4 * PLAYS * 4 * 4 * KNOTS.len(),
@@ -320,13 +321,13 @@ impl Table {
                 ["nobody", "me", "left", "partner", "right"][index / 4 % 5],
                 three(index % 4)
             ),
-            Table::Trumps if index & 1 == 1 => format!("{}, notrump", play(index / 128)),
+            Table::Trumps if index % 65 == 64 => format!("{}, notrump", play(index / 65)),
             Table::Trumps => format!(
                 "{}, trumps: mine {}, in sight {}, hidden {}",
-                play(index / 128),
-                three(index / 32 % 4),
-                three(index / 8 % 4),
-                ["0", "1-2", "3-4", "5+"][index / 2 % 4]
+                play(index / 65),
+                three(index % 65 / 16),
+                three(index % 65 / 4 % 4),
+                ["0", "1-2", "3-4", "5+"][index % 65 % 4]
             ),
             Table::Later => format!(
                 "{}, in sight after: {}, hidden after: {}",
@@ -877,6 +878,18 @@ impl Shape {
         self.tables.iter().any(|t| matches!(t, Table::AboveSplit | Table::BelowSplit | Table::Later3 | Table::Later3Knots | Table::SuitTricks | Table::Run | Table::RunOdds | Table::RunSure | Table::RunPlan))
     }
 
+    /// Accept both current weights and files with the old trump table.
+    fn unpack(&self, values: Vec<f64>) -> Option<Vec<f64>> {
+        if values.len() == self.size() {
+            return Some(values);
+        }
+        let width = self.layers.first().copied().unwrap_or(0);
+        let start = self.tables.iter().position(|&t| t == Table::Trumps)?;
+        let offset = self.tables[..start].iter().map(|t| t.size()).sum();
+        (values.len() == self.size() + trumps::REMOVED * (1 + width))
+            .then(|| trumps::compact(&values, self.entries() + trumps::REMOVED, offset, width))
+    }
+
     /// How many weights a model of this shape has.
     pub(crate) fn size(&self) -> usize {
         Network::size(self.entries(), self.layers, self.heads.count())
@@ -895,6 +908,14 @@ impl Model {
     pub(crate) fn with_params(shape: &'static Shape, params: Vec<f64>) -> Model {
         let network = Network::with_params(shape.entries(), shape.layers, shape.heads.count(), params);
         Model { shape, network }
+    }
+
+    /// A text snapshot, one weight per line.
+    fn snapshot(path: &str, shape: &'static Shape) -> Model {
+        let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let params = text.lines().map(|l| l.trim().parse().unwrap_or_else(|_| panic!("{path}: not a number: {l}"))).collect();
+        let params = shape.unpack(params).unwrap_or_else(|| panic!("{path}: wrong number of weights for {}", shape.name));
+        Model::with_params(shape, params)
     }
 
     /// A model of `shape` that starts by choosing at random (see
@@ -1105,10 +1126,7 @@ impl Shown {
         hidden: Cards,
         lead: Option<super::opening_lead::LeadFact>,
     ) -> Shown {
-        let first = (game.hand_called_by(seat) as usize + 4 - game.dealer as usize) % 4;
-        let bids = game.known_bids();
-        let offset = (bids.len() + 4 - first) % 4;
-        let (mut min, max) = convention.shown_bounds(bids, offset);
+        let (mut min, max) = convention.shown_by(game, seat);
         if let Some(lead) = lead.filter(|lead| lead.leader == seat && lead.shows == super::opening_lead::LeadShows::FourthBest) {
             let suit = lead.card.suit();
             let lower = played.in_suit(suit).filter(|c| c.rank() < lead.card.rank()).count();
@@ -1181,7 +1199,7 @@ pub(crate) struct View {
     /// How many tricks are left, as a number below 6 (see
     /// [`Table::TricksLeft`]).
     tricks: usize,
-    /// How the trumps are split between the hands, as a number below 512
+    /// How the trumps are split between the hands, as a number below 65
     /// (see [`Table::Trumps`]).
     trumps_index: usize,
     lead: Option<Suit>,
@@ -1869,17 +1887,20 @@ impl View {
             6..=8 => 4,
             _ => 5,
         };
-        let trumps_in = |cards: Cards| trump.map_or(0, |trump| cards.in_suit(trump).len());
-        let hidden_trumps = match trumps_in(hidden) {
-            0 => 0,
-            1..=2 => 1,
-            3..=4 => 2,
-            _ => 3,
-        };
-        let trumps_index = ((trumps_in(mine).min(3) * 4 + trumps_in(other).min(3)) * 4 + hidden_trumps) * 2
-            + trump.is_none() as usize;
-        let later: Vec<Seat> = (1..4 - place).map(|n| seat + n).collect();
-        let hidden_later: Vec<Seat> = later.iter().copied().filter(|&s| s != in_sight).collect();
+        let trumps_index = trump.map_or(64, |trump| {
+            let trumps_in = |cards: Cards| cards.in_suit(trump).len();
+            let hidden_trumps = match trumps_in(hidden) {
+                0 => 0,
+                1..=2 => 1,
+                3..=4 => 2,
+                _ => 3,
+            };
+            (trumps_in(mine).min(3) * 4 + trumps_in(other).min(3)) * 4 + hidden_trumps
+        });
+        let later = |s| from_me(s) < 4 - place;
+        let hidden_after = hidden_order.map(later);
+        let hidden_later_void = hidden_order.into_iter().filter(|&s| later(s))
+            .fold(Cards::EMPTY, |void, s| void + shown_out[s]);
         Some(View {
             role,
             place,
@@ -1897,10 +1918,10 @@ impl View {
             contract,
             shown,
             history,
-            other_later: later.contains(&in_sight),
-            hidden_later: !hidden_later.is_empty(),
-            hidden_later_void: hidden_later.iter().fold(Cards::EMPTY, |void, &s| void + shown_out[s]),
-            hidden_after: hidden_order.map(|s| later.contains(&s)),
+            other_later: later(in_sight),
+            hidden_later: hidden_after.contains(&true),
+            hidden_later_void,
+            hidden_after,
             hidden_partner: hidden_order.map(|s| s == seat + 2),
             cannot_hold,
             sizes: std::array::from_fn(|n| hands[seat + n].len()),
@@ -2733,7 +2754,7 @@ impl View {
             Table::FirstPoints => ((role * 4 + place) * 20 + self.shown[0].points_index()) * 2 + honour,
             Table::SecondPoints => ((role * 4 + place) * 20 + self.shown[1].points_index()) * 2 + honour,
             Table::History => ((role * PLAYS + play) * 5 + first) * 4 + rounds,
-            Table::Trumps => play * 4 * 4 * 4 * 2 + self.trumps_index,
+            Table::Trumps => play * 65 + self.trumps_index,
             Table::Later => (role * PLAYS + play) * 9 + later(),
             Table::Later2 => (role * PLAYS + play) * 16 + self.later2(card),
             Table::SuitPlay => (role * PLAYS + play) * 16 + self.suit_play(card),
@@ -3068,7 +3089,10 @@ pub(crate) fn model() -> Option<&'static Model> {
             let n = number(4 + length)?;
             let weights = MODEL.get(8 + length..)?;
             let params: Vec<f64> = weights.as_chunks::<4>().0.iter().map(|w| f32::from_le_bytes(*w) as f64).collect();
-            (n == shape.size() && params.len() == n).then(|| Model::with_params(shape, params))
+            if params.len() != n {
+                return None;
+            }
+            Some(Model::with_params(shape, shape.unpack(params)?))
         })
         .as_ref()
 }
@@ -3094,6 +3118,10 @@ impl super::PlayAI for ModelPlay {
 /// from what the player can see, or for the opening lead, the first of
 /// `likely_opening_leads`.
 pub(crate) fn model_card<C>(model: &Model, game: &GameState<C>, convention: &Convention) -> Card {
+    let legal = game.could_be_played();
+    if legal.len() == 1 {
+        return legal.min().unwrap();
+    }
     match View::new(game, convention) {
         Some(view) => view.best(model),
         None => {
@@ -3102,7 +3130,7 @@ pub(crate) fn model_card<C>(model: &Model, game: &GameState<C>, convention: &Con
                 (Some(auction), Some(leader)) => {
                     likely_opening_leads(&auction, game.hands[leader])[0]
                 }
-                _ => game.could_be_played().min().unwrap(),
+                _ => legal.min().unwrap(),
             }
         }
     }
@@ -3175,14 +3203,34 @@ mod tests {
     }
 
     #[test]
+    fn compact_trumps_preserve_the_scores_of_old_models() {
+        let shape = &V2_BIG;
+        let entries = shape.entries() + trumps::REMOVED;
+        let mut old = Network::new(entries, shape.layers, 4);
+        let mut rng = StdRng::seed_from_u64(7);
+        for weight in &mut old.params {
+            *weight = rng.gen_range(-1.0..1.0);
+        }
+        let new = Model::with_params(shape, shape.unpack(old.params.clone()).unwrap());
+        let start: usize = shape.tables.iter().take_while(|&&t| t != Table::Trumps).map(|t| t.size()).sum();
+        // Include entries on both sides of Trumps to check their offsets too.
+        for play in 0..PLAYS {
+            for holding in 0..65 {
+                let then = start + play * 128 + if holding == 64 { 1 } else { 2 * holding };
+                let now = start + play * 65 + holding;
+                assert_eq!(
+                    old.score(&[0, then, entries - 1]),
+                    new.network.score(&[0, now, shape.entries() - 1])
+                );
+            }
+        }
+    }
+
+    #[test]
     fn each_entry_of_a_table_is_described_its_own_way() {
         for table in [V2_HISTORY.tables, V2_LATER_TRUMPS.tables].concat() {
             let mut seen = std::collections::HashMap::new();
             for index in 0..table.size() {
-                // In notrump the entries of every holding of trumps are one.
-                if table == Table::Trumps && index & 1 == 1 {
-                    continue;
-                }
                 let words = table.describe(index);
                 if let Some(other) = seen.insert(words.clone(), index) {
                     panic!("{table:?} entries {other} and {index} are both {words}");
@@ -5248,12 +5296,13 @@ mod tests {
     ///
     /// With `PLAY_SELF_RESUME` naming a play model file, a run takes up from
     /// it, its rounds numbered on from the file's, with its learners and
-    /// league; learners that the file lacks start from nothing.  With
+    /// league. If it has no learners, all start from the game's model.
+    /// Otherwise additional learners start from nothing. With
     /// `PLAY_SELF_START` naming one instead, the run takes its rounds and
     /// league, and each learner starts from the file's learner of the same
     /// number (taken again in turn if it has fewer, or its game's model if it
-    /// has none), grown into the learner's shape (see [`Model::grown_to`]),
-    /// or from nothing if it cannot be; with `#K` after the file's name,
+    /// has none). Each keeps its shape unless `PLAY_SELF_SHAPES` specifies
+    /// a compatible one (see [`Model::reshaped_to`]). With `#K` after the file's name,
     /// every learner starts from its learner K (from 1), and with `#K,L,...`
     /// the learners start from its learners K, L, ... in turn.  A learner
     /// with no state of Adam (see `make_play_model_file`) starts with steps
@@ -5397,6 +5446,33 @@ mod tests {
         run_self_play(Learning::FreeEnergy);
     }
 
+    /// Never silently discard trained weights when the requested layers
+    /// are too small for them.
+    fn new_learner(source: Option<&Model>, shape: Option<&'static Shape>, seed: u64) -> Model {
+        match (source, shape) {
+            (None, shape) => Model::new(shape.unwrap_or(&V2), seed),
+            (Some(model), None) => model.clone(),
+            (Some(model), Some(shape)) => model.reshaped_to(shape).unwrap_or_else(|| {
+                panic!("cannot reshape {} to {} for self-play", model.shape.name, shape.name)
+            }),
+        }
+    }
+
+    #[test]
+    fn a_learner_keeps_its_starting_shape_and_weights_by_default() {
+        let old = Model::new(&V2_BIG, 1);
+        let learner = new_learner(Some(&old), None, 2);
+        assert_eq!(learner.shape, old.shape);
+        assert_eq!(learner.network.params, old.network.params);
+        assert_eq!(new_learner(None, None, 3).shape, &V2);
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot reshape v2-big to v2")]
+    fn a_learner_refuses_to_lose_its_starting_weights() {
+        new_learner(Some(&Model::new(&V2_BIG, 1)), Some(&V2), 2);
+    }
+
     /// Self-play, as [`self_play`] and [`learn_from_playouts`] say, the
     /// learners learning as `learning` says.
     fn run_self_play(learning: Learning) {
@@ -5507,8 +5583,9 @@ mod tests {
         let test = std::env::var("PLAY_TEST")
             .ok()
             .map(|paths| SHAPES.iter().map(|&shape| (shape.name, read_situations(&paths, shape))).collect::<Vec<_>>());
-        let shapes: Vec<&'static Shape> = var("PLAY_SELF_SHAPES", V2.name)
-            .split(',')
+        let requested = std::env::var("PLAY_SELF_SHAPES").ok();
+        let shapes: Vec<&'static Shape> = requested.iter()
+            .flat_map(|s| s.split(','))
             .map(|name| Shape::named(name.trim()).unwrap_or_else(|| panic!("PLAY_SELF_SHAPES: there is no shape {name}")))
             .collect();
         let mut learners: Vec<Model> = Vec::new();
@@ -5517,10 +5594,14 @@ mod tests {
         let mut snapshots: Vec<(usize, Model)> = Vec::new();
         let mut first_round = 1;
         let mut resumed = false;
+        let mut start = Vec::new();
         if let Ok(path) = std::env::var("PLAY_SELF_RESUME") {
             let file = model_file::ModelFile::read(&path);
             first_round = file.round + 1;
-            resumed = true;
+            resumed = !file.learners.is_empty();
+            if !resumed {
+                start.push(file.best);
+            }
             for learner in file.learners {
                 warmups.push(if learner.adam.is_some() { 0 } else { 20 });
                 adams.push(learner.adam.unwrap_or_else(|| fitting::Adam::new(learner.model.network.params.len())));
@@ -5528,14 +5609,13 @@ mod tests {
             }
             snapshots = file.league;
             println!(
-                "resuming after round {} with {} learners, and past models from rounds {:?}",
+                "resuming after round {} from {}, with past models from rounds {:?}",
                 file.round,
-                learners.len(),
+                if resumed { format!("{} saved learners", learners.len()) } else { "the game's model".into() },
                 snapshots.iter().map(|s| s.0).collect::<Vec<_>>()
             );
         }
         // Or the models of a file, which the learners grow from.
-        let mut start = Vec::new();
         if let Ok(path) = std::env::var("PLAY_SELF_START") {
             // After a `#`, the learners to start from, comma-separated.
             let (path, only) = match path.split_once('#') {
@@ -5554,6 +5634,9 @@ mod tests {
                 file.round
             );
             start = file.learners.into_iter().map(|learner| learner.model).collect();
+            if start.is_empty() {
+                start.push(file.best);
+            }
             if let Some(chosen) = only {
                 start = chosen.iter().map(|&l| start[l - 1].clone()).collect();
                 if chosen.len() == 1 {
@@ -5562,16 +5645,14 @@ mod tests {
                     println!("the learners start from its learners {chosen:?} in turn");
                 }
             }
-            if start.is_empty() {
-                start.push(file.best);
-            }
         }
         // The learners that the file lacks take the shapes in turn.
+        let mut sources = start.iter().cycle();
+        let mut requested = shapes.into_iter().cycle().skip(learners.len());
         while learners.len() < population {
-            let shape = shapes[learners.len() % shapes.len()];
-            let grown = start.get(learners.len() % start.len().max(1)).and_then(|start| start.reshaped_to(shape));
-            warmups.push(if grown.is_some() { 20 } else { 0 });
-            let model = grown.unwrap_or_else(|| Model::new(shape, 11 + learners.len() as u64));
+            let source = sources.next();
+            let model = new_learner(source, requested.next(), 11 + learners.len() as u64);
+            warmups.push(if source.is_some() { 20 } else { 0 });
             adams.push(fitting::Adam::new(model.network.params.len()));
             learners.push(model);
         }
@@ -6431,10 +6512,7 @@ mod tests {
     #[ignore]
     fn make_play_model_file() {
         let shape = shape_of("PLAY_SHAPE");
-        let read = |path: &str| {
-            let network = Network::read(path, shape.entries(), shape.layers, shape.heads.count());
-            Model { shape, network }
-        };
+        let read = |path: &str| Model::snapshot(path, shape);
         let weights = read(&std::env::var("PLAY_WEIGHTS").expect("PLAY_WEIGHTS"));
         let directory = std::env::var("PLAY_SELF_SNAPSHOTS").expect("PLAY_SELF_SNAPSHOTS");
         let mut snapshots: Vec<(usize, Model)> = std::fs::read_dir(&directory)
@@ -6475,7 +6553,7 @@ mod tests {
                 .strip_suffix(".txt")
                 .and_then(|stem| SHAPES.iter().filter(|s| stem.ends_with(&format!("-{}", s.name))).max_by_key(|s| s.name.len()));
             let shape = named.copied().unwrap_or_else(|| shape_of("PLAY_SHAPE"));
-            Model { shape, network: Network::read(path, shape.entries(), shape.layers, shape.heads.count()) }
+            Model::snapshot(path, shape)
         }
     }
 

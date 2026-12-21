@@ -80,15 +80,14 @@ impl ModelFile {
         let mut reader = Reader { bytes: &bytes, at: 8 };
         assert_eq!(&bytes[..8], MAGIC, "{path} is not a play model file");
         let [round, learners, league] = [0; 3].map(|_| reader.number());
-        let best = reader.model(path);
+        let (best, _) = reader.model(path);
         let learners = (0..learners)
             .map(|_| {
-                let model = reader.model(path);
+                let (model, n) = reader.model(path);
                 let steps = reader.number();
-                let n = model.network.params.len();
                 let adam = (steps > 0).then(|| {
-                    let first = reader.floats(n);
-                    Adam::from_parts(first, reader.floats(n), steps)
+                    let mut moments = || model.shape.unpack(reader.floats(n)).unwrap();
+                    Adam::from_parts(moments(), moments(), steps)
                 });
                 Learner { model, adam }
             })
@@ -96,7 +95,7 @@ impl ModelFile {
         let league = (0..league)
             .map(|_| {
                 let past = reader.number();
-                (past, reader.model(path))
+                (past, reader.model(path).0)
             })
             .collect();
         ModelFile { round, best, learners, league }
@@ -110,15 +109,15 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    /// A model: the name of its shape, and its weights.
-    fn model(&mut self, path: &str) -> Model {
+    /// A model and its weight count on disk, also used for Adam's moments.
+    fn model(&mut self, path: &str) -> (Model, usize) {
         let length = self.number();
         let name = std::str::from_utf8(&self.bytes[self.at..self.at + length]).unwrap();
         self.at += length;
         let shape = Shape::named(name).unwrap_or_else(|| panic!("{path} has a model of the unknown shape {name}"));
         let n = self.number();
-        assert_eq!(n, shape.size(), "{path} has a model of {name} with the wrong number of weights");
-        Model::with_params(shape, self.floats(n))
+        let params = shape.unpack(self.floats(n)).unwrap_or_else(|| panic!("{path}: wrong number of weights for {name}"));
+        (Model::with_params(shape, params), n)
     }
 
     fn number(&mut self) -> usize {
