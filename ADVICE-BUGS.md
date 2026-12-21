@@ -69,3 +69,14 @@ These came from AI players' reports and have not been looked at.
 - Seed 3325132160, SAYC. After S 1H, W pass, N 2NT (Jacoby), a player's 4D,
   meant as a splinter, was described as "Judgement 6+ diamonds", so partner read
   it as a diamond suit.
+- The "Every bid" table gave different chances for the same contract in two
+  lines: 3NT 68% in the suggestion and 98% in the penalty double (several
+  players, several auctions), and 4S 49% against 94%.
+- Advice wording "since you have forced to game" is garbled (several players).
+- A 2NT rebid was described as "balanced 18-19" for a 2-3-3-5 hand.
+- A 4H preempt was suggested with 11 high card points and eight hearts.
+- A Stayman answer of 2S was suggested while the 2D row said "at most 3
+  spades".
+- Michaels 2D is described as "Both majors Forcing", though a partner passed it.
+- More unfinished "needs." rows: "Gerber", "Raise" and "Game", as well as the
+  "Judgement" ones, in many positions.
