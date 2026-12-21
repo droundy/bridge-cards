@@ -363,14 +363,27 @@ fn whole_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
     whole_questions_to(record, question, |ours, fit| WHOLE.column(ours, fit).0.len());
 }
 
-/// [`whole_questions`] to 13 tricks, for the lines of slams.
+/// [`whole_questions`] beyond the whole count's lines, to 13 tricks: the
+/// questions that the bidder answers by the count for slams (12 and 13
+/// tricks at a suit, 10 to 13 at notrump).  The lines of slams are fitted to
+/// those alone, since a width shared with the levels below would place them
+/// to suit those levels too.
 fn slam_questions(record: &Record, question: &mut dyn FnMut(Key, bool)) {
+    let beyond_whole = |key: &Key| {
+        let (ours, fit) = key.column();
+        usize::from(key.level) >= WHOLE.column(ours, fit).0.len()
+    };
     // A slam of ours that the quick losers forbid is given no chance, so its
     // lines are fitted to the rest.
     for me in SEATS {
         let (mine, partner) = (record.hands[me].values(), record.hands[me + 2].values());
         let spare = STRAINS.map(|strain| 13 - super::losers::quick_losers(&mine, &partner, strain));
-        whole_questions_for(record, me, question, |_, _| LEVELS, |ours, s, level| !ours || level + FEWEST_TRICKS <= spare[s]);
+        let mut asked = |key: Key, made: bool| {
+            if beyond_whole(&key) {
+                question(key, made);
+            }
+        };
+        whole_questions_for(record, me, &mut asked, |_, _| LEVELS, |ours, s, level| !ours || level + FEWEST_TRICKS <= spare[s]);
     }
 }
 
@@ -737,3 +750,5 @@ pub(crate) fn fit_counted(
 pub(crate) fn whole_curve(ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
     curve(&WHOLE, Play::DoubleDummy, ours, fit, tricks, count)
 }
+
+

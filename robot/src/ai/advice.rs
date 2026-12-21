@@ -1049,8 +1049,10 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
 /// likely high-card points, the count and the threshold that the chance
 /// comes from (in response to partner's judged bid, the count alone, over
 /// the hands that partner bids it with), the contract that passing leaves, and the
-/// parts of the count without which the hand would call otherwise.  For a
-/// pass, how often the contract that passing leaves makes.
+/// parts of the count without which the hand would call otherwise.  For the
+/// ask for aces or key cards, how often the contract placed after the answer
+/// makes, and what it gains.  For a pass, how often the contract that
+/// passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool) -> Option<Text> {
     let weighed = situation.weigh(hand);
     let pass = &weighed[0];
@@ -1086,6 +1088,26 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     } else {
         "about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
     };
+    // The ask is no contract: what it is worth is the contract placed after
+    // each answer, against the hands of partner's that give it.
+    if let (true, Some((scheme, trumps))) = (call == compete::asking::ASK, situation.asking()) {
+        let asks = Text::from(format!("asks for {} in {} ({}); placed after the answer, the contract makes about", compete::asking::scheme_cards(scheme), trumps.name(), scheme.name())) + percent(w.chance) + "," + gain;
+        if !full {
+            return Some(asks);
+        }
+        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in five of")
+            + trumps
+            + ", or six or seven of it or of notrump";
+        return Some(
+            partner_holds(situation, hand, call)
+                + compete::asking::ASK
+                + asks
+                + format!(", counting {} IMPs against going down, where", situation.caution())
+                + theirs
+                + "."
+                + placed,
+        );
+    }
     if !full {
         return Some(Text::from("makes about") + percent(w.chance) + "," + gain);
     }
@@ -1768,19 +1790,31 @@ fn advice_on_an_invitation_says_the_rule() {
 }
 
 #[test]
+fn advice_says_what_the_ask_is_worth() {
+    // Sheets deal 304: North has agreed spades with South and asks.
+    let bids: Vec<Bid> = "1C P 1S P 1N P 3N P 4S P".split_whitespace().map(|c| super::datagen::parse_call(c).unwrap()).collect();
+    let text = advice_text(Convention::sheets(), &bids, "S A9532 H 3 D AK5 C A1054");
+    assert!(text.contains("Suggested: 4NT"), "{text}");
+    assert!(text.contains("4NT asks for key cards in spades (Key-card Blackwood 1430); placed after the answer, the contract makes about"), "{text}");
+    assert!(text.contains("After each answer you would place the contract"), "{text}");
+    assert!(!text.contains("for 4NT, whose threshold"), "{text}");
+}
+
+#[test]
 fn advice_names_what_the_count_for_slams_takes_off() {
     use crate::Bid::*;
     use bridge_deck::Suit::*;
     // A game, where a slam would be bid but for the suits that neither hand
     // controls (on average over partner's hands, since partner may hold the
     // aces).
-    let game = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S KQT3 H 8 D AQJ987 C K2");
-    assert!(game.contains("Suggested: 3NT"), "{game}");
-    assert!(game.contains("Without suits that neither of you controls (−1⅞) you would bid 6♦ instead."), "{game}");
-    // A slam that short suits make, where notrump would be bid without them.
+    let game = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S 32 H AJT6 D AK C K9832");
+    assert!(game.contains("Suggested: 4♥"), "{game}");
+    assert!(game.contains("Without suits that neither of you controls (−1⅛) you would bid 6♥ instead."), "{game}");
+    // A slam that short suits make, where without them the judgement would
+    // rather defend their 2♠.
     let slam = advice_text(Convention::sayc(), &[Suit(1, Hearts), Suit(2, Spades)], "S KQJ2 H 2 D AKQJ87 C K3");
     assert!(slam.contains("Suggested: 6♦"), "{slam}");
-    assert!(slam.contains("Without your short suits (+4½) you would bid 6NT instead."), "{slam}");
+    assert!(slam.contains("Without your short suits (+4½) you would pass instead."), "{slam}");
 }
 
 #[test]
@@ -1791,7 +1825,7 @@ fn advice_says_what_a_call_relies_on_partner_for() {
     // With no clubs opposite, there would be no slam.
     let slam = text(&[Suit(1, Hearts), Suit(2, Spades)], "S A H 95 D AJ86 C AKQJ94");
     assert!(slam.contains("Partner probably holds about 12 high card points and 2 clubs, though they haven't promised any clubs."), "{slam}");
-    assert!(slam.contains("for 6♣, whose threshold is 31:"), "{slam}");
+    assert!(slam.contains("for 6♣, whose threshold is 32:"), "{slam}");
     // Neither points nor spades promised, and only without both would the
     // game be a clear loss.
     let game = text(&[Suit(3, Diamonds)], "S AKQJ32 H AJ D 8 C AQ74");
@@ -1844,3 +1878,4 @@ fn bounds_on_controls_and_key_cards_have_words() {
     assert_eq!(1, misses.len());
     assert_eq!("the ace of hearts", format_as!(UTF8, misses.into_iter().next().unwrap().text()).into_string());
 }
+

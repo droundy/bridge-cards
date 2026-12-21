@@ -42,7 +42,7 @@ mod losers;
 pub(crate) mod people;
 mod sheet;
 
-pub(crate) use losers::fewest_quick_losers;
+pub(crate) use losers::{fewest_quick_losers, quick_losers};
 
 pub use sheet::{Sheet, SheetBody};
 
@@ -443,36 +443,39 @@ const WHOLE: Table = Table {
     notrump: [([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60), ([14.7, 16.5, 18.3, 20.1, 22.0, 23.8], 2.60)],
 };
 
-/// The lines (4 to 13 tricks) and widths of the count for slams
-/// ([`SLAM_WEIGHTS`]), fitted as [`WHOLE`]'s are, but to every number of
-/// tricks, with nothing shown of partner's short suits, and to deals solved
+/// The lines and widths of the count for slams ([`SLAM_WEIGHTS`]), fitted
+/// as [`WHOLE`]'s are, but to the tricks beyond WHOLE's lines (12 and 13 at
+/// a suit, 10 to 13 at notrump), the only ones that the bidder reads by this
+/// count, with nothing shown of partner's short suits, and to deals solved
 /// double dummy from before the opening lead (`bid-data --resolve`), since a
 /// slam should count on good defence: after the robot's lead, a quarter to
 /// two fifths of the slams that make would fail against the best one.  They
 /// are fitted to the 60,000 training deals of the 80,000 published ones
 /// ([`best_lead_records`](crate::ai::datagen)), leaving out our slams that
 /// have more quick losers than they can spare, which are given no chance
-/// whatever the count (`fit_slam_lines` prints them).  The bidder reads only
-/// 12 and 13 tricks at a suit and 10 to 13 at notrump; the lines far below,
-/// with 10 trumps, are poorly placed by few deals.
+/// whatever the count (`fit_slam_lines` prints them).  The lines below those
+/// are WHOLE's, carried on, where the fit starts; nothing reads them.  A
+/// width fitted with the lower levels too, as these once were, was narrower
+/// and put the 13-trick lines at a suit about ½ point lower than the deals
+/// with slams in reach say (`slam_lines_against_the_redeals`).
 const SLAM: Table<10, 10> = Table {
     suit: [
         [
-            ([13.6, 16.6, 19.5, 22.4, 25.2, 27.9, 30.6, 33.3, 36.1, 39.1], 3.16),
-            ([9.7, 12.5, 15.3, 18.1, 20.9, 23.7, 26.5, 29.4, 32.4, 35.4], 3.02),
-            ([6.0, 8.9, 12.0, 15.1, 18.1, 21.0, 24.1, 27.2, 30.6, 34.0], 3.11),
-            ([1.6, 5.1, 8.8, 12.2, 15.7, 19.0, 22.3, 25.6, 29.0, 32.7], 3.44),
-            ([-3.1, 1.1, 5.2, 9.5, 13.4, 17.1, 20.9, 24.4, 28.2, 32.1], 4.00),
+            ([15.7, 18.3, 20.8, 23.3, 25.7, 28.2, 30.6, 32.9, 36.8, 40.0], 3.64),
+            ([13.1, 15.5, 17.9, 20.2, 22.6, 25.0, 27.4, 29.8, 33.0, 36.2], 3.69),
+            ([10.1, 12.7, 15.4, 18.0, 20.5, 23.0, 25.6, 28.3, 31.0, 34.5], 3.70),
+            ([6.8, 9.8, 13.1, 16.0, 18.9, 21.7, 24.6, 27.4, 29.2, 32.9], 4.09),
+            ([3.3, 7.2, 10.8, 14.5, 17.7, 20.8, 24.0, 27.2, 28.2, 32.2], 4.30),
         ],
         [
-            ([15.1, 17.6, 20.1, 22.5, 24.8, 27.2, 29.5, 31.8, 34.1, 36.9], 2.61),
-            ([11.2, 13.5, 15.9, 18.2, 20.5, 22.8, 25.2, 27.6, 30.1, 33.0], 2.34),
-            ([7.6, 10.2, 12.9, 15.5, 18.0, 20.6, 23.2, 25.9, 28.9, 32.2], 2.68),
-            ([2.5, 5.6, 8.9, 12.0, 15.1, 18.0, 20.9, 23.9, 27.2, 31.0], 3.19),
-            ([-2.4, 1.6, 5.4, 9.3, 12.8, 16.1, 19.6, 23.0, 26.8, 31.1], 3.78),
+            ([14.2, 16.8, 19.2, 21.6, 24.0, 26.4, 28.8, 31.0, 34.6, 37.5], 2.91),
+            ([10.4, 12.7, 15.1, 17.4, 19.7, 22.1, 24.4, 26.8, 30.7, 33.8], 2.90),
+            ([6.8, 9.5, 12.1, 14.8, 17.3, 19.8, 22.4, 25.0, 29.4, 33.0], 3.19),
+            ([2.0, 5.1, 8.4, 11.4, 14.4, 17.3, 20.1, 23.0, 27.6, 31.7], 3.64),
+            ([-2.7, 1.2, 5.0, 8.9, 12.2, 15.5, 18.9, 22.2, 27.0, 31.4], 4.00),
         ],
     ],
-    notrump: [([12.6, 14.6, 16.7, 18.9, 21.1, 23.3, 25.4, 27.6, 29.6, 32.1], 2.86), ([15.6, 17.5, 19.3, 21.2, 23.2, 25.1, 26.9, 28.7, 30.7, 33.2], 2.49)],
+    notrump: [([14.7, 16.5, 18.3, 20.1, 22.0, 23.8, 25.3, 27.4, 29.5, 31.9], 2.65), ([14.7, 16.5, 18.3, 20.1, 22.0, 23.8, 26.8, 28.6, 30.4, 32.9], 2.29)],
 };
 
 /// The most tricks a contract up to game needs in `strain`: 11 in a minor,
@@ -520,11 +523,12 @@ pub fn slam_threshold(play: Play, ours: bool, fit: Option<usize>, tricks: usize)
     rounded_line(&SLAM, play, ours, fit, tricks)
 }
 
-/// The chance of `tricks` tricks by the count for slams, `count`: the
-/// [`chance_by_offset`] of the count less the contract's [`slam_threshold`],
-/// as [`chance_at`] is by the count up to game.
+/// The chance of `tricks` tricks by the count for slams, `count`: the normal
+/// curve of the count less the contract's line in [`SLAM`], over its width,
+/// as fitted.  The sheet reads the same line to the whole point
+/// ([`slam_threshold`]) with its one width.
 pub fn slam_chance_at(play: Play, ours: bool, fit: Option<usize>, tricks: usize, count: f64) -> Option<f64> {
-    Some(chance_by_offset(count - f64::from(slam_threshold(play, ours, fit, tricks)?)))
+    curve(&SLAM, play, ours, fit, tricks, count)
 }
 
 /// The width, in points, of the sheet's one row of chances: about the width
@@ -580,7 +584,7 @@ pub fn chance_by_offset(offset: f64) -> f64 {
 }
 
 /// The normal curve of the count less the contract's line, over its width.
-fn curve(table: &Table, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
+fn curve<const S: usize, const N: usize>(table: &Table<S, N>, play: Play, ours: bool, fit: Option<usize>, tricks: usize, points: f64) -> Option<f64> {
     let (line, width, real) = line(table, ours, fit, tricks)?;
     let line = if play == Play::Real { line + real } else { line };
     Some(normal((points - line) / width))
