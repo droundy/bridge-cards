@@ -38,8 +38,9 @@ Seed 1155134864, SAYC. North holds `S KQT  H AJ5  D AT9862  C 2`; the auction is
 S pass, W pass, N 1D, E pass, S 3D, W pass, and North to call. In "Every bid",
 the "Other" row reads "5♦ Game: needs." with nothing after it.
 
-Four agents also saw "Judgement: needs." with no threshold, in the "Every bid"
-rows for 6NT, 7NT and X, in other positions. These seem to be calls that the
+Six agents also saw "Judgement: needs." (and "Gerber: needs.") with no threshold,
+in the "Every bid" rows for 5-level bids, 6NT, 7NT, X and Gerber, in other
+positions. These seem to be calls that the
 judgement weighs and nothing else describes.
 
 Where to look: `comparison` in `robot/src/ai/advice.rs` ends with
