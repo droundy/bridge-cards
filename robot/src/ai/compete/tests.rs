@@ -56,6 +56,32 @@ fn cue_bid_partner_deals_respect_the_return_cue() {
 }
 
 #[test]
+fn a_minor_cue_requires_preferring_the_suit_game_to_notrump() {
+    let table = BiddingSystem::Sheets.convention();
+    let hand = Hand::from("S AK4 H AQ3 D Q32 C KJ32".parse::<Cards>().unwrap());
+    let history = calls("1C P 2C P");
+    let cue = table.refine2(Bid::Suit(4, Suit::Hearts), &history).unwrap();
+    assert!(cue.fits(&hand));
+
+    let situation = table.situation(&history).unwrap();
+    let game = Bid::Suit(5, Suit::Clubs);
+    let notrump = Bid::NT(3);
+    let dealt = situation.partners(hand.cards);
+    let partners: Vec<_> = dealt.iter().map(Opposite::Dealt).collect();
+    let weighed = situation.weigh_calls(
+        &[game, notrump],
+        Weighing::Placing { prune: true },
+        &hand,
+        &partners,
+        None,
+        &mut Worked::default(),
+    );
+    let score = |call| weighed.iter().find(|w| w.call == call).unwrap().score;
+    assert!(score(game) > 0.0 && score(notrump) > score(game));
+    assert!(!situation.worth_cueing(&hand, Suit::Clubs));
+}
+
+#[test]
 fn it_weighs_passing_against_our_suits_up_to_game() {
     let table = BiddingSystem::Sayc.convention();
     // Partner opened 1H and the opponent on the right overcalled 2S; we hold

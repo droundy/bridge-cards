@@ -222,6 +222,7 @@ mod tests {
         for system in BiddingSystem::ALL {
             let booklet = html(system);
             assert!(booklet.contains("<h3>Cue bids</h3>"), "{}", system.name());
+            assert!(booklet.contains("A cue with a minor fit promises at least eight trumps"), "{}", system.name());
             let cue = row(booklet, "Cue bid");
             assert!(
                 cue.contains("2NT") && cue.contains("first-round control"),

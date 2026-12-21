@@ -128,6 +128,13 @@ pub(super) fn described(
                 && !entry.is_cue_pass()
                 && entry.matches(&bids)
             {
+                // The explanation shows how the same control exchange
+                // works in a minor without repeating all its paths.
+                if entry.is_cue()
+                    && super::super::cue::starting_fit(history).is_some_and(super::super::cue::is_minor)
+                {
+                    continue;
+                }
                 found.push((i, bid));
             }
         }

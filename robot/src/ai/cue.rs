@@ -1,23 +1,68 @@
-//! First-round control bids after uncontested raises of a one-major opening.
+//! First-round control bids after uncontested raises of a suit opening.
 
+use super::datagen::game_in;
 use super::{Auctions, Convention, Explanation, Forcing};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use display_as::{format_as, HTML};
 use wording::Text;
 
-const MAJORS: [Suit; 2] = [Suit::Hearts, Suit::Spades];
 const CUE: &str = "Cue bid";
 const RETURN: &str = "Return cue";
 const SLAM: &str = "Slam after a cue bid";
 const PASS: &str = "Pass after the cue auction";
 const SLAM_INTEREST: u8 = 16;
 
-fn cue_start(trumps: Suit, jacoby: bool) -> String {
-    let raise = if jacoby {
-        "2N".to_owned()
-    } else {
-        format!("[23]{trumps:?}")
+pub(super) fn is_minor(suit: Suit) -> bool {
+    matches!(suit, Suit::Clubs | Suit::Diamonds)
+}
+
+/// How this system raises a minor.
+#[derive(Clone, Copy)]
+pub(super) enum MinorRaises {
+    Natural,
+    Inverted,
+}
+
+#[derive(Clone, Copy)]
+enum Raise {
+    Natural,
+    Inverted,
+    Jacoby,
+}
+
+impl Raise {
+    /// Fewest trumps opener needs once the raise's minimum is known.
+    fn opener_trumps(self, trumps: Suit) -> u8 {
+        match (self, trumps) {
+            (Raise::Natural, Suit::Clubs) => 3, // The raise promises five.
+            (_, Suit::Clubs | Suit::Diamonds) => 4, // The raise promises four.
+            _ => 0, // A one-major opening and raise have already shown a fit.
+        }
+    }
+}
+
+fn starts(minors: MinorRaises) -> [(Suit, Raise); 6] {
+    use Suit::*;
+    let minor = match minors {
+        MinorRaises::Natural => Raise::Natural,
+        MinorRaises::Inverted => Raise::Inverted,
+    };
+    [
+        (Clubs, minor),
+        (Diamonds, minor),
+        (Hearts, Raise::Natural),
+        (Hearts, Raise::Jacoby),
+        (Spades, Raise::Natural),
+        (Spades, Raise::Jacoby),
+    ]
+}
+
+fn cue_start(trumps: Suit, raise: Raise) -> String {
+    let raise = match raise {
+        Raise::Jacoby => "2N".to_owned(),
+        Raise::Natural => format!("[23]{trumps:?}"),
+        Raise::Inverted => format!("2{trumps:?}"),
     };
     format!("^(P )*1{trumps:?} P {raise} P")
 }
@@ -28,19 +73,30 @@ fn cue_start(trumps: Suit, jacoby: bool) -> String {
 fn calls(trumps: Suit, jacoby: bool) -> [(Bid, Suit); 3] {
     use Suit::*;
     let level = if jacoby { 3 } else { 4 };
-    if trumps == Hearts && !jacoby {
-        [
+    match trumps {
+        Clubs => [
+            (Bid::Suit(4, Diamonds), Diamonds),
+            (Bid::Suit(4, Hearts), Hearts),
+            (Bid::Suit(4, Spades), Spades),
+        ],
+        Diamonds => [
+            (Bid::Suit(4, Clubs), Clubs),
+            (Bid::Suit(4, Hearts), Hearts),
+            (Bid::Suit(4, Spades), Spades),
+        ],
+        Hearts if !jacoby => [
             (Bid::Suit(3, Spades), Spades),
             (Bid::Suit(4, Clubs), Clubs),
             (Bid::Suit(4, Diamonds), Diamonds),
-        ]
-    } else {
-        let side = if trumps == Hearts { Spades } else { Hearts };
-        [
-            (Bid::Suit(level, Clubs), Clubs),
-            (Bid::Suit(level, Diamonds), Diamonds),
-            (Bid::Suit(level, side), side),
-        ]
+        ],
+        Hearts | Spades => {
+            let side = if trumps == Hearts { Spades } else { Hearts };
+            [
+                (Bid::Suit(level, Clubs), Clubs),
+                (Bid::Suit(level, Diamonds), Diamonds),
+                (Bid::Suit(level, side), side),
+            ]
+        }
     }
 }
 
@@ -124,12 +180,12 @@ impl Exchange {
     }
 }
 
-/// An undoubled single or limit raise, with the raise the last call.
+/// An undoubled single or limit raise of a major, with the raise the last call.
 pub(super) fn natural_raise(bids: &[Bid]) -> Option<Suit> {
     let [leading @ .., Bid::Suit(1, trumps), Bid::Pass, Bid::Suit(2 | 3, raised)] = bids else {
         return None;
     };
-    (trumps == raised && MAJORS.contains(trumps) && leading.iter().all(|&b| b == Bid::Pass))
+    (trumps == raised && !is_minor(*trumps) && leading.iter().all(|&b| b == Bid::Pass))
         .then_some(*trumps)
 }
 
@@ -142,9 +198,8 @@ fn start(history: &[Bid]) -> Option<(Exchange, &[Bid])> {
         return None;
     };
     let jacoby = *raise == Bid::NT(2);
-    (MAJORS.contains(trumps)
-        && (jacoby || matches!(raise, Bid::Suit(2 | 3, suit) if suit == trumps)))
-    .then(|| (Exchange::new(*trumps, jacoby), rest))
+    ((jacoby && !is_minor(*trumps)) || matches!(raise, Bid::Suit(2 | 3, suit) if suit == trumps))
+        .then(|| (Exchange::new(*trumps, jacoby), rest))
 }
 
 /// The suit to evaluate before opener starts the exchange.
@@ -176,7 +231,7 @@ pub(super) fn active(table: &Convention, history: &[Bid]) -> Option<Exchange> {
 
 /// Each possible prefix of the exchange, excluding the auction before the
 /// first cue. There are only three controls, each of which can be bid once.
-fn replies(trumps: Suit, jacoby: bool) -> Vec<(String, Exchange)> {
+fn replies(trumps: Suit, raise: Raise) -> Vec<(String, Exchange)> {
     fn extend(prefix: &str, state: Exchange, out: &mut Vec<(String, Exchange)>) {
         for index in state.next..3 {
             let call = super::bids_string(&[state.calls[index].0]);
@@ -188,8 +243,8 @@ fn replies(trumps: Suit, jacoby: bool) -> Vec<(String, Exchange)> {
     }
     let mut out = Vec::new();
     extend(
-        &cue_start(trumps, jacoby),
-        Exchange::new(trumps, jacoby),
+        &cue_start(trumps, raise),
+        Exchange::new(trumps, matches!(raise, Raise::Jacoby)),
         &mut out,
     );
     out
@@ -214,14 +269,16 @@ impl Convention {
         matches!(self, Convention::Simple { the_name: PASS, .. })
     }
 
-    /// The natural slam in the agreed major comes before the sign-off.
-    pub(super) fn add_judged_cue_slams(&mut self, ask: Option<super::compete::asking::Scheme>) {
-        let auctions = MAJORS.into_iter().flat_map(|trumps| {
-            [false, true].into_iter().flat_map(move |jacoby| {
-                replies(trumps, jacoby)
-                    .into_iter()
-                    .map(move |(prefix, _)| format!("{prefix} 6{trumps:?}$"))
-            })
+    /// The slam in the agreed suit comes before the sign-off.
+    pub(super) fn add_judged_cue_slams(
+        &mut self,
+        ask: Option<super::compete::asking::Scheme>,
+        minors: MinorRaises,
+    ) {
+        let auctions = starts(minors).into_iter().flat_map(|(trumps, raise)| {
+            replies(trumps, raise)
+                .into_iter()
+                .map(move |(prefix, _)| format!("{prefix} 6{trumps:?}$"))
         });
         self.add(Convention::Judged {
             the_name: SLAM,
@@ -232,12 +289,12 @@ impl Convention {
         });
     }
 
-    /// Opener shows the cheapest first-round control below four of trumps.
+    /// Opener shows the cheapest first-round control below game in trumps.
     /// Over Jacoby 2NT a direct return to game is available with any hand.
-    pub(super) fn add_cue_bids(&mut self, asks: bool) {
+    pub(super) fn add_cue_bids(&mut self, asks: bool, minors: MinorRaises) {
         let mut explanation = vec![
             Text::from(format!(
-                "After an uncontested major raise, opener can cue with {SLAM_INTEREST}+ suit \
+                "After an uncontested raise, opener can cue with {SLAM_INTEREST}+ suit \
              high card points in trumps, a game worth bidding and a plausible slam if partner \
              covers the missing controls. Cues show an ace or a void. Over Jacoby 2NT they \
              start at the three level. Over natural raises they start at the four level, with"
@@ -248,7 +305,7 @@ impl Convention {
         ];
         let mut reply = Text::from(
             "A return cue covers partner's skipped suits and shows its own suit. Skipping \
-             denies control. Signing off in four of the major denies a lone unshown control \
+             denies control. Signing off in game denies a lone unshown control \
              that can still be cued. Either hand can bid slam when every side control is \
              accounted for. Partner passes the sign-off or slam.",
         );
@@ -257,41 +314,58 @@ impl Convention {
                  aces or key cards with 4NT.";
         }
         explanation.push(reply);
+        explanation.push(
+            Text::from(
+                "A cue with a minor fit promises at least eight trumps. Compare five of \
+                 the minor with 3NT first. After",
+            ) + Bid::Suit(1, Suit::Clubs)
+                + "–"
+                + Bid::Suit(2, Suit::Clubs)
+                + ","
+                + Bid::Suit(4, Suit::Diamonds)
+                + "shows control and"
+                + Bid::Suit(5, Suit::Clubs)
+                + "signs off.",
+        );
         self.explain(Explanation::new("Cue bids", explanation));
 
-        for trumps in MAJORS {
-            for jacoby in [false, true] {
-                let state = Exchange::new(trumps, jacoby);
-                for (index, &(call, _)) in state.calls.iter().enumerate() {
-                    let (min, max) = state.cue_bounds(index);
-                    self.add_control_cue(
-                        CUE,
-                        &cue_start(trumps, jacoby),
-                        call,
-                        min.with_shcp_in(trumps, SLAM_INTEREST),
-                        max,
-                    );
-                }
-                for (prefix, _) in replies(trumps, jacoby) {
-                    self.add(Convention::Simple {
-                        the_name: PASS,
-                        auctions: Auctions::new([format!("{prefix} [46]{trumps:?} P P$")]).unwrap(),
-                        the_description: format_as!(HTML, ""),
-                        max: HandValuation::MAX,
-                        min: HandValuation::MIN,
-                        forcing: Forcing::Passable,
-                    });
-                }
+        for (trumps, raise) in starts(minors) {
+            let jacoby = matches!(raise, Raise::Jacoby);
+            let state = Exchange::new(trumps, jacoby);
+            for (index, &(call, _)) in state.calls.iter().enumerate() {
+                let (mut min, max) = state.cue_bounds(index);
+                min.length[trumps] = raise.opener_trumps(trumps);
+                self.add_control_cue(
+                    CUE,
+                    &cue_start(trumps, raise),
+                    call,
+                    min.with_shcp_in(trumps, SLAM_INTEREST),
+                    max,
+                );
             }
-            self.add(Convention::Simple {
-                the_name: "Game after Jacoby 2NT",
-                auctions: Auctions::new([format!("{} 4{trumps:?}$", cue_start(trumps, true))])
-                    .unwrap(),
-                the_description: format_as!(HTML, "To play"),
-                max: HandValuation::MAX,
-                min: HandValuation::MIN,
-                forcing: Forcing::Passable,
-            });
+            let game = game_in(Some(trumps)).level().unwrap();
+            for (prefix, _) in replies(trumps, raise) {
+                self.add(Convention::Simple {
+                    the_name: PASS,
+                    auctions: Auctions::new([format!("{prefix} [{game}6]{trumps:?} P P$")])
+                        .unwrap(),
+                    the_description: format_as!(HTML, ""),
+                    max: HandValuation::MAX,
+                    min: HandValuation::MIN,
+                    forcing: Forcing::Passable,
+                });
+            }
+            if jacoby {
+                self.add(Convention::Simple {
+                    the_name: "Game after Jacoby 2NT",
+                    auctions: Auctions::new([format!("{} 4{trumps:?}$", cue_start(trumps, raise))])
+                        .unwrap(),
+                    the_description: format_as!(HTML, "To play"),
+                    max: HandValuation::MAX,
+                    min: HandValuation::MIN,
+                    forcing: Forcing::Passable,
+                });
+            }
         }
     }
 
@@ -315,23 +389,22 @@ impl Convention {
     }
 
     /// Return cues and sign-offs, after the judgement can ask or bid slam.
-    pub(super) fn add_cue_replies(&mut self) {
-        for trumps in MAJORS {
-            for jacoby in [false, true] {
-                for (prefix, state) in replies(trumps, jacoby) {
-                    for index in state.next..3 {
-                        let (min, max) = state.cue_bounds(index);
-                        self.add_control_cue(RETURN, &prefix, state.calls[index].0, min, max);
-                    }
-                    self.add(Convention::Simple {
-                        the_name: "Sign-off after a cue bid",
-                        auctions: Auctions::new([format!("{prefix} 4{trumps:?}$")]).unwrap(),
-                        the_description: format_as!(HTML, "To play"),
-                        max: state.signoff_max(),
-                        min: HandValuation::MIN,
-                        forcing: Forcing::Passable,
-                    });
+    pub(super) fn add_cue_replies(&mut self, minors: MinorRaises) {
+        for (trumps, raise) in starts(minors) {
+            let game = game_in(Some(trumps)).level().unwrap();
+            for (prefix, state) in replies(trumps, raise) {
+                for index in state.next..3 {
+                    let (min, max) = state.cue_bounds(index);
+                    self.add_control_cue(RETURN, &prefix, state.calls[index].0, min, max);
                 }
+                self.add(Convention::Simple {
+                    the_name: "Sign-off after a cue bid",
+                    auctions: Auctions::new([format!("{prefix} {game}{trumps:?}$")]).unwrap(),
+                    the_description: format_as!(HTML, "To play"),
+                    max: state.signoff_max(),
+                    min: HandValuation::MIN,
+                    forcing: Forcing::Passable,
+                });
             }
         }
     }
@@ -343,6 +416,67 @@ mod tests {
     use super::{Convention, CUE};
     use crate::Bid::*;
     use bridge_deck::{Cards, Suit::*};
+
+    #[test]
+    fn cue_bids_after_minor_raises_show_a_fit_and_sign_off_in_five() {
+        for system in BiddingSystem::ALL {
+            let table = system.convention();
+            for (trumps, side, cards) in [
+                (Clubs, Diamonds, "S A32 H A32 C AKQJ432"),
+                (Diamonds, Clubs, "S A32 H A32 D AKQJ432"),
+            ] {
+                let raise = [Suit(1, trumps), Pass, Suit(2, trumps), Pass];
+                let opener = Hand::from(cards.parse::<Cards>().unwrap());
+                assert_eq!(
+                    table.bid_for(&[], &opener),
+                    Suit(1, trumps),
+                    "{}",
+                    system.name()
+                );
+                let cue = Suit(4, side);
+                assert_eq!(
+                    table.bid_for(&raise, &opener),
+                    cue,
+                    "{} {trumps:?}",
+                    system.name()
+                );
+                assert_eq!(
+                    table.matcher(&raise).bid_for(&opener),
+                    cue,
+                    "{} {trumps:?}",
+                    system.name()
+                );
+
+                let (min, _) = table.refine2(cue, &raise).unwrap().bounds();
+                let (support, _) = table.refine(&raise[..3]).unwrap().bounds();
+                assert_eq!(min.length[trumps] + support.length[trumps], 8);
+                assert_eq!(min.first_round_control[side], 1);
+                if system != BiddingSystem::Sheets {
+                    let limit = [Suit(1, trumps), Pass, Suit(3, trumps), Pass];
+                    assert!(table.refine2(cue, &limit).unwrap().is_cue());
+                }
+
+                let first = [raise.as_slice(), &[cue, Pass]].concat();
+                let returned = [first.as_slice(), &[Suit(4, Hearts), Pass]].concat();
+                let (min, _) = table.refine2(Suit(4, Hearts), &first).unwrap().bounds();
+                assert_eq!(min.first_round_control[Hearts], 1);
+                let (_, max) = table.refine2(Suit(5, trumps), &returned).unwrap().bounds();
+                assert_eq!(max.first_round_control[Spades], 0);
+                let situation = table.situation(&returned).unwrap();
+                assert_eq!(situation.asking().unwrap().1, trumps);
+                assert_eq!(situation.cue_signoff(), Some(Suit(5, trumps)));
+            }
+        }
+    }
+
+    #[test]
+    fn cue_bids_leave_the_weak_inverted_raise_alone() {
+        let sheets = BiddingSystem::Sheets.convention();
+        let raise = [Suit(1, Clubs), Pass, Suit(3, Clubs), Pass];
+        assert!(!sheets
+            .refine2(Suit(4, Diamonds), &raise)
+            .is_some_and(|bid| bid.is_cue()));
+    }
 
     #[test]
     fn cue_bids_require_an_uncontested_fit_and_show_skipped_controls() {

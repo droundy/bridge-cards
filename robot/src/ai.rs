@@ -3354,12 +3354,13 @@ impl Convention {
         // In a cue auction, asking and bidding slam come before the
         // sign-off. The general judgement comes last.
         let mut sheets = sheets.most_forcing_then_highest();
-        sheets.add_cue_bids(ask.is_some());
+        let minors = cue::MinorRaises::Inverted;
+        sheets.add_cue_bids(ask.is_some(), minors);
         if ask.is_some() {
             sheets.add_judged_ask(ask);
         }
-        sheets.add_judged_cue_slams(ask);
-        sheets.add_cue_replies();
+        sheets.add_judged_cue_slams(ask, minors);
+        sheets.add_cue_replies(minors);
         sheets.add_judged_bids(ask);
         sheets
     }

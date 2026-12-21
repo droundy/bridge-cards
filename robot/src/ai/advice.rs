@@ -1646,6 +1646,26 @@ fn advice_explains_cue_bids_in_every_system() {
 }
 
 #[test]
+fn advice_explains_a_minor_cue_and_signoff() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::{Clubs, Diamonds, Hearts};
+
+    let raise = [Suit(1, Clubs), Pass, Suit(2, Clubs), Pass];
+    let return_cue = [raise.as_slice(), &[Suit(4, Diamonds), Pass, Suit(4, Hearts), Pass]].concat();
+    for system in super::BiddingSystem::ALL {
+        let table = system.convention();
+        let opener = "S A32 H A32 C AKQJ432".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&raise, opener)).into_string();
+        assert!(text.contains("Suggested: 4♦ Cue bid"), "{}: {text}", system.name());
+
+        let no_spades = "S K32 H K32 C AKQJ432".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&return_cue, no_spades)).into_string();
+        assert!(text.contains("Suggested: 5♣ Sign-off after a cue bid"), "{}: {text}", system.name());
+        assert!(text.contains("no first-round control of spades"), "{}: {text}", system.name());
+    }
+}
+
+#[test]
 fn advice_on_a_rebid_after_one_notrump() {
     use crate::Bid::*;
     use bridge_deck::Suit::Hearts;

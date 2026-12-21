@@ -519,7 +519,7 @@ impl Situation {
             _ => None,
         };
         let rivals: Vec<Bid> = match (ask, cue) {
-            (_, Some(cue)) => vec![Bid::Suit(4, cue.trumps)],
+            (_, Some(cue)) => vec![game_in(Some(cue.trumps))],
             (Some(_), None) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
             (None, _) => Vec::new(),
         };
@@ -577,19 +577,28 @@ impl Situation {
 
     /// The game that either partner compares with asking or bidding slam.
     pub(crate) fn cue_signoff(&self) -> Option<Bid> {
-        self.cue.map(|cue| Bid::Suit(4, cue.trumps))
+        self.cue.map(|cue| game_in(Some(cue.trumps)))
     }
 
     /// A cue commits us to game. Then see whether slam makes often enough
     /// if partner holds every side control that our hand lacks.
     pub(super) fn worth_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
-        let game = Bid::Suit(4, trumps);
+        let game = game_in(Some(trumps));
         let dealt = self.partners(hand.cards);
         if !self.forced {
             let partners: Vec<_> = dealt.iter().map(Opposite::Dealt).collect();
-            if !self.weigh_calls(
-                &[game], Weighing::Placing { prune: true }, hand, &partners, None, &mut Worked::default(),
-            ).iter().any(|w| w.call == game && w.score > 0.0) {
+            // Above 3NT there is no way to return to it. Explore a minor
+            // slam only when committing to the suit game is worthwhile.
+            let notrump = game_in(None);
+            let games = [game, notrump];
+            let games = if super::cue::is_minor(trumps) { &games[..] } else { &games[..1] };
+            let weighed = self.weigh_calls(
+                games, Weighing::Placing { prune: true }, hand, &partners, None, &mut Worked::default(),
+            );
+            let Some(suit_game) = weighed.iter().find(|w| w.call == game && w.score > 0.0) else {
+                return false;
+            };
+            if weighed.iter().any(|w| w.call == notrump && w.score > suit_game.score) {
                 return false;
             }
         }
