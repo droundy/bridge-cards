@@ -75,6 +75,27 @@ fn cue_bid_partner_deals_respect_the_return_cue() {
 }
 
 #[test]
+fn cue_bid_partner_deals_keep_the_controls_when_the_calls_cannot_be_dealt() {
+    let table = BiddingSystem::Sheets.convention();
+    // With 32 points here, opener's 1♥ cannot be dealt.
+    let hand = Hand::from("S AKQJ H AKQ2 D AKQ C A2".parse::<Cards>().unwrap());
+    let situation = table.situation(&calls("1H P 2N P 3C P")).unwrap();
+    let partners = situation.partners(hand.cards);
+    assert!(!partners.is_empty());
+    assert!(partners.iter().all(|p| p.first_round_control[Suit::Clubs] == 1));
+    assert!(partners.iter().any(|p| p.hcp > 0));
+}
+
+#[test]
+fn over_jacoby_a_cue_needs_only_slam_to_beat_game() {
+    let table = BiddingSystem::Sheets.convention();
+    let jacoby = table.situation(&calls("1H P 2N P")).unwrap();
+    assert!(!jacoby.what_cueing_needs().contains("game to be worth bidding"));
+    let natural = table.situation(&calls("1S P 2S P")).unwrap();
+    assert!(natural.what_cueing_needs().contains("game to be worth bidding"));
+}
+
+#[test]
 fn a_minor_cue_requires_preferring_the_suit_game_to_notrump() {
     let table = BiddingSystem::Sheets.convention();
     let hand = Hand::from("S AK4 H AQ3 D Q32 C KJ32".parse::<Cards>().unwrap());

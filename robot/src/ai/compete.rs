@@ -206,6 +206,10 @@ pub struct Situation {
     /// Partner's hands dealt from the cards that each hand asked about so
     /// far does not hold ([`Situation::partners`]).
     dealt: Mutex<HashMap<Cards, Arc<Vec<HandValuation>>>>,
+    /// Whether each hand asked about so far would start a cue auction in
+    /// each agreed suit ([`Situation::worth_cueing`]), which deals partner's
+    /// hands again for the controls.
+    cueing: Mutex<HashMap<(Cards, Suit), bool>>,
     /// The invitation that a raise makes ([`Situation::invitation`]), found
     /// once, as it depends on the situation alone.
     invitation: OnceLock<Option<Invitation>>,
@@ -490,6 +494,17 @@ pub(crate) fn in_ask(table: &Convention, history: &[Bid]) -> bool {
     shaped && (answering(table, history).is_some() || placing(table, history).is_some() || captained(table, history))
 }
 
+/// What a hand needs before a cue bid starts a cue auction
+/// ([`Situation::worth_cueing`]): where partner has forced to game, as over
+/// Jacoby 2NT, only that slam beat game.
+pub(crate) fn cueing_needs(forced: bool) -> &'static str {
+    if forced {
+        "slam to beat game if partner covers the missing controls"
+    } else {
+        "game to be worth bidding and slam to beat game if partner covers the missing controls"
+    }
+}
+
 impl Situation {
     /// The situation after `history`, as `table` reads it, if the judgement
     /// weighs it ([`standing`]), weighing passing and those of `calls` that
@@ -542,7 +557,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), ask, cue, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), cueing: Mutex::default(), invitation: OnceLock::new(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -583,6 +598,26 @@ impl Situation {
     /// A cue commits us to game. Start only if we would choose slam over
     /// game after learning that partner covers every missing side control.
     pub(super) fn worth_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
+        if let Some(&worth) = self.cueing.lock().unwrap().get(&(hand.cards, trumps)) {
+            return worth;
+        }
+        let worth = self.work_out_cueing(hand, trumps);
+        let mut remembered = self.cueing.lock().unwrap();
+        if remembered.len() >= REMEMBERED {
+            remembered.clear();
+        }
+        remembered.insert((hand.cards, trumps), worth);
+        worth
+    }
+
+    /// What [`Situation::worth_cueing`] asks of a hand, in words
+    /// ([`cueing_needs`]).
+    pub(crate) fn what_cueing_needs(&self) -> &'static str {
+        cueing_needs(self.forced)
+    }
+
+    /// [`Situation::worth_cueing`], worked out.
+    fn work_out_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
         let game = game_in(Some(trumps));
         let dealt = self.partners(hand.cards);
         if !self.forced {
@@ -844,9 +879,6 @@ impl Situation {
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        if partners.is_empty() {
-            return vec![Weighed::new(Bid::Pass, self.standing)];
-        }
         let controls = self.cue.is_none_or(|cue| cue.covers_unshown(mine));
         let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied()
             .filter(|&call| controls || !is_slam(call)).collect();
@@ -1231,8 +1263,9 @@ impl Situation {
     /// ([`deal_three`]), so that partner's hands never hold the seat's cards.
     /// After [`DEALT`] × [`ATTEMPTS`] tries it keeps however many fit; if none
     /// do, the calls are as good as impossible with the seat's hand, and
-    /// partner's hands are dealt to fit partner's calls alone, or if that
-    /// cannot be done either, at random.
+    /// partner's hands are dealt to fit partner's calls alone, then in a cue
+    /// auction to fit only the side controls that partner has shown and
+    /// denied, and at last at random, so that there are always some.
     ///
     /// In response to partner's judged bid, only those of these hands with
     /// which the judgement makes that bid ([`Situation::choose`]) are kept,
@@ -1257,7 +1290,19 @@ impl Situation {
             bounds = [partner, &any, &any];
             partners = deal(bounds);
         }
-        if partners.is_empty() && self.cue.is_none() {
+        // In a cue auction the controls that partner has shown and denied
+        // matter most to the slam, so they are kept as long as they can be.
+        let controls = self.cue.map(|_| {
+            let (mut min, mut max) = any;
+            min.first_round_control = partner.0.first_round_control;
+            max.first_round_control = partner.1.first_round_control;
+            (min, max)
+        });
+        if let (true, Some(controls)) = (partners.is_empty(), &controls) {
+            bounds = [controls, &any, &any];
+            partners = deal(bounds);
+        }
+        if partners.is_empty() {
             bounds = [&any; 3];
             partners = deal(bounds);
         }

@@ -295,8 +295,8 @@ impl Convention {
         let mut explanation = vec![
             Text::from(format!(
                 "After an uncontested raise, cue with {SLAM_INTEREST}+ suit high card points \
-             in trumps and a game worth bidding. Six of trumps must beat game if partner \
-             covers the missing controls. Cues show an ace or a void. Cue at three over \
+             in trumps and, over a natural raise, a game worth bidding. Six of trumps must \
+             beat game if partner covers the missing controls. Cues show an ace or a void. Cue at three over \
              Jacoby 2NT or at four over a natural raise, with"
             )) + Bid::Suit(3, Suit::Spades)
                 + "below four of"

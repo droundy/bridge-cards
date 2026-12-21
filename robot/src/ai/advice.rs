@@ -186,7 +186,9 @@ impl Convention {
                 *bids.last_mut().unwrap() = bid;
                 let meaning = self.refine(&bids)?;
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
-                Some(Candidate::new(bid, meaning, &hand, rank))
+                Some(Candidate::new(bid, meaning, &hand, rank, || {
+                    self.situation(history).map_or(compete::cueing_needs(false), |s| s.what_cueing_needs())
+                }))
             })
             .collect();
         // The bid the robot would make, so that the advice never disagrees
@@ -475,11 +477,14 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>) -> Self {
+    /// `cueing` says what the judgement asks of a hand before a cue bid
+    /// ([`compete::cueing_needs`]), for a cue that
+    /// the hand fits but the judgement would not make.
+    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>, cueing: impl FnOnce() -> &'static str) -> Self {
         let (min, _) = meaning.bounds();
         let (misses, distance) = closest_misses(&meaning, hand);
         let (misses, distance) = if rank.is_none() && meaning.is_cue() && distance == 0 {
-            (Text::from("game to be worth bidding and slam to beat game if partner covers the missing controls"), 1)
+            (Text::from(cueing()), 1)
         } else {
             (and(misses.into_iter().map(Miss::text)), distance)
         };
