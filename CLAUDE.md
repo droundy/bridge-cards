@@ -163,6 +163,8 @@ The test `sayc_has_no_holes` checks that in seeded auctions no robot passes a fo
 A table's `GameState.system` (`BiddingSystem`, serialized so the robot tab sees it) picks which set the robots bid by and the bid descriptions explain; it starts as SAYC (`BiddingSystem::default`), and players change it with `Action::SetSystem` before the first bid.
 The ignored test `dump_auctions` writes seeded auctions to diff a change to the conventions against the old ones.
 The same conventions power the bid descriptions shown to humans (`bid_convention`, `bid_understood2`) and the bidding advice (`GameState::bidding_advice`, `robot/src/ai/advice.rs`), which puts each bound and shape rule into words with `wording` and suggests the bid the robot would make, found with the same `Convention::first_fit` that `ConventionalBid` bids by, so it never disagrees with the robot.
+It says whether a judged bid beats passing and never by how many IMPs, since a player cannot use the numbers, and lists passing as its own "Pass:" line.
+The judgement is not a convention that a player knows by name, so `JUDGEMENT` calls have no name in the advice or the hover text, except an invitation (`Situation::invitation_by`, "Invites 3NT", with what partner needs) and a penalty double.
 Its "Possible contracts" view (`advice/contracts.rs`) weighs what the contract rules say a partnership needs, such as 25 points for 3NT, against partner's shown range, and says what each bid would tell partner.
 Everything the advice knows about the other hands is in `Shown`, the place for a better estimate later.
 
@@ -173,7 +175,7 @@ There is a chapter for each kind of opening bid and a page for each stage of the
 A page is a table with a `Row` for the calls that mean the same and show the same hand, and auctions that differ only in their suits are written once with letters, as in "1X – 1Y – 2Y" (`Slot`, `write`, `written`, `merged`).
 The hands are put into words by the advice's `describe`.
 The contract rules' invitations are shown among the responses only.
-What cannot be said of one bid at a time is said by the table itself: `Convention::explain` gives a table an `Explanation` (a title and paragraphs), such as `rules::explanation()`, which words the contract rules from the constants they bid by, and the booklet's last section prints `Convention::explanations()`. abridge serves it at `/booklet/{system}` (the slugs are `BiddingSystem::slug`), written on the first request and kept, and the player's page links to it.
+What cannot be said of one bid at a time is said by the table itself: `Convention::explain` gives a table an `Explanation` (a title and paragraphs), such as `rules::explanation()`, which words the contract rules from the constants they bid by, and the booklet prints `Convention::explanations()`, then a section on the judgement's invitations (`invites`: what partner needs to go on from 1NT–2NT and from a raise to 2M). abridge serves it at `/booklet/{system}` (the slugs are `BiddingSystem::slug`), written on the first request and kept, and the player's page links to it.
 To look at one, `BOOKLET_DIR=$PWD/target/booklets cargo test -p robot --release write_booklets -- --ignored` writes all three.
 
 **Card play** is by the play model that self-play learned (`ModelPlay` in `robot/src/ai/fitted_play.rs`), which scores each card it could play from what its player can see and plays the highest, without searching; its opening lead is the first of `likely_opening_leads`.
