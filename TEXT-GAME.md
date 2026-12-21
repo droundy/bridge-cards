@@ -1,6 +1,6 @@
 # Playing text-game (for AI players)
 
-`text-game` is a bridge game against robots whose output is the web page's HTML snippets. Your job is to play and report anything wrong in the **bidding advice, bid meanings (tooltips) or the robots' play**: advice that contradicts your hand, a tooltip that contradicts its bid, an illegal move, a crash.
+`text-game` is a bridge game against robots. The advice is the web page's HTML snippet, and the rest (auction, hands, play) is plain text. Your job is to play and report anything wrong in the **bidding advice, bid meanings (tooltips) or the robots' play**: advice that contradicts your hand, a tooltip that contradicts its bid, an illegal move, a crash.
 
 Build: `cargo build --release -p robot --bin text-game` → `target/release/text-game`.
 
@@ -20,15 +20,16 @@ text-game show t.json --seat north --wait        # blocks until it is north's mo
 text-game act  t.json --seat north 1H            # prints the new view (add --after N, from the status line, to be safe to retry)
 ```
 
-`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots), `none` (robots only: `new` plays the whole hand, and `show t.json` with no `--seat` shows it; `text-game --humans none --hands 20` does it without a file) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `<div class="status">`: `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Keep to your own seat: the table file holds every hand, and so does the seed in the header, so this is on trust. Keep tables outside the repository (say `/tmp/t.json`); `act` also leaves a `.lock` file beside it.
+`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots), `none` (robots only: `new` plays the whole hand, and `show t.json` with no `--seat` shows it; `text-game --humans none --hands 20` does it without a file) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `Status:` and `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Keep to your own seat: the table file holds every hand, and so does the seed in the header, so this is on trust. Keep tables outside the repository (say `/tmp/t.json`); `act` also leaves a `.lock` file beside it.
 
 ## Reading the output
 
-- `<div class="advice">`: the robot's advice for your call. `Suggested:` is what it would bid, and it explains each bid by the points formula.
-- `<div class="bidboard">`: one `<button>` per legal call; `<span class="tooltip">` inside is what that call means.
-- The auction table's `tooltip` spans say what each call so far shows.
-- `<div class="hand" id="north">` etc.: a suit is a span with class `spades`, `hearts`, `diamonds` or `clubs`; cards with class `playable` are the ones you may play. Dummy's hand appears once the opening lead is made.
-- `<div class="history">` lists the tricks so far; `<div class="error">` is a refused move or a robot fault.
+- `Auction`: rows of four calls from the dealer, then a line for each call that has a meaning: what that call shows (the page's tooltip).
+- `<div class="advice">` (HTML): the robot's advice for your call. `Suggested:` is what it would bid, and it explains each bid by the points formula.
+- `Legal calls:` and `Legal cards from N's hand:` are everything you may type, so never try a move to see whether it is legal.
+- A hand is `S AK83 H J874 D - C 973` (spades first, `-` for none). In play you see your own hand and dummy's, which appears once the opening lead is made; the others show a count of cards.
+- `Trick N: N QD, E 2D, S 4D, W AD; W won` lists a trick from its leader, and `This trick:` the cards played to the trick now.
+- `Status:` ends every output; `Error:` is a refused move or a robot fault.
 
 ## Reproducing
 

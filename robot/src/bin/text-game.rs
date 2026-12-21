@@ -1,7 +1,8 @@
-//! Plays bridge in a terminal against robots, printing everything as the
-//! HTML snippets that the web page is made of, so that a tester (a person
-//! or an AI) exercises the real bidding advice, the bid meanings (the
-//! tooltips) and the contract play, not a re-implementation of them.
+//! Plays bridge in a terminal against robots, so that a tester (a person or
+//! an AI) exercises the real bidding advice, the bid meanings (the page's
+//! tooltips) and the contract play, not a re-implementation of them.  The
+//! advice is printed as the HTML snippet that the web page is made of; the
+//! rest (auction, hands, tricks, legal calls and cards) is compact text.
 //!
 //! ```text
 //! text-game [play] [--seed N] [--hands N] [--system SYSTEM] [--seat SEAT]
@@ -32,13 +33,10 @@
 //! Each deal is that of a seed (`robot::datagen::deal`; random unless
 //! `--seed` is given), which the header names, so that a hand that shows a
 //! bug can be played again.
-use bridge_deck::{Card, Suit};
+use bridge_deck::{Card, Cards, Suit};
 use display_as::{format_as, DisplayAs, HTML};
 use robot::knowledge::score_times;
-use robot::{
-    datagen, Action, AuctionTable, Bid, BiddingSystem, BridgeAi, GameState, PlayerName, Seat,
-    TrickCards,
-};
+use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, GameState, PlayerName, Seat};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
@@ -46,6 +44,61 @@ use std::time::{Duration, Instant};
 /// `thing` as the HTML snippet that the web page would send.
 fn html<T: DisplayAs<HTML>>(thing: T) -> String {
     format_as!(HTML, "" thing).into_string()
+}
+
+/// `html` as the plain text that a reader sees: tags gone, the tags of blocks
+/// and table cells as spaces, and runs of spaces as one.
+fn plain(html: &str) -> String {
+    let mut text = String::new();
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        text.push_str(&rest[..open]);
+        let close = rest[open..].find('>').map_or(rest.len(), |close| open + close + 1);
+        let name = rest[open + 1..close].trim_start_matches('/').split([' ', '/', '>']).next().unwrap_or("");
+        if ["p", "br", "div", "tr", "td", "th", "li", "ul", "table", "summary", "details"].contains(&name) {
+            text.push(' ');
+        }
+        rest = &rest[close..];
+    }
+    text.push_str(rest);
+    let text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#x27;", "'");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A call as it is typed: `P`, `X`, `XX`, `1C`, `3NT`.
+fn bid_text(bid: Bid) -> String {
+    match bid {
+        Bid::Pass => "P".to_string(),
+        Bid::Double => "X".to_string(),
+        Bid::Redouble => "XX".to_string(),
+        Bid::Suit(level, suit) => format!("{level}{}", suit.latin()),
+        Bid::NT(level) => format!("{level}NT"),
+    }
+}
+
+/// A card as it is typed: rank then suit, as in `AS`, `TH`, `4C`.
+fn card_text(card: Card) -> String {
+    format!("{}{}", card.rankchar(), card.suit().latin())
+}
+
+/// The cards, highest suit and rank first.
+fn sorted(cards: Cards) -> Vec<Card> {
+    let mut cards: Vec<Card> = cards.collect();
+    cards.sort_by_key(|card| std::cmp::Reverse((card.suit(), card.rank())));
+    cards
+}
+
+/// A hand by suits, spades first: `S AK83 H J874 D - C 973`.
+fn cards_text(cards: Cards) -> String {
+    let suits: Vec<String> = Suit::ALL
+        .iter()
+        .rev()
+        .map(|&suit| {
+            let ranks: String = sorted(cards.in_suit(suit)).iter().map(|card| card.rankchar()).collect();
+            format!("{} {}", suit.latin(), if ranks.is_empty() { "-" } else { &ranks })
+        })
+        .collect();
+    suits.join(" ")
 }
 
 fn parse_suit(c: char) -> Option<Suit> {
@@ -203,37 +256,6 @@ impl Session {
         self.table.moves.push(action.clone());
     }
 
-    /// [`Session::record`], and says what was done.
-    fn make(&mut self, action: &Action) {
-        self.record(action);
-        match action {
-            Action::Bid(seat, bid) => {
-                println!("<div class=\"call\">{} bids {}</div>", seat.name(), html(*bid));
-                if self.game.bidder().is_none() {
-                    self.show_contract();
-                }
-            }
-            Action::Play(seat, card) => {
-                println!("<div class=\"play\">{} plays {}</div>", seat.name(), html(*card));
-            }
-            _ => {}
-        }
-    }
-
-    /// Says who is declarer when the auction ends.
-    fn show_contract(&self) {
-        if let (Some(declarer), Some(dummy), Some(lead)) =
-            (self.game.find_declarer(), self.game.dummy(), self.game.lead)
-        {
-            println!(
-                "<div class=\"contract\">Declarer {}, dummy {}, {} leads.</div>",
-                declarer.name(),
-                dummy.name(),
-                lead.name()
-            );
-        }
-    }
-
     /// Lets the robots make every move up to the first that a person has to
     /// make, or to the end of the hand.
     fn advance(&mut self) {
@@ -246,7 +268,7 @@ impl Session {
                 Action::Bid(_, bid) if self.game.bid_is_legal(seat, bid) => Action::Bid(seat, bid),
                 Action::Play(playing, card) if legal.contains(card) => Action::Play(playing, card),
                 other => {
-                    println!("<div class=\"error\">{} chose the illegal {other:?}</div>", seat.name());
+                    println!("Error: {} chose the illegal {other:?}", seat.name());
                     if self.game.bidder().is_some() {
                         Action::Bid(seat, Bid::Pass)
                     } else {
@@ -254,7 +276,7 @@ impl Session {
                     }
                 }
             };
-            self.make(&action);
+            self.record(&action);
         }
     }
 
@@ -279,7 +301,7 @@ impl Session {
             if self.game.bid_is_legal(me, bid) {
                 Ok(Action::Bid(me, bid))
             } else {
-                Err(format!("{} is not legal now", html(bid)))
+                Err(format!("{} is not legal now", bid_text(bid)))
             }
         } else {
             let card = parse_card(text).ok_or("Not a card: try AS, TH, 10H, 4C")?;
@@ -287,7 +309,7 @@ impl Session {
             if self.game.playable_cards(playing, me).playable.contains(card) {
                 Ok(Action::Play(playing, card))
             } else {
-                Err(format!("{} cannot be played now", html(card)))
+                Err(format!("{} cannot be played now", card_text(card)))
             }
         }
     }
@@ -315,7 +337,7 @@ impl Session {
 
     fn header(&self) {
         println!(
-            "<h2>Deal {}: dealer {}, bidding system {}</h2>",
+            "Deal {}: dealer {}, bidding system {}",
             self.table.seed,
             self.game.dealer.name(),
             self.table.system.name()
@@ -330,8 +352,8 @@ impl Session {
 
     /// What `me` sees of a hand in progress.
     fn view(&self, me: Seat) {
-        println!("<div class=\"auction\">{}</div>", html(AuctionTable(&self.game)));
         if self.game.bidder().is_some() {
+            show_auction(&self.game);
             show_bidding(&self.game, me);
         } else {
             show_play(&self.game, me);
@@ -345,97 +367,96 @@ impl Session {
         } else {
             self.view(me);
         }
-        println!("<div class=\"status\">{}</div>", self.status(me));
+        println!("Status: {}", self.status(me));
     }
 }
 
-/// The auction, the hand of `me` and, when it is `me`'s call, the advice
-/// and the calls that may be made.
+/// The auction as rows of four calls under the seats' letters, then what
+/// each call that has a meaning means (the page's tooltips), as plain text.
+fn show_auction(game: &GameState<()>) {
+    println!("Auction, dealer {}:", game.dealer.name());
+    let row = |cells: Vec<String>| println!("{}", cells.iter().map(|c| format!("{c:<5}")).collect::<String>().trim_end());
+    row((0..4).map(|i| (game.dealer + i).name().to_string()).collect());
+    for calls in game.bids.chunks(4) {
+        row(calls.iter().map(|&bid| bid_text(bid)).collect());
+    }
+    for (i, &bid) in game.bids.iter().enumerate() {
+        if let Some(meaning) = game.bid_convention(&game.bids[..=i]) {
+            println!("{} {}: {}", (game.dealer + i).name(), bid_text(bid), plain(&html(meaning)));
+        }
+    }
+}
+
+/// The hand of `me` and, when it is `me`'s call, the advice (as the page
+/// shows it) and the calls that may be made.
 fn show_bidding(game: &GameState<()>, me: Seat) {
-    println!(
-        "<div class=\"hand\" id=\"{}\">{} (you): {}</div>",
-        me.long_name(),
-        me.name(),
-        html(game.playable_cards(me, me))
-    );
+    println!("Your hand ({}): {}", me.name(), cards_text(game.hands[me]));
     if game.bidder() != Some(me) {
         return;
     }
     if let Some(advice) = game.bidding_advice(me) {
         println!("<div class=\"advice\">{}</div>", html(advice));
     }
-    println!("<div class=\"bidboard\">");
-    for bid in all_calls() {
-        if !game.bid_is_legal(me, bid) {
-            continue;
-        }
-        let tooltip = game
-            .bid_convention2(bid, &game.bids)
-            .map(|meaning| format!(r#"<span class="tooltip">{}</span>"#, html(meaning)));
-        println!(
-            r#"<button {} class="{}">{}{}</button>"#,
-            html(Action::Bid(me, bid)),
-            if game.bid_understood2(bid, &game.bids) { "hastooltip" } else { "" },
-            html(bid),
-            tooltip.unwrap_or_default()
-        );
-    }
-    println!("</div>");
+    let legal: Vec<String> = all_calls()
+        .into_iter()
+        .filter(|&bid| game.bid_is_legal(me, bid))
+        .map(bid_text)
+        .collect();
+    println!("Legal calls: {}", legal.join(" "));
 }
 
-/// The hands as the player's page shows them to `me`, the trick and the
-/// tricks so far.
+/// The contract, the hands that `me` can see, the tricks so far and, when it
+/// is `me`'s move, the cards that may be played.
 fn show_play(game: &GameState<()>, me: Seat) {
+    let calls: Vec<String> = game.bids.iter().map(|&bid| bid_text(bid)).collect();
+    println!("Auction from {}: {}", game.dealer.name(), calls.join(" "));
+    if let (Some(declarer), Some(dummy)) = (game.find_declarer(), game.dummy()) {
+        println!("Declarer {}, dummy {}. Tricks: NS {}, EW {}.", declarer.name(), dummy.name(), game.ns_tricks, game.ew_tricks);
+    }
     for seat in DISPLAY_ORDER {
-        println!(
-            r#"<div class="hand" id="{}">{}: {}</div>"#,
-            seat.long_name(),
-            seat.name(),
-            html(game.playable_cards(seat, me))
-        );
+        let label = if seat == me { " (you)" } else if Some(seat) == game.dummy() { " (dummy)" } else { "" };
+        if game.hand_visible_to(seat, me) {
+            println!("{}{label}: {}", seat.name(), cards_text(game.hands[seat]));
+        } else {
+            println!("{}{label}: {} cards", seat.name(), game.hands[seat].len());
+        }
     }
-    if game.lead.is_some() {
-        println!("<div class=\"table\">{}</div>", html(TrickCards(game)));
-    }
-    println!(
-        "<div class=\"tricks\">NS: {}<br/>EW: {}<br/></div>",
-        game.ns_tricks, game.ew_tricks
-    );
     show_history(game);
+    let current = game.current_trick();
+    match game.lead {
+        Some(lead) if !current.is_empty() => {
+            let cards: Vec<String> = current.iter().enumerate().map(|(i, &card)| format!("{} {}", (lead + i).name(), card_text(card))).collect();
+            println!("This trick: {}", cards.join(", "));
+        }
+        Some(lead) => println!("This trick: {} leads", lead.name()),
+        None => {}
+    }
+    if let Some(playing) = game.hand_playing().filter(|_| game.turn() == Some(me)) {
+        let legal: Vec<String> = sorted(game.could_be_played()).into_iter().map(card_text).collect();
+        println!("Legal cards from {}'s hand: {}", playing.name(), legal.join(" "));
+    }
 }
 
-/// The tricks played so far, each from its leader's card, which a player who
-/// remembers the play knows.
+/// The tricks played so far, one to a line: the cards from the leader on, and
+/// the winner.
 fn show_history(game: &GameState<()>) {
-    if game.tricks.is_empty() {
-        return;
-    }
-    println!("<div class=\"history\">");
     for (i, (leader, cards)) in game.tricks.iter().enumerate() {
         let winner = *leader + bridge_solver::winner_so_far(cards, game.trump());
-        let cards: Vec<String> = cards.iter().map(|&card| html(card)).collect();
-        println!(
-            "Trick {}: {} led {}; {} won<br/>",
-            i + 1,
-            leader.name(),
-            cards.join(" "),
-            winner.name()
-        );
+        let cards: Vec<String> = cards
+            .iter()
+            .enumerate()
+            .map(|(j, &card)| format!("{} {}", (*leader + j).name(), card_text(card)))
+            .collect();
+        println!("Trick {}: {}; {} won", i + 1, cards.join(", "), winner.name());
     }
-    println!("</div>");
 }
 
 /// The result of a finished hand: every hand as dealt, the contract and the
 /// score.
 fn show_result(game: &GameState<()>) {
-    println!("<div class=\"auction\">{}</div>", html(AuctionTable(game)));
-    println!("<div class=\"result\">");
+    show_auction(game);
     for seat in DISPLAY_ORDER {
-        println!(
-            "<div class=\"hand\">{}: {}</div>",
-            seat.name(),
-            html(game.original_hands[seat])
-        );
+        println!("{} dealt: {}", seat.name(), cards_text(game.original_hands[seat]));
     }
     let contract = game.bids.iter().rposition(|b| b.is_contract());
     match (contract, game.find_declarer(), game.declarer_tricks()) {
@@ -456,8 +477,8 @@ fn show_result(game: &GameState<()>) {
             let score = score_times(level, strain, times, tricks);
             let ns = if declarer.is_north_south() { score } else { -score };
             println!(
-                "Contract {}{} by {}: {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
-                html(game.bids[last]),
+                "Result: {}{} by {} took {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
+                bid_text(game.bids[last]),
                 doubling,
                 declarer.name(),
                 tricks,
@@ -465,9 +486,8 @@ fn show_result(game: &GameState<()>) {
                 -ns
             );
         }
-        _ => println!("Passed out."),
+        _ => println!("Result: passed out."),
     }
-    println!("</div>");
 }
 
 /// Reads lines until `parse` accepts one; `None` when the player quits.
@@ -482,7 +502,7 @@ fn ask<T>(prompt: &str, mut parse: impl FnMut(&str) -> Result<T, String>) -> Opt
         }
         match parse(&line) {
             Ok(value) => return Some(value),
-            Err(message) => println!("<div class=\"error\">{message}</div>"),
+            Err(message) => println!("Error: {message}"),
         }
     }
 }
@@ -503,7 +523,7 @@ fn play_hand(seed: u64, system: BiddingSystem, humans: Vec<Seat>) -> bool {
         let Some(action) = ask(&session.prompt(me), |line| session.parse_action(me, line)) else {
             return false;
         };
-        session.make(&action);
+        session.record(&action);
     }
     session.show_over();
     true
@@ -512,7 +532,7 @@ fn play_hand(seed: u64, system: BiddingSystem, humans: Vec<Seat>) -> bool {
 /// Reports a mistake of the command line or of the table and ends the
 /// program, with the message where a reader of the output sees it.
 fn die(message: impl std::fmt::Display, code: i32) -> ! {
-    println!("<div class=\"error\">{message}</div>");
+    println!("Error: {message}");
     std::process::exit(code)
 }
 
@@ -634,7 +654,7 @@ fn new_table(options: &Options) {
     if session.actor().is_none() {
         session.show_over();
     }
-    println!("<div class=\"status\">{}</div>", session.whose_move());
+    println!("Status: {}", session.whose_move());
 }
 
 /// `text-game show`: what a seat sees, after waiting for its move if asked.
@@ -647,7 +667,7 @@ fn show_table(options: &Options) {
         if options.seat.is_none() && session.actor().is_none() {
             session.header();
             session.show_over();
-            return println!("<div class=\"status\">{}</div>", session.whose_move());
+            return println!("Status: {}", session.whose_move());
         }
         let me = options.seat_of(&session);
         if !options.wait || session.actor().is_none_or(|actor| actor == me) {
@@ -655,7 +675,7 @@ fn show_table(options: &Options) {
             return session.show(me);
         }
         if started.elapsed() > limit {
-            println!("<div class=\"status\">Timed out. {}</div>", session.status(me));
+            println!("Status: Timed out. {}", session.status(me));
             std::process::exit(2);
         }
         std::thread::sleep(Duration::from_millis(200));
@@ -676,7 +696,7 @@ fn act(options: &Options) {
     let text = options.words[1..].join(" ");
     let action = session.parse_action(me, &text).unwrap_or_else(|e| die(e, 1));
     session.header();
-    session.make(&action);
+    session.record(&action);
     session.advance();
     save(file, &session.table);
     drop(lock);
