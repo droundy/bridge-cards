@@ -120,13 +120,14 @@ fn legal_bids(history: &[Bid]) -> Vec<Bid> {
 }
 
 /// The calls that the judgement may make, as the auctions that end in them:
-/// a pass, the bids in a suit and some in notrump, and if `doubles`, a
-/// penalty double.
-fn judged_auctions(doubles: bool) -> Auctions {
+/// a pass, the bids in a suit and some in notrump, if `doubles`, a penalty
+/// double, and if `asks`, the ask for aces or key cards with 4NT.
+fn judged_auctions(doubles: bool, asks: bool) -> Auctions {
     let calls: Vec<String> = std::iter::once("P$".to_string())
         .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
         .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
         .chain(doubles.then(|| "X$".to_string()))
+        .chain(asks.then(|| "4N$".to_string()))
         .collect();
     Auctions::new(calls.iter().map(String::as_str)).unwrap()
 }
@@ -211,7 +212,7 @@ impl Convention {
         // they know nothing.  Over partner's forcing bid, with nothing in the
         // table that fits, the judgement makes the best of its bids rather
         // than pass.
-        let judged = self.entries().iter().position(|e| matches!(e, Convention::Judged { .. }));
+        let judged = self.entries().iter().position(Convention::gives_way);
         self.first_fit_before(history, hand, judged.unwrap_or(usize::MAX))
             .or_else(|| self.contract_known(history, hand))
             .or_else(|| judged.and_then(|_| self.first_fit_before(history, hand, usize::MAX)))
@@ -270,7 +271,7 @@ impl Convention {
             let auction = bids_string(&bids);
             let default = self.default_for(&auction, &bids);
             let mut found: Vec<(usize, Convention)> = Vec::new();
-            for i in self.candidates(&auction) {
+            for i in self.candidates(&bids, &auction) {
                 if !self.entries()[i].matches(&bids) {
                     continue;
                 }
@@ -335,7 +336,7 @@ impl Convention {
     ) -> Option<(usize, Convention)> {
         let auction = bids_string(bids);
         let default = self.default_for(&auction, bids);
-        for i in self.candidates(&auction) {
+        for i in self.candidates(bids, &auction) {
             if before <= i {
                 break;
             }
@@ -406,7 +407,7 @@ impl CallMatcher {
             if stop(i) {
                 return None;
             }
-            if matches!(c, Convention::Judging { .. }) {
+            if matches!(c, Convention::Judging { call, .. } if *call != compete::asking::ASK) {
                 if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
                     return Some(k);
                 }
@@ -844,6 +845,9 @@ pub enum Convention {
         /// by the count for people (`points_formula::people`), rather than
         /// over partner's hands dealt to fit the calls.
         told: bool,
+        /// How partner answers the judgement's ask for aces or key cards
+        /// before a slam, if it asks (`compete::asking`).
+        ask: Option<compete::asking::Scheme>,
     },
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
@@ -1313,7 +1317,7 @@ impl Convention {
         let auction = bids_string(actual_bids);
         let default = self.default_for(&auction, actual_bids);
         let mut found: Vec<Convention> = self
-            .candidates(&auction)
+            .candidates(actual_bids, &auction)
             .into_iter()
             .filter(|&i| self.entries()[i].matches(actual_bids))
             .filter_map(|i| self.resolve(i, actual_bids, default))
@@ -1330,7 +1334,7 @@ impl Convention {
     /// matches only when the contract rules give the bid a meaning.
     fn default_for(&self, auction: &str, bids: &[Bid]) -> Option<usize> {
         let mut default = None;
-        for i in self.candidates(auction) {
+        for i in self.candidates(bids, auction) {
             match &self.entries()[i] {
                 Convention::Simple { auctions, .. } | Convention::Rule { auctions, .. }
                     if auctions.matches(bids) =>
@@ -1375,7 +1379,7 @@ impl Convention {
         let mut table = Convention::new("judging as told");
         for entry in self.entries() {
             table.add(match entry {
-                Convention::Judged { the_name, auctions, caution, .. } => Convention::Judged { the_name, auctions: auctions.clone(), caution: *caution, told },
+                Convention::Judged { the_name, auctions, caution, ask, .. } => Convention::Judged { the_name, auctions: auctions.clone(), caution: *caution, told, ask: *ask },
                 other => other.clone(),
             });
         }
@@ -1388,11 +1392,20 @@ impl Convention {
         let mut table = Convention::new("without penalty doubles");
         for entry in self.entries() {
             table.add(match entry {
-                Convention::Judged { the_name, caution, told, .. } => Convention::Judged { the_name, auctions: judged_auctions(false), caution: *caution, told: *told },
+                Convention::Judged { the_name, caution, told, ask, .. } if entry.gives_way() => Convention::Judged { the_name, auctions: judged_auctions(false, ask.is_some()), caution: *caution, told: *told, ask: *ask },
                 other => other.clone(),
             });
         }
         table
+    }
+
+    /// How partner answers the judgement's ask for aces or key cards before
+    /// a slam (`Convention::Judged`'s `ask`), if it asks.
+    pub(crate) fn slam_ask(&self) -> Option<compete::asking::Scheme> {
+        self.entries().iter().find_map(|e| match e {
+            Convention::Judged { ask, .. } => *ask,
+            _ => None,
+        })
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -1466,8 +1479,18 @@ impl Convention {
                 if !is_default {
                     return None;
                 }
-                let situation = self.situation(&bids[..bids.len() - 1])?;
-                let call = *bids.last().unwrap();
+                let (&call, history) = bids.split_last().unwrap();
+                if let Some((scheme, trumps)) = compete::answering(self, history) {
+                    let step = compete::asking::answers().iter().position(|&a| a == call)?;
+                    return Some(Convention::Rule {
+                        auctions: Auctions::empty(),
+                        the_description: format_as!(HTML, scheme.describe(step, trumps)),
+                        the_name: scheme.name(),
+                        fits: scheme.fits(step, trumps),
+                        forcing: Forcing::Passable,
+                    });
+                }
+                let situation = self.situation(history)?;
                 // A double that nothing else describes is for penalty where
                 // the judgement weighs one.
                 let the_name = if call == Bid::Double && situation.weighs_a_double() { "Penalty double" } else { the_name };
@@ -1666,8 +1689,10 @@ impl Convention {
             Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } => *forcing,
             Convention::Contract { .. }
             | Convention::Contracted { .. }
-            | Convention::Judged { .. }
-            | Convention::Judging { .. } => Forcing::Passable,
+            | Convention::Judged { .. } => Forcing::Passable,
+            // The judgement's ask: partner answers it.
+            Convention::Judging { call, situation, .. } if *call == compete::asking::ASK && situation.asking().is_some() => Forcing::Forcing,
+            Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
             Convention::SlamAsk { .. } => Forcing::Forcing,
@@ -1744,7 +1769,10 @@ impl Convention {
     }
     /// The indices of the entries that might describe the last bid of
     /// `auction`, in order.
-    fn candidates(&self, auction: &str) -> Vec<usize> {
+    /// The entries that may describe the last of `bids`, whose
+    /// `bids_string` is `auction`, in table order.  In the judgement's ask
+    /// for aces or key cards ([`compete::in_ask`]), only its own entries.
+    fn candidates(&self, bids: &[Bid], auction: &str) -> Vec<usize> {
         match self {
             Convention::Ordered { by_bid, .. } => {
                 let last = auction.rsplit(' ').next().unwrap_or("");
@@ -1755,6 +1783,9 @@ impl Convention {
                     .cloned()
                     .collect();
                 found.sort_unstable();
+                if bids.split_last().is_some_and(|(_, history)| compete::in_ask(self, history)) {
+                    found.retain(|&i| matches!(self.entries()[i], Convention::Judged { .. }));
+                }
                 found
             }
             _ => vec![0],
@@ -2289,7 +2320,10 @@ impl Convention {
 
     /// Passing and natural bids in a suit or notrump, up to game or of a
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
-    fn add_judged_bids(&mut self) {
+    fn add_judged_bids(&mut self, ask: Option<compete::asking::Scheme>) {
+        if let Some(scheme) = ask {
+            self.explain(compete::asking::explanation(scheme));
+        }
         self.explain(Explanation::new(
             "Judgement",
             [
@@ -2324,9 +2358,11 @@ impl Convention {
               counts it doubled where the double would stay: when it is theirs, or when your \
               pass ends the auction.",
                 "For a slam, count as for slams on the points sheet, which takes off honours \
-              that are not protected or that the other hand could ruff anyway.  Never bid a \
-              small slam when the opponents can surely cash two tricks, whatever partner holds \
-              of what has been shown, nor a grand slam when they can cash one.  A small slam \
+              that are not protected or that the other hand could ruff anyway, and set the \
+              count against the slam lines as they were fitted, which the sheet prints to the \
+              whole point.  A small slam has no chance against a hand dealt partner with which \
+              the opponents can cash two tricks at once, nor a grand slam against one with \
+              which they can cash one.  A small slam \
               is weighed by what it gains over the game in its strain, and a grand slam by \
               what it gains over the small slam, and neither is bid unless it makes at least \
               two times in five.",
@@ -2360,11 +2396,33 @@ impl Convention {
         ));
         self.add(Convention::Judged {
             the_name: "Judgement",
-            auctions: judged_auctions(true),
+            auctions: judged_auctions(true, ask.is_some()),
             caution: compete::CAUTION,
             told: false,
+            ask,
         });
         self.explain(compete::defence_explanation());
+    }
+
+    /// The judgement's ask with 4NT alone, with partner answering by `ask`,
+    /// to put before entries that the judgement would otherwise give way to:
+    /// it asks where it would rather ask than make any natural call
+    /// (`compete::Situation::decide`).
+    fn add_judged_ask(&mut self, ask: Option<compete::asking::Scheme>) {
+        self.add(Convention::Judged {
+            the_name: "Judgement",
+            auctions: Auctions::new(["4N$"]).unwrap(),
+            caution: compete::CAUTION,
+            told: false,
+            ask,
+        });
+    }
+
+    /// Whether this is a `Judged` entry that gives way to the contract
+    /// rules: any but the ask alone (`add_judged_ask`), which they give way
+    /// to.
+    fn gives_way(&self) -> bool {
+        matches!(self, Convention::Judged { .. }) && self.bids_described() != ["4N"]
     }
 
     /// A notrump bid that partner forced and nothing else describes, which
@@ -2513,7 +2571,14 @@ impl Convention {
         );
     }
 
+    /// The house conventions, asking for key cards by 1430.
     pub fn sheets() -> Self {
+        Convention::sheets_with(Some(compete::asking::Scheme::KeyCards1430))
+    }
+
+    /// The house conventions, with partner answering the judgement's ask
+    /// for aces or key cards by `ask`, or with no ask.
+    pub(crate) fn sheets_with(ask: Option<compete::asking::Scheme>) -> Self {
         let mut sheets = Convention::new("Sheets");
         use bridge_deck::Suit::*;
         let max = HandValuation::MAX;
@@ -3295,7 +3360,7 @@ impl Convention {
         // with the rest, its high bids would come before the table's lower
         // ones.
         let mut sheets = sheets.most_forcing_then_highest();
-        sheets.add_judged_bids();
+        sheets.add_judged_bids(ask);
         sheets
     }
 }
@@ -3853,6 +3918,28 @@ fn robot_bids_are_what_the_server_accepts() {
     assert!(!legal_bids(&[Suit(1, Hearts), Double, Redouble]).contains(&Redouble));
     assert!(!legal_bids(&[Suit(1, Hearts), Pass]).contains(&Redouble));
     assert_eq!(legal_bids(&[NT(7)]), vec![Pass, Double]);
+}
+
+/// The bid `system` makes with `hand` after `auction` with its table built
+/// without the judgement's ask for aces or key cards, so that the contract
+/// rules ask with their own Blackwood, as they did before it.
+#[cfg(test)]
+fn rules_asking_bid(system: BiddingSystem, auction: &[Bid], hand: &str) -> Bid {
+    use std::str::FromStr;
+    ConventionalBid(rules_asking_table(system)).bid(auction, Cards::from_str(hand).unwrap())
+}
+
+/// `system`'s table without the judgement's ask ([`rules_asking_bid`]),
+/// built once.
+#[cfg(test)]
+fn rules_asking_table(system: BiddingSystem) -> Arc<Convention> {
+    static TABLES: [OnceLock<Arc<Convention>>; 2] = [const { OnceLock::new() }; 2];
+    match system {
+        BiddingSystem::Sayc => TABLES[0].get_or_init(|| Arc::new(Convention::sayc_with(None))),
+        BiddingSystem::TwoOverOne => TABLES[1].get_or_init(|| Arc::new(Convention::two_over_one_with(None))),
+        BiddingSystem::Sheets => panic!("the Sheets table has no contract rules"),
+    }
+    .clone()
 }
 
 /// The bid `system` makes with `hand` after `auction`.
@@ -4971,15 +5058,17 @@ fn sayc_jumps_to_three_and_four_of_a_major_as_the_booklet_says() {
                 "S Q2 H AQ3 D KJ54 C K543",
                 Suit(4, Spades),
             ),
+            // The judgement asks for key cards with three of them, where the
+            // booklet would pass.
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass, Suit(4, Spades), Pass],
                 "S AKJ432 H K2 D A32 C 32",
-                Pass,
+                NT(4),
             ),
             (
                 &[NT(1), Pass, Suit(3, Spades), Pass, Suit(4, Spades), Pass],
                 "S AKJ432 H K2 D A32 C A2",
-                Suit(6, Spades),
+                NT(4),
             ),
         ] {
             assert_eq!(
@@ -5180,13 +5269,16 @@ fn sayc_jump_shifts_and_explores_in_a_game_force() {
                 "S A2 H 32 D K32 C AKQJ32",
                 Suit(4, Hearts),
             ),
-            // With a slam sure, Blackwood checks the aces.
-            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", NT(4)),
+            // With a slam sure and hearts not agreed, the slam: the
+            // judgement asks only in a suit that both have bid.
+            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", Suit(6, Hearts)),
             (&then(Suit(3, Spades)), "S A2 H 32 D K32 C AKQJ32", NT(3)),
+            // Over the raise, the judgement asks for key cards with three
+            // of them, where the booklet places the game.
             (
                 &then(Suit(4, Clubs)),
                 "S A2 H 32 D K32 C AKQJ32",
-                Suit(5, Clubs),
+                NT(4),
             ),
             (&then(Suit(4, Clubs)), "S A2 H K32 D A2 C AKJ432", NT(4)),
             (&then(NT(3)), "S A2 H 32 D K32 C AKQJ32", Pass),
@@ -5447,7 +5539,7 @@ fn sayc_asks_for_aces_and_kings_as_the_booklet_says() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, &auction, hand),
+                rules_asking_bid(system, &auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
@@ -5483,7 +5575,7 @@ fn sayc_answers_a_doubled_ask_for_aces() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, auction, hand),
+                rules_asking_bid(system, auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
@@ -5726,7 +5818,7 @@ fn sayc_blackwood_asks_only_when_it_can_stop() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, &auction, hand),
+                rules_asking_bid(system, &auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
@@ -5777,14 +5869,14 @@ fn sayc_slam_asks_need_the_cards_to_ask_with() {
         ] {
             assert_eq!(
                 bid,
-                system_bid(system, auction, hand),
+                rules_asking_bid(system, auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
         }
         // An ask holds what it asks with, as far as partner can tell: for
         // kings a king and every ace that partner did not show, and for aces
         // none, since a hand without an ace asks before a slam in a suit.
-        let convention = system.convention();
+        let convention = rules_asking_table(system);
         assert_eq!(0, convention.refine(&gerber[..3]).unwrap().bounds().0.aces);
         let kings = [
             Suit(1, Hearts),

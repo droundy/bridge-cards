@@ -13,12 +13,17 @@ by the slams it bids).
 
 A slam in a strain is weighed in three steps.
 
-1. **The gate: quick losers.**  `fewest_quick_losers` counts the tricks the
-   defence can cash at once against anything partner's calls allow.  A small
-   slam with more than one, or a grand with any, is given no chance whatever
-   the count, and is never bid.  It is kept apart from the count on purpose:
-   it is a hard fact (two cashing aces beat 6♠ however many points we hold),
-   which no smooth count expresses well, and a player can check it first.
+1. **The gate: quick losers.**  `quick_losers` counts the tricks the defence
+   can cash at once against the two hands.  A small slam with more than one,
+   or a grand with any, is given no chance whatever the count, and is never
+   bid.  It is kept apart from the count on purpose: it is a hard fact (two
+   cashing aces beat 6♠ however many points we hold, and in the published
+   best-lead data a slam with more quick losers than it can spare makes 2
+   times in 1,000), which no smooth count expresses well, and a player can
+   check it first.  A player, and the judgement with partner told, counts
+   them against anything partner's calls allow (`fewest_quick_losers`); the
+   judgement counts them against each hand that it deals for partner, as the
+   lines were fitted.
 2. **The count** (`slam_count`, by `SLAM_WEIGHTS`), for a slam that passes the
    gate:
    - at a suit: the high-card points of both hands, the short-suit points
@@ -31,8 +36,11 @@ A slam in a strain is weighed in three steps.
    - at notrump: the high-card points of both hands, and **−1 for each suit in
      which neither hand holds the ace**.
 3. **The line.**  The chance of 12 or 13 tricks is Φ((count − line)/width),
-   with a line for each number of trumps (6 or fewer to 10 or more) and for
-   notrump (`SLAM`, printed on the sheet as thresholds).  The judgement then
+   with a line and a width for each number of trumps (6 or fewer to 10 or
+   more) and for notrump (`SLAM`), fitted to those tricks alone (and 10 and
+   11 at notrump, which the count up to game does not reach).  The judgement
+   reads that curve; the sheet prints each line to the whole point as a
+   threshold, with its one width.  The judgement then
    weighs the small slam by what it gains over game in its strain, and the
    grand by what it gains over the small slam, in IMPs.
 
@@ -646,13 +654,34 @@ all read that table, so nothing else needs to change.  The ordinary test
 then passes.
 
 Check them against the redeals with `slam_lines_against_the_redeals`
-(`REDEAL_DATA`), which fits a shift of each line and a scale of its width to
-the share of each case's redeals that make.  On 5,033 sides the 12-trick
-lines are within 0.3 points (8 trumps −0.10 on 4,600 cases, notrump −0.30 on
-6,456), and the 13-trick lines at a suit look about ½ point low (+0.45 with
-8 trumps, +0.60 with 9, on 2,000 and 850 cases), with wider widths; the log
-loss gains at most 1.6%.  They were not refitted, since the robot is to move
-to the count for people.
+(`REDEAL_DATA` and `PURE_DATA`), which fits a shift of each line and a scale
+of its width to the share of each case's redeals that make.  The lines were
+once fitted to every level, 4 to 13 tricks, with one width for a column;
+against 15,502 redealt sides their 13-trick lines at a suit were 0.3 to 0.4
+points low, with widths 10 to 20% too narrow.  Since 18 December 2026 they
+are fitted to the levels that the bidder reads by this count alone (12 and
+13 tricks at a suit, 10 to 13 at notrump): the suit lines rose by up to 0.9
+points and their widths from about 3.1 to 3.7, and the log loss of those
+questions fell by about 1%.
+
+At the same time the judgement began reading the chance from the line and
+width themselves rather than from the sheet's rounded thresholds and its one
+width of 2.9, and counting quick losers against each hand that it deals for
+partner rather than against anything partner's calls allow.  Matched against
+the code before on 20,000 test deals (`write_auctions` with each build, then
+`match_written_auctions`), undoubled:
+
+| | After the robot's lead | Best lead |
+|---|---|---|
+| The lines refitted, read as the sheet reads them | −0.012 ± 0.006 | −0.001 ± 0.006 |
+| And read as the fitted curve | −0.004 ± 0.006 | +0.001 ± 0.006 |
+| And quick losers against each dealt hand (kept) | −0.027 ± 0.009 | +0.004 ± 0.008 |
+
+The quick losers against each dealt hand stop 37 grand slams in six (+135
+IMPs against the best lead) and 167 small slams in game (−110), which make 49%
+of the time against it: coin flips.  After the robot's own lead the same are
+−30 and −624, since its leads let many more slams make.  A slam is to count
+on the best lead, as the lines do, so this is kept.
 
 ## Changing a weight or adding a part
 
