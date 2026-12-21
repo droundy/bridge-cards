@@ -7,7 +7,8 @@
 //! text-game [--seed N] [--hands N] [--system sheets|sayc|two-over-one]
 //! ```
 //!
-//! Each hand is the deal of a seed (`robot::datagen::deal`), which the
+//! Each hand is the deal of a seed (`robot::datagen::deal`; random unless
+//! `--seed` is given), which the
 //! header names, so that a hand that shows a bug can be played again.
 //! Type calls as `P`, `X`, `XX`, `1C`, `2H`, `3N` or `3NT`, and cards as
 //! `AS`, `TH`, `10H` or `4C`; `q` quits.  When South is dummy the declarer
@@ -296,9 +297,8 @@ fn play_hand(seed: u64, system: BiddingSystem) -> bool {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let mut seed: u64 = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
+    // Without --seed, a random one; the header of each deal names it.
+    let mut seed: u64 = rand::random::<u32>().into();
     let mut hands = 1u64;
     let mut system = BiddingSystem::default();
     while let Some(flag) = args.next() {
