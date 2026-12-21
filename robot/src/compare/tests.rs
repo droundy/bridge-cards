@@ -70,11 +70,26 @@ fn the_table_row_is_what_the_table_did() {
     assert_eq!(tricks, contract.tricks);
 }
 
+/// Both sides read the same rows, with their scores and IMPs the other way
+/// round.  The rows are made once and the seat changed, because without the
+/// play model (which is not kept in git, so a fresh checkout builds without
+/// it) the robots play by sampling and two comparisons of one game may
+/// differ.
 #[test]
 fn the_two_sides_see_opposite_results() {
     let game = finished(5, &one_notrump());
-    let south = Comparison::new(game.without_connections(), Seat::South).unwrap();
-    let west = Comparison::new(game, Seat::West).unwrap();
+    let south = Comparison::new(game, Seat::South).unwrap();
+    let west = Comparison {
+        seat: Seat::West,
+        rows: south
+            .rows
+            .iter()
+            .map(|row| Row {
+                who: row.who.clone(),
+                end: row.end.without_connections(),
+            })
+            .collect(),
+    };
     for (a, b) in south.rows.iter().zip(&west.rows) {
         assert_eq!(south.my_score(a), -west.my_score(b));
         assert_eq!(south.my_imps(a), -west.my_imps(b));
