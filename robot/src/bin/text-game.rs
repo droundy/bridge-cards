@@ -1,27 +1,48 @@
-//! Plays bridge in a terminal, as South against three robots, printing
-//! everything as the HTML snippets that the web page is made of, so that a
-//! tester (human or AI) exercises the real bidding advice, the bid meanings
-//! (the tooltips) and the contract play, not a re-implementation of them.
+//! Plays bridge in a terminal against robots, printing everything as the
+//! HTML snippets that the web page is made of, so that a tester (a person
+//! or an AI) exercises the real bidding advice, the bid meanings (the
+//! tooltips) and the contract play, not a re-implementation of them.
 //!
 //! ```text
-//! text-game [--seed N] [--hands N] [--system sheets|sayc|two-over-one]
+//! text-game [play] [--seed N] [--hands N] [--system SYSTEM]
+//! text-game new  TABLE [--seed N] [--system SYSTEM] [--force]
+//! text-game show TABLE --seat SEAT [--wait] [--timeout SECONDS]
+//! text-game act  TABLE --seat SEAT CALL-OR-CARD
 //! ```
 //!
-//! Each hand is the deal of a seed (`robot::datagen::deal`; random unless
-//! `--seed` is given), which the
-//! header names, so that a hand that shows a bug can be played again.
-//! Type calls as `P`, `X`, `XX`, `1C`, `2H`, `3N` or `3NT`, and cards as
-//! `AS`, `TH`, `10H` or `4C`; `q` quits.  When South is dummy the declarer
-//! plays South's cards, and when South is declarer you play North's too.
+//! `SYSTEM` is `sheets`, `sayc` or `two-over-one`, and `SEAT` is `north`,
+//! `south` and so on (`n` and `s` do too).
+//!
+//! **`play`** (the default) is a game at the terminal: you are South, and
+//! the three robots are the others.  Type calls as `P`, `X`, `XX`, `1C`,
+//! `2H`, `3N` or `3NT`, and cards as `AS`, `TH`, `10H` or `4C`; `q` quits.
+//! When South is dummy the declarer plays South's cards, and when South is
+//! declarer you play North's too.
+//!
+//! **`new`, `show` and `act`** are for two partners, South and North, who
+//! each run one command at a time against a table file, so that they need
+//! no pipes or shared terminal; East and West are robots.  A table is the
+//! seed, the system and the moves so far, as JSON, and every command plays
+//! them again to find the position (a robot's moves are in the file, so
+//! they are not chosen twice).  `new` deals and lets the robots move until
+//! a partner has to; `show` prints what one seat may see and whose move it
+//! is, and with `--wait` does not return until it is that seat's move or the
+//! hand is over; `act` makes a call or plays a card for a seat whose move it
+//! is, lets the robots move, and prints the same as `show`.  The file holds
+//! every hand, so the partners keep to their own seats on trust.
+//!
+//! Each deal is that of a seed (`robot::datagen::deal`; random unless
+//! `--seed` is given), which the header names, so that a hand that shows a
+//! bug can be played again.
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
 use robot::knowledge::score_times;
 use robot::{
     datagen, Action, AuctionTable, Bid, BiddingSystem, BridgeAi, GameState, Seat, TrickCards,
 };
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
-
-const ME: Seat = Seat::South;
+use std::time::{Duration, Instant};
 
 /// `thing` as the HTML snippet that the web page would send.
 fn html<T: DisplayAs<HTML>>(thing: T) -> String {
@@ -80,6 +101,23 @@ fn parse_bid(s: &str) -> Option<Bid> {
     }
 }
 
+/// A seat as `north` or `n`, in any case.
+fn parse_seat(s: &str) -> Option<Seat> {
+    match s.to_lowercase().as_str() {
+        "n" | "north" => Some(Seat::North),
+        "e" | "east" => Some(Seat::East),
+        "s" | "south" => Some(Seat::South),
+        "w" | "west" => Some(Seat::West),
+        _ => None,
+    }
+}
+
+/// A seat as a sentence names it, so that a reader knows what to type for
+/// `--seat`.
+fn seat_label(seat: Seat) -> String {
+    format!("{} ({})", seat.name(), seat.long_name())
+}
+
 /// Every call, from pass up to 7NT.
 fn all_calls() -> Vec<Bid> {
     let mut calls = vec![Bid::Pass, Bid::Double, Bid::Redouble];
@@ -90,30 +128,206 @@ fn all_calls() -> Vec<Bid> {
     calls
 }
 
-/// The four hands, as the player's page shows them to `ME`.
-fn show_hands(game: &GameState<()>) {
-    for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+/// A deal and the moves made in it so far: all that a table file holds.
+#[derive(Serialize, Deserialize)]
+struct Table {
+    seed: u64,
+    system: BiddingSystem,
+    /// The seats that people play; the robots play the others.
+    humans: Vec<Seat>,
+    /// Every call and play so far, the robots' too.
+    moves: Vec<Action>,
+}
+
+/// A table and the game that its moves have led to.
+struct Session {
+    table: Table,
+    game: GameState<()>,
+}
+
+impl Session {
+    /// The game of `table`, by playing its moves again.
+    fn new(mut table: Table) -> Session {
+        let (hands, dealer) = datagen::deal(table.seed);
+        let mut game = GameState::<()>::new();
+        game.hands = hands;
+        game.original_hands = hands;
+        game.dealer = dealer;
+        game.system = table.system;
+        let moves = std::mem::take(&mut table.moves);
+        let mut session = Session { table, game };
+        for action in &moves {
+            session.record(action);
+        }
+        session
+    }
+
+    /// The seat that has to call or play, or `None` when the hand is over.
+    /// A declarer acts for the dummy, so the seat that acts is not always
+    /// the seat that holds the card.
+    fn actor(&self) -> Option<Seat> {
+        if self.game.hand_done {
+            None
+        } else {
+            self.game.bidder().or_else(|| self.game.turn())
+        }
+    }
+
+    /// Makes `action` and keeps it among the moves.
+    fn record(&mut self, action: &Action) {
+        match action {
+            Action::Bid(_, bid) => {
+                self.game.bids.push(*bid);
+                if self.game.bidder().is_none() {
+                    self.game.start_play();
+                }
+            }
+            Action::Play(_, card) => self.game.play(*card),
+            _ => return,
+        }
+        self.table.moves.push(action.clone());
+    }
+
+    /// [`Session::record`], and says what was done.
+    fn make(&mut self, action: &Action) {
+        self.record(action);
+        match action {
+            Action::Bid(seat, bid) => {
+                println!("<div class=\"call\">{} bids {}</div>", seat.name(), html(*bid));
+                if self.game.bidder().is_none() {
+                    self.show_contract();
+                }
+            }
+            Action::Play(seat, card) => {
+                println!("<div class=\"play\">{} plays {}</div>", seat.name(), html(*card));
+            }
+            _ => {}
+        }
+    }
+
+    /// Says who is declarer when the auction ends.
+    fn show_contract(&self) {
+        if let (Some(declarer), Some(dummy), Some(lead)) =
+            (self.game.find_declarer(), self.game.dummy(), self.game.lead)
+        {
+            println!(
+                "<div class=\"contract\">Declarer {}, dummy {}, {} leads.</div>",
+                declarer.name(),
+                dummy.name(),
+                lead.name()
+            );
+        }
+    }
+
+    /// Lets the robots make every move up to the first that a person has to
+    /// make, or to the end of the hand.
+    fn advance(&mut self) {
+        let system = self.table.system;
+        let mut robot: Option<BridgeAi> = None;
+        while let Some(seat) = self.actor().filter(|seat| !self.table.humans.contains(seat)) {
+            let robot = robot.get_or_insert_with(|| BridgeAi::with_system(system));
+            let legal = self.game.could_be_played();
+            let action = match robot.play(&self.game) {
+                Action::Bid(_, bid) if self.game.bid_is_legal(seat, bid) => Action::Bid(seat, bid),
+                Action::Play(playing, card) if legal.contains(card) => Action::Play(playing, card),
+                other => {
+                    println!("<div class=\"error\">{} chose the illegal {other:?}</div>", seat.name());
+                    if self.game.bidder().is_some() {
+                        Action::Bid(seat, Bid::Pass)
+                    } else {
+                        Action::Play(self.game.hand_playing().unwrap(), legal.clone().next().unwrap())
+                    }
+                }
+            };
+            self.make(&action);
+        }
+    }
+
+    /// What `me` is asked to type.
+    fn prompt(&self, me: Seat) -> String {
+        match self.game.bidder() {
+            Some(_) => "Your call:".to_string(),
+            None => match self.game.hand_playing() {
+                Some(playing) if playing != me => format!("Card from {}'s hand:", playing.name()),
+                _ => "Your card:".to_string(),
+            },
+        }
+    }
+
+    /// The move that `text` makes for `me`, if it is one that `me` may make.
+    fn parse_action(&self, me: Seat, text: &str) -> Result<Action, String> {
+        if self.actor() != Some(me) {
+            return Err(format!("It is not your move: {}", self.status(me)));
+        }
+        if self.game.bidder().is_some() {
+            let bid = parse_bid(text).ok_or("Not a call: try P, X, XX, 1C, 3NT")?;
+            if self.game.bid_is_legal(me, bid) {
+                Ok(Action::Bid(me, bid))
+            } else {
+                Err(format!("{} is not legal now", html(bid)))
+            }
+        } else {
+            let card = parse_card(text).ok_or("Not a card: try AS, TH, 10H, 4C")?;
+            let playing = self.game.hand_playing().unwrap();
+            if self.game.playable_cards(playing, me).playable.contains(card) {
+                Ok(Action::Play(playing, card))
+            } else {
+                Err(format!("{} cannot be played now", html(card)))
+            }
+        }
+    }
+
+    /// Whose move it is, as `me` is told.
+    fn status(&self, me: Seat) -> String {
+        match self.actor() {
+            None => "The hand is over.".to_string(),
+            Some(seat) if seat == me => format!("It is your move, {}. {}", seat_label(me), self.prompt(me)),
+            Some(seat) => format!("Waiting for {}.", seat_label(seat)),
+        }
+    }
+
+    fn header(&self) {
         println!(
-            r#"<div class="hand" id="{}">{}: {}</div>"#,
-            seat.long_name(),
-            seat.name(),
-            html(game.playable_cards(seat, ME))
+            "<h2>Deal {}: dealer {}, bidding system {}</h2>",
+            self.table.seed,
+            self.game.dealer.name(),
+            self.table.system.name()
         );
+    }
+
+    /// Everything that `me` is to see now, and whose move it is.
+    fn show(&self, me: Seat) {
+        if self.game.hand_done {
+            show_history(&self.game);
+            show_result(&self.game);
+        } else if self.game.bidder().is_some() {
+            show_bidding(&self.game, me);
+        } else {
+            show_play(&self.game, me);
+        }
+        println!("<div class=\"status\">{}</div>", self.status(me));
     }
 }
 
-fn show_bidding_prompt(game: &GameState<()>) {
+/// The auction, the hand of `me` and, when it is `me`'s call, the advice
+/// and the calls that may be made.
+fn show_bidding(game: &GameState<()>, me: Seat) {
     println!("<div class=\"auction\">{}</div>", html(AuctionTable(game)));
     println!(
-        "<div class=\"hand\" id=\"south\">South (you): {}</div>",
-        html(game.playable_cards(ME, ME))
+        "<div class=\"hand\" id=\"{}\">{} (you): {}</div>",
+        me.long_name(),
+        me.name(),
+        html(game.playable_cards(me, me))
     );
-    if let Some(advice) = game.bidding_advice(ME) {
+    if game.bidder() != Some(me) {
+        return;
+    }
+    if let Some(advice) = game.bidding_advice(me) {
         println!("<div class=\"advice\">{}</div>", html(advice));
     }
     println!("<div class=\"bidboard\">");
     for bid in all_calls() {
-        if !game.bid_is_legal(ME, bid) {
+        if !game.bid_is_legal(me, bid) {
             continue;
         }
         let tooltip = game
@@ -121,7 +335,7 @@ fn show_bidding_prompt(game: &GameState<()>) {
             .map(|meaning| format!(r#"<span class="tooltip">{}</span>"#, html(meaning)));
         println!(
             r#"<button {} class="{}">{}{}</button>"#,
-            html(Action::Bid(ME, bid)),
+            html(Action::Bid(me, bid)),
             if game.bid_understood2(bid, &game.bids) { "hastooltip" } else { "" },
             html(bid),
             tooltip.unwrap_or_default()
@@ -130,9 +344,18 @@ fn show_bidding_prompt(game: &GameState<()>) {
     println!("</div>");
 }
 
-fn show_play_prompt(game: &GameState<()>) {
+/// The hands as the player's page shows them to `me`, the trick and the
+/// tricks so far.
+fn show_play(game: &GameState<()>, me: Seat) {
     println!("<div class=\"auction\">{}</div>", html(AuctionTable(game)));
-    show_hands(game);
+    for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+        println!(
+            r#"<div class="hand" id="{}">{}: {}</div>"#,
+            seat.long_name(),
+            seat.name(),
+            html(game.playable_cards(seat, me))
+        );
+    }
     if game.lead.is_some() {
         println!("<div class=\"table\">{}</div>", html(TrickCards(game)));
     }
@@ -140,26 +363,32 @@ fn show_play_prompt(game: &GameState<()>) {
         "<div class=\"tricks\">NS: {}<br/>EW: {}<br/></div>",
         game.ns_tricks, game.ew_tricks
     );
+    show_history(game);
 }
 
-/// Reads lines until `parse` accepts one; `None` when the player quits.
-fn ask<T>(prompt: &str, mut parse: impl FnMut(&str) -> Result<T, String>) -> Option<T> {
-    let stdin = std::io::stdin();
-    loop {
-        println!("{prompt}");
-        std::io::stdout().flush().ok();
-        let mut line = String::new();
-        if stdin.lock().read_line(&mut line).ok()? == 0 || line.trim() == "q" {
-            return None;
-        }
-        match parse(&line) {
-            Ok(value) => return Some(value),
-            Err(message) => println!("<div class=\"error\">{message}</div>"),
-        }
+/// The tricks played so far, each from its leader's card, which a player who
+/// remembers the play knows.
+fn show_history(game: &GameState<()>) {
+    if game.tricks.is_empty() {
+        return;
     }
+    println!("<div class=\"history\">");
+    for (i, (leader, cards)) in game.tricks.iter().enumerate() {
+        let winner = *leader + bridge_solver::winner_so_far(cards, game.trump());
+        let cards: Vec<String> = cards.iter().map(|&card| html(card)).collect();
+        println!(
+            "Trick {}: {} led {}; {} won<br/>",
+            i + 1,
+            leader.name(),
+            cards.join(" "),
+            winner.name()
+        );
+    }
+    println!("</div>");
 }
 
-/// The result of a finished hand, from the declarer's side's point of view.
+/// The result of a finished hand: every hand as dealt, the contract and the
+/// score.
 fn show_result(game: &GameState<()>) {
     println!("<div class=\"result\">");
     for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
@@ -201,120 +430,205 @@ fn show_result(game: &GameState<()>) {
     println!("</div>");
 }
 
-/// Plays one hand; `false` if the player quit.
-fn play_hand(seed: u64, system: BiddingSystem) -> bool {
-    let (hands, dealer) = datagen::deal(seed);
-    let mut game = GameState::<()>::new();
-    game.hands = hands;
-    game.original_hands = hands;
-    game.dealer = dealer;
-    game.system = system;
-    let mut robot = BridgeAi::with_system(system);
-    println!(
-        "<h2>Deal {seed}: dealer {}, bidding system {}</h2>",
-        dealer.name(),
-        system.name()
-    );
-
-    while let Some(seat) = game.bidder() {
-        let bid = if seat == ME {
-            show_bidding_prompt(&game);
-            let Some(bid) = ask("Your call:", |line| {
-                let bid = parse_bid(line).ok_or("Not a call: try P, X, XX, 1C, 3NT")?;
-                if game.bid_is_legal(ME, bid) {
-                    Ok(bid)
-                } else {
-                    Err(format!("{} is not legal now", html(bid)))
-                }
-            }) else {
-                return false;
-            };
-            bid
-        } else {
-            match robot.play(&game) {
-                Action::Bid(_, bid) if game.bid_is_legal(seat, bid) => bid,
-                other => {
-                    println!("<div class=\"error\">{} made the illegal {other:?}</div>", seat.name());
-                    Bid::Pass
-                }
-            }
-        };
-        println!("<div class=\"call\">{} bids {}</div>", seat.name(), html(bid));
-        game.bids.push(bid);
-        if game.bidder().is_none() {
-            game.start_play();
+/// Reads lines until `parse` accepts one; `None` when the player quits.
+fn ask<T>(prompt: &str, mut parse: impl FnMut(&str) -> Result<T, String>) -> Option<T> {
+    let stdin = std::io::stdin();
+    loop {
+        println!("{prompt}");
+        std::io::stdout().flush().ok();
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line).ok()? == 0 || line.trim() == "q" {
+            return None;
+        }
+        match parse(&line) {
+            Ok(value) => return Some(value),
+            Err(message) => println!("<div class=\"error\">{message}</div>"),
         }
     }
-    if let Some(declarer) = game.find_declarer() {
-        println!(
-            "<div class=\"contract\">Declarer {}, dummy {}, {} leads.</div>",
-            declarer.name(),
-            game.dummy().unwrap().name(),
-            game.lead.unwrap().name()
-        );
-    }
+}
 
-    while let Some(turn) = game.turn() {
-        let playing = game.hand_playing().unwrap();
-        let legal = game.could_be_played();
-        let card = if turn == ME {
-            show_play_prompt(&game);
-            let prompt = if playing == ME {
-                "Your card:".to_string()
-            } else {
-                format!("Card from {}'s hand:", playing.name())
-            };
-            let Some(card) = ask(&prompt, |line| {
-                let card = parse_card(line).ok_or("Not a card: try AS, TH, 10H, 4C")?;
-                if game.playable_cards(playing, turn).playable.contains(card) {
-                    Ok(card)
-                } else {
-                    Err(format!("{} cannot be played now", html(card)))
-                }
-            }) else {
-                return false;
-            };
-            card
+/// Plays one hand at the terminal, as South; `false` if the player quit.
+fn play_hand(seed: u64, system: BiddingSystem) -> bool {
+    let mut session = Session::new(Table {
+        seed,
+        system,
+        humans: vec![Seat::South],
+        moves: Vec::new(),
+    });
+    session.header();
+    loop {
+        session.advance();
+        let Some(me) = session.actor() else { break };
+        if session.game.bidder().is_some() {
+            show_bidding(&session.game, me);
         } else {
-            match robot.play(&game) {
-                Action::Play(_, card) if legal.contains(card) => card,
-                other => {
-                    println!("<div class=\"error\">{} chose the illegal {other:?}</div>", turn.name());
-                    legal.clone().next().unwrap()
-                }
-            }
+            show_play(&session.game, me);
+        }
+        let Some(action) = ask(&session.prompt(me), |line| session.parse_action(me, line)) else {
+            return false;
         };
-        println!("<div class=\"play\">{} plays {}</div>", playing.name(), html(card));
-        game.play(card);
+        session.make(&action);
     }
-    show_result(&game);
+    show_result(&session.game);
     true
 }
 
-fn main() {
-    let mut args = std::env::args().skip(1);
-    // Without --seed, a random one; the header of each deal names it.
-    let mut seed: u64 = rand::random::<u32>().into();
-    let mut hands = 1u64;
-    let mut system = BiddingSystem::default();
-    while let Some(flag) = args.next() {
-        let mut value = || args.next().unwrap_or_else(|| panic!("{flag} needs a value"));
-        match flag.as_str() {
-            "--seed" => seed = value().parse().expect("--seed"),
-            "--hands" => hands = value().parse().expect("--hands"),
-            "--system" => {
-                let wanted = value();
-                system = BiddingSystem::ALL
-                    .into_iter()
-                    .find(|s| s.slug() == wanted || s.name().eq_ignore_ascii_case(&wanted))
-                    .unwrap_or_else(|| panic!("unknown system {wanted}"));
+/// Reports a mistake of the command line or of the table and ends the
+/// program, with the message where a reader of the output sees it.
+fn die(message: impl std::fmt::Display, code: i32) -> ! {
+    println!("<div class=\"error\">{message}</div>");
+    std::process::exit(code)
+}
+
+fn load(file: &str) -> Session {
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
+    let table = serde_json::from_str(&text).unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
+    Session::new(table)
+}
+
+/// Writes the table whole or not at all, so that a partner reading it at the
+/// same moment never sees half of it.
+fn save(file: &str, table: &Table) {
+    let temporary = format!("{file}.tmp");
+    let text = serde_json::to_string_pretty(table).unwrap();
+    std::fs::write(&temporary, text)
+        .and_then(|()| std::fs::rename(&temporary, file))
+        .unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
+}
+
+#[derive(Default)]
+struct Options {
+    seed: Option<u64>,
+    hands: Option<u64>,
+    system: BiddingSystem,
+    seat: Option<Seat>,
+    wait: bool,
+    timeout: Option<u64>,
+    force: bool,
+    /// What is left once the command and the flags are taken out.
+    words: Vec<String>,
+}
+
+impl Options {
+    fn parse(args: impl Iterator<Item = String>) -> Options {
+        let mut args = args;
+        let mut options = Options::default();
+        while let Some(arg) = args.next() {
+            let mut value = || args.next().unwrap_or_else(|| die(format!("{arg} needs a value"), 1));
+            match arg.as_str() {
+                "--seed" => options.seed = Some(value().parse().unwrap_or_else(|_| die("--seed is a number", 1))),
+                "--hands" => options.hands = Some(value().parse().unwrap_or_else(|_| die("--hands is a number", 1))),
+                "--timeout" => options.timeout = Some(value().parse().unwrap_or_else(|_| die("--timeout is seconds", 1))),
+                "--seat" => {
+                    let wanted = value();
+                    options.seat = Some(parse_seat(&wanted).unwrap_or_else(|| die(format!("no seat {wanted}"), 1)));
+                }
+                "--system" => {
+                    let wanted = value();
+                    options.system = BiddingSystem::ALL
+                        .into_iter()
+                        .find(|s| s.slug() == wanted || s.name().eq_ignore_ascii_case(&wanted))
+                        .unwrap_or_else(|| die(format!("unknown system {wanted}"), 1));
+                }
+                "--wait" => options.wait = true,
+                "--force" => options.force = true,
+                flag if flag.starts_with("--") => die(format!("unknown flag {flag}"), 1),
+                _ => options.words.push(arg),
             }
-            other => panic!("unknown flag {other}"),
         }
+        options
     }
-    for i in 0..hands {
-        if !play_hand(seed + i, system) {
-            break;
+
+    /// The table file, the first word.
+    fn file(&self) -> &str {
+        self.words.first().map_or_else(|| die("which table file?", 1), String::as_str)
+    }
+
+    /// The seat of `--seat`, which must be one of the table's people.
+    fn seat_of(&self, session: &Session) -> Seat {
+        let me = self.seat.unwrap_or_else(|| die("--seat is needed", 1));
+        if !session.table.humans.contains(&me) {
+            die(format!("{} is a robot's seat", seat_label(me)), 1);
+        }
+        me
+    }
+}
+
+/// `text-game new`: a table with the robots' first moves made.
+fn new_table(options: &Options) {
+    let file = options.file();
+    if std::path::Path::new(file).exists() && !options.force {
+        die(format!("{file} exists (--force replaces it)"), 1);
+    }
+    let mut session = Session::new(Table {
+        seed: options.seed.unwrap_or_else(|| rand::random::<u32>().into()),
+        system: options.system,
+        humans: vec![Seat::South, Seat::North],
+        moves: Vec::new(),
+    });
+    session.header();
+    session.advance();
+    save(file, &session.table);
+    println!("<div class=\"status\">{}</div>", session.status(Seat::South));
+}
+
+/// `text-game show`: what a seat sees, after waiting for its move if asked.
+fn show_table(options: &Options) {
+    let file = options.file();
+    let started = Instant::now();
+    let limit = Duration::from_secs(options.timeout.unwrap_or(600));
+    loop {
+        let session = load(file);
+        let me = options.seat_of(&session);
+        if !options.wait || session.actor().is_none_or(|actor| actor == me) {
+            session.header();
+            return session.show(me);
+        }
+        if started.elapsed() > limit {
+            println!("<div class=\"status\">Timed out. {}</div>", session.status(me));
+            std::process::exit(2);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+/// `text-game act`: a call or a play for a seat, then the robots' moves.
+fn act(options: &Options) {
+    let file = options.file();
+    // Only one command changes the table at a time.
+    let lock = std::fs::File::create(format!("{file}.lock")).unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
+    lock.lock().unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
+    let mut session = load(file);
+    let me = options.seat_of(&session);
+    let text = options.words[1..].join(" ");
+    let action = session.parse_action(me, &text).unwrap_or_else(|e| die(e, 1));
+    session.header();
+    session.make(&action);
+    session.advance();
+    save(file, &session.table);
+    drop(lock);
+    session.show(me);
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1).peekable();
+    let command = match args.peek().map(String::as_str) {
+        Some("play" | "new" | "show" | "act") => args.next().unwrap(),
+        _ => "play".to_string(),
+    };
+    let options = Options::parse(args);
+    match command.as_str() {
+        "new" => new_table(&options),
+        "show" => show_table(&options),
+        "act" => act(&options),
+        _ => {
+            // Without --seed, a random one; the header of each deal names it.
+            let seed = options.seed.unwrap_or_else(|| rand::random::<u32>().into());
+            for i in 0..options.hands.unwrap_or(1) {
+                if !play_hand(seed + i, options.system) {
+                    break;
+                }
+            }
         }
     }
 }
