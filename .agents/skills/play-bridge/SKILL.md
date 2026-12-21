@@ -1,9 +1,9 @@
 ---
-name: bridge-text-game
+name: play-bridge
 description: Run one or more bridge hands with separate North and South agents using the repository's text-game binary, against robot East and West. Use when the user asks agents to play, exercise, or inspect hands with this CLI.
 ---
 
-# Bridge text game
+# Play bridge
 
 Use the repository's `robot` `text-game` binary to run real bridge hands. By default, assign one playing agent to North and another to South; the binary controls East and West. The two player agents must make the calls and card plays themselves through the CLI.
 
