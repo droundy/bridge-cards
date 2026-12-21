@@ -445,8 +445,8 @@ fn score(options: &Options) {
     print!("{report}");
 }
 
-/// The IMPs of each scored table of a run, by board and side, and its label.
-fn read_results(dir: &Path) -> (String, std::collections::BTreeMap<(String, String), f64>) {
+/// The IMPs of each scored table of a run, by seed and side, and its label.
+fn read_results(dir: &Path) -> (String, std::collections::BTreeMap<(u64, String), (String, f64)>) {
     let file = dir.join("results.jsonl");
     let text = std::fs::read_to_string(&file).unwrap_or_else(|e| die(format!("{}: {e} (run score first)", file.display())));
     let mut label = String::new();
@@ -455,8 +455,14 @@ fn read_results(dir: &Path) -> (String, std::collections::BTreeMap<(String, Stri
         let value: Value = serde_json::from_str(line).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
         label = value["label"].as_str().unwrap_or("").to_string();
         imps.insert(
-            (value["board"].as_str().unwrap_or("").to_string(), value["side"].as_str().unwrap_or("").to_string()),
-            value["imps"].as_f64().unwrap_or(0.0),
+            (
+                value["seed"].as_u64().unwrap_or_else(|| die(format!("{}: missing or invalid seed", file.display()))),
+                value["side"].as_str().unwrap_or("").to_string(),
+            ),
+            (
+                value["board"].as_str().unwrap_or("").to_string(),
+                value["imps"].as_f64().unwrap_or(0.0),
+            ),
         );
     }
     (label, imps)
@@ -467,34 +473,34 @@ fn compare(options: &Options) {
         die("compare needs two or more scored runs");
     }
     let runs: Vec<_> = options.words.iter().map(|dir| read_results(Path::new(dir))).collect();
-    let common: Vec<&(String, String)> = runs[0].1.keys().filter(|key| runs.iter().all(|(_, imps)| imps.contains_key(*key))).collect();
+    let common: Vec<&(u64, String)> = runs[0].1.keys().filter(|key| runs.iter().all(|(_, imps)| imps.contains_key(*key))).collect();
     if common.is_empty() {
         die("the runs have no table in common");
     }
     let mut report = format!("# Comparison on {} tables that every run finished\n\n", common.len());
-    report += "| board | side |";
+    report += "| seed | board | side |";
     for (label, _) in &runs {
         report += &format!(" {label} |");
     }
-    report += "\n|---|---|";
+    report += "\n|---|---|---|";
     report += &"---|".repeat(runs.len());
     report += "\n";
     for key in &common {
-        report += &format!("| {} | {} |", key.0, key.1);
-        for (_, imps) in &runs {
-            report += &format!(" {:+} |", imps[*key]);
+        report += &format!("| {} | {} | {} |", key.0, runs[0].1[*key].0, key.1);
+        for (_, results) in &runs {
+            report += &format!(" {:+} |", results[*key].1);
         }
         report += "\n";
     }
     report += "\nIMPs against the robots a table (standard error):\n\n";
-    for (label, imps) in &runs {
-        let (mean, error) = mean_and_error(&common.iter().map(|key| imps[*key]).collect::<Vec<_>>());
+    for (label, results) in &runs {
+        let (mean, error) = mean_and_error(&common.iter().map(|key| results[*key].1).collect::<Vec<_>>());
         report += &format!("- {label}: {mean:+.2} ({error:.2})\n");
     }
     report += "\nDifference of each pair on the same tables, which cancels how hard a board is:\n\n";
     for (i, (a, ia)) in runs.iter().enumerate() {
         for (b, ib) in &runs[i + 1..] {
-            let (mean, error) = mean_and_error(&common.iter().map(|key| ia[*key] - ib[*key]).collect::<Vec<_>>());
+            let (mean, error) = mean_and_error(&common.iter().map(|key| ia[*key].1 - ib[*key].1).collect::<Vec<_>>());
             let verdict = if error.is_nan() || mean.abs() < 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
             report += &format!("- {a} minus {b}: {mean:+.2} IMPs a table (standard error {error:.2}), {verdict}\n");
         }
