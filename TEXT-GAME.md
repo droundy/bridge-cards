@@ -4,21 +4,21 @@
 
 Build: `cargo build --release -p robot --bin text-game` → `target/release/text-game`.
 
-## Alone (you are South)
+## Alone (you are South, or `--seat east` etc.)
 
-`text-game [--seed N] [--system sheets|sayc|two-over-one]` prompts on stdin: `Your call:` or `Your card:` (or `Card from N's hand:` when you are declarer playing dummy). One answer per line; `q` quits.
+`text-game [--seed N] [--system sheets|sayc|two-over-one] [--seat SEAT]` prompts on stdin: `Your call:` or `Your card:` (or `Card from N's hand:` when you are declarer playing dummy). One answer per line; `q` quits.
 
-## As partners (South and North; East and West are robots)
+## As a team (by default South and North; East and West are robots)
 
 Two agents, one table file, one command at a time:
 
 ```
-text-game new  t.json --seed 7 --system sayc     # once
+text-game new  t.json --seed 7 --system sayc     # once; add --humans ew to be East-West
 text-game show t.json --seat north --wait        # blocks until it is north's move
 text-game act  t.json --seat north 1H            # prints the new view
 ```
 
-The last line of every output is `<div class="status">`: `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Don't read the table file: it holds every hand.
+`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `<div class="status">`: `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Don't read the table file: it holds every hand.
 
 ## Reading the output
 

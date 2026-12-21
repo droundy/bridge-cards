@@ -4,8 +4,8 @@
 //! tooltips) and the contract play, not a re-implementation of them.
 //!
 //! ```text
-//! text-game [play] [--seed N] [--hands N] [--system SYSTEM]
-//! text-game new  TABLE [--seed N] [--system SYSTEM] [--force]
+//! text-game [play] [--seed N] [--hands N] [--system SYSTEM] [--seat SEAT]
+//! text-game new  TABLE [--seed N] [--system SYSTEM] [--humans WHO] [--force]
 //! text-game show TABLE --seat SEAT [--wait] [--timeout SECONDS]
 //! text-game act  TABLE --seat SEAT CALL-OR-CARD
 //! ```
@@ -13,15 +13,17 @@
 //! `SYSTEM` is `sheets`, `sayc` or `two-over-one`, and `SEAT` is `north`,
 //! `south` and so on (`n` and `s` do too).
 //!
-//! **`play`** (the default) is a game at the terminal: you are South, and
-//! the three robots are the others.  Type calls as `P`, `X`, `XX`, `1C`,
+//! **`play`** (the default) is a game at the terminal: you are South (or
+//! `--seat`), and the three robots are the others.  Type calls as `P`, `X`, `XX`, `1C`,
 //! `2H`, `3N` or `3NT`, and cards as `AS`, `TH`, `10H` or `4C`; `q` quits.
 //! When South is dummy the declarer plays South's cards, and when South is
 //! declarer you play North's too.
 //!
-//! **`new`, `show` and `act`** are for two partners, South and North, who
-//! each run one command at a time against a table file, so that they need
-//! no pipes or shared terminal; East and West are robots.  A table is the
+//! **`new`, `show` and `act`** are for partners who each run one command at
+//! a time against a table file, so that they need no pipes or shared
+//! terminal.  `--humans` says who the people are: `ns` (the default, so that
+//! East and West are robots), `ew` (North and South are robots), `all` (four
+//! people, two teams, no robots), or seats such as `north,east`.  A table is the
 //! seed, the system and the moves so far, as JSON, and every command plays
 //! them again to find the position (a robot's moves are in the file, so
 //! they are not chosen twice).  `new` deals and lets the robots move until
@@ -111,6 +113,20 @@ fn parse_seat(s: &str) -> Option<Seat> {
         "w" | "west" => Some(Seat::West),
         _ => None,
     }
+}
+
+/// The seats that `--humans` names: `ns`, `ew`, `all` or seats separated by
+/// commas.
+fn parse_seats(s: &str) -> Option<Vec<Seat>> {
+    let (n, e, s_, w) = (Seat::North, Seat::East, Seat::South, Seat::West);
+    let mut seats = match s.to_lowercase().as_str() {
+        "ns" => vec![s_, n],
+        "ew" => vec![w, e],
+        "all" => vec![s_, w, n, e],
+        list => list.split(',').map(parse_seat).collect::<Option<Vec<_>>>()?,
+    };
+    seats.dedup();
+    (!seats.is_empty()).then_some(seats)
 }
 
 /// A seat as a sentence names it, so that a reader knows what to type for
@@ -283,12 +299,19 @@ impl Session {
         }
     }
 
+    /// Whose move it is, for anyone.
+    fn whose_move(&self) -> String {
+        match self.actor() {
+            None => "The hand is over.".to_string(),
+            Some(seat) => format!("Waiting for {}.", seat_label(seat)),
+        }
+    }
+
     /// Whose move it is, as `me` is told.
     fn status(&self, me: Seat) -> String {
         match self.actor() {
-            None => "The hand is over.".to_string(),
             Some(seat) if seat == me => format!("It is your move, {}. {}", seat_label(me), self.prompt(me)),
-            Some(seat) => format!("Waiting for {}.", seat_label(seat)),
+            _ => self.whose_move(),
         }
     }
 
@@ -423,12 +446,13 @@ fn show_result(game: &GameState<()>) {
             let score = score_times(level, strain, times, tricks);
             let ns = if declarer.is_north_south() { score } else { -score };
             println!(
-                "Contract {}{} by {}: {} tricks. Score for North-South {} (not vulnerable).",
+                "Contract {}{} by {}: {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
                 html(game.bids[last]),
                 doubling,
                 declarer.name(),
                 tricks,
-                ns
+                ns,
+                -ns
             );
         }
         _ => println!("Passed out."),
@@ -453,12 +477,12 @@ fn ask<T>(prompt: &str, mut parse: impl FnMut(&str) -> Result<T, String>) -> Opt
     }
 }
 
-/// Plays one hand at the terminal, as South; `false` if the player quit.
-fn play_hand(seed: u64, system: BiddingSystem) -> bool {
+/// Plays one hand at the terminal, as `seat`; `false` if the player quit.
+fn play_hand(seed: u64, system: BiddingSystem, seat: Seat) -> bool {
     let mut session = Session::new(Table {
         seed,
         system,
-        humans: vec![Seat::South],
+        humans: vec![seat],
         moves: Vec::new(),
     });
     session.header();
@@ -508,6 +532,7 @@ struct Options {
     hands: Option<u64>,
     system: BiddingSystem,
     seat: Option<Seat>,
+    humans: Option<Vec<Seat>>,
     wait: bool,
     timeout: Option<u64>,
     force: bool,
@@ -528,6 +553,10 @@ impl Options {
                 "--seat" => {
                     let wanted = value();
                     options.seat = Some(parse_seat(&wanted).unwrap_or_else(|| die(format!("no seat {wanted}"), 1)));
+                }
+                "--humans" => {
+                    let wanted = value();
+                    options.humans = Some(parse_seats(&wanted).unwrap_or_else(|| die(format!("no seats {wanted}"), 1)));
                 }
                 "--system" => {
                     let wanted = value();
@@ -569,13 +598,13 @@ fn new_table(options: &Options) {
     let mut session = Session::new(Table {
         seed: options.seed.unwrap_or_else(|| rand::random::<u32>().into()),
         system: options.system,
-        humans: vec![Seat::South, Seat::North],
+        humans: options.humans.clone().unwrap_or_else(|| vec![Seat::South, Seat::North]),
         moves: Vec::new(),
     });
     session.header();
     session.advance();
     save(file, &session.table);
-    println!("<div class=\"status\">{}</div>", session.status(Seat::South));
+    println!("<div class=\"status\">{}</div>", session.whose_move());
 }
 
 /// `text-game show`: what a seat sees, after waiting for its move if asked.
@@ -631,7 +660,7 @@ fn main() {
             // Without --seed, a random one; the header of each deal names it.
             let seed = options.seed.unwrap_or_else(|| rand::random::<u32>().into());
             for i in 0..options.hands.unwrap_or(1) {
-                if !play_hand(seed + i, options.system) {
+                if !play_hand(seed + i, options.system, options.seat.unwrap_or(Seat::South)) {
                     break;
                 }
             }
