@@ -38,3 +38,5 @@ When the hand is over, `Seed: N` names the seed: `--seed N` deals the same hands
 ## For experiments
 
 `new` takes `--advice full|short|none` (how much bidding advice the players see; `short` is its summary and suggested bid as text) and `--player SEAT=LABEL` (say `south=haiku-high`, to record who plays), and `text-game result t.json` prints a finished hand as JSON: the contract, scores, whether the robots had the play model, and what the bidding (`ns_bidding_cost`) and the play (`ns_play_cost`) cost North-South against best play by everyone, in points, where a negative cost is a gain. `best_makeable` is the best contract that either side makes double dummy.
+
+To compare players on fixed boards, see the `bridge-tournament` skill: `tournament setup` writes a prompt for each player, you start the players, and `tournament score` scores them in IMPs against the robots.

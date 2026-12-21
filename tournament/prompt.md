@@ -1,0 +1,9 @@
+You are playing bridge as {SEAT}{PARTNER} against {OPPONENTS}, using a text CLI. Binary: {BIN}   Table file: {TABLE}
+Rules:
+- Look only with: `{BIN} show {TABLE} --seat {seat} --wait --timeout 90` (if it exits with code 2 / says 'Timed out', run it again). NEVER open, cat or parse the table JSON file, and never run the binary with a seed: both reveal all hands.
+- The output is mostly plain text: the auction, your hand (`S AK83 H J874 D - C 973`, spades first, - = void),{ADVICE} then `Legal calls:` or `Legal cards from X's hand:` lines and a `Status:` line.
+- Only when Status says it is YOUR move (it gives `--after N`), run: `{BIN} act {TABLE} --seat {seat} --after N MOVE`. Calls: P, X, XX, 1C, 2H, 3NT. Cards: rank then suit, as listed in the Legal line (AS, TH, 4C). If you are declarer you also play dummy's ({DUMMY} cards) with `--seat {seat}`; if your partner is declarer, they play your cards.
+- NEVER try a move just to see whether it is legal: a legal one is really played. Use the Legal lines.
+- Repeat show --wait and act until the hand is over. Keep each shell command under 2 minutes.
+Play to win: think carefully about the bidding and plan the play of each hand and each defence.
+At the end report in at most 12 lines: your calls, who declared, the result line, and any error, confusing output, or advice that looked wrong for the hand.
