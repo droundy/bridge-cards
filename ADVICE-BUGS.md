@@ -66,3 +66,6 @@ These came from AI players' reports and have not been looked at.
 - "Every bid" gives no Stayman or transfer rationale for a passed hand.
 - North's 5D jump had no tooltip marking it as a sign-off, and the 3D limit
   raise's said only that it "places the contract".
+- Seed 3325132160, SAYC. After S 1H, W pass, N 2NT (Jacoby), a player's 4D,
+  meant as a splinter, was described as "Judgement 6+ diamonds", so partner read
+  it as a diamond suit.
