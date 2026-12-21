@@ -26,6 +26,7 @@ A Cargo workspace with four bridge crates, layered bottom to top, and one genera
 cargo test -p bridge-deck -p bridge-solver -p robot -p wording   # all real tests (avoid --workspace, see below)
 cargo test -p robot test_sheets                        # single test by name filter
 cargo run -p bridge-solver --release --bin time        # quick solver timing
+cargo run -p robot --release --bin text-game -- --seed 7  # play South against three robots in a terminal, as HTML snippets
 ./run.sh                                               # build robot wasm, then run the server on :8087
 cargo run --release -p train-play-model -- --rounds 500  # more self-play for the play model; publishes it if no worse
 prek run --all-files                                   # quick checks, including clippy with warnings as errors
@@ -141,6 +142,8 @@ The tile at a player's own seat has the way in to the call, and a prompt is wher
 It starts with `--domain`, at the domain's address, or with `--relay-ip`; without it (as in `run.sh`) calls work only where browsers can reach each other directly.
 The `turn` crate sends wherever a client asks, so the relay's sockets are wrapped to refuse private and loopback addresses (unless `--relay-ip` is itself private, for trying it out).
 Cameras need https or `localhost`.
+
+**`text-game` is the web page without a browser**, for a person or an AI to play and find bugs in the advice and the play (`robot/src/bin/text-game.rs`; `--seed N`, `--hands N`, `--system sheets|sayc|two-over-one`). You are South; the three robots bid and play as the robot tab does. At each prompt it prints the same HTML snippets that the page is made of (`AuctionTable` with its tooltips, `PlayableHand`, `TrickCards`, `bidding_advice`, and a `<button>` with the tooltip `bid_convention2` gives for each legal call), and reads a call (`P`, `X`, `XX`, `1C`, `3NT`) or a card (`AS`, `TH`, `4C`) from stdin. A deal is the `datagen::deal` of its seed, which the header names, so a hand that shows a bug can be played again. It plays the dummy's cards when South is declarer, and leaves them to the robot declarer when South is dummy.
 
 **Bidding conventions are patterns over the auction.** `bids_string` writes the auction as tokens such as `P 1C X 2N XX`, and an entry's `Auctions` (`robot/src/ai/auction.rs`) are written in that notation with a few regex-like parts (`^(P )*1N [PX] 2C$`, classes such as `[CD]`, `.` and `..?` for any call, `.*` for any calls, and `(a|b)` groups).
 `Auctions::new` reads it into patterns of call sets that match a `&[Bid]` directly, with no regex crate, and panics on anything it does not understand, so a typo shows up as soon as a table is built.
