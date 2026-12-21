@@ -294,10 +294,10 @@ impl Convention {
     pub(super) fn add_cue_bids(&mut self, asks: bool, minors: MinorRaises) {
         let mut explanation = vec![
             Text::from(format!(
-                "After an uncontested raise, opener can cue with {SLAM_INTEREST}+ suit \
-             high card points in trumps, a game worth bidding and a plausible slam if partner \
-             covers the missing controls. Cues show an ace or a void. Over Jacoby 2NT they \
-             start at the three level. Over natural raises they start at the four level, with"
+                "After an uncontested raise, cue with {SLAM_INTEREST}+ suit high card points \
+             in trumps and a game worth bidding. Six of trumps must beat game if partner \
+             covers the missing controls. Cues show an ace or a void. Cue at three over \
+             Jacoby 2NT or at four over a natural raise, with"
             )) + Bid::Suit(3, Suit::Spades)
                 + "below four of"
                 + Suit::Hearts

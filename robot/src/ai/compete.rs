@@ -580,8 +580,8 @@ impl Situation {
         self.cue.map(|cue| game_in(Some(cue.trumps)))
     }
 
-    /// A cue commits us to game. Then see whether slam makes often enough
-    /// if partner holds every side control that our hand lacks.
+    /// A cue commits us to game. Start only if we would choose slam over
+    /// game after learning that partner covers every missing side control.
     pub(super) fn worth_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
         let game = game_in(Some(trumps));
         let dealt = self.partners(hand.cards);
@@ -602,13 +602,13 @@ impl Situation {
                 return false;
             }
         }
-        self.slam_with_controls(hand, trumps, &dealt).is_some_and(|chance| chance >= SLAM_HOPE)
+        self.slam_gain_with_controls(hand, trumps, &dealt)
+            .is_some_and(|gain| gain > 0.0)
     }
 
-    /// Six of trumps against the hands consistent with the auction and
-    /// with all the side controls this hand lacks. The bounds still
-    /// describe actual hands: a required control can be an ace or a void.
-    fn slam_with_controls(&self, hand: &Hand, trumps: Suit, dealt: &[HandValuation]) -> Option<f64> {
+    /// The IMPs six of trumps gains over game when partner's hand fits the
+    /// auction and has every missing side control, as an ace or a void.
+    fn slam_gain_with_controls(&self, hand: &Hand, trumps: Suit, dealt: &[HandValuation]) -> Option<f64> {
         let [left, (mut min, max), right, _] = self.shown;
         for suit in Suit::ALL.into_iter().filter(|&suit| suit != trumps) {
             if hand.first_round_control[suit] == 0 {
@@ -634,18 +634,19 @@ impl Situation {
         if partners.is_empty() {
             return None;
         }
-        let strain = Some(trumps);
-        let chance: f64 = partners.iter().map(|partner| {
-            let partner = Opposite::Dealt(partner);
-            let losers = self.losers_with(hand, partner, strain);
-            if too_many_losers(12, losers) {
-                return 0.0;
-            }
-            let fit = partner.fit(hand, strain, true);
-            let count = self.slam_counted(hand, partner, strain, true, None);
-            self.slam_chance(true, fit, 12, count)
-        }).sum();
-        Some(chance / partners.len() as f64)
+        let game = game_in(Some(trumps));
+        let slam = Bid::Suit(6, trumps);
+        let partners: Vec<_> = partners.iter().map(Opposite::Dealt).collect();
+        let weighed = self.weigh_calls(
+            &[game, slam],
+            Weighing::Placing { prune: true },
+            hand,
+            &partners,
+            None,
+            &mut Worked::default(),
+        );
+        let score = |call| weighed.iter().find(|w| w.call == call).map(|w| w.score);
+        Some(score(slam)? - score(game)?)
     }
 
     /// The least that partner's calls have shown.

@@ -36,8 +36,27 @@ fn cue_bid_slam_check_conditions_on_the_missing_controls() {
         &[slam], Weighing::Placing { prune: false }, &hand, &original, None, &mut Worked::default(),
     );
     assert!(weighed.iter().find(|w| w.call == slam).unwrap().chance < SLAM_HOPE);
-    let chance = situation.slam_with_controls(&hand, Suit::Spades, &dealt).unwrap();
-    assert!(chance >= SLAM_HOPE, "conditional slam chance: {chance}");
+    let gain = situation.slam_gain_with_controls(&hand, Suit::Spades, &dealt).unwrap();
+    assert!(gain > 0.0, "conditional slam gain: {gain} IMPs");
+}
+
+#[test]
+fn a_possible_slam_is_not_enough_to_cue_if_game_scores_better() {
+    let table = BiddingSystem::Sheets.convention();
+    let situation = table.situation(&calls("1S P 2N P")).unwrap();
+    let hand = Hand::from("S AKJ32 H A32 D KQ C 432".parse::<Cards>().unwrap());
+    let partner = "S QT98 H J4 D A43 C AJ65".parse::<Cards>().unwrap().values();
+    let dealt = [partner; ENOUGH];
+    let partners: Vec<_> = dealt.iter().map(Opposite::Dealt).collect();
+    let game = Bid::Suit(4, Suit::Spades);
+    let slam = Bid::Suit(6, Suit::Spades);
+    let weighed = situation.weigh_calls(
+        &[game, slam], Weighing::Placing { prune: false }, &hand, &partners, None, &mut Worked::default(),
+    );
+    let slam = weighed.iter().find(|w| w.call == slam).unwrap();
+    assert!(slam.chance >= SLAM_HOPE, "slam chance: {}", slam.chance);
+    let gain = situation.slam_gain_with_controls(&hand, Suit::Spades, &dealt).unwrap();
+    assert!(gain <= 0.0, "conditional slam gain: {gain} IMPs");
 }
 
 #[test]
