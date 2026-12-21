@@ -26,7 +26,7 @@ A Cargo workspace with four bridge crates, layered bottom to top, and one genera
 cargo test -p bridge-deck -p bridge-solver -p robot -p wording   # all real tests (avoid --workspace, see below)
 cargo test -p robot test_sheets                        # single test by name filter
 cargo run -p bridge-solver --release --bin time        # quick solver timing
-cargo run -p robot --release --bin text-game -- --seed 7  # play South against three robots in a terminal, as HTML snippets (also `new`/`show`/`act` for two AI partners)
+cargo run -p robot --release --bin text-game -- --seed 7  # play South against three robots in a terminal, as HTML snippets (also `new`/`show`/`act` for two AI partners; `TEXT-GAME.md` tells an AI how to play)
 ./run.sh                                               # build robot wasm, then run the server on :8087
 cargo run --release -p train-play-model -- --rounds 500  # more self-play for the play model; publishes it if no worse
 prek run --all-files                                   # quick checks, including clippy with warnings as errors
