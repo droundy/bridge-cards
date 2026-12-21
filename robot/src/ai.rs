@@ -631,6 +631,12 @@ pub(crate) mod ensemble;
 pub(crate) mod opening_lead;
 mod fitting;
 pub(crate) mod fitted_play;
+
+/// Whether this build has the play model that [`choose_play`] plays by, or
+/// plays as [`RandomPlay`] does (see `fetch-play-model.sh`).
+pub fn has_play_model() -> bool {
+    fitted_play::model().is_some()
+}
 #[cfg(test)]
 mod locations;
 #[cfg(any(test, feature = "benchmarks"))]

@@ -9,6 +9,7 @@
 //! text-game new  TABLE [--seed N] [--system SYSTEM] [--humans WHO] [--force]
 //! text-game show TABLE --seat SEAT [--wait] [--timeout SECONDS]
 //! text-game act  TABLE --seat SEAT [--after MOVES] CALL-OR-CARD
+//! text-game result TABLE
 //! ```
 //!
 //! `SYSTEM` is `sheets`, `sayc` or `two-over-one`, and `SEAT` is `north`,
@@ -31,8 +32,15 @@
 //! trust.
 //!
 //! Each deal is that of a seed (`robot::datagen::deal`; random unless
-//! `--seed` is given), which the header names, so that a hand that shows a
-//! bug can be played again.
+//! `--seed` is given), so that a hand that shows a bug can be played again.
+//! The seed deals the hands, so `new` prints it for whoever makes the table
+//! and the other commands only when the hand is over.
+//!
+//! For experiments, `--advice full|short|none` sets how much of the bidding
+//! advice is shown, `--player SEAT=LABEL` names who plays a seat in the table
+//! file, and `result` prints a finished hand as JSON: the contract, the
+//! scores, and what the bidding and the play cost North-South against best
+//! play by everyone.
 use bridge_deck::{Card, Cards, Suit};
 use display_as::{format_as, DisplayAs, HTML};
 use robot::knowledge::score_times;
@@ -195,8 +203,24 @@ fn all_calls() -> Vec<Bid> {
     calls
 }
 
-/// A deal and the moves made in it so far: all that a table file holds.
-#[derive(Serialize, Deserialize)]
+/// How much of the bidding advice a player is shown, which is a setting of
+/// an experiment as much as of the display: a player who follows the advice
+/// is partly measuring it.
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Advice {
+    /// The page's HTML, with a table of every bid.
+    #[default]
+    Full,
+    /// The hand's summary and the suggested bid, as text.
+    Short,
+    /// None.
+    None,
+}
+
+/// A deal and the moves made in it so far: all that a table file holds, and
+/// the facts of the experiment that it was part of.
+#[derive(Default, Serialize, Deserialize)]
 struct Table {
     seed: u64,
     system: BiddingSystem,
@@ -204,6 +228,15 @@ struct Table {
     humans: Vec<Seat>,
     /// Every call and play so far, the robots' too.
     moves: Vec<Action>,
+    /// What to call each of the people, such as a model and its settings, by
+    /// the name of the seat.
+    #[serde(default)]
+    players: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    advice: Advice,
+    /// Whether the robots played by the play model, or at random.
+    #[serde(default)]
+    play_model: bool,
 }
 
 /// A table and the game that its moves have led to.
@@ -335,10 +368,12 @@ impl Session {
         }
     }
 
-    fn header(&self) {
+    /// Names the deal.  The seed deals the same hands again, so it is shown
+    /// only to whoever makes the table, and to everyone when the hand is over.
+    fn header(&self, show_seed: bool) {
+        let seed = if show_seed { format!(" {}", self.table.seed) } else { String::new() };
         println!(
-            "Deal {}: dealer {}, bidding system {}",
-            self.table.seed,
+            "Deal{seed}: dealer {}, bidding system {}",
             self.game.dealer.name(),
             self.table.system.name()
         );
@@ -348,13 +383,14 @@ impl Session {
     fn show_over(&self) {
         show_history(&self.game);
         show_result(&self.game);
+        println!("Seed: {}", self.table.seed);
     }
 
     /// What `me` sees of a hand in progress.
     fn view(&self, me: Seat) {
         if self.game.bidder().is_some() {
             show_auction(&self.game);
-            show_bidding(&self.game, me);
+            show_bidding(&self.game, me, self.table.advice);
         } else {
             show_play(&self.game, me);
         }
@@ -389,13 +425,19 @@ fn show_auction(game: &GameState<()>) {
 
 /// The hand of `me` and, when it is `me`'s call, the advice (as the page
 /// shows it) and the calls that may be made.
-fn show_bidding(game: &GameState<()>, me: Seat) {
+fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
     println!("Your hand ({}): {}", me.name(), cards_text(game.hands[me]));
     if game.bidder() != Some(me) {
         return;
     }
-    if let Some(advice) = game.bidding_advice(me) {
-        println!("<div class=\"advice\">{}</div>", html(advice));
+    if let (Some(text), true) = (game.bidding_advice(me), advice != Advice::None) {
+        let text = html(text);
+        if advice == Advice::Full {
+            println!("<div class=\"advice\">{text}</div>");
+        } else {
+            // What comes before the table of every bid.
+            println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text)).trim_start_matches("Bidding advice "));
+        }
     }
     let legal: Vec<String> = all_calls()
         .into_iter()
@@ -451,6 +493,55 @@ fn show_history(game: &GameState<()>) {
     }
 }
 
+/// The contract of a finished hand and how it was played.
+struct Played {
+    bid: Bid,
+    /// 1, 2 when doubled or 4 when redoubled.
+    times: i32,
+    level: usize,
+    strain: Option<Suit>,
+    declarer: Seat,
+    tricks: usize,
+}
+
+impl Played {
+    /// What the declaring side scores, not vulnerable, with `tricks`.
+    fn declarer_score(&self, tricks: usize) -> i32 {
+        score_times(self.level, self.strain, self.times, tricks)
+    }
+
+    /// [`Played::declarer_score`] for North-South.
+    fn ns_score(&self, tricks: usize) -> i32 {
+        let score = self.declarer_score(tricks);
+        if self.declarer.is_north_south() { score } else { -score }
+    }
+
+    /// `X` or `XX` when the contract was doubled or redoubled.
+    fn doubling(&self) -> &'static str {
+        ["", "X", "", "XX"][self.times as usize - 1]
+    }
+}
+
+/// The contract that the auction ended in and what it took, or `None` when
+/// the hand was passed out or is not over.
+fn played(game: &GameState<()>) -> Option<Played> {
+    let last = game.bids.iter().rposition(|b| b.is_contract())?;
+    let after = &game.bids[last..];
+    let times = if after.contains(&Bid::Redouble) {
+        4
+    } else if after.contains(&Bid::Double) {
+        2
+    } else {
+        1
+    };
+    let (level, strain) = match game.bids[last] {
+        Bid::Suit(level, suit) => (level, Some(suit)),
+        Bid::NT(level) => (level, None),
+        _ => unreachable!(),
+    };
+    Some(Played { bid: game.bids[last], times, level, strain, declarer: game.find_declarer()?, tricks: game.declarer_tricks()? })
+}
+
 /// The result of a finished hand: every hand as dealt, the contract and the
 /// score.
 fn show_result(game: &GameState<()>) {
@@ -458,35 +549,17 @@ fn show_result(game: &GameState<()>) {
     for seat in DISPLAY_ORDER {
         println!("{} dealt: {}", seat.name(), cards_text(game.original_hands[seat]));
     }
-    let contract = game.bids.iter().rposition(|b| b.is_contract());
-    match (contract, game.find_declarer(), game.declarer_tricks()) {
-        (Some(last), Some(declarer), Some(tricks)) => {
-            let after = &game.bids[last..];
-            let (times, doubling) = if after.contains(&Bid::Redouble) {
-                (4, "XX")
-            } else if after.contains(&Bid::Double) {
-                (2, "X")
-            } else {
-                (1, "")
-            };
-            let (level, strain) = match game.bids[last] {
-                Bid::Suit(level, suit) => (level, Some(suit)),
-                Bid::NT(level) => (level, None),
-                _ => unreachable!(),
-            };
-            let score = score_times(level, strain, times, tricks);
-            let ns = if declarer.is_north_south() { score } else { -score };
-            println!(
-                "Result: {}{} by {} took {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
-                bid_text(game.bids[last]),
-                doubling,
-                declarer.name(),
-                tricks,
-                ns,
-                -ns
-            );
-        }
-        _ => println!("Result: passed out."),
+    match played(game) {
+        Some(played) => println!(
+            "Result: {}{} by {} took {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
+            bid_text(played.bid),
+            played.doubling(),
+            played.declarer.name(),
+            played.tricks,
+            played.ns_score(played.tricks),
+            -played.ns_score(played.tricks)
+        ),
+        None => println!("Result: passed out."),
     }
 }
 
@@ -508,14 +581,9 @@ fn ask<T>(prompt: &str, mut parse: impl FnMut(&str) -> Result<T, String>) -> Opt
 }
 
 /// Plays one hand at the terminal, as `humans` (none or one); `false` if the player quit.
-fn play_hand(seed: u64, system: BiddingSystem, humans: Vec<Seat>) -> bool {
-    let mut session = Session::new(Table {
-        seed,
-        system,
-        humans,
-        moves: Vec::new(),
-    });
-    session.header();
+fn play_hand(table: Table) -> bool {
+    let mut session = Session::new(table);
+    session.header(false);
     loop {
         session.advance();
         let Some(me) = session.actor() else { break };
@@ -576,6 +644,8 @@ struct Options {
     wait: bool,
     timeout: Option<u64>,
     force: bool,
+    advice: Option<Advice>,
+    players: Vec<(Seat, String)>,
     /// What is left once the command and the flags are taken out.
     words: Vec<String>,
 }
@@ -606,6 +676,20 @@ impl Options {
                         .find(|s| s.slug() == wanted || s.name().eq_ignore_ascii_case(&wanted))
                         .unwrap_or_else(|| die(format!("unknown system {wanted}"), 1));
                 }
+                "--advice" => {
+                    options.advice = Some(match value().as_str() {
+                        "full" => Advice::Full,
+                        "short" => Advice::Short,
+                        "none" => Advice::None,
+                        other => die(format!("--advice is full, short or none, not {other}"), 1),
+                    });
+                }
+                "--player" => {
+                    let wanted = value();
+                    let (seat, label) = wanted.split_once('=').unwrap_or_else(|| die("--player is SEAT=LABEL", 1));
+                    let seat = parse_seat(seat).unwrap_or_else(|| die(format!("no seat {seat}"), 1));
+                    options.players.push((seat, label.to_string()));
+                }
                 "--wait" => options.wait = true,
                 "--force" => options.force = true,
                 flag if flag.starts_with("--") => die(format!("unknown flag {flag}"), 1),
@@ -618,6 +702,20 @@ impl Options {
     /// A seed, the one that was asked for or a random one.
     fn seed(&self) -> u64 {
         self.seed.unwrap_or_else(|| rand::random::<u32>().into())
+    }
+
+    /// A table of the deal of `seed` with `humans` for the people, set as the
+    /// flags say.
+    fn table(&self, seed: u64, humans: Vec<Seat>) -> Table {
+        Table {
+            seed,
+            system: self.system,
+            humans,
+            players: self.players.iter().map(|(seat, label)| (seat.long_name().to_string(), label.clone())).collect(),
+            advice: self.advice.unwrap_or_default(),
+            play_model: robot::has_play_model(),
+            ..Table::default()
+        }
     }
 
     /// The table file, the first word.
@@ -642,13 +740,9 @@ fn new_table(options: &Options) {
     if std::path::Path::new(file).exists() && !options.force {
         die(format!("{file} exists (--force replaces it)"), 1);
     }
-    let mut session = Session::new(Table {
-        seed: options.seed(),
-        system: options.system,
-        humans: options.humans.clone().unwrap_or_else(|| parse_seats("ns").unwrap()),
-        moves: Vec::new(),
-    });
-    session.header();
+    let humans = options.humans.clone().unwrap_or_else(|| parse_seats("ns").unwrap());
+    let mut session = Session::new(options.table(options.seed(), humans));
+    session.header(true);
     session.advance();
     save(file, &session.table);
     if session.actor().is_none() {
@@ -665,13 +759,13 @@ fn show_table(options: &Options) {
     loop {
         let session = load(file);
         if options.seat.is_none() && session.actor().is_none() {
-            session.header();
+            session.header(false);
             session.show_over();
             return println!("Status: {}", session.whose_move());
         }
         let me = options.seat_of(&session);
         if !options.wait || session.actor().is_none_or(|actor| actor == me) {
-            session.header();
+            session.header(false);
             return session.show(me);
         }
         if started.elapsed() > limit {
@@ -695,12 +789,96 @@ fn act(options: &Options) {
     }
     let text = options.words[1..].join(" ");
     let action = session.parse_action(me, &text).unwrap_or_else(|e| die(e, 1));
-    session.header();
+    session.header(false);
     session.record(&action);
     session.advance();
     save(file, &session.table);
     drop(lock);
     session.show(me);
+}
+
+/// The strains, in the order of [`double_dummy`]'s columns.
+const STRAINS: [Option<Suit>; 5] = [Some(Suit::Clubs), Some(Suit::Diamonds), Some(Suit::Hearts), Some(Suit::Spades), None];
+
+fn strain_text(strain: Option<Suit>) -> String {
+    strain.map_or("NT".to_string(), |suit| suit.latin().to_string())
+}
+
+/// The tricks that each seat's side takes as declarer, by seat and then by
+/// [`STRAINS`], with best play by everyone, the opening lead too.
+fn double_dummy(game: &GameState<()>) -> [[usize; 5]; 4] {
+    let mut tricks = [[0; 5]; 4];
+    for (column, strain) in STRAINS.into_iter().enumerate() {
+        let mut solver = bridge_solver::DoubleDummy::new(strain);
+        for seat in Seat::ALL {
+            tricks[seat as usize][column] = datagen::before_the_lead(game.original_hands, seat, 7, &mut solver);
+        }
+    }
+    tricks
+}
+
+/// The most that `seats` score as declarer with a contract that best play
+/// makes, as the contract's text, its declarer and its score.
+fn best_makeable(tricks: &[[usize; 5]; 4], seats: [Seat; 2]) -> Option<(String, Seat, i32)> {
+    seats
+        .into_iter()
+        .flat_map(|seat| STRAINS.into_iter().enumerate().map(move |(column, strain)| (seat, strain, tricks[seat as usize][column])))
+        .filter(|&(_, _, made)| made >= 7)
+        .map(|(seat, strain, made)| (format!("{}{}", made - 6, strain_text(strain)), seat, score_times(made - 6, strain, 1, made)))
+        .max_by_key(|&(_, _, score)| score)
+}
+
+/// `text-game result`: the facts of a finished hand as JSON, and what the
+/// bidding and the play cost North-South against best play by everyone: the
+/// score of the best contract that either side makes, the score of the contract
+/// that was reached if it took the tricks that best play takes, and the score
+/// that it did take.  A negative cost is a gain.
+fn result(options: &Options) {
+    let session = load(options.file());
+    let game = &session.game;
+    if session.actor().is_some() {
+        die("The hand is not over.", 1);
+    }
+    let tricks = double_dummy(game);
+    let ns_best = best_makeable(&tricks, [Seat::South, Seat::North]);
+    let ew_best = best_makeable(&tricks, [Seat::West, Seat::East]);
+    let best = match (&ns_best, &ew_best) {
+        (Some(ns), Some(ew)) => Some(if ns.2 >= -ew.2 { (ns.clone(), "NS") } else { ((ew.0.clone(), ew.1, -ew.2), "EW") }),
+        (Some(ns), None) => Some((ns.clone(), "NS")),
+        (None, Some(ew)) => Some(((ew.0.clone(), ew.1, -ew.2), "EW")),
+        (None, None) => None,
+    };
+    let played = played(game);
+    let ns_score = played.as_ref().map_or(0, |p| p.ns_score(p.tricks));
+    let column = |strain| STRAINS.iter().position(|&s| s == strain).unwrap();
+    let ns_dd_score = played.as_ref().map_or(0, |p| p.ns_score(tricks[p.declarer as usize][column(p.strain)]));
+    let ns_best_score = best.as_ref().map_or(0, |(best, _)| best.2);
+    let table = &session.table;
+    let value = serde_json::json!({
+        "seed": table.seed,
+        "system": table.system.name(),
+        "dealer": game.dealer.name(),
+        "players": table.players,
+        "humans": table.humans.iter().map(|seat| seat.long_name()).collect::<Vec<_>>(),
+        "advice": match table.advice { Advice::Full => "full", Advice::Short => "short", Advice::None => "none" },
+        "play_model": table.play_model,
+        "moves": table.moves.len(),
+        "auction": game.bids.iter().map(|&bid| bid_text(bid)).collect::<Vec<_>>(),
+        "contract": played.as_ref().map(|p| serde_json::json!({
+            "bid": format!("{}{}", bid_text(p.bid), p.doubling()),
+            "declarer": p.declarer.name(),
+            "tricks": p.tricks,
+            "double_dummy_tricks": tricks[p.declarer as usize][column(p.strain)],
+        })),
+        "ns_score": ns_score,
+        "ns_double_dummy_score": ns_dd_score,
+        "best_makeable": best.as_ref().map(|((bid, declarer, _), side)| serde_json::json!({
+            "side": side, "bid": bid, "declarer": declarer.name(), "ns_score": ns_best_score,
+        })),
+        "ns_bidding_cost": ns_best_score - ns_dd_score,
+        "ns_play_cost": ns_dd_score - ns_score,
+    });
+    println!("{}", serde_json::to_string_pretty(&value).unwrap());
 }
 
 /// `text-game play`: a game at the terminal for one person, or for none.
@@ -712,7 +890,7 @@ fn play(options: &Options) {
     };
     let seed = options.seed();
     for i in 0..options.hands.unwrap_or(1) {
-        if !play_hand(seed + i, options.system, humans.clone()) {
+        if !play_hand(options.table(seed + i, humans.clone())) {
             break;
         }
     }
@@ -720,12 +898,13 @@ fn play(options: &Options) {
 
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
-    let command = args.next_if(|arg| ["play", "new", "show", "act"].contains(&arg.as_str()));
+    let command = args.next_if(|arg| ["play", "new", "show", "act", "result"].contains(&arg.as_str()));
     let options = Options::parse(args);
     match command.as_deref() {
         Some("new") => new_table(&options),
         Some("show") => show_table(&options),
         Some("act") => act(&options),
+        Some("result") => result(&options),
         _ => play(&options),
     }
 }

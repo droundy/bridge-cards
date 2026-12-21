@@ -1,6 +1,6 @@
 #[cfg(any(test, feature = "benchmarks"))]
 pub use ai::{EnsemblePlay, PlayAI, PlayoutPlay};
-pub use ai::{choose_play, BiddingSystem, Booklet, BridgeAi, Convention};
+pub use ai::{choose_play, has_play_model, BiddingSystem, Booklet, BridgeAi, Convention};
 use bridge_deck::{Card, Cards};
 use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};

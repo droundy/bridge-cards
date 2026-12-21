@@ -20,7 +20,7 @@ text-game show t.json --seat north --wait        # blocks until it is north's mo
 text-game act  t.json --seat north 1H            # prints the new view (add --after N, from the status line, to be safe to retry)
 ```
 
-`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots), `none` (robots only: `new` plays the whole hand, and `show t.json` with no `--seat` shows it; `text-game --humans none --hands 20` does it without a file) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `Status:` and `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Keep to your own seat: the table file holds every hand, and so does the seed in the header, so this is on trust. Keep tables outside the repository (say `/tmp/t.json`); `act` also leaves a `.lock` file beside it.
+`--humans` is `ns` (default), `ew`, `all` (four agents, two teams, no robots), `none` (robots only: `new` plays the whole hand, and `show t.json` with no `--seat` shows it; `text-game --humans none --hands 20` does it without a file) or seats like `north,east`; seats not named are robots, and `--seat` must be one of the people. The last line of every output is `Status:` and `It is your move…`, `Waiting for …` or `The hand is over.` Only `act` when it is your move. Keep to your own seat: the table file holds every hand, and so does the seed, which only `new` and a finished hand print, so this is on trust. Keep tables outside the repository (say `/tmp/t.json`); `act` also leaves a `.lock` file beside it.
 
 ## Reading the output
 
@@ -33,4 +33,8 @@ text-game act  t.json --seat north 1H            # prints the new view (add --af
 
 ## Reproducing
 
-The header `Deal N` names the seed: `--seed N` deals the same hands (and shows them to anyone who looks). Quote the seed, the auction and the advice text when you report something.
+When the hand is over, `Seed: N` names the seed: `--seed N` deals the same hands again. Quote the seed, the auction and the advice text when you report something.
+
+## For experiments
+
+`new` takes `--advice full|short|none` (how much bidding advice the players see; `short` is its summary and suggested bid as text) and `--player SEAT=LABEL` (say `south=haiku-high`, to record who plays), and `text-game result t.json` prints a finished hand as JSON: the contract, scores, whether the robots had the play model, and what the bidding (`ns_bidding_cost`) and the play (`ns_play_cost`) cost North-South against best play by everyone, in points, where a negative cost is a gain. `best_makeable` is the best contract that either side makes double dummy.

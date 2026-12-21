@@ -29,7 +29,7 @@ Supported systems are `sheets`, `sayc`, and `two-over-one`. Use a user-provided 
 For each hand, start two playing agents, one assigned only to North and one only to South. Give both the binary path and that hand's table path. Instruct each agent to:
 
 - Use only `show TABLE --seat north|south --wait --timeout N` to inspect their seat's current view, with N (seconds) below their shell tool's command limit. If it exits with code 2 or the status says `Timed out`, nobody has moved yet: run it again.
-- Do not open or parse the table JSON: it contains every hand. So does the seed in the `Deal N` header, which deals the same hands again, so never run `text-game` with it.
+- Do not open or parse the table JSON: it contains every hand. So does the seed, which `new` prints and the other commands print only when the hand is over: never run `text-game` with it.
 - Make a considered bridge call or card choice from the visible hand, auction, legal options, advice, and play history. Follow the CLI's declarer prompt: declarer acts for dummy, using the declarer's assigned seat with `act`.
 - Run `act TABLE --seat their-seat --after N MOVE` only when the status says it is their move, with N from the status line (`(--after N)`), so that a retry after lost output is refused and not made twice. Calls include `P`, `X`, `XX`, `1C`, `2H`, and `3NT`; cards include `AS`, `TH`/`10H`, and `4C`.
 - Never probe with `act` to find out which cards or calls are legal: a legal one is played for real and cannot be taken back. Read the legal options from the `show` output instead (the `Legal calls:` and `Legal cards from …:` lines). The CLI refuses an illegal move without saying why, so when one is refused, look at `show` again.
