@@ -223,18 +223,25 @@ mod tests {
             let booklet = html(system);
             assert!(booklet.contains("<h3>Cue bids</h3>"), "{}", system.name());
             assert!(booklet.contains("A cue with a minor fit promises at least eight trumps"), "{}", system.name());
-            let cue = row(booklet, "Cue bid");
-            assert!(
-                cue.contains("2NT") && cue.contains("first-round control"),
-                "{}: {cue}",
-                system.name()
-            );
-            let signoff = row(booklet, "Sign-off after a cue bid");
-            assert!(
-                signoff.contains("2NT") && signoff.contains("To play"),
-                "{}: {signoff}",
-                system.name()
-            );
+            let jacoby_cue = booklet
+                .split("<tr>")
+                .filter(|row| row.contains("<td class=\"meaning\">Cue bid"))
+                .map(words)
+                .find(|row| row.contains("2NT"))
+                .unwrap_or_else(|| panic!("{}: no cue after Jacoby 2NT", system.name()));
+            assert!(jacoby_cue.contains("first-round control"), "{}: {jacoby_cue}", system.name());
+            if system != BiddingSystem::Sheets {
+                let rebid = row(booklet, "Rebid after Jacoby 2NT");
+                assert!(rebid.contains("2NT"), "{}: {rebid}", system.name());
+                assert!(booklet.contains("Singleton or void"), "{}", system.name());
+            }
+            let signoff = booklet
+                .split("<tr>")
+                .filter(|row| row.contains("<td class=\"meaning\">Sign-off after a cue bid"))
+                .map(words)
+                .find(|row| row.contains("2NT"))
+                .unwrap_or_else(|| panic!("{}: no sign-off after Jacoby 2NT", system.name()));
+            assert!(signoff.contains("To play"), "{}: {signoff}", system.name());
             let returned = row(booklet, "Return cue");
             assert!(returned.contains("first-round control"), "{}: {returned}", system.name());
             let cues = booklet
@@ -265,8 +272,10 @@ mod tests {
             let html = html(system);
             let pages = html.matches("<section class=\"page\"").count();
             assert!(pages < 30, "{}: {pages} pages", system.name());
+            // SAYC's is the biggest, with a stage for opener's rebid over
+            // Jacoby 2NT and responder's cues after it.
             assert!(
-                html.len() < 150_000,
+                html.len() < 170_000,
                 "{}: {} bytes",
                 system.name(),
                 html.len()

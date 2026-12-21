@@ -1616,6 +1616,19 @@ fn advice_explains_cue_bids_in_every_system() {
         assert_eq!(
             table.bid_for(&[], &Hand::from(opener)), Suit(1, Hearts), "{}", system.name()
         );
+        if system != super::BiddingSystem::Sheets {
+            // Opener rebids as the SAYC booklet says, and responder cues
+            // after it.
+            let short = "S A32 H AKQ43 D 5 C K432".parse().unwrap();
+            let text = format_as!(UTF8, table.advice(&jacoby, short)).into_string();
+            assert!(text.contains("Suggested: 3♦ Rebid after Jacoby 2NT"), "{}: {text}", system.name());
+            assert!(text.contains("at most 1 diamond"), "{}: {text}", system.name());
+            let rebid = [jacoby.as_slice(), &[Suit(3, Diamonds), Pass]].concat();
+            let slammy = "S AQ H J7432 D AKJT C 65".parse().unwrap();
+            let text = format_as!(UTF8, table.advice(&rebid, slammy)).into_string();
+            assert!(text.contains("Suggested: 3♠ Cue bid"), "{}: {text}", system.name());
+            continue;
+        }
         assert_eq!(
             table.bid_for(&opening, &Hand::from(responder)), NT(2), "{}", system.name()
         );

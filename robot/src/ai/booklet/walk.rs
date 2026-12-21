@@ -130,8 +130,11 @@ pub(super) fn described(
             {
                 // The explanation shows how the same control exchange
                 // works in a minor without repeating all its paths.
+                // Likewise after opener's rebid over Jacoby 2NT the booklet
+                // shows responder's first cues, and the explanation the rest.
                 if entry.is_cue()
-                    && super::super::cue::starting_fit(history).is_some_and(super::super::cue::is_minor)
+                    && (super::super::cue::starting_fit(table, history).is_some_and(super::super::cue::is_minor)
+                        || super::super::cue::active(table, history).is_some_and(|cue| cue.after_rebid))
                 {
                     continue;
                 }

@@ -276,7 +276,7 @@ impl Convention {
             entries.extend(found.into_iter().map(|(i, c)| (i, b, c)));
         }
         entries.sort_by_key(|&(i, _, _)| i);
-        let cue = cue::starting_fit(history)
+        let cue = cue::starting_fit(self, history)
             .filter(|_| entries.iter().any(|(_, _, meaning)| meaning.is_cue()))
             .map(|trumps| (trumps, self.situation(history)));
         CallMatcher {
@@ -337,7 +337,7 @@ impl Convention {
             if let Some(c) = self.resolve(i, bids, default) {
                 if c.fits(hand)
                     && (!c.is_cue()
-                        || cue::starting_fit(&bids[..bids.len() - 1]).is_none_or(|trumps| {
+                        || cue::starting_fit(self, &bids[..bids.len() - 1]).is_none_or(|trumps| {
                             self.situation(&bids[..bids.len() - 1])
                                 .is_some_and(|s| s.worth_cueing(hand, trumps))
                         }))
@@ -3354,13 +3354,13 @@ impl Convention {
         // In a cue auction, asking and bidding slam come before the
         // sign-off. The general judgement comes last.
         let mut sheets = sheets.most_forcing_then_highest();
-        let minors = cue::MinorRaises::Inverted;
-        sheets.add_cue_bids(ask.is_some(), minors);
+        let raises = cue::Raises { minors: cue::MinorRaises::Inverted, jacoby: cue::JacobyRebids::Cues };
+        sheets.add_cue_bids(ask.is_some(), raises);
         if ask.is_some() {
             sheets.add_judged_ask(ask);
         }
-        sheets.add_judged_cue_slams(ask, minors);
-        sheets.add_cue_replies(minors);
+        sheets.add_judged_cue_slams(ask, raises);
+        sheets.add_cue_replies(raises);
         sheets.add_judged_bids(ask);
         sheets
     }
@@ -4847,7 +4847,8 @@ fn sheets_opener_bids_game_after_a_game_forcing_raise() {
         (
             Spades,
             [
-                ("S AJ1073 H A5 D K542 C Q8", Suit(4, Hearts)),
+                // Sheets cues the heart ace at three over Jacoby.
+                ("S AJ1073 H A5 D K542 C Q8", Suit(3, Hearts)),
                 ("S AKJ72 H K4 D Q92 C J54", Suit(4, Spades)),
             ],
         ),

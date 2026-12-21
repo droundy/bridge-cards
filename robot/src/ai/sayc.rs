@@ -247,8 +247,10 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     // Splinters come before the other raises, such as Jacoby 2NT, which
     // would take their hands too.  Five trumps raise 1C, as in `responses`.
     s.add_block(|t| t.add_splinters(5));
-    let minors = super::cue::MinorRaises::Natural;
-    s.0.add_cue_bids(ask.is_some(), minors);
+    // Opener answers Jacoby 2NT as the booklet says, and the cue bids
+    // start after that rebid.
+    let raises = super::cue::Raises { minors: super::cue::MinorRaises::Natural, jacoby: super::cue::JacobyRebids::Booklet };
+    s.0.add_cue_bids(ask.is_some(), raises);
     responses(&mut s, two_over_one);
     after_takeout_double(&mut s);
     opener_rebids(&mut s, two_over_one);
@@ -263,8 +265,8 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     if ask.is_some() {
         s.0.add_judged_ask(ask);
     }
-    s.0.add_judged_cue_slams(ask, minors);
-    s.0.add_cue_replies(minors);
+    s.0.add_judged_cue_slams(ask, raises);
+    s.0.add_cue_replies(raises);
     s.0.add(Convention::Contract {
         the_name: "Natural",
         auctions: Auctions::new(["[1-7][CDHSN]$"]).unwrap(),
