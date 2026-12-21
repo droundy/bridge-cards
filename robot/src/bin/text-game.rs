@@ -92,13 +92,12 @@ fn all_calls() -> Vec<Bid> {
 
 /// The four hands, as the player's page shows them to `ME`.
 fn show_hands(game: &GameState<()>) {
-    let viewer = game.turn().unwrap_or(ME);
     for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
         println!(
             r#"<div class="hand" id="{}">{}: {}</div>"#,
             seat.long_name(),
             seat.name(),
-            html(game.playable_cards(seat, viewer))
+            html(game.playable_cards(seat, ME))
         );
     }
 }
@@ -123,7 +122,7 @@ fn show_bidding_prompt(game: &GameState<()>) {
         println!(
             r#"<button {} class="{}">{}{}</button>"#,
             html(Action::Bid(ME, bid)),
-            if tooltip.is_some() { "hastooltip" } else { "" },
+            if game.bid_understood2(bid, &game.bids) { "hastooltip" } else { "" },
             html(bid),
             tooltip.unwrap_or_default()
         );
@@ -174,12 +173,12 @@ fn show_result(game: &GameState<()>) {
     match (contract, game.find_declarer(), game.declarer_tricks()) {
         (Some(last), Some(declarer), Some(tricks)) => {
             let after = &game.bids[last..];
-            let times = if after.contains(&Bid::Redouble) {
-                4
+            let (times, doubling) = if after.contains(&Bid::Redouble) {
+                (4, "XX")
             } else if after.contains(&Bid::Double) {
-                2
+                (2, "X")
             } else {
-                1
+                (1, "")
             };
             let (level, strain) = match game.bids[last] {
                 Bid::Suit(level, suit) => (level, Some(suit)),
@@ -191,7 +190,7 @@ fn show_result(game: &GameState<()>) {
             println!(
                 "Contract {}{} by {}: {} tricks. Score for North-South {} (not vulnerable).",
                 html(game.bids[last]),
-                ["", "X", "", "XX"][times as usize - 1],
+                doubling,
                 declarer.name(),
                 tricks,
                 ns
@@ -242,7 +241,7 @@ fn play_hand(seed: u64, system: BiddingSystem) -> bool {
         };
         println!("<div class=\"call\">{} bids {}</div>", seat.name(), html(bid));
         game.bids.push(bid);
-        if game.bids.len() > 3 && game.bids[game.bids.len() - 3..] == [Bid::Pass; 3] {
+        if game.bidder().is_none() {
             game.start_play();
         }
     }
@@ -250,16 +249,13 @@ fn play_hand(seed: u64, system: BiddingSystem) -> bool {
         println!(
             "<div class=\"contract\">Declarer {}, dummy {}, {} leads.</div>",
             declarer.name(),
-            declarer.next().next().name(),
+            game.dummy().unwrap().name(),
             game.lead.unwrap().name()
         );
     }
 
-    while !game.hand_done {
-        let (Some(turn), Some(playing)) = (game.turn(), game.hand_playing()) else {
-            println!("<div class=\"error\">Nobody's turn, but the hand is not done.</div>");
-            return true;
-        };
+    while let Some(turn) = game.turn() {
+        let playing = game.hand_playing().unwrap();
         let legal = game.could_be_played();
         let card = if turn == ME {
             show_play_prompt(&game);
@@ -270,7 +266,7 @@ fn play_hand(seed: u64, system: BiddingSystem) -> bool {
             };
             let Some(card) = ask(&prompt, |line| {
                 let card = parse_card(line).ok_or("Not a card: try AS, TH, 10H, 4C")?;
-                if legal.contains(card) {
+                if game.playable_cards(playing, turn).playable.contains(card) {
                     Ok(card)
                 } else {
                     Err(format!("{} cannot be played now", html(card)))

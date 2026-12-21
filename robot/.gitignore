@@ -1,7 +1,6 @@
 /target
 **/*.rs.bk
 Cargo.lock
-bin/
-!/src/bin/
+/bin/
 pkg/
 wasm-pack.log
