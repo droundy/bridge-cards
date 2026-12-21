@@ -236,7 +236,7 @@ fn partner_reads_a_judged_bid_as_the_hands_that_make_it() {
     // A hand that makes it is among their points, and the bid shows them.
     let hand = Hand::from("S 4 H KQJT854 D K93 C 93".parse::<Cards>().unwrap());
     assert_eq!(call, situation.best(&hand));
-    let (min, max) = situation.bounds(call);
+    let (min, max) = situation.bounds(call, true);
     assert!((min.hcp..=max.hcp).contains(&hand.hcp), "{:?}", (min.hcp, max.hcp));
     assert!(samples.iter().all(|s| (min.hcp..=max.hcp).contains(&s.hcp)));
 }
@@ -470,12 +470,12 @@ fn read_judged_bids() {
                 // worked out again and timed.
                 let fresh = Situation::new(table, &bids[..bids.len() - 1], situation.calls[1..].to_vec()).unwrap();
                 let started = std::time::Instant::now();
-                fresh.band(call);
+                fresh.band(call, true);
                 count.reading += started.elapsed().as_secs_f64();
-                let (least, most) = situation.bounds(call);
+                let (least, most) = situation.bounds(call, true);
                 // A bid that none of the deals' hands makes reads as any hand
                 // with its length.
-                count.read_as_made += usize::from(situation.band(call).is_none() || situation.making(call).any(|s| s.hcp == hand.hcp));
+                count.read_as_made += usize::from(situation.band(call, true).is_none() || situation.making(call).any(|s| s.hcp == hand.hcp));
                 count.within += usize::from((least.hcp..=most.hcp).contains(&hand.hcp));
                 let w = situation.weigh(&hand).into_iter().find(|w| w.call == call).unwrap();
                 if w.chance < 0.5 {
@@ -520,7 +520,7 @@ fn read_judged_bids() {
     );
     let sayc = BiddingSystem::Sayc.convention();
     if let Some(Convention::Judging { situation, call, .. }) = sayc.refine(&calls("1S 3H")) {
-        println!("1S (3H) reads as {} hands of {:?} high-card points", situation.making(call).count(), situation.band(call));
+        println!("1S (3H) reads as {} hands of {:?} high-card points", situation.making(call).count(), situation.band(call, true));
     } else {
         println!("1S (3H) is not judged");
     }
@@ -580,7 +580,7 @@ fn spread_of_judged_bids() {
                 let bids = &auction[..n];
                 let hand = Hand::from(record.hands[record.dealer + (n - 1)]);
                 let Some(Convention::Judging { situation, call, .. }) = table.refine(bids) else { continue };
-                if situation.responding_to().is_some() || call == Bid::Pass || situation.band(call).is_none() {
+                if situation.responding_to().is_some() || call == Bid::Pass || situation.band(call, true).is_none() {
                     continue;
                 }
                 let strain = trump(call);
@@ -1260,7 +1260,7 @@ fn a_judged_bid_narrows_the_points_that_it_shows() {
                     }
                 }
                 if min.hcp == HandValuation::MIN.hcp && max.hcp == HandValuation::MAX.hcp {
-                    let list = if situation.making_hands(call, true).is_empty() { &mut unreadable } else { &mut failures };
+                    let list = if situation.making_hands(call, true, true).is_empty() { &mut unreadable } else { &mut failures };
                     list.push(format!(
                         "{system:?} seed {seed}: {} ({the_name}, {}) shows {}–{} hcp",
                         crate::ai::bids_string(&bids[..=i]),
@@ -1302,7 +1302,7 @@ fn explain_a_judged_call() {
     println!("{system:?} seed {seed}: {}; the call {:?} was made with {} ({} hcp)", crate::ai::bids_string(&bids[..n]), bids[n - 1], hands[(n - 1) % 4], hand.values.hcp);
     println!("passable {}, forced {}, ours {}, kind {:?}", situation.passable, situation.forced, situation.ours, situation.kind);
     for w in situation.weigh(&hand) {
-        let band = situation.band(w.call);
+        let band = situation.band(w.call, true);
         println!("  {:?}: {:+.1} IMPs, makes {:.0}%, band {band:?}", w.call, w.score, 100.0 * w.chance);
     }
     println!("the judgement makes {:?} with it", situation.best(&hand));
@@ -1330,13 +1330,13 @@ fn redealt_hands_match_the_hand_that_bid() {
                 if call == Bid::Pass || is_slam(call) {
                     continue;
                 }
-                let made = situation.making_hands(call, true);
+                let made = situation.making_hands(call, true, true);
                 if made.is_empty() {
                     continue;
                 }
                 let hand = hands[i % 4].values();
                 let redealt = situation.making(call).next().is_none();
-                let band = situation.band(call).unwrap();
+                let band = situation.band(call, true).unwrap();
                 let mean = made.iter().map(|h| f64::from(h.hcp)).sum::<f64>() / made.len() as f64;
                 let long_enough = match call {
                     Bid::Suit(_, suit) => hand.length[suit] >= situation.length_bounds(call).0.length[suit],
@@ -1427,11 +1427,11 @@ fn how_wide_are_the_judged_bands() {
                 if call == Bid::Pass || is_slam(call) || call == Bid::Double {
                     continue;
                 }
-                let made = situation.making_hands(call, true);
+                let made = situation.making_hands(call, true, true);
                 if made.len() < 20 {
                     continue;
                 }
-                let Some((least, most)) = situation.band(call) else { continue };
+                let Some((least, most)) = situation.band(call, true) else { continue };
                 let mut hcps: Vec<u8> = made.iter().map(|h| h.hcp).collect();
                 hcps.sort_unstable();
                 let cut = (hcps.len() as f64 * tail) as usize;
@@ -1515,7 +1515,7 @@ fn which_count_predicts_a_judged_bid() {
                 if is_slam(call) || call == Bid::Pass {
                     continue;
                 }
-                let made = situation.making_hands(call, true);
+                let made = situation.making_hands(call, true, true);
                 if made.len() < 20 {
                     continue;
                 }
@@ -1568,3 +1568,16 @@ fn find_seeds_of_an_auction() {
 }
 
 mod team_match;
+
+#[test]
+fn it_weighs_a_penalty_double_of_their_part_score_after_a_redouble() {
+    let table = BiddingSystem::Sayc.convention();
+    // They opened 1S and redoubled partner's takeout double, and ran from
+    // our 2C to 2S; we hold strong spades behind the opener.
+    let hand = Hand::from("S KQJ9 H A32 D K32 C Q32".parse::<Cards>().unwrap());
+    let situation = table.situation(&calls("1S X XX 2C 2S P P")).unwrap();
+    assert!(situation.weighs_a_double());
+    let weighed = situation.weigh(&hand);
+    let double = weighed.iter().find(|w| w.call == Bid::Double).expect("no double weighed");
+    assert!(double.score > 0.0, "{weighed:?}");
+}

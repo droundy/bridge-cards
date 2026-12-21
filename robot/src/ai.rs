@@ -851,6 +851,11 @@ pub enum Convention {
         the_name: &'static str,
         call: Bid,
         situation: Arc<compete::Situation>,
+        /// Whether a call that no hand in the auction's deals makes is read
+        /// from deals made again for it (`compete::Situation::making_hands`),
+        /// which is slow; the advice reads the calls that the robot would
+        /// not make from the auction's deals alone.
+        deal_again: bool,
     },
     /// What the contract rules make of a bid: the hands that make it, and
     /// why.  Placing a contract opposite a limit bid shows nothing, so then
@@ -1212,7 +1217,7 @@ impl Convention {
                 (*min, *max)
             }
             Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
-            Convention::Judging { call, situation, .. } => situation.bounds(*call),
+            Convention::Judging { call, situation, deal_again, .. } => situation.bounds(*call, *deal_again),
             Convention::Ordered { .. } | Convention::Contract { .. } | Convention::Judged { .. } => {
                 (HandValuation::MIN, HandValuation::MAX)
             }
@@ -1224,7 +1229,7 @@ impl Convention {
     /// The told judgement counts partner by it, and people are told it.
     fn probable(&self) -> (HandValuation, HandValuation) {
         match self {
-            Convention::Judging { call, situation, .. } => situation.probable_bounds(*call),
+            Convention::Judging { call, situation, deal_again, .. } => situation.probable_bounds(*call, *deal_again),
             Convention::Either(options) => hull(options.iter().map(|c| c.probable())),
             _ => self.bounds(),
         }
@@ -1466,7 +1471,7 @@ impl Convention {
                 // A double that nothing else describes is for penalty where
                 // the judgement weighs one.
                 let the_name = if call == Bid::Double && situation.weighs_a_double() { "Penalty double" } else { the_name };
-                Some(Convention::Judging { the_name, call, situation })
+                Some(Convention::Judging { the_name, call, situation, deal_again: true })
             }
             Convention::Forced { auctions, .. } if auctions.matches(bids) => {
                 if in_table && (!is_default || self.partner_forcing(bids) == Forcing::Passable) {
@@ -1561,7 +1566,7 @@ impl Convention {
             Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, situation } => {
+            Convention::Judging { the_name, call, situation, .. } => {
                 let (min, max) = self.probable();
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."

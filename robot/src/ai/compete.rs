@@ -407,9 +407,9 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
 }
 
 /// Whether a pass after `history` would end the auction.  The judgement
-/// does not take that pass for its own: it doubles only their game or more
-/// ([`Situation::doubled`]), and the table's last resort there may be a
-/// double.
+/// does not take that pass for its own: it doubles only their game or more,
+/// or after a redouble ([`doubles_for_penalty`]), and the table's last
+/// resort there may be a double.
 fn passes_out(history: &[Bid]) -> bool {
     history.len() >= 3 && history.ends_with(&[Bid::Pass, Bid::Pass]) && history[history.len() - 3].is_contract()
 }
@@ -418,8 +418,7 @@ impl Situation {
     /// The situation after `history`, as `table` reads it, if the judgement
     /// weighs it ([`standing`]), weighing passing and those of `calls` that
     /// are bids in a suit or notrump up to game or of a slam, and a double
-    /// for penalty ([`doubles_for_penalty`]), which is weighed only of their
-    /// game or more ([`Situation::doubled`]).
+    /// for penalty ([`doubles_for_penalty`]).
     ///
     /// Or, when partner's last call was a bid of the judgement's and the
     /// opponent on the right has passed it, the situation in which the
@@ -655,7 +654,12 @@ impl Situation {
         let mut pass = Weighed::new(Bid::Pass, standing);
         // A penalty double of their contract, which leaves it doubled, by our
         // defence with partner at the least that the calls have shown.
-        let double = self.calls.contains(&Bid::Double).then(|| self.doubled(mine)).flatten();
+        // After a redouble, a double of their part-score is for penalty too
+        // ([`doubles_for_penalty`]), which the defence has no lines for: it
+        // is weighed by their count with each of partner's hands, the same as
+        // passing it.
+        let part_score_double = self.calls.contains(&Bid::Double) && defence::Kind::of(standing).is_none();
+        let mut double = if part_score_double { Some(Weighed::new(Bid::Double, standing)) } else { self.calls.contains(&Bid::Double).then(|| self.doubled(mine)).flatten() };
         let mut bids: Vec<Weighed> = self
             .calls
             .iter()
@@ -670,6 +674,12 @@ impl Situation {
             let (standing_key, standing_count, &(standing_made, ref passed)) = self.passed_with(&mut worked.passed, mine, partner, without, losers, doubling);
             let risk = if ours { self.caution * (1.0 - standing_made) } else { 0.0 };
             pass.add(share, standing_made, -risk, standing_count);
+            if let (true, Some(double)) = (part_score_double, &mut double) {
+                let (fit, count, slam) = self.standing_counts(mine, partner, without);
+                let chances = self.standing_chances(false, fit, count, slam, losers);
+                let gain = same_tricks(&passed_outcomes(standing, 2, &chances), &passed_outcomes(standing, 1, &chances));
+                double.add(share, standing_made, gain, count);
+            }
             // Each strain's count, once for all its levels, the suits by
             // their number and notrump after them.
             let mut by_strain: [Option<f64>; 5] = Default::default();
@@ -784,9 +794,10 @@ impl Situation {
     }
 
     /// Whether the judgement weighs a penalty double here: of their game or
-    /// more ([`Situation::doubled`]).
+    /// more ([`Situation::doubled`]), or after a redouble of any of their
+    /// contracts ([`doubles_for_penalty`]).
     pub(crate) fn weighs_a_double(&self) -> bool {
-        self.calls.contains(&Bid::Double) && !self.ours && defence::Kind::of(self.standing).is_some()
+        self.calls.contains(&Bid::Double)
     }
 
     /// A penalty double of their contract, by our defence with partner at
@@ -1100,7 +1111,7 @@ impl Situation {
             }
         }
         if let Kind::Respond { bidder } = &self.kind {
-            if bidder.band(self.standing).is_some() {
+            if bidder.band(self.standing, true).is_some() {
                 let mut worked = Worked::default();
                 let mut makes = |hand: &HandValuation| {
                     let weighed = bidder.weigh_in_auction(bidder.public(), hand, &mut worked);
@@ -1177,13 +1188,17 @@ impl Situation {
     /// seat's may have been a lie, and the judgement trusts its bid most: the
     /// deals are made again without the oldest of those calls, and the next
     /// oldest, until some hand makes it.  There may still be none.
-    fn making_hands(&self, call: Bid, beyond: bool) -> Arc<Vec<HandValuation>> {
+    /// The deals are made again only if `deal_again`.
+    fn making_hands(&self, call: Bid, beyond: bool, deal_again: bool) -> Arc<Vec<HandValuation>> {
         if let Some((_, _, hands)) = self.made_by.lock().unwrap().iter().find(|(c, b, _)| *c == call && *b == beyond) {
             return hands.clone();
         }
         let makes = |c: Bid| c == call || (beyond && is_game(call) && is_slam(c) && trump(c) == trump(call));
         let pick = |public: &Public, chosen: &[Bid]| -> Vec<HandValuation> { public.seats.iter().zip(chosen).filter(|&(_, &c)| makes(c)).map(|(seat, _)| *seat).collect() };
         let mut hands = pick(self.public(), self.chosen());
+        if hands.is_empty() && !deal_again {
+            return Arc::new(hands);
+        }
         let (length, _) = self.length_bounds(call);
         for dropped in 0..=self.own_calls.len() {
             if !hands.is_empty() {
@@ -1210,66 +1225,46 @@ impl Situation {
         self.caution
     }
 
-    /// Whether `hand` is one that the table's bid `call` shows, in each of
-    /// the counts that it bounds ([`Situation::band_bounds`]), which any hand
-    /// is when it shows no range.
+    /// Whether `hand` is one that the table's bid `call` shows: its
+    /// high-card points are in the call's band ([`Situation::band`]), which
+    /// any hand is when it shows none.
     fn shows(&self, call: Bid, hand: &HandValuation) -> bool {
-        self.band_bounds(call).is_none_or(|(min, max)| {
-            let counts = |h: &HandValuation| shown_counts(h, trump(call));
-            counts(hand).iter().zip(counts(&min)).zip(counts(&max)).all(|((&c, least), most)| (least..=most).contains(&c))
-        })
+        self.band(call, true).is_none_or(|(least, most)| (least..=most).contains(&hand.hcp))
     }
 
     /// The fewest and the most high-card points of the hands with which the
-    /// judgement makes `call` ([`Situation::band_bounds`]), if it shows any.
-    fn band(&self, call: Bid) -> Option<(u8, u8)> {
-        self.band_bounds(call).map(|(min, max)| (min.hcp, max.hcp))
-    }
-
-    /// The fewest and the most of each point count that the hands have with
-    /// which the judgement makes `call`, a bid against the opponents, in the
-    /// auction's deals, if it is one of the bids weighed and there are any
-    /// ([`shown_counts`]: the high-card points, with the long cards, and the
-    /// suit high card points of the bid suit as trumps, where it bids a suit;
-    /// `shcp2`, which counts the longest suit, is only for showing a hand
-    /// before its trumps are known).  Where the
-    /// judgement may not pass, a game has no most; and over partner's
-    /// forcing bid, of the bids below game, the last resort, that of the
-    /// weakest hands in the deals has no least, and that of the strongest no
-    /// most.  A pass shows nothing, and a slam, which places the contract,
-    /// only its length, so they are answered without working out the deals.
-    fn band_bounds(&self, call: Bid) -> Option<(HandValuation, HandValuation)> {
+    /// judgement makes `call`, a bid against the opponents, in the auction's
+    /// deals ([`Situation::making_hands`], made again only if `deal_again`),
+    /// if it is one of the bids weighed and there are any.  Only the
+    /// high-card points are bounded: bounding the long-card or suit high
+    /// card points too turns away hands that the judgement would bid with
+    /// (a 6-point hand with a five-card suit, outside the long-card points of
+    /// the hands in the deals), so that it passes where the table says that
+    /// only 0–5 points pass.  Where the judgement may not pass, a game has no
+    /// most; and over partner's forcing bid, of the bids below game, the last
+    /// resort, that of the weakest hands in the deals has no least, and that
+    /// of the strongest no most.  A pass shows nothing, and a slam, which
+    /// places the contract, only its length, so they are answered without
+    /// working out the deals.
+    fn band(&self, call: Bid, deal_again: bool) -> Option<(u8, u8)> {
         if call == Bid::Pass || is_slam(call) || !self.calls.contains(&call) {
             return None;
         }
-        let suit = trump(call);
         // The hands that go past a game to a slam in its strain would have
         // bid the game too, so they take nothing from what it shows.
-        let made = self.making_hands(call, false);
-        let beyond = self.making_hands(call, true);
-        let mut least = shown_counts(made.first()?, suit);
-        let mut most = shown_counts(beyond.first()?, suit);
-        for hand in made.iter() {
-            let counts = shown_counts(hand, suit);
-            least = std::array::from_fn(|k| least[k].min(counts[k]));
-        }
-        for hand in beyond.iter() {
-            let counts = shown_counts(hand, suit);
-            most = std::array::from_fn(|k| most[k].max(counts[k]));
-        }
-        let (any_least, any_most) = (shown_counts(&HandValuation::MIN, suit), shown_counts(&HandValuation::MAX, suit));
+        let mut least = self.making_hands(call, false, deal_again).iter().map(|hand| hand.hcp).min()?;
+        let mut most = self.making_hands(call, true, deal_again).iter().map(|hand| hand.hcp).max()?;
+        let (any_least, any_most) = (HandValuation::MIN.hcp, HandValuation::MAX.hcp);
         if self.forced && !is_game(call) {
             // Every hand that comes to the last resort makes one of them, so
             // a hand weaker or stronger than any in the deals makes the bid
             // of the weakest or the strongest of them.
-            let seats: Vec<[u8; 3]> = self.public().seats.iter().map(|seat| shown_counts(seat, suit)).collect();
-            for k in 0..3 {
-                if seats.iter().all(|seat| seat[k] >= least[k]) {
-                    least[k] = any_least[k];
-                }
-                if seats.iter().all(|seat| seat[k] <= most[k]) {
-                    most[k] = any_most[k];
-                }
+            let seats = &self.public().seats;
+            if seats.iter().all(|seat| seat.hcp >= least) {
+                least = any_least;
+            }
+            if seats.iter().all(|seat| seat.hcp <= most) {
+                most = any_most;
             }
         } else if (!self.passable && is_game(call)) || call == Bid::Double {
             // A game that it bids with some hands it bids with any stronger
@@ -1279,16 +1274,7 @@ impl Situation {
             // deals that fit them are held to what is left.)
             most = any_most;
         }
-        let tracked = tracked_counts();
-        for k in 0..3 {
-            if !tracked[k] {
-                (least[k], most[k]) = (any_least[k], any_most[k]);
-            }
-        }
-        let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
-        set_shown_counts(&mut min, suit, least);
-        set_shown_counts(&mut max, suit, most);
-        Some((min, max))
+        Some((least, most))
     }
 
     /// The count for people of our `call` with `hand`, opposite partner as
@@ -1315,9 +1301,9 @@ impl Situation {
     /// where the band is 7½ (`robot/slam-model.md`).  The band stays the
     /// bound that the judgement keeps to and that hands are dealt by; the
     /// probable range is what told partner and people read the bid as.
-    fn probable(&self, call: Bid) -> Option<(u8, u8)> {
-        let (least, most) = self.band(call)?;
-        let (mean, sd) = self.points_of(call);
+    fn probable(&self, call: Bid, deal_again: bool) -> Option<(u8, u8)> {
+        let (least, most) = self.band(call, deal_again)?;
+        let (mean, sd) = self.points_of(call, deal_again);
         let point = |x: f64| (x.round().clamp(0.0, 40.0) as u8).clamp(least, most);
         Some((point(mean - sd), point(mean + sd)))
     }
@@ -1327,13 +1313,13 @@ impl Situation {
     /// for a call that shows a band ([`Situation::band`]); for a game, with
     /// the hands that go past it to a slam in its strain.
     pub(crate) fn points(&self, call: Bid) -> Option<(f64, f64)> {
-        self.band(call)?;
-        Some(self.points_of(call))
+        self.band(call, true)?;
+        Some(self.points_of(call, true))
     }
 
     /// [`Situation::points`] of a call that shows a band.
-    fn points_of(&self, call: Bid) -> (f64, f64) {
-        let (n, sum, squares) = self.making_hands(call, true).iter().fold((0.0, 0.0, 0.0), |(n, sum, squares), seat| {
+    fn points_of(&self, call: Bid, deal_again: bool) -> (f64, f64) {
+        let (n, sum, squares) = self.making_hands(call, true, deal_again).iter().fold((0.0, 0.0, 0.0), |(n, sum, squares), seat| {
             let hcp = f64::from(seat.hcp);
             (n + 1.0, sum + hcp, squares + hcp * hcp)
         });
@@ -1344,9 +1330,11 @@ impl Situation {
     /// What a call of `call` probably shows: [`Situation::bounds`], but with
     /// the probable range of the hands' high-card points
     /// ([`Situation::probable`]) in place of their band.
-    pub(crate) fn probable_bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
+    /// The deals are made again for a call that no hand in them makes only
+    /// if `deal_again`.
+    pub(crate) fn probable_bounds(&self, call: Bid, deal_again: bool) -> (HandValuation, HandValuation) {
         let (mut min, mut max) = self.length_bounds(call);
-        if let Some((least, most)) = self.probable(call) {
+        if let Some((least, most)) = self.probable(call, deal_again) {
             (min.hcp, max.hcp) = (least, most);
         }
         (min, max)
@@ -1525,12 +1513,12 @@ impl Situation {
     /// most high-card points of the hands with which the judgement makes it
     /// in the auction's deals ([`Situation::band`]), which it keeps to
     /// ([`Situation::choose`]); a pass and a response show nothing.
-    pub(crate) fn bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
+    /// The deals are made again for a call that no hand in them makes only
+    /// if `deal_again`.
+    pub(crate) fn bounds(&self, call: Bid, deal_again: bool) -> (HandValuation, HandValuation) {
         let (mut min, mut max) = self.length_bounds(call);
-        if let Some((least, most)) = self.band_bounds(call) {
-            let suit = trump(call);
-            set_shown_counts(&mut min, suit, shown_counts(&least, suit));
-            set_shown_counts(&mut max, suit, shown_counts(&most, suit));
+        if let Some((least, most)) = self.band(call, deal_again) {
+            (min.hcp, max.hcp) = (least, most);
         }
         (min, max)
     }
@@ -1554,38 +1542,6 @@ fn against_passing(mut weighed: Vec<Weighed>) -> Vec<Weighed> {
         w.score -= pass;
     }
     weighed
-}
-
-/// The point counts that a judged bid shows, as the table reads them: the
-/// high-card points, with the long cards ([`HandValuation::lhcp`]), and
-/// the suit high card points of `suit` as trumps, if the call is in a suit
-/// (otherwise none, as 0).  `shcp2`, the suit high card points of the
-/// longest suit, is only for displaying a hand whose trumps are not yet
-/// known.
-fn shown_counts(hand: &HandValuation, suit: Option<Suit>) -> [u8; 3] {
-    [hand.hcp, hand.lhcp, suit.map_or(0, |suit| hand.shcp_in[suit])]
-}
-
-/// Which of the [`shown_counts`] a judged bid bounds: only the high-card
-/// points for now.  Bounding the others as well turns away hands that the
-/// judgement would bid with (a 6-point hand with a five-card suit, outside
-/// the long-card points of the hands in the deals), so that it passes where
-/// the table says that only 0–5 points pass.  Tests may set `TRACK` to a
-/// list of `hcp`, `lhcp` and `shcp` to try others.
-fn tracked_counts() -> [bool; 3] {
-    #[cfg(test)]
-    if let Ok(tracked) = std::env::var("TRACK") {
-        return ["hcp", "lhcp", "shcp"].map(|name| tracked.split(',').any(|t| t == name));
-    }
-    [true, false, false]
-}
-
-/// [`shown_counts`] set in the bounds `hand`.
-fn set_shown_counts(hand: &mut HandValuation, suit: Option<Suit>, [hcp, lhcp, shcp]: [u8; 3]) {
-    (hand.hcp, hand.lhcp) = (hcp, lhcp);
-    if let Some(suit) = suit {
-        hand.shcp_in[suit] = shcp;
-    }
 }
 
 /// A call's place among all, as a number, for [`Worked`].

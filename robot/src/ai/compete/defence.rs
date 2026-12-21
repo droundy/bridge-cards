@@ -259,7 +259,9 @@ pub(crate) fn explanation() -> Explanation {
                  have shown only long high card points, {LONG_POINTS} fewer than those.  Each hand's \
                  high card points are held to what the calls of the other three leave of the 40.  \
                  Doubled, their contract takes the same tricks, and the judgement doubles when that \
-                 gains more IMPs than passing and than any bid."
+                 gains more IMPs than passing and than any bid.  Once somebody has redoubled, a \
+                 double of their part-score is for penalty too, and is weighed by their points, as \
+                 passing it is, with each hand dealt to partner."
             ),
             "A bid of ours over their game is weighed with each hand dealt to partner, with \
              that hand's high card points in the defence: when partner is weak their contract \

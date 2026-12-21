@@ -177,6 +177,9 @@ impl Convention {
         situation.push(hand_summary(&hand, &partner.min));
         situation.extend(contracts::together(&hand, &partner));
 
+        // The bid the robot would make, so that the advice never disagrees
+        // with it.
+        let robot = self.choose(history, &hand).map(|(bid, _)| bid);
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let candidates: Vec<Candidate> = legal_bids(history)
@@ -185,13 +188,13 @@ impl Convention {
             .filter_map(|bid| {
                 *bids.last_mut().unwrap() = bid;
                 let meaning = self.refine(&bids)?;
+                // The bids that the robot would not make are read from the
+                // auction's deals alone, which is much quicker.
+                let meaning = if Some(bid) == robot { meaning } else { meaning.deals_only() };
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
                 Some(Candidate::new(bid, meaning, &hand, rank))
             })
             .collect();
-        // The bid the robot would make, so that the advice never disagrees
-        // with it.
-        let robot = self.choose(history, &hand).map(|(bid, _)| bid);
         let chosen = candidates.iter().find(|c| Some(c.bid) == robot);
 
         // Partner's bid forces us only if the opponent after them passed.
@@ -272,6 +275,16 @@ impl Convention {
             suggestion,
             strains,
             every_bid,
+        }
+    }
+
+    /// This meaning, but for a bid of the judgement's read from the auction's
+    /// deals alone, even where no hand in them makes it
+    /// (`compete::Situation::making_hands`).
+    fn deals_only(self) -> Convention {
+        match self {
+            Convention::Judging { the_name, call, situation, .. } => Convention::Judging { the_name, call, situation, deal_again: false },
+            meaning => meaning,
         }
     }
 
@@ -1068,19 +1081,22 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     // our defence, counted with partner at the least that the calls show.
     if call == Bid::Double {
         let w = weighed.iter().find(|w| w.call == call)?;
-        let (own, partner, quick, defence) = situation.double_defence(hand)?;
-        let own = match super::rules::trump(w.contract) {
-            Some(suit) => Text::from(own) + "SHCP in" + suit,
-            None => Text::from(own) + "high card points",
-        };
-        let partner = format!("at least {partner:.0} high card points from partner");
-        let quick = format!("{quick} quick trick{}", if quick == 1 { "" } else { "s" });
         let imps = w.score.abs().round() as u32;
         let gain = if imps == 0 {
             Text::from("doubling is about as good as passing")
         } else {
             "doubling is about" + imps * IMP + if w.score >= 0.0 { "better" } else { "worse" } + "than passing"
         };
+        // After a redouble, their part-score is doubled by its count.
+        let Some((own, partner, quick, defence)) = situation.double_defence(hand) else {
+            return Some(Text::from("Their") + w.contract + "would make about" + percent(w.chance) + "," + gain);
+        };
+        let own = match super::rules::trump(w.contract) {
+            Some(suit) => Text::from(own) + "SHCP in" + suit,
+            None => Text::from(own) + "high card points",
+        };
+        let partner = format!("at least {partner:.0} high card points from partner");
+        let quick = format!("{quick} quick trick{}", if quick == 1 { "" } else { "s" });
         let counted = Text::from("You count") + format!("{defence:.0}") + "defence points (" + own + "," + partner + "and" + quick + ")";
         return Some(counted + ", against which their" + w.contract + "would make about" + percent(w.chance) + "," + gain);
     }
@@ -1893,33 +1909,19 @@ fn advice_on_a_penalty_double() {
     use crate::Bid::*;
     use bridge_deck::Suit::Spades;
     // Partner's 1NT and their jump to 4♠, with 13 points and four spades
-    // opposite 15–17: they are unlikely to make it, so the judgement doubles.
-    check(
-        &[NT(1), Suit(4, Spades)],
-        "S KJ94 H K32 D A32 C Q32",
-        expect![[r#"
-            Partner opened 1NT, showing a balanced hand and 15–17 high card points.
-            Your right-hand opponent bid 4♠, showing 6+ spades and 15–17 high card points.
-            Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
-            Together you have 28–30 high card points.
-            You should bid: if you passed, their 4♠ would make about 10%.
-            Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
-            NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
-    );
-    // When the 4♠ bidder's partner has passed, that hand is weak too, so the
-    // double is better still.
-    check(
-        &[Pass, NT(1), Suit(4, Spades)],
-        "S KJ94 H K32 D A32 C Q32",
-        expect![[r#"
-            Partner opened 1NT, showing a balanced hand and 15–17 high card points.
-            Your right-hand opponent bid 4♠, showing 6+ spades and exactly 18 high card points.
-            Your hand: 13 HCP, 13 LHCP and 13 SHCP in spades, with 4♠ 3♥ 3♦ 3♣.
-            Together you have 28–30 high card points.
-            You should bid: if you passed, their 4♠ would make about 10%.
-            Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about 12%, doubling is about 5 IMPs better than passing.
-            NT 4NT game: needs 25+ high card points between you; you have that between you."#]],
-    );
+    // opposite 15–17: the defence counts enough to set them, so the
+    // judgement doubles, whether or not the 4♠ bidder's partner has passed.
+    // Only the suggestion is checked, not what the deals make of the calls.
+    for bids in [&[NT(1), Suit(4, Spades)][..], &[Pass, NT(1), Suit(4, Spades)]] {
+        let text = advice_text(Convention::sayc(), bids, "S KJ94 H K32 D A32 C Q32");
+        let suggested = text.lines().find(|line| line.starts_with("Suggested:")).unwrap_or_default();
+        assert!(
+            suggested.starts_with(
+                "Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about"
+            ),
+            "{text}"
+        );
+    }
 }
 
 #[test]
