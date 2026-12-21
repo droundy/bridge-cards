@@ -6,4 +6,4 @@ Rules:
 - NEVER try a move just to see whether it is legal: a legal one is really played. Use the Legal lines.
 - Repeat show --wait and act until the hand is over. Keep each shell command under 2 minutes.
 Play to win: think carefully about the bidding and plan the play of each hand and each defence.
-At the end report in at most 12 lines: your calls, who declared, the result line, and any error, confusing output, or advice that looked wrong for the hand.
+At the end reply with the one word `done`, then at most 3 short lines on any error, confusing output, or advice that looked wrong for the hand (nothing if there was none). Do not repeat the results: they are read from the table.
