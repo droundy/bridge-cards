@@ -58,10 +58,7 @@ pub(crate) fn read_model(path: &str) -> Model {
         .strip_suffix(".txt")
         .and_then(|stem| SHAPES.iter().filter(|s| stem.ends_with(&format!("-{}", s.name))).max_by_key(|s| s.name.len()))
         .unwrap_or_else(|| panic!("{path}: the name of a snapshot must end with its shape and .txt"));
-    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-    let params: Vec<f64> = text.lines().map(|l| l.trim().parse().unwrap_or_else(|_| panic!("{path}: not a number: {l}"))).collect();
-    assert_eq!(params.len(), shape.size(), "{path}: the shape {} has {} weights", shape.name, shape.size());
-    Model::with_params(shape, params)
+    Model::snapshot(path, shape)
 }
 
 #[cfg(test)]
@@ -195,32 +192,34 @@ mod tests {
         }
     }
 
-    /// The play models choose the same card from the scrambled game as from
-    /// the real one, so that no table reads a card its player cannot see.
+    /// Every candidate has the same inputs even if a change would leave
+    /// the highest-scoring card unchanged.
     #[test]
     fn models_play_the_same_when_scrambled() {
+        use super::super::{View, V2_BIG, V2_TRUMPS_HISTORY_LATER2, V2_TRUMPS_HISTORY_LATER2_ROLES};
+        let shapes = [&V2_BIG, &V2_TRUMPS_HISTORY_LATER2, &V2_TRUMPS_HISTORY_LATER2_ROLES];
+        let models: Vec<Model> = shapes.iter().zip(10..).map(|(&shape, seed)| super::super::random_model_of(shape, seed)).collect();
         let mut rng = StdRng::seed_from_u64(4);
-        let shapes = ["v2-big", "v2-trumps-history-later2", "v2-trumps-history-later2-roles"];
-        let models: Vec<Model> =
-            shapes.iter().enumerate().map(|(k, name)| Model::new(super::super::Shape::named(name).unwrap(), 10 + k as u64)).collect();
-        let mut differ = 0;
-        let mut asked = 0;
         for mut game in deals(6, 12) {
-            let convention = game.system.convention();
+            let convention = game.system.table();
             while !game.hand_done {
                 let legal: Vec<Card> = game.could_be_played().collect();
                 if legal.len() > 1 {
                     let seen = scramble(&game, &mut rng);
-                    for model in &models {
-                        asked += 1;
-                        if model_card(model, &game, &convention) != model_card(model, &seen, &convention) {
-                            differ += 1;
+                    if let Some(view) = View::new(&game, convention) {
+                        let shuffled = View::new(&seen, convention).unwrap();
+                        for &card in &legal {
+                            for shape in shapes {
+                                assert_eq!(view.entries(card, shape), shuffled.entries(card, shape));
+                            }
                         }
+                    }
+                    for model in &models {
+                        assert_eq!(model_card(model, &game, convention), model_card(model, &seen, convention), "{}", model.shape.name);
                     }
                 }
                 game.play(legal[rng.gen_range(0..legal.len())]);
             }
         }
-        assert_eq!(differ, 0, "{differ} of {asked} choices differ");
     }
 }
