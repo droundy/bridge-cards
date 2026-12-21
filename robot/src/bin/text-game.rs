@@ -7,35 +7,27 @@
 //! text-game [play] [--seed N] [--hands N] [--system SYSTEM] [--seat SEAT]
 //! text-game new  TABLE [--seed N] [--system SYSTEM] [--humans WHO] [--force]
 //! text-game show TABLE --seat SEAT [--wait] [--timeout SECONDS]
-//! text-game act  TABLE --seat SEAT CALL-OR-CARD
+//! text-game act  TABLE --seat SEAT [--after MOVES] CALL-OR-CARD
 //! ```
 //!
 //! `SYSTEM` is `sheets`, `sayc` or `two-over-one`, and `SEAT` is `north`,
-//! `south` and so on (`n` and `s` do too).
+//! `south` and so on (`n` and `s` do too).  `TEXT-GAME.md` is the guide to
+//! playing it.
 //!
-//! **`play`** (the default) is a game at the terminal: you are South (or
-//! `--seat`), and the three robots are the others.  Type calls as `P`, `X`, `XX`, `1C`,
-//! `2H`, `3N` or `3NT`, and cards as `AS`, `TH`, `10H` or `4C`; `q` quits.
-//! With `--humans none` the robots play all four seats, for as many `--hands`
-//! as you like, and nobody is asked anything.
-//! When South is dummy the declarer plays South's cards, and when South is
-//! declarer you play North's too.
+//! **`play`** (the default) is a game at the terminal for one person, South
+//! unless `--seat` says otherwise, reading calls and cards from stdin.
+//! `--humans none` has the robots play all four seats, `--hands` times.
 //!
-//! **`new`, `show` and `act`** are for partners who each run one command at
-//! a time against a table file, so that they need no pipes or shared
-//! terminal.  `--humans` says who the people are: `ns` (the default, so that
-//! East and West are robots), `ew` (North and South are robots), `all` (four
-//! people, two teams, no robots), `none` (robots only: `new` plays the whole
-//! hand, and `show TABLE` without `--seat` shows it once it is over), or seats
-//! such as `north,east`.  A table is the
-//! seed, the system and the moves so far, as JSON, and every command plays
-//! them again to find the position (a robot's moves are in the file, so
-//! they are not chosen twice).  `new` deals and lets the robots move until
-//! a partner has to; `show` prints what one seat may see and whose move it
-//! is, and with `--wait` does not return until it is that seat's move or the
-//! hand is over; `act` makes a call or plays a card for a seat whose move it
-//! is, lets the robots move, and prints the same as `show`.  The file holds
-//! every hand, so the partners keep to their own seats on trust.
+//! **`new`, `show` and `act`** are for several people who each run one
+//! command at a time against a table file, so that they need no pipes or
+//! shared terminal.  `--humans` says who they are: `ns` (the default),
+//! `ew`, `all`, `none` or seats such as `north,east`; the other seats are
+//! robots.  A table is the seed, the system and the moves so far, as JSON,
+//! and every command plays them again to find the position; the robots'
+//! moves are in the file, so they are not chosen twice.  `act` takes a lock
+//! on the table, so that one command at a time changes it.  The file holds
+//! every hand, and so does the seed, so the people keep to their own seats on
+//! trust.
 //!
 //! Each deal is that of a seed (`robot::datagen::deal`; random unless
 //! `--seed` is given), which the header names, so that a hand that shows a
@@ -122,16 +114,13 @@ fn parse_seat(s: &str) -> Option<Seat> {
 /// The seats that `--humans` names: `ns`, `ew`, `all`, `none` or seats
 /// separated by commas.
 fn parse_seats(s: &str) -> Option<Vec<Seat>> {
-    let (n, e, s_, w) = (Seat::North, Seat::East, Seat::South, Seat::West);
-    let mut seats = match s.to_lowercase().as_str() {
-        "ns" => vec![s_, n],
-        "ew" => vec![w, e],
-        "all" => vec![s_, w, n, e],
-        "none" => Vec::new(),
-        list => list.split(',').map(parse_seat).collect::<Option<Vec<_>>>()?,
-    };
-    seats.dedup();
-    Some(seats)
+    match s.to_lowercase().as_str() {
+        "ns" => Some(vec![Seat::South, Seat::North]),
+        "ew" => Some(vec![Seat::West, Seat::East]),
+        "all" => Some(Seat::ALL.to_vec()),
+        "none" => Some(Vec::new()),
+        list => list.split(',').map(parse_seat).collect(),
+    }
 }
 
 /// A seat as a sentence names it, so that a reader knows what to type for
@@ -139,6 +128,9 @@ fn parse_seats(s: &str) -> Option<Vec<Seat>> {
 fn seat_label(seat: Seat) -> String {
     format!("{} ({})", seat.name(), seat.long_name())
 }
+
+/// The order that the page lays the hands out in.
+const DISPLAY_ORDER: [Seat; 4] = [Seat::North, Seat::West, Seat::East, Seat::South];
 
 /// Every call, from pass up to 7NT.
 fn all_calls() -> Vec<Bid> {
@@ -193,11 +185,7 @@ impl Session {
     /// A declarer acts for the dummy, so the seat that acts is not always
     /// the seat that holds the card.
     fn actor(&self) -> Option<Seat> {
-        if self.game.hand_done {
-            None
-        } else {
-            self.game.bidder().or_else(|| self.game.turn())
-        }
+        self.game.turn()
     }
 
     /// Makes `action` and keeps it among the moves.
@@ -315,7 +303,12 @@ impl Session {
     /// Whose move it is, as `me` is told.
     fn status(&self, me: Seat) -> String {
         match self.actor() {
-            Some(seat) if seat == me => format!("It is your move, {}. {}", seat_label(me), self.prompt(me)),
+            Some(seat) if seat == me => format!(
+                "It is your move, {} (--after {}). {}",
+                seat_label(me),
+                self.table.moves.len(),
+                self.prompt(me)
+            ),
             _ => self.whose_move(),
         }
     }
@@ -335,14 +328,22 @@ impl Session {
         show_result(&self.game);
     }
 
+    /// What `me` sees of a hand in progress.
+    fn view(&self, me: Seat) {
+        println!("<div class=\"auction\">{}</div>", html(AuctionTable(&self.game)));
+        if self.game.bidder().is_some() {
+            show_bidding(&self.game, me);
+        } else {
+            show_play(&self.game, me);
+        }
+    }
+
     /// Everything that `me` is to see now, and whose move it is.
     fn show(&self, me: Seat) {
         if self.game.hand_done {
             self.show_over();
-        } else if self.game.bidder().is_some() {
-            show_bidding(&self.game, me);
         } else {
-            show_play(&self.game, me);
+            self.view(me);
         }
         println!("<div class=\"status\">{}</div>", self.status(me));
     }
@@ -351,7 +352,6 @@ impl Session {
 /// The auction, the hand of `me` and, when it is `me`'s call, the advice
 /// and the calls that may be made.
 fn show_bidding(game: &GameState<()>, me: Seat) {
-    println!("<div class=\"auction\">{}</div>", html(AuctionTable(game)));
     println!(
         "<div class=\"hand\" id=\"{}\">{} (you): {}</div>",
         me.long_name(),
@@ -386,8 +386,7 @@ fn show_bidding(game: &GameState<()>, me: Seat) {
 /// The hands as the player's page shows them to `me`, the trick and the
 /// tricks so far.
 fn show_play(game: &GameState<()>, me: Seat) {
-    println!("<div class=\"auction\">{}</div>", html(AuctionTable(game)));
-    for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+    for seat in DISPLAY_ORDER {
         println!(
             r#"<div class="hand" id="{}">{}: {}</div>"#,
             seat.long_name(),
@@ -431,7 +430,7 @@ fn show_history(game: &GameState<()>) {
 fn show_result(game: &GameState<()>) {
     println!("<div class=\"auction\">{}</div>", html(AuctionTable(game)));
     println!("<div class=\"result\">");
-    for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+    for seat in DISPLAY_ORDER {
         println!(
             "<div class=\"hand\">{}: {}</div>",
             seat.name(),
@@ -500,11 +499,7 @@ fn play_hand(seed: u64, system: BiddingSystem, humans: Vec<Seat>) -> bool {
     loop {
         session.advance();
         let Some(me) = session.actor() else { break };
-        if session.game.bidder().is_some() {
-            show_bidding(&session.game, me);
-        } else {
-            show_play(&session.game, me);
-        }
+        session.view(me);
         let Some(action) = ask(&session.prompt(me), |line| session.parse_action(me, line)) else {
             return false;
         };
@@ -537,12 +532,26 @@ fn save(file: &str, table: &Table) {
         .unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
 }
 
+/// The number that a flag is given.
+fn number(flag: &str, text: String) -> u64 {
+    text.parse().unwrap_or_else(|_| die(format!("{flag} is a whole number, not {text}"), 1))
+}
+
+/// Holds the table's lock until dropped, so that one command at a time
+/// changes it.
+fn lock(file: &str) -> std::fs::File {
+    let lock = std::fs::File::create(format!("{file}.lock")).unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
+    lock.lock().unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
+    lock
+}
+
 #[derive(Default)]
 struct Options {
     seed: Option<u64>,
     hands: Option<u64>,
     system: BiddingSystem,
     seat: Option<Seat>,
+    after: Option<usize>,
     humans: Option<Vec<Seat>>,
     wait: bool,
     timeout: Option<u64>,
@@ -558,9 +567,10 @@ impl Options {
         while let Some(arg) = args.next() {
             let mut value = || args.next().unwrap_or_else(|| die(format!("{arg} needs a value"), 1));
             match arg.as_str() {
-                "--seed" => options.seed = Some(value().parse().unwrap_or_else(|_| die("--seed is a number", 1))),
-                "--hands" => options.hands = Some(value().parse().unwrap_or_else(|_| die("--hands is a number", 1))),
-                "--timeout" => options.timeout = Some(value().parse().unwrap_or_else(|_| die("--timeout is seconds", 1))),
+                "--seed" => options.seed = Some(number(&arg, value())),
+                "--hands" => options.hands = Some(number(&arg, value())),
+                "--timeout" => options.timeout = Some(number(&arg, value())),
+                "--after" => options.after = Some(number(&arg, value()) as usize),
                 "--seat" => {
                     let wanted = value();
                     options.seat = Some(parse_seat(&wanted).unwrap_or_else(|| die(format!("no seat {wanted}"), 1)));
@@ -585,6 +595,11 @@ impl Options {
         options
     }
 
+    /// A seed, the one that was asked for or a random one.
+    fn seed(&self) -> u64 {
+        self.seed.unwrap_or_else(|| rand::random::<u32>().into())
+    }
+
     /// The table file, the first word.
     fn file(&self) -> &str {
         self.words.first().map_or_else(|| die("which table file?", 1), String::as_str)
@@ -603,13 +618,14 @@ impl Options {
 /// `text-game new`: a table with the robots' first moves made.
 fn new_table(options: &Options) {
     let file = options.file();
+    let _lock = lock(file);
     if std::path::Path::new(file).exists() && !options.force {
         die(format!("{file} exists (--force replaces it)"), 1);
     }
     let mut session = Session::new(Table {
-        seed: options.seed.unwrap_or_else(|| rand::random::<u32>().into()),
+        seed: options.seed(),
         system: options.system,
-        humans: options.humans.clone().unwrap_or_else(|| vec![Seat::South, Seat::North]),
+        humans: options.humans.clone().unwrap_or_else(|| parse_seats("ns").unwrap()),
         moves: Vec::new(),
     });
     session.header();
@@ -649,11 +665,14 @@ fn show_table(options: &Options) {
 /// `text-game act`: a call or a play for a seat, then the robots' moves.
 fn act(options: &Options) {
     let file = options.file();
-    // Only one command changes the table at a time.
-    let lock = std::fs::File::create(format!("{file}.lock")).unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
-    lock.lock().unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
+    let lock = lock(file);
     let mut session = load(file);
     let me = options.seat_of(&session);
+    // A retry of a move that was made, whose output was lost, must not make
+    // the next one.
+    if let Some(after) = options.after.filter(|&after| after != session.table.moves.len()) {
+        die(format!("The table is not after {after} moves any more. {}", session.status(me)), 1);
+    }
     let text = options.words[1..].join(" ");
     let action = session.parse_action(me, &text).unwrap_or_else(|e| die(e, 1));
     session.header();
@@ -664,30 +683,29 @@ fn act(options: &Options) {
     session.show(me);
 }
 
+/// `text-game play`: a game at the terminal for one person, or for none.
+fn play(options: &Options) {
+    let humans = match &options.humans {
+        None => vec![options.seat.unwrap_or(Seat::South)],
+        Some(humans) if humans.len() <= 1 => humans.clone(),
+        Some(_) => die("play has one person at most: --humans none, or --seat", 1),
+    };
+    let seed = options.seed();
+    for i in 0..options.hands.unwrap_or(1) {
+        if !play_hand(seed + i, options.system, humans.clone()) {
+            break;
+        }
+    }
+}
+
 fn main() {
     let mut args = std::env::args().skip(1).peekable();
-    let command = match args.peek().map(String::as_str) {
-        Some("play" | "new" | "show" | "act") => args.next().unwrap(),
-        _ => "play".to_string(),
-    };
+    let command = args.next_if(|arg| ["play", "new", "show", "act"].contains(&arg.as_str()));
     let options = Options::parse(args);
-    match command.as_str() {
-        "new" => new_table(&options),
-        "show" => show_table(&options),
-        "act" => act(&options),
-        _ => {
-            // Without --seed, a random one; the header of each deal names it.
-            let seed = options.seed.unwrap_or_else(|| rand::random::<u32>().into());
-            let humans = match &options.humans {
-                None => vec![options.seat.unwrap_or(Seat::South)],
-                Some(humans) if humans.len() <= 1 => humans.clone(),
-                Some(_) => die("play has one person at most: --humans none, or --seat", 1),
-            };
-            for i in 0..options.hands.unwrap_or(1) {
-                if !play_hand(seed + i, options.system, humans.clone()) {
-                    break;
-                }
-            }
-        }
+    match command.as_deref() {
+        Some("new") => new_table(&options),
+        Some("show") => show_table(&options),
+        Some("act") => act(&options),
+        _ => play(&options),
     }
 }
