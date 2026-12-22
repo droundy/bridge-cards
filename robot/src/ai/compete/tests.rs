@@ -176,9 +176,9 @@ fn it_does_not_pass_a_forcing_bid() {
     let mut forced = 0;
     for _ in 0..200 {
         let hand = Hand::from({ let mut all = Cards::ALL; all.pick_rng(&mut rng, 13).unwrap() });
-        // Of its own choice, the judgement bids only games here.
+        // Of its own choice, the judgement bids only games and slams here.
         let best = situation.best(&hand);
-        assert!(best == Bid::Pass || is_game(best), "{best:?} with {}", hand.cards);
+        assert!(best == Bid::Pass || is_game(best) || is_slam(best), "{best:?} with {}", hand.cards);
         // Its last resort is a bid, when it weighs one for the hand.
         let last = situation.forced_bid(&hand);
         assert!(last.is_none_or(|bid| bid != Bid::Pass && situation.calls.contains(&bid)), "{last:?} with {}", hand.cards);
@@ -1415,7 +1415,9 @@ fn explain_penalty_doubles() {
 /// A bid of the judgement's shows the strength of the hands that make it:
 /// its points are narrower than all that a hand may hold, whatever the
 /// calls before it showed.  (A slam places the contract, and shows only its
-/// length, which the judgement says in [`Situation::band`].)  A rare bid
+/// length, which the judgement says in [`Situation::band`], as does a
+/// contract placed after an ask; the ask shows nothing, and nor may a game
+/// that the seat may not pass below.)  A rare bid
 /// that no hand makes in the deals, even with the seat's earlier calls
 /// dropped ([`Situation::making_hands`]), shows only its length; there are
 /// few.
@@ -1432,7 +1434,13 @@ fn a_judged_bid_narrows_the_points_that_it_shows() {
                 let Some(meaning) = table.refine(&bids[..=i]) else { continue };
                 let Convention::Judging { the_name, call, situation, .. } = &meaning else { continue };
                 let call = *call;
-                if call == Bid::Pass || is_slam(call) {
+                // An ask shows nothing, and the contract placed after its
+                // answer only its length.
+                let asks = situation.asking().is_some_and(|ask| ask.bid == call);
+                // Nor does a game in a game force that the weakest hands
+                // bid too, such as responder's preference after 2C.
+                let forced_game = !situation.passable && is_game(call);
+                if call == Bid::Pass || is_slam(call) || asks || forced_game || super::placing(&table, &bids[..i]).is_some() {
                     continue;
                 }
                 judged += 1;

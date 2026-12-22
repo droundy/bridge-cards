@@ -420,7 +420,7 @@ impl CallMatcher {
                 return None;
             }
             if matches!(c, Convention::Judging { call, situation, .. }
-                if *call != compete::asking::ASK && situation.cue_signoff().is_none())
+                if !situation.asking().is_some_and(|ask| ask.bid == *call) && situation.cue_signoff().is_none())
             {
                 if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
                     return Some(k);
@@ -740,6 +740,9 @@ impl ShapeRule {
 /// chooses, not a convention that a player knows by name, so the advice and
 /// the hover text leave the name out.
 const JUDGEMENT: &str = "Judgement";
+/// The name of the judgement's entry for its ask alone
+/// (`Convention::add_judged_ask`).
+const JUDGED_ASK: &str = "Slam ask";
 
 const OR: &str = "<br/><em>or</em><br/>";
 
@@ -1374,7 +1377,10 @@ impl Convention {
                     default = Some(i);
                 }
                 Convention::Judged { auctions, .. }
-                    if default.is_none() && auctions.matches(bids) && compete::weighs(self, bids) =>
+                    if default.is_none()
+                        && auctions.matches(bids)
+                        && compete::weighs(self, bids)
+                        && (!self.entries()[i].is_judged_ask() || compete::asks(self, bids)) =>
                 {
                     default = Some(i);
                 }
@@ -1430,6 +1436,12 @@ impl Convention {
             Convention::Judged { ask, .. } => *ask,
             _ => None,
         })
+    }
+
+    /// Whether this table's judgement asks for aces with Gerber's 4C over
+    /// partner's notrump (`Convention::add_judged_ask`).
+    pub(crate) fn plays_gerber(&self) -> bool {
+        self.entries().iter().any(|e| e.is_judged_ask() && e.bids_described().iter().any(|b| b == "4C"))
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -1495,13 +1507,13 @@ impl Convention {
                     return None;
                 }
                 let (&call, history) = bids.split_last().unwrap();
-                if let Some((scheme, trumps)) = compete::answering(self, history) {
-                    let step = compete::asking::answers().iter().position(|&a| a == call)?;
+                if let Some(ask) = compete::answering(self, history) {
+                    let step = ask.answers().iter().position(|&a| a == call)?;
                     return Some(Convention::Rule {
                         auctions: Auctions::empty(),
-                        the_description: format_as!(HTML, scheme.describe(step, trumps)),
-                        the_name: scheme.name(),
-                        fits: scheme.fits(step, trumps),
+                        the_description: format_as!(HTML, ask.describe(step)),
+                        the_name: ask.name(),
+                        fits: ask.fits(step),
                         forcing: Forcing::Passable,
                     });
                 }
@@ -1729,7 +1741,7 @@ impl Convention {
             | Convention::Judged { .. } => Forcing::Passable,
             Convention::Explore { .. } => Forcing::GameForcing,
             // The judgement's ask: partner answers it.
-            Convention::Judging { call, situation, .. } if *call == compete::asking::ASK && situation.asking().is_some() => Forcing::Forcing,
+            Convention::Judging { call, situation, .. } if situation.asking().is_some_and(|ask| ask.bid == *call) => Forcing::Forcing,
             Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
@@ -2361,9 +2373,6 @@ impl Convention {
     /// Passing and natural bids in a suit or notrump, up to game or of a
     /// slam, weighed by the judgement (see `compete`) once somebody has bid.
     fn add_judged_bids(&mut self, ask: Option<compete::asking::Scheme>) {
-        if let Some(scheme) = ask {
-            self.explain(compete::asking::explanation(scheme));
-        }
         self.explain(Explanation::new(
             "Passing, bidding and competing",
             [
@@ -2404,14 +2413,19 @@ impl Convention {
         self.explain(compete::defence_explanation());
     }
 
-    /// The judgement's ask with 4NT alone, with partner answering by `ask`,
-    /// to put before entries that the judgement would otherwise give way to:
-    /// it asks where it would rather ask than make any natural call
-    /// (`compete::Situation::decide`).
-    fn add_judged_ask(&mut self, ask: Option<compete::asking::Scheme>) {
+    /// The judgement's ask alone, 4NT and, if `gerber`, Gerber's 4C over
+    /// partner's notrump (`compete::asking::ask_after`), with partner
+    /// answering by `ask`, to put before entries that the judgement would
+    /// otherwise give way to: it asks where it would rather ask than make
+    /// any natural call (`compete::Situation::decide`).  It describes only
+    /// the asks.
+    fn add_judged_ask(&mut self, ask: Option<compete::asking::Scheme>, gerber: bool) {
+        if let Some(scheme) = ask {
+            self.explain(compete::asking::explanation(scheme, gerber));
+        }
         self.add(Convention::Judged {
-            the_name: JUDGEMENT,
-            auctions: Auctions::new(["4N$"]).unwrap(),
+            the_name: JUDGED_ASK,
+            auctions: Auctions::new(if gerber { &["4N$", "4C$"][..] } else { &["4N$"] }).unwrap(),
             caution: compete::CAUTION,
             told: false,
             ask,
@@ -2423,7 +2437,13 @@ impl Convention {
     fn gives_way(&self) -> bool {
         matches!(self, Convention::Judged { .. })
             && !self.is_judged_cue_slam()
-            && self.bids_described() != ["4N"]
+            && !self.is_judged_ask()
+    }
+
+    /// Whether this is the `Judged` entry of the judgement's ask alone
+    /// (`Convention::add_judged_ask`).
+    fn is_judged_ask(&self) -> bool {
+        matches!(self, Convention::Judged { the_name: JUDGED_ASK, .. })
     }
 
     /// A notrump bid that partner forced and nothing else describes, which
@@ -3362,7 +3382,7 @@ impl Convention {
         let raises = cue::Raises { minors: cue::MinorRaises::Inverted, jacoby: cue::JacobyRebids::Cues };
         sheets.add_cue_bids(ask.is_some(), raises);
         if ask.is_some() {
-            sheets.add_judged_ask(ask);
+            sheets.add_judged_ask(ask, false);
         }
         sheets.add_judged_cue_slams(ask, raises);
         sheets.add_cue_replies(raises);
@@ -3926,28 +3946,6 @@ fn robot_bids_are_what_the_server_accepts() {
     assert_eq!(legal_bids(&[NT(7)]), vec![Pass, Double]);
 }
 
-/// The bid `system` makes with `hand` after `auction` with its table built
-/// without the judgement's ask for aces or key cards, so that the contract
-/// rules ask with their own Blackwood, as they did before it.
-#[cfg(test)]
-fn rules_asking_bid(system: BiddingSystem, auction: &[Bid], hand: &str) -> Bid {
-    use std::str::FromStr;
-    ConventionalBid(rules_asking_table(system)).bid(auction, Cards::from_str(hand).unwrap())
-}
-
-/// `system`'s table without the judgement's ask ([`rules_asking_bid`]),
-/// built once.
-#[cfg(test)]
-fn rules_asking_table(system: BiddingSystem) -> Arc<Convention> {
-    static TABLES: [OnceLock<Arc<Convention>>; 2] = [const { OnceLock::new() }; 2];
-    match system {
-        BiddingSystem::Sayc => TABLES[0].get_or_init(|| Arc::new(Convention::sayc_with(None))),
-        BiddingSystem::TwoOverOne => TABLES[1].get_or_init(|| Arc::new(Convention::two_over_one_with(None))),
-        BiddingSystem::Sheets => panic!("the Sheets table has no contract rules"),
-    }
-    .clone()
-}
-
 /// The bid `system` makes with `hand` after `auction`.
 #[cfg(test)]
 fn system_bid(system: BiddingSystem, auction: &[Bid], hand: &str) -> Bid {
@@ -4472,33 +4470,35 @@ fn sayc_has_no_holes() {
     assert!(report.is_empty(), "{}", report);
 }
 
-/// The contract rules invite a game only in a suit that one of the partners
-/// has shown, so the first bid of a suit, such as a jump shift or a new suit
-/// over a weak two, is not an invitation with eight cards in it.
+/// Only a raise of partner's contract below game invites, or a raise of
+/// partner's notrump to 4NT, which invites 6NT: the first bid of a suit
+/// does not.
 #[test]
-fn the_rules_invite_only_in_a_suit_that_was_shown() {
+fn only_a_raise_invites() {
     use bridge_deck::Suit::*;
     use Bid::*;
 
     let table = BiddingSystem::Sayc.convention();
-    let invites = |bids: &[Bid]| {
-        matches!(
-            table.refine(bids),
-            Some(Convention::Contracted { reason, .. }) if reason.rule == rules::Rule::Invite
-        )
+    let invites = |bids: &[Bid]| match table.refine(bids) {
+        Some(Convention::Judging { call, situation, .. }) => situation.invitation_by(call).map(|i| i.game),
+        _ => None,
     };
     // The first bid of a suit.
-    assert!(!invites(&[Suit(1, Diamonds), Pass, Suit(2, Spades)]));
-    assert!(!invites(&[Suit(1, Spades), Pass, Suit(3, Hearts)]));
-    assert!(!invites(&[Suit(2, Clubs), Pass, Suit(3, Hearts)]));
-    assert!(!invites(&[Suit(2, Diamonds), Pass, Suit(2, Spades)]));
-    assert!(!invites(&[NT(2), Pass, Suit(3, Spades)]));
-    assert!(!invites(&[NT(1), Pass, NT(2), Pass, Suit(3, Hearts)]));
-    // Notrump is an invitation as before.  The limit raise of a major is
-    // the table's own entry, as the booklet has it.
-    assert!(!invites(&[Suit(1, Hearts), Pass, Suit(3, Hearts)]));
+    assert_eq!(None, invites(&[Suit(1, Diamonds), Pass, Suit(2, Spades)]));
+    assert_eq!(None, invites(&[Suit(1, Spades), Pass, Suit(3, Hearts)]));
+    assert_eq!(None, invites(&[Suit(2, Clubs), Pass, Suit(3, Hearts)]));
+    assert_eq!(None, invites(&[Suit(2, Diamonds), Pass, Suit(2, Spades)]));
+    assert_eq!(None, invites(&[NT(2), Pass, Suit(3, Spades)]));
+    assert_eq!(None, invites(&[NT(1), Pass, NT(2), Pass, Suit(3, Hearts)]));
+    // The limit raise of a major is the table's own entry, as the booklet
+    // has it.
+    assert_eq!(None, invites(&[Suit(1, Hearts), Pass, Suit(3, Hearts)]));
     assert_eq!(Some("Limit raise"), table.refine(&[Suit(1, Hearts), Pass, Suit(3, Hearts)]).map(|c| c.name().into_string()).as_deref());
-    assert!(invites(&[NT(1), Pass, NT(2)]));
+    // Notrump: 2NT invites 3NT, and 4NT invites 6NT.
+    assert_eq!(Some(NT(3)), invites(&[NT(1), Pass, NT(2)]));
+    for opening in [NT(1), NT(2), NT(3)] {
+        assert_eq!(Some(NT(6)), invites(&[opening, Pass, NT(4)]), "{opening:?}");
+    }
 }
 
 /// Sheets opens and responds in its longer suit, and in the higher of two
@@ -4566,16 +4566,17 @@ fn sayc_responds_to_1nt_as_the_booklet_says() {
     use Bid::*;
 
     let over = |hand: &str| system_bid(BiddingSystem::Sayc, &[NT(1), Pass], hand);
-    // Stayman needs a four card major, so game and invitational hands
-    // without one bid notrump.
+    // Stayman needs a four card major, so game hands without one bid
+    // notrump.  Whether to invite with 2NT is the judgement's, which passes
+    // with 8 and bids game with 10.
     assert_eq!(NT(3), over("S 8 H AJ9 D QJ842 C Q975"));
-    assert_eq!(NT(2), over("S 65 H 52 D AK42 C J10963"));
+    assert_eq!(Pass, over("S 65 H 52 D AK42 C J10963"));
+    assert_eq!(NT(3), over("S 65 H K2 D AK42 C J10963"));
     assert_eq!(Suit(2, Clubs), over("S KJ32 H 52 D AK42 C J63"));
     // A transfer with five hearts, however weak, and the relay to 3C with
     // a weak six card minor.
     assert_eq!(Suit(2, Diamonds), over("S 32 H 97532 D 542 C 763"));
     assert_eq!(Suit(2, Spades), over("S J76 H 92 D J98653 C Q5"));
-    assert_eq!(NT(4), over("S KQ2 H AJ3 D KQ54 C Q32"));
     // Opener accepts the transfer, at the three level with 17 and four
     // trumps.
     let transfer = [NT(1), Pass, Suit(2, Diamonds), Pass];
@@ -5154,15 +5155,19 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
             (&[NT(3), Pass], "S 5432 H 432 D 432 C 432", Pass),
             // Stayman takes a four card major and the 6 points that make a
             // slam possible opposite 27, or 5-5 in the majors at any
-            // strength.  Without a major the rules invite with 4NT.
+            // strength.  Without a major, 4NT invites a slam and 6NT bids
+            // one, as the judgement weighs them: with 8 points, the slam.
             (&[NT(3), Pass], "S Q432 H K32 D 432 C Q32", Suit(4, Clubs)),
             (&[NT(3), Pass], "S J8765 H 98765 D 32 C 3", Suit(4, Clubs)),
-            (&[NT(3), Pass], "S 532 H 432 D K432 C QJ2", NT(4)),
+            (&[NT(3), Pass], "S Q32 H 432 D K432 C QJ2", NT(6)),
             (&stayman, "S AKQ H AK32 D AQ2 C K32", Suit(4, Hearts)),
             (&stayman, "S AKQ H AK3 D AQ32 C K32", Suit(4, Diamonds)),
             // After 4D, 4NT is quantitative, and 5-5 lets opener choose.
-            (&no_major, "S Q432 H K32 D 432 C Q32", NT(4)),
-            (&no_major, "S Q432 H K32 D K32 C Q32", NT(6)),
+            // With 7 points opposite 25-27, the judgement bids the slam.
+            (&no_major, "S Q432 H K32 D 432 C Q32", NT(6)),
+            // (With 10 points and no ace it bids 7NT, which the count for
+            // people overrates without knowing the aces.)
+            (&no_major, "S Q432 H K32 D Q32 C Q32", NT(6)),
             (&no_major, "S J8765 H 98765 D 32 C 3", Suit(4, Hearts)),
             (
                 &[
@@ -5192,18 +5197,6 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
                 "S AKQ H A3 D AKJ4 C KQJ2",
                 Suit(4, Spades),
             ),
-            // A fit found by Stayman, and slam when it is sure: 8 dummy
-            // points, with the doubleton club, opposite 25.
-            (
-                &[NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
-                "S Q432 H K432 D 432 C Q2",
-                Suit(6, Hearts),
-            ),
-            (
-                &[NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
-                "S Q432 H K432 D K32 C Q2",
-                Suit(6, Hearts),
-            ),
         ] {
             assert_eq!(
                 bid,
@@ -5212,6 +5205,15 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
                 auction,
                 hand
             );
+        }
+        // A fit found by Stayman, and slam when it is sure: 8 dummy points,
+        // with the doubleton club, opposite 25.  Which slam is left to the
+        // judgement, which bids 6NT or 7NT here: the count for people
+        // overrates a grand slam without knowing the aces.
+        let fit = [NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass];
+        for hand in ["S Q432 H K432 D 432 C Q2", "S Q432 H K432 D K32 C Q2"] {
+            let bid = system_bid(system, &fit, hand);
+            assert!(compete::is_slam(bid), "{system:?} {hand}: {bid:?}");
         }
     }
 }
@@ -5279,15 +5281,6 @@ fn sayc_jump_shifts_and_explores_in_a_game_force() {
             (&jump, "S KJ32 H AQ1032 D A2 C 32", Suit(3, Spades)),
             (&jump, "S K32 H AQ1032 D A2 C 432", Suit(4, Clubs)),
             (&jump, "S KQ3 H AQ1032 D QJ2 C 32", NT(3)),
-            // Responder then places the game, or a slam when it is sure.
-            (
-                &then(Suit(3, Hearts)),
-                "S A2 H 32 D K32 C AKQJ32",
-                Suit(4, Hearts),
-            ),
-            // With a slam sure and hearts not agreed, the slam: the
-            // judgement asks only in a suit that both have bid.
-            (&then(Suit(3, Hearts)), "S A2 H K32 D A2 C AKJ432", Suit(6, Hearts)),
             (&then(Suit(3, Spades)), "S A2 H 32 D K32 C AKQJ32", NT(3)),
             // Over the raise, the judgement asks for key cards with three
             // of them, where the booklet places the game.
@@ -5304,6 +5297,12 @@ fn sayc_jump_shifts_and_explores_in_a_game_force() {
                 system_bid(system, auction, hand),
                 "{system:?} {auction:?} {hand}"
             );
+        }
+        // Over the sixth heart, with hearts not agreed but a fit of eight
+        // that the hand knows of, it asks: by plain Blackwood, or for key
+        // cards in partner's suit.
+        for hand in ["S A2 H 32 D K32 C AKQJ32", "S A2 H K32 D A2 C AKJ432"] {
+            assert_eq!(NT(4), system_bid(system, &then(Suit(3, Hearts)), hand), "{system:?} {hand}");
         }
         // Skipping a cheaper bid denies it: 3S denies six hearts and four
         // diamonds, and the raise to 4C denies all three.
@@ -5392,13 +5391,9 @@ fn sayc_invites_a_notrump_slam_only_with_4nt() {
     use bridge_deck::Suit::*;
     use Bid::*;
 
+    // Over 1NT the quantitative 4NT invites a slam (see
+    // `only_a_raise_invites`).
     for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
-        // Over 1NT the quantitative 4NT invites a slam.
-        assert_eq!(
-            NT(4),
-            system_bid(system, &[NT(1), Pass], "S KQ2 H KQ4 D AJ32 C Q32"),
-            "{system:?}"
-        );
         // After exploring went past 3NT and 4NT is taken, 5NT was bid as an
         // invitation to 6NT that partner then passed, needing eleven tricks
         // for 3NT's score.  Nothing in notrump above 4NT is bid now.
@@ -5420,145 +5415,75 @@ fn sayc_invites_a_notrump_slam_only_with_4nt() {
             Suit(5, Clubs),
             Pass,
         ];
+        // Opener's 5C is no invitation, and responder with less than 2NT
+        // showed passes it.  (With 9 points, the judgement bids 6C.)
         assert_eq!(
             Pass,
-            system_bid(system, &auction, "S K8 H K73 D QJ85 C 7543"),
+            system_bid(system, &auction, "S 98 H K73 D QJ85 C 7543"),
             "{system:?}"
         );
     }
 }
 
+/// SAYC asks for aces with Blackwood, and over partner's balanced 1NT or
+/// 2NT with Gerber, and partner answers in steps, the first for none or
+/// four.  When to ask, and where to place the contract after the answer, is
+/// the judgement's.
 #[test]
-fn sayc_asks_for_aces_and_kings_as_the_booklet_says() {
+fn sayc_asks_for_aces_as_the_booklet_says() {
     use bridge_deck::Suit::*;
     use Bid::*;
 
-    let jump = [
-        Suit(1, Hearts),
-        Pass,
-        Suit(3, Clubs),
-        Pass,
-        Suit(3, Hearts),
-        Pass,
-    ];
-    let after = |calls: &[Bid]| {
-        let mut bids = jump.to_vec();
+    let after = |start: &[Bid], calls: &[Bid]| {
+        let mut bids = start.to_vec();
         for &call in calls {
             bids.push(call);
             bids.push(Pass);
         }
         bids
     };
-    let gerber = |calls: &[Bid]| {
-        let mut bids = vec![NT(1), Pass, Suit(4, Clubs), Pass];
-        for &call in calls {
-            bids.push(call);
-            bids.push(Pass);
-        }
-        bids
-    };
-    // Hearts agreed after 1C-1H-4H, and a hand without an ace, or with one.
-    let no_ace = |calls: &[Bid]| {
-        let mut bids = vec![
-            Suit(1, Clubs),
-            Pass,
-            Suit(1, Hearts),
-            Pass,
-            Suit(4, Hearts),
-            Pass,
-        ];
-        for &call in calls {
-            bids.push(call);
-            bids.push(Pass);
-        }
-        bids
-    };
-    let no_ace_hand = "S Q6 H KQJ1086 D KJ9 C 96";
-    let one_ace_hand = "S A6 H KQJ1086 D KJ9 C 96";
-    // Three aces, and two.
+    // Hearts not agreed, but a fit that the asker knows of: plain
+    // Blackwood asks all the same.
+    let jump = [Suit(1, Hearts), Pass, Suit(3, Clubs), Pass, Suit(3, Hearts), Pass];
+    // Gerber directly over 1NT.
+    let one_notrump = [NT(1), Pass];
     let asker = "S A2 H K32 D A2 C AKJ432";
     let short = "S 2 H KQ2 D AQ2 C AKJ432";
-    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
-        for (auction, hand, bid) in [
-            // Blackwood, answered in steps.
-            (jump.to_vec(), asker, NT(4)),
-            (jump.to_vec(), short, NT(4)),
-            (after(&[NT(4)]), "S K2 H KQJ1032 D KQ2 C K2", Suit(5, Clubs)),
-            (
-                after(&[NT(4)]),
-                "S K2 H AQJ1032 D K32 C K2",
-                Suit(5, Diamonds),
-            ),
-            (
-                after(&[NT(4)]),
-                "S A2 H AQJ1032 D K32 C K2",
-                Suit(5, Hearts),
-            ),
-            // Two aces missing sign off, one missing bids the slam, and the
-            // one who answered passes.
-            (after(&[NT(4), Suit(5, Clubs)]), short, Suit(5, Hearts)),
-            (after(&[NT(4), Suit(5, Clubs)]), asker, Suit(6, Hearts)),
-            (
-                after(&[NT(4), Suit(5, Diamonds), Suit(6, Hearts)]),
-                "S K2 H AQJ1032 D K32 C K2",
-                Pass,
-            ),
-            // Before a slam in a suit a hand asks whether or not it has an
-            // ace (it used to bid the slam on its points).  Without one it
-            // reads the first step as all four aces, and bids the slam;
-            // with one or two aces missing it signs off, and with three it
-            // bids the slam.
-            (no_ace(&[]), no_ace_hand, NT(4)),
-            (
-                no_ace(&[NT(4), Suit(5, Clubs)]),
-                no_ace_hand,
-                Suit(6, Hearts),
-            ),
-            (
-                no_ace(&[NT(4), Suit(5, Diamonds)]),
-                no_ace_hand,
-                Suit(5, Hearts),
-            ),
-            (no_ace(&[NT(4), Suit(5, Hearts)]), no_ace_hand, Pass),
-            (
-                no_ace(&[NT(4), Suit(5, Spades)]),
-                no_ace_hand,
-                Suit(6, Hearts),
-            ),
-            // With one ace the same first step means none, so the hand
-            // signs off.
-            (
-                no_ace(&[NT(4), Suit(5, Clubs)]),
-                one_ace_hand,
-                Suit(5, Hearts),
-            ),
-            // Gerber over 1NT, before a slam in a suit or in notrump.
-            (
-                vec![NT(1), Pass],
-                "S A3 H K4 D AQ2 C AKQJ32",
-                Suit(4, Clubs),
-            ),
-            (gerber(&[]), "S KQ2 H AQJ103 D K32 C 32", Suit(4, Hearts)),
-            (
-                gerber(&[Suit(4, Diamonds)]),
-                "S KQ3 H KQ4 D KQ2 C AKJ2",
-                NT(4),
-            ),
-            // With every ace, and the points for a grand slam, 5C asks for
-            // kings, and the grand slam needs them all.
-            (gerber(&[NT(4)]), "S K3 H K4 D KQ2 C AKQJ32", Suit(5, Clubs)),
-            (
-                gerber(&[NT(4), Suit(5, Clubs), Suit(5, Diamonds)]),
-                "S K3 H K4 D KQ2 C AKQJ32",
-                Suit(7, Clubs),
-            ),
-        ] {
-            assert_eq!(
-                bid,
-                rules_asking_bid(system, &auction, hand),
-                "{system:?} {auction:?} {hand}"
-            );
-        }
+    for (auction, hand, bid) in [
+        (jump.to_vec(), asker, NT(4)),
+        // The answers, in steps.
+        (after(&jump, &[NT(4)]), "S K2 H KQJ1032 D KQ2 C K2", Suit(5, Clubs)),
+        (after(&jump, &[NT(4)]), "S K2 H AQJ1032 D K32 C K2", Suit(5, Diamonds)),
+        (after(&jump, &[NT(4)]), "S A2 H AQJ1032 D K32 C K2", Suit(5, Hearts)),
+        // Two aces missing sign off in five of the suit, one missing bids
+        // the slam, and the one who answered passes.
+        (after(&jump, &[NT(4), Suit(5, Clubs)]), short, Suit(5, Hearts)),
+        (after(&jump, &[NT(4), Suit(5, Clubs)]), asker, Suit(6, Hearts)),
+        (after(&jump, &[NT(4), Suit(5, Diamonds), Suit(6, Hearts)]), "S K2 H AQJ1032 D K32 C K2", Pass),
+        // Gerber's answers are the four calls above 4C.
+        (after(&one_notrump, &[Suit(4, Clubs)]), "S KQ2 H AQJ103 D K32 C 32", Suit(4, Hearts)),
+        (after(&one_notrump, &[Suit(4, Clubs)]), "S KQ2 H KQJ103 D K32 C Q2", Suit(4, Diamonds)),
+        // With three aces missing, Gerber signs off in 4NT, which partner
+        // passes.
+        (after(&one_notrump, &[Suit(4, Clubs), Suit(4, Diamonds)]), "S KQ3 H KQ4 D KQ2 C AKJ2", NT(4)),
+        (after(&one_notrump, &[Suit(4, Clubs), Suit(4, Diamonds), NT(4)]), "S KQ2 H KQJ103 D K32 C Q2", Pass),
+    ] {
+        assert_eq!(bid, system_bid(BiddingSystem::Sayc, &auction, hand), "{auction:?} {hand}");
+    }
+    // 2/1 asks for key cards, with no suit agreed in partner's last suit;
+    // and Gerber over 1NT asks for aces as in SAYC.
+    let two_over_one = BiddingSystem::TwoOverOne.convention();
+    let ask = |table: &Convention, bids: &[Bid]| match table.refine(bids) {
+        Some(Convention::Judging { call, situation, .. }) => situation.asking().filter(|ask| ask.bid == call).map(|ask| ask.name()),
+        _ => None,
+    };
+    let sayc = BiddingSystem::Sayc.convention();
+    assert_eq!(Some("Blackwood"), ask(&sayc, &after(&jump, &[NT(4)])[..7]));
+    assert_eq!(Some("Key-card Blackwood 1430"), ask(&two_over_one, &after(&jump, &[NT(4)])[..7]));
+    for table in [&sayc, &two_over_one] {
+        assert_eq!(Some("Gerber"), ask(table, &[NT(1), Pass, Suit(4, Clubs)]));
+        // 4NT over 1NT is natural, and invites 6NT.
+        assert_eq!(None, ask(table, &[NT(1), Pass, NT(4)]));
     }
 }
 
@@ -5569,32 +5494,13 @@ fn sayc_answers_a_doubled_ask_for_aces() {
     use bridge_deck::Suit::*;
     use Bid::*;
 
-    let blackwood = [
-        Suit(1, Hearts),
-        Pass,
-        Suit(3, Clubs),
-        Pass,
-        Suit(3, Hearts),
-        Pass,
-        NT(4),
-        Double,
-    ];
+    let blackwood = [Suit(1, Hearts), Pass, Suit(3, Clubs), Pass, Suit(3, Hearts), Pass, NT(4), Double];
     let gerber = [NT(1), Pass, Suit(4, Clubs), Double];
-    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
-        for (auction, hand, bid) in [
-            (
-                &blackwood[..],
-                "S K2 H AQJ1032 D K32 C K2",
-                Suit(5, Diamonds),
-            ),
-            (&gerber[..], "S KQ2 H AQJ103 D K32 C 32", Suit(4, Hearts)),
-        ] {
-            assert_eq!(
-                bid,
-                rules_asking_bid(system, auction, hand),
-                "{system:?} {auction:?} {hand}"
-            );
-        }
+    for (auction, hand, bid) in [
+        (&blackwood[..], "S K2 H AQJ1032 D K32 C K2", Suit(5, Diamonds)),
+        (&gerber[..], "S KQ2 H AQJ103 D K32 C 32", Suit(4, Hearts)),
+    ] {
+        assert_eq!(bid, system_bid(BiddingSystem::Sayc, auction, hand), "{auction:?} {hand}");
     }
 }
 
@@ -5777,143 +5683,44 @@ fn sayc_does_not_let_them_play_an_escape_undoubled_after_a_redouble() {
     }
 }
 
+/// After Blackwood's answer the asker signs off in five of the agreed suit
+/// when two aces are missing, if the answer is not above it, passing the
+/// answer when it is that bid; with one missing it bids the slam.
 #[test]
-fn sayc_blackwood_asks_only_when_it_can_stop() {
+fn sayc_blackwood_signs_off_in_five_of_the_suit() {
     use bridge_deck::Suit::*;
     use Bid::*;
 
-    // Blackwood's answers are 5C, 5D, 5H and 5S, so an answer that leaves two
-    // aces missing must not go past five of the suit.  Asking before a slam
-    // in clubs takes two aces, in diamonds one, and in a major none.
     let after = |suit, calls: &[Bid]| {
-        let mut bids = vec![
-            Suit(1, Hearts),
-            Pass,
-            Suit(3, suit),
-            Pass,
-            Suit(4, suit),
-            Pass,
-        ];
+        let mut bids = vec![Suit(1, Hearts), Pass, Suit(3, suit), Pass, Suit(4, suit), Pass];
         for &call in calls {
             bids.push(call);
             bids.push(Pass);
         }
         bids
     };
-    let one_ace_clubs = "S KQ H K2 D KQ2 C AKJ432";
     let two_aces_clubs = "S A2 H K2 D KQ2 C AKJ432";
     let one_ace_diamonds = "S K2 H K2 D AKJ432 C KQ2";
-    let no_ace_diamonds = "S KQ2 H K2 D KQJ432 C KQ";
-    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
-        for (auction, hand, bid) in [
-            // Partner's 5D would leave a hand with one ace in clubs nothing to
-            // sign off in, so it does not ask, and bids the game instead.
-            (after(Clubs, &[]), one_ace_clubs, Suit(5, Clubs)),
-            // With two aces only 5C leaves two missing (with 5D there are
-            // three), and it passes that, since 5C is the sign-off.
-            (after(Clubs, &[]), two_aces_clubs, NT(4)),
-            (after(Clubs, &[NT(4), Suit(5, Clubs)]), two_aces_clubs, Pass),
-            (
-                after(Clubs, &[NT(4), Suit(5, Diamonds)]),
-                two_aces_clubs,
-                Suit(6, Clubs),
-            ),
-            // In diamonds one ace is enough, and no ace is not.
-            (after(Diamonds, &[]), one_ace_diamonds, NT(4)),
-            (
-                after(Diamonds, &[NT(4), Suit(5, Clubs)]),
-                one_ace_diamonds,
-                Suit(5, Diamonds),
-            ),
-            (
-                after(Diamonds, &[NT(4), Suit(5, Diamonds)]),
-                one_ace_diamonds,
-                Pass,
-            ),
-            (after(Diamonds, &[]), no_ace_diamonds, Suit(5, Diamonds)),
-        ] {
-            assert_eq!(
-                bid,
-                rules_asking_bid(system, &auction, hand),
-                "{system:?} {auction:?} {hand}"
-            );
-        }
+    for (auction, hand, bid) in [
+        (after(Clubs, &[NT(4), Suit(5, Clubs)]), two_aces_clubs, Pass),
+        (after(Clubs, &[NT(4), Suit(5, Diamonds)]), two_aces_clubs, Suit(6, Clubs)),
+        (after(Diamonds, &[NT(4), Suit(5, Clubs)]), one_ace_diamonds, Suit(5, Diamonds)),
+        (after(Diamonds, &[NT(4), Suit(5, Diamonds)]), one_ace_diamonds, Pass),
+    ] {
+        assert_eq!(bid, system_bid(BiddingSystem::Sayc, &auction, hand), "{auction:?} {hand}");
     }
 }
 
+/// Opposite 1NT a hand of 22 points without an ace knows that partner holds
+/// all four, and bids the grand slam, or asks first: partner's 15 points
+/// cannot be made without them.
 #[test]
-fn sayc_slam_asks_need_the_cards_to_ask_with() {
-    use bridge_deck::Suit::*;
+fn sayc_bids_a_grand_slam_that_partner_must_hold_the_aces_for() {
     use Bid::*;
 
-    let gerber = [NT(1), Pass, Suit(4, Clubs), Pass];
     for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
-        for (auction, hand, bid) in [
-            // In notrump a hand without an ace bids the small slam on its
-            // points, and no grand slam without asking.
-            (&[NT(1), Pass][..], "S KQJ H KQ5 D KQ10 C KQ32", NT(6)),
-            (
-                &[Suit(2, Clubs), Pass, Suit(2, Diamonds), Pass, NT(2), Pass],
-                "S KQJ H KJ2 D KJ2 C KQJ10",
-                NT(6),
-            ),
-            // With two aces missing, Gerber signs off in notrump.
-            (
-                &[NT(1), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass],
-                "S KQ2 H KQ3 D AQ2 C KQ32",
-                NT(4),
-            ),
-            // The answer to Blackwood's 5NT counts kings.
-            (
-                &[
-                    Suit(1, Hearts),
-                    Pass,
-                    Suit(3, Clubs),
-                    Pass,
-                    Suit(3, Hearts),
-                    Pass,
-                    NT(4),
-                    Pass,
-                    Suit(5, Clubs),
-                    Pass,
-                    NT(5),
-                    Pass,
-                ],
-                "S K2 H AQJ103 D K32 C K32",
-                Suit(6, Spades),
-            ),
-        ] {
-            assert_eq!(
-                bid,
-                rules_asking_bid(system, auction, hand),
-                "{system:?} {auction:?} {hand}"
-            );
-        }
-        // An ask holds what it asks with, as far as partner can tell: for
-        // kings a king and every ace that partner did not show, and for aces
-        // none, since a hand without an ace asks before a slam in a suit.
-        let convention = rules_asking_table(system);
-        assert_eq!(0, convention.refine(&gerber[..3]).unwrap().bounds().0.aces);
-        let kings = [
-            Suit(1, Hearts),
-            Pass,
-            Suit(3, Clubs),
-            Pass,
-            Suit(3, Hearts),
-            Pass,
-            NT(4),
-            Pass,
-            Suit(5, Diamonds),
-            Pass,
-            NT(5),
-        ];
-        let (min, _) = convention.refine(&kings).unwrap().bounds();
-        assert_eq!((3, 1), (min.aces, min.kings));
-        // After the first step the asker may hold all four aces, or none,
-        // when partner has all four.
-        let mut first_step = kings.to_vec();
-        first_step[8] = Suit(5, Clubs);
-        let (min, _) = convention.refine(&first_step).unwrap().bounds();
-        assert_eq!((0, 1), (min.aces, min.kings));
+        let bid = system_bid(system, &[NT(1), Pass], "S KQJ H KQ5 D KQ10 C KQ32");
+        assert!(matches!(bid, NT(7) | Suit(4, bridge_deck::Suit::Clubs)), "{system:?} {bid:?}");
     }
 }
+

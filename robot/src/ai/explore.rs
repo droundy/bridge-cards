@@ -23,7 +23,7 @@ use wording::Text;
 const A_SUIT: u8 = 4;
 
 /// The trumps a suit contract needs between the two hands.
-const TRUMPS: u8 = 8;
+pub(crate) const TRUMPS: u8 = 8;
 
 /// What a bid that explores says about its suit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

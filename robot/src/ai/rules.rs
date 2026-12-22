@@ -64,7 +64,7 @@
 //! so it shows nothing more.  A limit bid is one that does not force and
 //! whose points span at most four values.  Each bid the rules make carries
 //! a `Reason`, which explains it in words.
-use super::{bids_string, earlier_auctions, legal_bids, Convention, Explanation, Forcing};
+use super::{bids_string, earlier_auctions, legal_bids, Convention, Forcing};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use wording::{numbered, Number, Text, Word};
@@ -86,106 +86,6 @@ const LAST_CHANCE: u8 = 1;
 const QUANTITATIVE: Bid = Bid::NT(4);
 /// The most values that the points of a limit bid span.
 const LIMIT_SPAN: u8 = 4;
-
-/// The rules in words, for a table that bids by them to say of itself (see
-/// `Convention::explain`), with the numbers the rules use; `ask` is the
-/// scheme by which the table's judgement asks for aces or key cards, if it
-/// does, in place of the rules' Blackwood.
-pub(crate) fn explanation(ask: Option<super::compete::asking::Scheme>) -> Explanation {
-    let needs = |bid| contract_points(bid).expect("a game or a slam");
-    let game = needs(Bid::NT(3));
-    let minor = needs(Bid::Suit(5, Suit::Clubs));
-    let small = needs(Bid::NT(6));
-    let grand = needs(Bid::NT(7));
-    Explanation::new(
-        "When the opponents have only passed",
-        [
-            Text::from(format!(
-                "A bid that no entry describes is about the contract your side can make. \
-                 Between the two hands, a game in notrump or a major needs {game} points, a \
-                 game in a minor {minor}, a small slam {small} and a grand slam {grand}, and \
-                 a suit contract needs {TRUMPS} trumps as well."
-            )),
-            Text::from("Count high card points for notrump, suit high card points in a suit that \
-             partner has shown, and long high card points for a suit of your own. Partner \
-             has shown a range of points, and what you bid goes by the fewest of them."),
-            Text::from("Bid the contract when your side has the points even if partner has the fewest \
-             they have shown."),
-            Text::from(format!(
-                "Invite it when your side has the points if partner has {INVITING} more than \
-                 that. The invitation is the lowest bid in the same strain, below the \
-                 contract, that no entry describes. Games in notrump and the majors are \
-                 invited, a major only when one of you has shown {A_SUIT} cards in it, \
-                 and a slam only in notrump, with 4NT, if no entry describes it. Notrump is a \
-                 game only at 3NT: no higher bid in notrump places or invites anything."
-            )),
-            Text::from(format!(
-                "With no bid left to invite with, as when partner has just invited, bid the \
-                 contract when your side has the points if partner has {LAST_CHANCE} more \
-                 than the fewest."
-            )),
-            slam_paragraph(ask),
-            Text::from(format!(
-                "When your side has forced to game, nothing is invited. A suit of {OWN_SUIT} \
-                 cards, or as many as you have shown, may be played as the game without a \
-                 fit, but you explore first if you can (see Exploring in a game force). When \
-                 you cannot, a suit you have shown you may insist on, and one you have not \
-                 shown comes after any other game, such as 3NT."
-            )),
-            Text::from(format!(
-                "Nothing is bid for a \
-                 part-score: that is a call an entry describes, or a pass. When partner's \
-                 last bid was a limit bid, one that is not forcing and whose points span at \
-                 most {LIMIT_SPAN} values, you are the captain: placing the contract shows \
-                 nothing more about your hand."
-            )),
-        ],
-    )
-}
-
-/// The rules' paragraph on slams, for a table whose judgement asks for aces
-/// or key cards by `ask` (`Convention::slam_ask`), or with `None` for one
-/// whose rules ask with Blackwood themselves ([`slam::Ask`]).
-fn slam_paragraph(ask: Option<super::compete::asking::Scheme>) -> Text {
-    let gerber = Text::from("Gerber's") + Bid::Suit(4, Suit::Clubs) + "directly over partner's notrump";
-    let answers = "The first step of the answer \
-         shows none or all four, and your own aces tell which: with one you know \
-         partner has none, and with none you know partner has all four. The slam is \
-         bid only if no more than one ace is missing, and a grand slam only after \
-         asking for kings as well, which needs a king.";
-    let notrump = "A slam in notrump is different, since its points are high card \
-         points: a hand without an ace bids the small slam without asking.";
-    match ask {
-        None => Text::from(
-            "A slam in a suit is bid only when it is sure. A hand that would bid one asks \
-             for aces first, whether or not it has an ace, with Blackwood's 4NT, or",
-        ) + gerber
-            + "."
-            + answers
-            + "Blackwood's answers go up to"
-            + Bid::Suit(5, Suit::Spades)
-            + ", so a hand asks only if it can stop at the five level in its suit after any \
-               answer that leaves two aces missing: with"
-            + Suit::Clubs
-            + "it needs two aces, with"
-            + Suit::Diamonds
-            + "one, and with a major none. A hand that cannot ask bids the game \
-               instead."
-            + notrump,
-        Some(scheme) => Text::from(format!(
-            "A slam in a suit is the judgement's to ask for first, with 4NT by {} (see \
-             \"Asking for aces or key cards\"), which comes before these rules: a small slam in a \
-             suit is bid here only when it is sure and the judgement prefers to place the \
-             contract or has no agreed suit for its ask. A grand slam in a suit is bid only \
-             after it has asked. A hand that would bid a slam asks for aces first, whether or not it \
-             has an ace, with",
-            scheme.name()
-        )) + gerber
-            + "."
-            + answers
-            + notrump,
-    }
-}
 
 mod slam;
 use slam::aces_to_ask;

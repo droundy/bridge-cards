@@ -1228,8 +1228,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let w = weighed.iter().find(|w| w.call == call)?;
     // A slam or an ask after a cue bid is weighed against signing off in
     // game, and anything else against passing, which the pass line tells.
+    let ask = situation.asking().filter(|ask| ask.bid == call);
     let signoff = situation.cue_signoff()
-        .filter(|_| call == compete::asking::ASK || compete::is_slam(call))
+        .filter(|_| ask.is_some() || compete::is_slam(call))
         .and_then(|game| weighed.iter().find(|w| w.call == game));
     let verdict = match signoff {
         Some(game) => versus(w.score - game.score, Text::from("signing off in") + game.contract),
@@ -1238,20 +1239,32 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let invitation = situation.invitation_by(call);
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
-    if let (true, Some((scheme, trumps))) = (call == compete::asking::ASK, situation.asking()) {
-        let asks = Text::from(format!("asks for {} in {} ({}); placed after the answer, the contract makes about", compete::asking::scheme_cards(scheme), trumps.name(), scheme.name())) + percent(w.chance) + "," + verdict;
+    if let Some(ask) = ask {
+        let cards = compete::asking::scheme_cards(ask.scheme);
+        let what = match ask.trumps {
+            Some(trumps) if ask.scheme != compete::asking::Scheme::Aces => format!("asks for {cards} in {} ({})", trumps.name(), ask.name()),
+            _ => format!("asks for {cards} ({})", ask.name()),
+        };
+        let asks = Text::from(what) + "; placed after the answer, the contract makes about" + percent(w.chance) + "," + verdict;
         if !full {
             return Some(asks);
         }
-        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in five of")
-            + trumps
-            + ", or six or seven of it or of notrump";
+        let below = match (ask.is_gerber(), ask.trumps) {
+            (true, _) => Text::from(Bid::NT(4)),
+            (false, Some(trumps)) => Text::from("five of") + trumps,
+            (false, None) => Text::from("five of a suit"),
+        };
+        let slams = if ask.trumps.is_some() { "or six or seven of it or of notrump" } else { "or six or seven of a suit or notrump" };
+        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in")
+            + below
+            + ","
+            + slams;
         let comparison = signoff.map_or(theirs, |game| {
             Text::from(game.contract) + "would make about" + percent(game.chance)
         });
         return Some(
             partner_holds(situation, hand, call)
-                + compete::asking::ASK
+                + ask.bid
                 + asks
                 + ", where"
                 + comparison
@@ -1741,7 +1754,7 @@ fn advice_after_one_notrump() {
             Suggested: Pass Response pass (Too weak to invite). It shows at most 7 high card points.
             ♠ 2♥ Jacoby transfer (5+ spades): needs 5+ spades (you have 4).
             ♥ 2♦ Jacoby transfer (5+ hearts): needs 5+ hearts (you have 4).
-            NT 2NT Game invite (invites 3NT): needs 8–9 high card points (you have 6).
+            ♣ 3♣ Response (6+ cards, invitational): needs 6+ clubs (you have 3) and 8–9 high card points (you have 6).
             Other 2♣ Stayman (Asks for a 4 card major): needs 8+ high card points (you have 6).
             Other 2♠ Minor relay (Weak, with a 6+ card minor): needs 6+ clubs (you have 3)."#]],
     );
@@ -1870,15 +1883,16 @@ fn advice_on_a_rebid_after_one_notrump() {
             You opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your hand: 19 HCP, 20 LHCP and 20 SHCP in hearts, with 2♠ 5♥ 3♦ 3♣.
             Together you have 25–28 high card points.
+            You should bid, since passing would do worse.
             Suggested: 2NT Rebid (Balanced, 18-19 high card points). It shows a balanced hand and 18–19 high card points. Your 19 high card points are near the top of that range.
             ♠ 2♠ New suit (Reverse): needs 4+ spades (you have 2).
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 3+ hearts. Bidding 2NT shows more than you have so far: partner then knows you have 5+ hearts and 18+ high card points, so they can bid it with 3+ hearts and 7+ high card points.
+            ♥ 2♥ Rebid (6+ card suit): needs 6+ hearts (you have 5) and 13–15 long high card points (you have 20).
             ♥ 3♥ Jump rebid (6+ card suit, invitational): needs 6+ hearts (you have 5) and 16–18 long high card points (you have 20).
             ♦ 2♦ New suit: needs 4+ diamonds (you have 3).
             ♣ 2♣ New suit: needs 4+ clubs (you have 3).
-            NT 3NT game: needs 25+ high card points between you; you have that between you.
-            NT 4NT Slam invite (invites 6NT): needs 25–26 high card points (you have 19).
-            Pass: also fits, but the system prefers 2NT."#]],
+            NT 3NT also fits, but the system prefers 2NT.
+            Pass: partner's 1NT would make about 96%."#]],
     );
 }
 
@@ -1963,12 +1977,12 @@ fn advice_names_four_of_a_major_as_the_game() {
             Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ suit high card points in hearts. It commits you both to game.
             ♠ 1♠ Response (4+ spades): needs 4+ spades (you have 3).
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; you have that between you.
-            ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 4+ hearts and 13+ high card points, so they can bid it with 20+ high card points.
             ♥ 3♥ Limit raise (3+ card support): needs 10–11 suit high card points in hearts (you have 18).
+            ♥ 6♥ also fits, but the system prefers 2NT.
             ♦ 2♦ Two-level response (New suit): needs 4+ diamonds (you have 3).
             NT 3NT game: needs 25+ high card points between you; you have that between you.
-            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 13+ high card points, so they can bid it with 20+ high card points.
             NT 3NT Response (Balanced, two card support): needs at most 2 hearts (you have 4) and 15–17 high card points (you have 18).
+            NT 6NT makes about 49%, better than passing.
             Other 2♣ Two-level response: also fits, but the system prefers 2NT."#]],
     );
 }
