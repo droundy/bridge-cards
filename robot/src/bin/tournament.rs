@@ -7,6 +7,7 @@
 //!                       [--boards-file FILE] [--harness NAME] [--force]
 //! tournament status RUN
 //! tournament score  RUN
+//! tournament event  RUN --board BNNN --side ns|ew --seat SEAT --kind start|timeout|command-error [--detail TEXT]
 //! tournament compare RUN RUN... [--out FILE]
 //! tournament list   [ROOT]
 //! ```
@@ -120,6 +121,11 @@ struct Options {
     boards_file: Option<String>,
     harness: Option<String>,
     out: Option<String>,
+    board: Option<String>,
+    side: Option<String>,
+    seat: Option<String>,
+    kind: Option<String>,
+    detail: Option<String>,
     force: bool,
 }
 
@@ -141,6 +147,11 @@ impl Options {
                 "--boards-file" => options.boards_file = Some(value()),
                 "--harness" => options.harness = Some(value()),
                 "--out" => options.out = Some(value()),
+                "--board" => options.board = Some(value()),
+                "--side" => options.side = Some(value()),
+                "--seat" => options.seat = Some(value()),
+                "--kind" => options.kind = Some(value()),
+                "--detail" => options.detail = Some(value()),
                 "--force" => options.force = true,
                 flag if flag.starts_with("--") => die(format!("unknown flag {flag}")),
                 _ => options.words.push(arg),
@@ -222,7 +233,8 @@ fn setup(options: &Options) {
             }
             for seat in seats {
                 let file = dir.join("prompts").join(format!("{name}-{side}-{seat}.txt"));
-                std::fs::write(&file, prompt(seat, &binary, &table, &advice)).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
+                let tournament = std::env::current_exe().unwrap_or_else(|e| die(e.to_string())).display().to_string();
+                std::fs::write(&file, prompt(seat, side, &name, &dir, &tournament, &binary, &table, &advice)).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
             }
         }
     }
@@ -239,7 +251,7 @@ fn setup(options: &Options) {
 }
 
 /// The prompt for the player in `seat`, who has the seat opposite for a partner.
-fn prompt(seat: &str, binary: &str, table: &str, advice: &str) -> String {
+fn prompt(seat: &str, side: &str, board: &str, dir: &Path, tournament: &str, binary: &str, table: &str, advice: &str) -> String {
     let friend = partner(seat);
     let ours = seat == "north" || seat == "south";
     PROMPT
@@ -256,7 +268,11 @@ fn prompt(seat: &str, binary: &str, table: &str, advice: &str) -> String {
         )
         .replace("{DUMMY}", &format!("{}'s", capitalised(friend)))
         .replace("{BIN}", binary)
+        .replace("{TOURNAMENT}", tournament)
         .replace("{TABLE}", table)
+        .replace("{RUN}", &dir.display().to_string())
+        .replace("{BOARD}", board)
+        .replace("{SIDE}", side)
         .replace("{seat}", seat)
 }
 
@@ -367,6 +383,30 @@ fn mean_and_error(values: &[f64]) -> (f64, f64) {
     (mean, error)
 }
 
+fn event(options: &Options) {
+    let dir = options.run_dir();
+    let manifest = read_manifest(&dir);
+    let board = options.board.as_deref().unwrap_or_else(|| die("event needs --board"));
+    let index: usize = board.strip_prefix('b').and_then(|n| n.parse().ok()).unwrap_or_else(|| die("--board must be a board name such as b001"));
+    if index == 0 || index > manifest.boards.len() || board != board_name(index) {
+        die(format!("unknown board {board}"));
+    }
+    let side = options.side.as_deref().unwrap_or_else(|| die("event needs --side"));
+    if !manifest.sides.iter().any(|s| s == side) { die(format!("side {side} is not in this run")); }
+    let seat = options.seat.as_deref().unwrap_or_else(|| die("event needs --seat"));
+    if !side_seats(side).contains(&seat) { die(format!("seat {seat} is not on side {side}")); }
+    let kind = options.kind.as_deref().unwrap_or_else(|| die("event needs --kind"));
+    if !["start", "timeout", "command-error"].contains(&kind) { die(format!("unknown event kind {kind}")); }
+    let row = json!({
+        "board": board, "side": side, "seat": seat, "kind": kind,
+        "detail": options.detail.as_deref().unwrap_or(""),
+        "unix_seconds": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),
+    });
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("technical.jsonl")).unwrap_or_else(|e| die(e));
+    writeln!(file, "{row}").unwrap_or_else(|e| die(e));
+}
+
 fn score(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
@@ -395,6 +435,7 @@ fn score(options: &Options) {
     }
     let mut lines = String::new();
     let mut all: Vec<f64> = Vec::new();
+    let mut by_board = std::collections::BTreeMap::<usize, f64>::new();
     let mut by_side = [(0, 0), (0, 0)];
     let mut costs = [0; 2];
     let mut report = format!("# {}\n\n", manifest.label);
@@ -413,6 +454,7 @@ fn score(options: &Options) {
         let (a, b) = (seen(&scored.table, north_south), seen(&scored.baseline, north_south));
         let imps = imps(a.score - b.score);
         all.push(f64::from(imps));
+        *by_board.entry(scored.board).or_default() += f64::from(imps);
         let slot = &mut by_side[usize::from(!north_south)];
         slot.0 += imps;
         slot.1 += 1;
@@ -427,10 +469,12 @@ fn score(options: &Options) {
         lines.push('\n');
     }
     let n = all.len() as f64;
-    let (mean, error) = mean_and_error(&all);
+    let deal_scores: Vec<f64> = by_board.values().copied().collect();
+    let (mean, error) = mean_and_error(&deal_scores);
     report += &format!(
-        "\n**Total {:+} IMPs** for the players over {} tables: {mean:+.2} a table, standard error {error:.2}.\n\n",
+        "\n**Total {:+} IMPs** for the team over {} deals ({} tables): {mean:+.2} a deal, standard error {error:.2}.\n\n",
         all.iter().sum::<f64>() as i32,
+        deal_scores.len(),
         all.len()
     );
     for (name, (imps, tables)) in ["North-South", "East-West"].iter().zip(by_side) {
@@ -440,6 +484,33 @@ fn score(options: &Options) {
     }
     report += "\nPoints a table that the players lost to best play by everyone more than the robots did on the same side of the same board (negative is better than the robots):\n\n";
     report += &format!("- bidding: {:+.0}\n- play: {:+.0}\n", f64::from(costs[0]) / n, f64::from(costs[1]) / n);
+    let technical = dir.join("technical.jsonl");
+    if technical.exists() {
+        let text = std::fs::read_to_string(&technical).unwrap_or_else(|e| die(e));
+        let mut counts = [0usize; 3];
+        let mut starts = std::collections::BTreeMap::<(String, String, String), usize>::new();
+        for line in text.lines() {
+            let row: Value = serde_json::from_str(line).unwrap_or_else(|e| die(format!("{}: {e}", technical.display())));
+            match row["kind"].as_str().unwrap_or("") {
+                "start" => {
+                    counts[0] += 1;
+                    let key = (
+                        row["board"].as_str().unwrap_or("").to_string(),
+                        row["side"].as_str().unwrap_or("").to_string(),
+                        row["seat"].as_str().unwrap_or("").to_string(),
+                    );
+                    *starts.entry(key).or_default() += 1;
+                }
+                "timeout" => counts[1] += 1,
+                "command-error" => counts[2] += 1,
+                _ => {}
+            }
+        }
+        let restarts: usize = starts.values().map(|n| n.saturating_sub(1)).sum();
+        report += &format!("\nTechnical events recorded: {} player starts ({} restarts of an already-started seat), {} timed-out waits, and {} failed commands.\n", counts[0], restarts, counts[1], counts[2]);
+    } else {
+        report += "\nTechnical events were not recorded for this run.\n";
+    }
     std::fs::write(dir.join("results.jsonl"), lines).unwrap_or_else(|e| die(e));
     std::fs::write(dir.join("report.md"), &report).unwrap_or_else(|e| die(e));
     print!("{report}");
@@ -477,7 +548,9 @@ fn compare(options: &Options) {
     if common.is_empty() {
         die("the runs have no table in common");
     }
-    let mut report = format!("# Comparison on {} tables that every run finished\n\n", common.len());
+    let mut by_seed = std::collections::BTreeMap::<u64, Vec<&(u64, String)>>::new();
+    for key in &common { by_seed.entry(key.0).or_default().push(key); }
+    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", by_seed.len(), common.len());
     report += "| seed | board | side |";
     for (label, _) in &runs {
         report += &format!(" {label} |");
@@ -492,17 +565,19 @@ fn compare(options: &Options) {
         }
         report += "\n";
     }
-    report += "\nIMPs against the robots a table (standard error):\n\n";
+    report += "\nTeam IMPs against the robots per deal (NS + EW; standard error):\n\n";
     for (label, results) in &runs {
-        let (mean, error) = mean_and_error(&common.iter().map(|key| results[*key].1).collect::<Vec<_>>());
+        let deal_scores: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| results[*key].1).sum()).collect();
+        let (mean, error) = mean_and_error(&deal_scores);
         report += &format!("- {label}: {mean:+.2} ({error:.2})\n");
     }
-    report += "\nDifference of each pair on the same tables, which cancels how hard a board is:\n\n";
+    report += "\nDifference of each pair on the same deals, after summing NS and EW:\n\n";
     for (i, (a, ia)) in runs.iter().enumerate() {
         for (b, ib) in &runs[i + 1..] {
-            let (mean, error) = mean_and_error(&common.iter().map(|key| ia[*key].1 - ib[*key].1).collect::<Vec<_>>());
+            let differences: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| ia[*key].1 - ib[*key].1).sum()).collect();
+            let (mean, error) = mean_and_error(&differences);
             let verdict = if error.is_nan() || mean.abs() < 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
-            report += &format!("- {a} minus {b}: {mean:+.2} IMPs a table (standard error {error:.2}), {verdict}\n");
+            report += &format!("- {a} minus {b}: {mean:+.2} IMPs a deal (standard error {error:.2}), {verdict}\n");
         }
     }
     print!("{report}");
@@ -545,8 +620,9 @@ fn main() {
         "setup" => setup(&options),
         "status" => status(&options),
         "score" => score(&options),
+        "event" => event(&options),
         "compare" => compare(&options),
         "list" => list(&options),
-        other => die(format!("no command {other}: setup, status, score, compare or list")),
+        other => die(format!("no command {other}: setup, status, event, score, compare or list")),
     }
 }

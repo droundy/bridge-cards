@@ -5,7 +5,7 @@ description: Set up, run and score a tournament of AI players at bridge against 
 
 # Bridge tournament
 
-Three steps, so that any agent harness can do the middle one: `tournament setup` writes a prompt for each player, the harness starts a player on each prompt, and `tournament score` scores the finished tables in IMPs against what the robots score for the same side of the same boards. The binaries never start a player.
+Three steps, so that any agent harness can do the middle one: `tournament setup` writes a prompt for each player, the harness starts a player on each prompt, and `tournament score` scores the finished tables in IMPs against what the robots score for the same side of the same boards. This is a teams competition: on each deal, sum the NS and EW IMP results, then calculate the average and standard error across deals. The binaries never start a player.
 
 ## 1. Build
 
@@ -29,7 +29,7 @@ A tournament has a pair of players of one model and setting play against the rob
 
 Start one player for each prompt file, in the model and at the effort that the label says, in whatever way your harness starts an agent (a sub-agent, a headless run of another CLI), with the file's text as its whole prompt and nothing added. The two players at a table must run at the same time, since each waits for the other; different tables may run in parallel. Never tell a player a seed, and never let one open a table file: they hold every hand. Players should report only what the prompt asks for.
 
-`tournament status RUN` says how many tables are finished and, for each that is not, whose move it is and which prompt file starts that player. A table keeps every move, so a player that was stopped (by a rate limit, say) is restarted by giving a new agent the same prompt again: it looks at the table, sees the play so far and carries on. Do that until every table is finished, and say which could not be.
+`tournament status RUN` says how many tables are finished and, for each that is not, whose move it is and which prompt file starts that player. A table keeps every move, so a player that was stopped (by a rate limit, say) is restarted by giving a new agent the same prompt again: it looks at the table, sees the play so far and carries on. Do that until every table is finished, and say which could not be. Each prompt records a `start` event every time the player is launched. It also asks the player to record timed-out waits and failed CLI commands with `tournament event`; these go to `RUN/technical.jsonl`. Keep event details short and never include hand contents.
 
 ## 4. Score and report
 
@@ -37,7 +37,7 @@ Start one player for each prompt file, in the model and at the effort that the l
 target/release/tournament score RUN
 ```
 
-It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, the total with its standard error, the total for each side, and how much more than the robots the players lost in the bidding and in the play. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few boards say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
+It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, total team IMPs and their average and standard error per deal (NS + EW), the total for each side, how much more than the robots the players lost in the bidding and in the play, and the technical event counts. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few deals say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
 
 ## 5. Compare players
 
@@ -47,4 +47,4 @@ To compare players (such as one model at three efforts), run steps 2 to 4 once f
 target/release/tournament compare RUN1 RUN2 RUN3 --out ~/bridge-tournaments/comparison.md
 ```
 
-It lists the IMPs of each table side by side and, for each pair, the difference on the tables that every run finished, with its standard error and whether it is clear. Show that to the user as it is. Check that the runs finished the same number of tables.
+It lists the IMPs of each table side by side and, for each pair, sums NS and EW before calculating each run’s average per deal and paired difference, with standard errors across deals and whether the difference is clear. Show that to the user as it is. Check that the runs finished the same number of tables.
