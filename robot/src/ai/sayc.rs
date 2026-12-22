@@ -19,11 +19,10 @@
 //! fallback, such as opener rebidding a five card suit when nothing else
 //! fits.
 //!
-//! Natural games, slams and invitations come from the contract rules (see
-//! `rules`), which come after the entries that describe a hand and before
-//! the new suit responses to a major, which explore.  So SAYC's limit raise
-//! of a major and its natural notrump responses are not written here, and
-//! the single raise is a limit bid, whose most points the rules derive.
+//! Natural games and slams come from the contract rules (see `rules`),
+//! which come after the entries that describe a hand and before the new
+//! suit responses to a major, which explore.  The booklet's raises of a
+//! major are written here: the single raise and the limit raise.
 //! Raises count suit high card points in the raised suit (`shcp_in`), as
 //! the booklet does.
 //!
@@ -977,20 +976,19 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                     MAX.with_hcp(17).max_len(opening, 2),
                 )],
             );
-            // SAYC's limit raise is the contract rules' invitation, but two
-            // over one's takes a twelfth point, short of its game force.
-            if two_over_one {
-                s.add(
-                    "Limit raise",
-                    &format!("{after}3{o}$"),
-                    "3+ card support",
-                    Forcing::Passable,
-                    [fit(
-                        MIN.with_shcp_in(opening, 10).min_len(opening, 3),
-                        MAX.with_shcp_in(opening, 12),
-                    )],
-                );
-            }
+            // The limit raise is 10-11 dummy points, as the booklet has it,
+            // and two over one's takes a twelfth point, short of its game
+            // force.  Opener accepts by the judgement.
+            s.add(
+                "Limit raise",
+                &format!("{after}3{o}$"),
+                "3+ card support",
+                Forcing::Passable,
+                [fit(
+                    MIN.with_shcp_in(opening, 10).min_len(opening, 3),
+                    MAX.with_shcp_in(opening, if two_over_one { 12 } else { 11 }),
+                )],
+            );
             // New suits explore, after the raises and the contract rules.
             if opening == Hearts {
                 s.1.add(one_level_response(&after, opening, Spades));
@@ -1001,7 +999,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                 &format!("{after}2{o}$"),
                 "3+ card support",
                 Forcing::Passable,
-                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, 3), MAX).limit()],
+                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, 3), MAX.with_shcp_in(opening, 10))],
             );
             // It denies four spades, which bid 1S over 1H.  Two over one's
             // forcing 1NT explores, after the new suits, as before.
@@ -1068,7 +1066,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                 &format!("{after}2{o}$"),
                 shown,
                 Forcing::Passable,
-                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, support), MAX).limit()],
+                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, support), MAX.with_shcp_in(opening, 9))],
             );
             // Up to the strength of a new suit at the two level, which in
             // two over one is a game force.
@@ -1193,13 +1191,16 @@ fn after_takeout_double(s: &mut Sheet) {
                 [fit(MIN.min_len(opening, support + 1), MAX.with_shcp_in(opening, 9))],
             );
         };
+        // As without the double: 6-10 dummy points in a major, as the
+        // booklet has it, and 6-9 in a minor, below its limit raise.
+        let most = if is_major(opening) { 10 } else { 9 };
         let single_raise = |s: &mut Sheet| {
             s.add(
                 "Single raise",
                 &format!("{after}2{o}$"),
                 shown,
                 Forcing::Passable,
-                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, support), MAX).limit()],
+                [fit(MIN.with_shcp_in(opening, 6).min_len(opening, support), MAX.with_shcp_in(opening, most))],
             );
         };
         // As without the double, a major is raised before a new suit, but a

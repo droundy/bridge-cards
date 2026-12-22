@@ -87,15 +87,10 @@ impl Meaning {
     pub(super) fn is_never_bid(&self) -> bool {
         !self.fits.is_empty() && self.fits.iter().all(|fit| fits_no_hand(&fit.min))
     }
-    /// What this asks of a hand that makes the last of `bids` by `table`,
-    /// for each way of fitting, or nothing when any hand fits.  A limit bid
-    /// has at most the points that the rest of the table leaves it.
-    pub(super) fn features(&self, table: &Convention, bids: &[Bid]) -> Vec<Vec<Feature>> {
-        let features = |fit: &Fit| match fit.limit {
-            true => fit_features(&table.limit(bids, fit)),
-            false => fit_features(fit),
-        };
-        let fits: Vec<Vec<Feature>> = self.fits.iter().map(features).collect();
+    /// What this asks of a hand that makes it, for each way of fitting, or
+    /// nothing when any hand fits.
+    pub(super) fn features(&self) -> Vec<Vec<Feature>> {
+        let fits: Vec<Vec<Feature>> = self.fits.iter().map(fit_features).collect();
         match fits.iter().any(|features| features.is_empty()) {
             true => Vec::new(),
             false => fits,
@@ -328,8 +323,7 @@ impl Stage {
 /// What the calls of a table's auctions mean: for each call that something
 /// describes, the first entry that does.  The entries are the table's own,
 /// and after them the invitations of its contract rules (see [`described`]).
-pub(super) struct Meanings<'a> {
-    pub(super) table: &'a Convention,
+pub(super) struct Meanings {
     /// What each entry means, and then each invitation.
     pub(super) entries: Vec<Meaning>,
     /// Whether there are any invitations.
@@ -341,8 +335,8 @@ pub(super) struct Meanings<'a> {
     pub(super) alike: Vec<usize>,
 }
 
-impl<'a> Meanings<'a> {
-    pub(super) fn new(table: &'a Convention, invitations: Vec<Meaning>, nodes: &[Node]) -> Self {
+impl Meanings {
+    pub(super) fn new(table: &Convention, invitations: Vec<Meaning>, nodes: &[Node]) -> Self {
         let mut first = HashMap::new();
         for node in nodes {
             for &(i, bid) in &node.described {
@@ -360,7 +354,6 @@ impl<'a> Meanings<'a> {
             .map(|(i, entry)| *named.entry((entry.name, &entry.said)).or_insert(i))
             .collect();
         Meanings {
-            table,
             entries,
             invites,
             first,

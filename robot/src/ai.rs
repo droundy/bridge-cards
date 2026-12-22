@@ -748,9 +748,6 @@ pub struct Fit {
     min: HandValuation,
     max: HandValuation,
     shape: Vec<ShapeRule>,
-    /// Is this a limit bid, whose most points are the fewest with which the
-    /// system makes a stronger bid instead?  See `Convention::limit`.
-    limit: bool,
     /// Does this ask rather than tell?  See `Fit::asks`.
     asks: bool,
 }
@@ -762,19 +759,12 @@ impl Fit {
             min,
             max,
             shape: Vec::new(),
-            limit: false,
             asks: false,
         }
     }
     /// A hand that also follows `rule`.
     pub fn with(mut self, rule: ShapeRule) -> Self {
         self.shape.push(rule);
-        self
-    }
-    /// A limit bid, whose most points are derived from the rest of the
-    /// system rather than written down.
-    pub fn limit(mut self) -> Self {
-        self.limit = true;
         self
     }
     /// An asking bid, such as Stayman: the robot makes it with a hand like
@@ -820,8 +810,7 @@ impl Fit {
 /// defaults, for bids that no other entry describes, and only the first of
 /// them to match a bid applies.
 ///
-/// What this cannot yet say: that a bid denies the entries before it,
-/// except where the contract rules derive a limit bid's maximum.
+/// What this cannot yet say: that a bid denies the entries before it.
 #[derive(Clone, Debug)]
 pub enum Convention {
     Simple {
@@ -1485,16 +1474,7 @@ impl Convention {
                 auctions: auctions.clone(),
                 the_description: the_description.clone(),
                 the_name,
-                fits: fits
-                    .iter()
-                    .map(|f| {
-                        if f.limit {
-                            self.limit(bids, f)
-                        } else {
-                            f.clone()
-                        }
-                    })
-                    .collect(),
+                fits: fits.clone(),
                 forcing: *forcing,
             }),
             Convention::Judged { the_name, auctions, .. } if auctions.matches(bids) => {
@@ -4491,8 +4471,10 @@ fn the_rules_invite_only_in_a_suit_that_was_shown() {
     assert!(!invites(&[Suit(2, Diamonds), Pass, Suit(2, Spades)]));
     assert!(!invites(&[NT(2), Pass, Suit(3, Spades)]));
     assert!(!invites(&[NT(1), Pass, NT(2), Pass, Suit(3, Hearts)]));
-    // A raise of partner's suit, and notrump, are invitations as before.
-    assert!(invites(&[Suit(1, Hearts), Pass, Suit(3, Hearts)]));
+    // Notrump is an invitation as before.  The limit raise of a major is
+    // the table's own entry, as the booklet has it.
+    assert!(!invites(&[Suit(1, Hearts), Pass, Suit(3, Hearts)]));
+    assert_eq!(Some("Limit raise"), table.refine(&[Suit(1, Hearts), Pass, Suit(3, Hearts)]).map(|c| c.name().into_string()).as_deref());
     assert!(invites(&[NT(1), Pass, NT(2)]));
 }
 

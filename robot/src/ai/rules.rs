@@ -62,11 +62,9 @@
 //!
 //! A bid opposite a limit bid places the contract: its bidder is captain,
 //! so it shows nothing more.  A limit bid is one that does not force and
-//! whose points span at most four values.  A table entry can be marked as
-//! a limit bid (`Fit::limit`), and then its most points are one fewer than
-//! the fewest with which the system makes a stronger bid instead.  Each bid
-//! the rules make carries a `Reason`, which explains it in words.
-use super::{bids_string, earlier_auctions, legal_bids, Convention, Explanation, Fit, Forcing};
+//! whose points span at most four values.  Each bid the rules make carries
+//! a `Reason`, which explains it in words.
+use super::{bids_string, earlier_auctions, legal_bids, Convention, Explanation, Forcing};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use wording::{numbered, Number, Text, Word};
@@ -1343,68 +1341,5 @@ impl Convention {
                 unsupported,
             },
         })
-    }
-
-    /// `fit`, a limit bid's way of fitting the last of `bids`, with its most
-    /// points derived from the rest of the system: one fewer than the fewest
-    /// with which the system makes another bid instead.  Another bid takes
-    /// those hands only if it accepts every hand `fit` does once it has the
-    /// points, so that no hand is left without a bid.
-    pub(crate) fn limit(&self, bids: &[Bid], fit: &Fit) -> Fit {
-        let mut fit = fit.clone();
-        let Some(points) = Points::described(&fit.min, &HandValuation::MAX) else {
-            return fit;
-        };
-        let (&bid, history) = bids.split_last().unwrap();
-        let mut most = points.of(&fit.max);
-        for other in legal_bids(history).into_iter().filter(|&b| b != bid) {
-            let mut auction = history.to_vec();
-            auction.push(other);
-            for (min, max, shape) in self.ways_to_bid(&auction) {
-                let stronger = points.of(&min) > points.of(&fit.min);
-                let mut others_min = min;
-                points.set(&mut others_min, points.of(&fit.min));
-                let mut others_max = max;
-                points.set(&mut others_max, points.of(&fit.max));
-                let takes_every_hand = !others_min.exceeds(fit.min)
-                    && !fit.max.exceeds(others_max)
-                    && shape.iter().all(|r| fit.shape.contains(r));
-                if stronger && takes_every_hand {
-                    most = most.min(points.of(&min) - 1);
-                }
-            }
-        }
-        points.set(&mut fit.max, most);
-        fit
-    }
-
-    /// The ways a hand can fit the last of `bids`, as written in the table,
-    /// or as the contract rules make it.
-    fn ways_to_bid(
-        &self,
-        bids: &[Bid],
-    ) -> Vec<(HandValuation, HandValuation, Vec<super::ShapeRule>)> {
-        let auction = bids_string(bids);
-        let mut ways = Vec::new();
-        for i in self.candidates(bids, &auction) {
-            match &self.entries()[i] {
-                Convention::Simple {
-                    auctions, min, max, ..
-                } if auctions.matches(bids) => ways.push((*min, *max, Vec::new())),
-                Convention::Rule { auctions, fits, .. } if auctions.matches(bids) => {
-                    ways.extend(fits.iter().map(|f| (f.min, f.max, f.shape.clone())))
-                }
-                _ => {}
-            }
-        }
-        let ruled = self
-            .default_for(&auction, bids)
-            .is_some_and(|i| matches!(self.entries()[i], Convention::Contract { .. }));
-        if ways.is_empty() && ruled {
-            if let Some(Convention::Contracted { min, max, .. }) = self.contract_meaning(bids, "") {
-                ways.push((min, max, Vec::new()));
-            }
-        }
-        ways
     }
 }

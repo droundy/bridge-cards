@@ -1701,10 +1701,10 @@ fn advice_after_a_one_spade_opening() {
             Your hand: 7 HCP, 7 LHCP and 7 SHCP in spades, with 3♠ 3♥ 4♦ 3♣.
             Together you have 20–28 high card points and 8+ spades.
             You should bid, since a pass would show at most 5 high card points (you have 7).
-            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–9 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
+            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–10 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
             ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 3+ spades and 6+ high card points, so they can bid it with 19+ high card points.
             ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ suit high card points in spades (you have 7).
-            ♠ 3♠ Limit raise (invites 4♠): needs 10–11 suit high card points in spades (you have 7).
+            ♠ 3♠ Limit raise (3+ card support): needs 10–11 suit high card points in spades (you have 7).
             ♦ 2♦ Two-level response (New suit): needs 10+ high card points (you have 7).
             NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 6+ high card points, so they can bid it with 19+ high card points.
             NT 1NT Response (No fit and no suit to bid): also fits, but the system prefers 2♠.
@@ -1718,8 +1718,8 @@ fn advice_after_a_one_spade_opening() {
             Your hand: 0 HCP, 0 LHCP and 0 SHCP in spades, with 2♠ 4♥ 3♦ 4♣.
             Together you have 13–21 high card points.
             Suggested: Pass Response pass. It shows at most 5 high card points.
-            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–9 suit high card points in spades (you have 0).
-            ♠ 3♠ Limit raise (invites 4♠): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
+            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–10 suit high card points in spades (you have 0).
+            ♠ 3♠ Limit raise (3+ card support): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
             ♥ 2♥ Two-level response (New suit): needs 5+ hearts (you have 4) and 10+ high card points (you have 0).
             NT 1NT Response (No fit and no suit to bid): needs 6–9 high card points (you have 0).
             Other 2♣ Two-level response: needs 10+ high card points (you have 0)."#]],
@@ -1963,7 +1963,7 @@ fn advice_names_four_of_a_major_as_the_game() {
             ♠ 1♠ Response (4+ spades): needs 4+ spades (you have 3).
             ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; you have that between you.
             ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 4+ hearts and 13+ high card points, so they can bid it with 20+ high card points.
-            ♥ 3♥ Limit raise (invites 4♥): needs 10–11 suit high card points in hearts (you have 18).
+            ♥ 3♥ Limit raise (3+ card support): needs 10–11 suit high card points in hearts (you have 18).
             ♦ 2♦ Two-level response (New suit): needs 4+ diamonds (you have 3).
             NT 3NT game: needs 25+ high card points between you; you have that between you.
             NT 6NT small slam: needs 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 13+ high card points, so they can bid it with 20+ high card points.
