@@ -37,7 +37,7 @@ Start one player for each prompt file, in the model and at the effort that the l
 target/release/tournament score RUN
 ```
 
-It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, total team IMPs and their average and standard error per deal (NS + EW), the total for each side, how much more than the robots the players lost in the bidding and in the play, and the technical event counts. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few deals say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
+It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, total team IMPs and their average and standard error per deal (NS + EW), the total for each side, and the technical event counts. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few deals say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
 
 ## 5. Compare players
 

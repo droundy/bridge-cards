@@ -38,9 +38,8 @@
 //!
 //! For experiments, `--advice full|short|none` sets how much of the bidding
 //! advice is shown, `--player SEAT=LABEL` names who plays a seat in the table
-//! file, and `result` prints a finished hand as JSON: the contract, the
-//! scores, and what the bidding and the play cost North-South against best
-//! play by everyone.
+//! file, and `result` prints a finished hand as JSON: the contract and the
+//! scores.
 use bridge_deck::{Card, Cards, Suit};
 use display_as::{format_as, DisplayAs, HTML};
 use robot::knowledge::score_times;
@@ -94,19 +93,6 @@ fn sorted(cards: Cards) -> Vec<Card> {
     let mut cards: Vec<Card> = cards.collect();
     cards.sort_by_key(|card| std::cmp::Reverse((card.suit(), card.rank())));
     cards
-}
-
-/// A hand by suits, spades first: `S AK83 H J874 D - C 973`.
-fn cards_text(cards: Cards) -> String {
-    let suits: Vec<String> = Suit::ALL
-        .iter()
-        .rev()
-        .map(|&suit| {
-            let ranks: String = sorted(cards.in_suit(suit)).iter().map(|card| card.rankchar()).collect();
-            format!("{} {}", suit.latin(), if ranks.is_empty() { "-" } else { &ranks })
-        })
-        .collect();
-    suits.join(" ")
 }
 
 fn parse_suit(c: char) -> Option<Suit> {
@@ -355,6 +341,12 @@ impl Session {
         }
     }
 
+    /// Whether `me` is the dummy of a hand being played, whose cards the
+    /// declarer plays, so that `me` has no more moves to make or wait for.
+    fn sits_out(&self, me: Seat) -> bool {
+        self.game.bidder().is_none() && self.actor().is_some() && self.game.dummy() == Some(me)
+    }
+
     /// Whose move it is, as `me` is told.
     fn status(&self, me: Seat) -> String {
         match self.actor() {
@@ -363,6 +355,10 @@ impl Session {
                 seat_label(me),
                 self.table.moves.len(),
                 self.prompt(me)
+            ),
+            Some(_) if self.sits_out(me) => format!(
+                "You are dummy: {} plays your cards, so you have nothing more to do.",
+                seat_label(me + 2)
             ),
             _ => self.whose_move(),
         }
@@ -426,7 +422,7 @@ fn show_auction(game: &GameState<()>) {
 /// The hand of `me` and, when it is `me`'s call, the advice (as the page
 /// shows it) and the calls that may be made.
 fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
-    println!("Your hand ({}): {}", me.name(), cards_text(game.hands[me]));
+    println!("Your hand ({}): {}", me.name(), datagen::hand_text(game.hands[me]));
     if game.bidder() != Some(me) {
         return;
     }
@@ -458,7 +454,7 @@ fn show_play(game: &GameState<()>, me: Seat) {
     for seat in DISPLAY_ORDER {
         let label = if seat == me { " (you)" } else if Some(seat) == game.dummy() { " (dummy)" } else { "" };
         if game.hand_visible_to(seat, me) {
-            println!("{}{label}: {}", seat.name(), cards_text(game.hands[seat]));
+            println!("{}{label}: {}", seat.name(), datagen::hand_text(game.hands[seat]));
         } else {
             println!("{}{label}: {} cards", seat.name(), game.hands[seat].len());
         }
@@ -547,7 +543,7 @@ fn played(game: &GameState<()>) -> Option<Played> {
 fn show_result(game: &GameState<()>) {
     show_auction(game);
     for seat in DISPLAY_ORDER {
-        println!("{} dealt: {}", seat.name(), cards_text(game.original_hands[seat]));
+        println!("{} dealt: {}", seat.name(), datagen::hand_text(game.original_hands[seat]));
     }
     match played(game) {
         Some(played) => println!(
@@ -768,7 +764,8 @@ fn show_table(options: &Options) {
             return println!("Status: {}", session.whose_move());
         }
         let me = options.seat_of(&session);
-        if !options.wait || session.actor().is_none_or(|actor| actor == me) {
+        // The dummy waits for nothing: its partner plays its cards.
+        if !options.wait || session.actor().is_none_or(|actor| actor == me) || session.sits_out(me) {
             session.header(false);
             return session.show(me);
         }
@@ -801,62 +798,16 @@ fn act(options: &Options) {
     session.show(me);
 }
 
-/// The strains, in the order of [`double_dummy`]'s columns.
-const STRAINS: [Option<Suit>; 5] = [Some(Suit::Clubs), Some(Suit::Diamonds), Some(Suit::Hearts), Some(Suit::Spades), None];
-
-fn strain_text(strain: Option<Suit>) -> String {
-    strain.map_or("NT".to_string(), |suit| suit.latin().to_string())
-}
-
-/// The tricks that each seat's side takes as declarer, by seat and then by
-/// [`STRAINS`], with best play by everyone, the opening lead too.
-fn double_dummy(game: &GameState<()>) -> [[usize; 5]; 4] {
-    let mut tricks = [[0; 5]; 4];
-    for (column, strain) in STRAINS.into_iter().enumerate() {
-        let mut solver = bridge_solver::DoubleDummy::new(strain);
-        for seat in Seat::ALL {
-            tricks[seat as usize][column] = datagen::before_the_lead(game.original_hands, seat, 7, &mut solver);
-        }
-    }
-    tricks
-}
-
-/// The most that `seats` score as declarer with a contract that best play
-/// makes, as the contract's text, its declarer and its score.
-fn best_makeable(tricks: &[[usize; 5]; 4], seats: [Seat; 2]) -> Option<(String, Seat, i32)> {
-    seats
-        .into_iter()
-        .flat_map(|seat| STRAINS.into_iter().enumerate().map(move |(column, strain)| (seat, strain, tricks[seat as usize][column])))
-        .filter(|&(_, _, made)| made >= 7)
-        .map(|(seat, strain, made)| (format!("{}{}", made - 6, strain_text(strain)), seat, score_times(made - 6, strain, 1, made)))
-        .max_by_key(|&(_, _, score)| score)
-}
-
-/// `text-game result`: the facts of a finished hand as JSON, and what the
-/// bidding and the play cost North-South against best play by everyone: the
-/// score of the best contract that either side makes, the score of the contract
-/// that was reached if it took the tricks that best play takes, and the score
-/// that it did take.  A negative cost is a gain.
+/// `text-game result`: the facts of a finished hand as JSON: who played it,
+/// the auction, the contract and the score.
 fn result(options: &Options) {
     let session = load(options.file());
     let game = &session.game;
     if session.actor().is_some() {
         die("The hand is not over.", 1);
     }
-    let tricks = double_dummy(game);
-    let ns_best = best_makeable(&tricks, [Seat::South, Seat::North]);
-    let ew_best = best_makeable(&tricks, [Seat::West, Seat::East]);
-    let best = match (&ns_best, &ew_best) {
-        (Some(ns), Some(ew)) => Some(if ns.2 >= -ew.2 { (ns.clone(), "NS") } else { ((ew.0.clone(), ew.1, -ew.2), "EW") }),
-        (Some(ns), None) => Some((ns.clone(), "NS")),
-        (None, Some(ew)) => Some(((ew.0.clone(), ew.1, -ew.2), "EW")),
-        (None, None) => None,
-    };
     let played = played(game);
     let ns_score = played.as_ref().map_or(0, |p| p.ns_score(p.tricks));
-    let column = |strain| STRAINS.iter().position(|&s| s == strain).unwrap();
-    let ns_dd_score = played.as_ref().map_or(0, |p| p.ns_score(tricks[p.declarer as usize][column(p.strain)]));
-    let ns_best_score = best.as_ref().map_or(0, |(best, _)| best.2);
     let table = &session.table;
     let value = serde_json::json!({
         "seed": table.seed,
@@ -872,15 +823,8 @@ fn result(options: &Options) {
             "bid": format!("{}{}", bid_text(p.bid), p.doubling()),
             "declarer": p.declarer.name(),
             "tricks": p.tricks,
-            "double_dummy_tricks": tricks[p.declarer as usize][column(p.strain)],
         })),
         "ns_score": ns_score,
-        "ns_double_dummy_score": ns_dd_score,
-        "best_makeable": best.as_ref().map(|((bid, declarer, _), side)| serde_json::json!({
-            "side": side, "bid": bid, "declarer": declarer.name(), "ns_score": ns_best_score,
-        })),
-        "ns_bidding_cost": ns_best_score - ns_dd_score,
-        "ns_play_cost": ns_dd_score - ns_score,
     });
     println!("{}", serde_json::to_string_pretty(&value).unwrap());
 }

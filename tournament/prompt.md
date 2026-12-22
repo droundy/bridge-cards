@@ -6,6 +6,6 @@ Rules:
 - The output is mostly plain text: the auction, your hand (`S AK83 H J874 D - C 973`, spades first, - = void),{ADVICE} then `Legal calls:` or `Legal cards from X's hand:` lines and a `Status:` line.
 - Only when Status says it is YOUR move (it gives `--after N`), run: `{BIN} act {TABLE} --seat {seat} --after N MOVE`. Calls: P, X, XX, 1C, 2H, 3NT. Cards: rank then suit, as listed in the Legal line (AS, TH, 4C). If you are declarer you also play dummy's ({DUMMY} cards) with `--seat {seat}`; if your partner is declarer, they play your cards.
 - NEVER try a move just to see whether it is legal: a legal one is really played. Use the Legal lines.
-- Repeat show --wait and act until the hand is over. Keep each shell command under 2 minutes.
+- Repeat show --wait and act until the hand is over, or until Status says `You are dummy`: your partner plays your cards, so you are done. Keep each shell command under 2 minutes.
 Play to win: think carefully about the bidding and plan the play of each hand and each defence.
 At the end reply with the one word `done`, then at most 3 short lines on any error, confusing output, or advice that looked wrong for the hand (nothing if there was none). Do not repeat the results: they are read from the table.

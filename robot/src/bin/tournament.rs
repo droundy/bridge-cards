@@ -172,9 +172,14 @@ fn board_name(index: usize) -> String {
 }
 
 fn read_manifest(dir: &Path) -> Manifest {
+    try_read_manifest(dir).unwrap_or_else(|e| die(e))
+}
+
+/// The run's manifest, or why it cannot be read.
+fn try_read_manifest(dir: &Path) -> Result<Manifest, String> {
     let file = dir.join("manifest.json");
-    let text = std::fs::read_to_string(&file).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
-    serde_json::from_str(&text).unwrap_or_else(|e| die(format!("{}: {e}", file.display())))
+    let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 fn setup(options: &Options) {
@@ -341,26 +346,16 @@ fn status(options: &Options) {
     }
 }
 
-/// The difference of two scores in IMPs, with the sign of the difference.
-fn imps(difference: i32) -> i32 {
-    const FROM: [i32; 24] = [
-        15, 45, 85, 125, 165, 215, 265, 315, 365, 425, 495, 595, 745, 895, 1095, 1295, 1495, 1745, 1995, 2245, 2495, 2995, 3495, 3995,
-    ];
-    FROM.iter().filter(|&&from| difference.abs() >= from).count() as i32 * difference.signum()
-}
-
 /// `text-game result` of a table, or `None` if it is not over.
 fn result(binary: &str, table: &Path) -> Option<Value> {
     let (ok, out) = run(binary, &["result", &table.display().to_string()]);
     if ok { serde_json::from_str(&out).ok() } else { None }
 }
 
-/// A result as the side that the players are on sees it: the score and what
-/// the bidding and the play cost.
+/// A result as the side that the players are on sees it: the score and the
+/// contract.
 struct Seen {
     score: i32,
-    bidding: i32,
-    play: i32,
     contract: String,
 }
 
@@ -377,7 +372,7 @@ fn seen(result: &Value, north_south: bool) -> Seen {
         ),
         None => "passed out".to_string(),
     };
-    Seen { score: number("ns_score"), bidding: number("ns_bidding_cost"), play: number("ns_play_cost"), contract }
+    Seen { score: number("ns_score"), contract }
 }
 
 /// A finished table, scored against the robots' baseline on its board.
@@ -386,6 +381,11 @@ struct Scored {
     side: String,
     table: Value,
     baseline: Value,
+}
+
+/// A standard error as a report writes it: none for a single value.
+fn error_text(error: f64) -> String {
+    if error.is_nan() { "n/a".to_string() } else { format!("{error:.2}") }
 }
 
 /// The mean of `values` and its standard error.
@@ -424,33 +424,43 @@ fn score(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
     let tables = tables(&manifest);
+    // Every table, then each board's baseline once, which all its sides
+    // share, read in parallel.
+    let files: Vec<PathBuf> = tables
+        .iter()
+        .map(|(_, _, file)| dir.join("tables").join(file))
+        .chain((1..=manifest.boards.len()).map(|board| dir.join("baseline").join(format!("{}.json", board_name(board)))))
+        .collect();
     let next = AtomicUsize::new(0);
-    let found: Mutex<Vec<(usize, Scored)>> = Mutex::new(Vec::new());
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(tables.len());
+    let results: Mutex<Vec<Option<Value>>> = Mutex::new(vec![None; files.len()]);
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len());
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
                 let k = next.fetch_add(1, Ordering::SeqCst);
-                let Some((board, side, file)) = tables.get(k) else { break };
-                let baseline = dir.join("baseline").join(format!("{}.json", board_name(*board)));
-                let table = result(&manifest.binary, &dir.join("tables").join(file));
-                let baseline = table.as_ref().and_then(|_| result(&manifest.binary, &baseline));
-                if let (Some(table), Some(baseline)) = (table, baseline) {
-                    found.lock().unwrap().push((k, Scored { board: *board, side: side.clone(), table, baseline }));
-                }
+                let Some(file) = files.get(k) else { break };
+                let value = result(&manifest.binary, file);
+                results.lock().unwrap()[k] = value;
             });
         }
     });
-    let mut found = found.into_inner().unwrap();
-    found.sort_by_key(|(k, _)| *k);
+    let mut results = results.into_inner().unwrap();
+    let baselines = results.split_off(tables.len());
+    let found: Vec<(usize, Scored)> = tables
+        .iter()
+        .zip(results)
+        .enumerate()
+        .filter_map(|(k, ((board, side, _), table))| {
+            let baseline = baselines[board - 1].clone()?;
+            Some((k, Scored { board: *board, side: side.clone(), table: table?, baseline }))
+        })
+        .collect();
     if found.is_empty() {
         die("no finished tables");
     }
     let mut lines = String::new();
-    let mut all: Vec<f64> = Vec::new();
     let mut by_board = std::collections::BTreeMap::<usize, (f64, usize)>::new();
     let mut by_side = [(0, 0), (0, 0)];
-    let mut costs = [0; 2];
     let mut report = format!("# {}\n\n", manifest.label);
     report += &format!(
         "{} of {} tables finished. System {}, advice {}{}{}.\n\n",
@@ -465,16 +475,13 @@ fn score(options: &Options) {
     for (_, scored) in &found {
         let north_south = scored.side == "ns";
         let (a, b) = (seen(&scored.table, north_south), seen(&scored.baseline, north_south));
-        let imps = imps(a.score - b.score);
-        all.push(f64::from(imps));
+        let imps = robot::knowledge::imps(a.score - b.score);
         let deal = by_board.entry(scored.board).or_default();
         deal.0 += f64::from(imps);
         deal.1 += 1;
         let slot = &mut by_side[usize::from(!north_south)];
         slot.0 += imps;
         slot.1 += 1;
-        costs[0] += a.bidding - b.bidding;
-        costs[1] += a.play - b.play;
         report += &format!("| {} | {} | {} | {} | {:+} |\n", board_name(scored.board), scored.side, a.contract, b.contract, imps);
         lines += &json!({
             "board": board_name(scored.board), "seed": manifest.boards[scored.board - 1], "label": manifest.label,
@@ -483,7 +490,6 @@ fn score(options: &Options) {
         .to_string();
         lines.push('\n');
     }
-    let n = all.len() as f64;
     // A deal counts for the team only when every side has finished it.
     let deal_scores: Vec<f64> = by_board.values().filter(|(_, sides)| *sides == manifest.sides.len()).map(|(imps, _)| *imps).collect();
     let skipped = by_board.len() - deal_scores.len();
@@ -492,10 +498,11 @@ fn score(options: &Options) {
     }
     let (mean, error) = mean_and_error(&deal_scores);
     report += &format!(
-        "\n**Total {:+} IMPs** for the team over {} deals ({} tables): {mean:+.2} a deal, standard error {error:.2}.\n\n",
+        "\n**Total {:+} IMPs** for the team over {} deals ({} tables): {mean:+.2} a deal, standard error {}.\n\n",
         deal_scores.iter().sum::<f64>() as i32,
         deal_scores.len(),
-        deal_scores.len() * manifest.sides.len()
+        deal_scores.len() * manifest.sides.len(),
+        error_text(error)
     );
     if skipped > 0 {
         report += &format!("{skipped} deals with a table unfinished are left out of that total and its average.\n\n");
@@ -505,8 +512,6 @@ fn score(options: &Options) {
             report += &format!("- {name}: {imps:+} IMPs over {tables} tables\n");
         }
     }
-    report += "\nPoints a table that the players lost to best play by everyone more than the robots did on the same side of the same board (negative is better than the robots):\n\n";
-    report += &format!("- bidding: {:+.0}\n- play: {:+.0}\n", f64::from(costs[0]) / n, f64::from(costs[1]) / n);
     let technical = dir.join("technical.jsonl");
     if technical.exists() {
         let text = std::fs::read_to_string(&technical).unwrap_or_else(|e| die(e));
@@ -606,15 +611,16 @@ fn compare(options: &Options) {
     for (label, results) in &runs {
         let deal_scores: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| results[*key].1).sum()).collect();
         let (mean, error) = mean_and_error(&deal_scores);
-        report += &format!("- {label}: {mean:+.2} ({error:.2})\n");
+        report += &format!("- {label}: {mean:+.2} ({})\n", error_text(error));
     }
     report += "\nDifference of each pair on the same deals, after summing NS and EW:\n\n";
     for (i, (a, ia)) in runs.iter().enumerate() {
         for (b, ib) in &runs[i + 1..] {
             let differences: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| ia[*key].1 - ib[*key].1).sum()).collect();
             let (mean, error) = mean_and_error(&differences);
-            let verdict = if error.is_nan() || mean.abs() < 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
-            report += &format!("- {a} minus {b}: {mean:+.2} IMPs a deal (standard error {error:.2}), {verdict}\n");
+            // Runs that differ by nothing, or always by the same, have no error.
+            let verdict = if error.is_nan() || mean.abs() <= 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
+            report += &format!("- {a} minus {b}: {mean:+.2} IMPs a deal (standard error {}), {verdict}\n", error_text(error));
         }
     }
     print!("{report}");
@@ -635,11 +641,19 @@ fn list(options: &Options) {
     dirs.sort();
     println!("| run | label | harness | boards | sides | scored |\n|---|---|---|---|---|---|");
     for dir in dirs {
-        let manifest = read_manifest(&dir);
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        // One run that cannot be read hides none of the others.
+        let manifest = match try_read_manifest(&dir) {
+            Ok(manifest) => manifest,
+            Err(e) => {
+                println!("| {name} | unreadable: {e} | | | | |");
+                continue;
+            }
+        };
         let scored = if dir.join("report.md").exists() { "report.md" } else { "no" };
         println!(
             "| {} | {} | {} | {} | {} | {} |",
-            dir.file_name().unwrap().to_string_lossy(),
+            name,
             manifest.label,
             manifest.harness.as_deref().unwrap_or("?"),
             manifest.boards.len(),
