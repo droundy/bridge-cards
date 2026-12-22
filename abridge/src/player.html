@@ -10,6 +10,7 @@
 } %]
 <a href="/booklet/[% self.game.system.slug() %]" target="booklet">booklet</a>
 </div>
+<div class="vulnerability">[% self.game.vulnerability().text() %]</div>
 [% robot::AuctionTable(self.game) %]
 </div><div class="play">
 [% if self.game.hand_done { %]

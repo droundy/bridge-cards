@@ -5,8 +5,8 @@
 //! rest (auction, hands, tricks, legal calls and cards) is compact text.
 //!
 //! ```text
-//! text-game [play] [--seed N] [--hands N] [--system SYSTEM] [--seat SEAT]
-//! text-game new  TABLE [--seed N] [--system SYSTEM] [--humans WHO] [--force]
+//! text-game [play] [--seed N] [--board N] [--hands N] [--system SYSTEM] [--seat SEAT]
+//! text-game new  TABLE [--seed N] [--board N] [--system SYSTEM] [--humans WHO] [--force]
 //! text-game show TABLE --seat SEAT [--wait] [--timeout SECONDS]
 //! text-game act  TABLE --seat SEAT [--after MOVES] CALL-OR-CARD
 //! text-game result TABLE
@@ -33,7 +33,7 @@
 //!
 //! Each deal is that of a seed (`robot::datagen::deal`; random unless
 //! `--seed` is given), so that a hand that shows a bug can be played again.
-//! The seed deals the hands, so `new` prints it for whoever makes the table
+//! The seed deals the hands and fixes the dealer, so `new` prints it for whoever makes the table
 //! and the other commands only when the hand is over.
 //!
 //! For experiments, `--advice full|short|none` sets how much of the bidding
@@ -191,6 +191,11 @@ enum Advice {
 #[derive(Default, Serialize, Deserialize)]
 struct Table {
     seed: u64,
+    /// The board, which gives the vulnerability (see
+    /// [`robot::Vulnerability::of_board`]).  A table saved without one is not
+    /// vulnerable, as board 1 is.
+    #[serde(default = "first_board")]
+    board: u32,
     system: BiddingSystem,
     /// The seats that people play; the robots play the others.
     humans: Vec<Seat>,
@@ -207,6 +212,11 @@ struct Table {
     play_model: bool,
 }
 
+/// The number of the first board, where nobody is vulnerable.
+fn first_board() -> u32 {
+    1
+}
+
 /// A table and the game that its moves have led to.
 struct Session {
     table: Table,
@@ -221,6 +231,7 @@ impl Session {
         game.hands = hands;
         game.original_hands = hands;
         game.dealer = dealer;
+        game.board = table.board;
         game.system = table.system;
         // The robots read a human's opening lead as no one's convention, as
         // the server tells them to (`GameState::starting`).
@@ -351,7 +362,8 @@ impl Session {
     fn header(&self, show_seed: bool) {
         let seed = if show_seed { format!(" {}", self.table.seed) } else { String::new() };
         println!(
-            "Deal{seed}: dealer {}, bidding system {}",
+            "Deal{seed}: {}, dealer {}, bidding system {}",
+            self.game.vulnerability().text(),
             self.game.dealer.name(),
             self.table.system.name()
         );
@@ -488,12 +500,13 @@ fn show_result(game: &GameState<()>) {
     }
     match game.contract() {
         Some(contract) => println!(
-            "Result: {} by {} took {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
+            "Result: {} by {} took {} tricks. Score for North-South {}, East-West {} ({}).",
             contract_text(contract),
             contract.declarer.name(),
             contract.tricks,
             contract.score_for(Seat::North),
-            contract.score_for(Seat::East)
+            contract.score_for(Seat::East),
+            game.vulnerability().text()
         ),
         None => println!("Result: passed out."),
     }
@@ -572,6 +585,7 @@ fn lock(file: &str) -> std::fs::File {
 #[derive(Default)]
 struct Options {
     seed: Option<u64>,
+    board: Option<u32>,
     hands: Option<u64>,
     system: BiddingSystem,
     seat: Option<Seat>,
@@ -594,6 +608,7 @@ impl Options {
             let mut value = || args.next().unwrap_or_else(|| die(format!("{arg} needs a value")));
             match arg.as_str() {
                 "--seed" => options.seed = Some(number(&arg, value())),
+                "--board" => options.board = Some(number(&arg, value()).max(1) as u32),
                 "--hands" => options.hands = Some(number(&arg, value())),
                 "--timeout" => options.timeout = Some(number(&arg, value())),
                 "--after" => options.after = Some(number(&arg, value()) as usize),
@@ -645,6 +660,7 @@ impl Options {
     fn table(&self, seed: u64, humans: Vec<Seat>) -> Table {
         Table {
             seed,
+            board: self.board.unwrap_or_else(|| datagen::board_of_deal(seed)),
             system: self.system,
             humans,
             players: self.players.iter().map(|(seat, label)| (seat.long_name().to_string(), label.clone())).collect(),
@@ -748,6 +764,8 @@ fn result(options: &Options) {
     let value = serde_json::json!({
         "over": true,
         "seed": table.seed,
+        "board": game.board,
+        "vulnerability": game.vulnerability().text(),
         "system": table.system.name(),
         "dealer": game.dealer.name(),
         "players": table.players,
@@ -760,6 +778,7 @@ fn result(options: &Options) {
             "bid": contract_text(c),
             "declarer": c.declarer.name(),
             "tricks": c.tricks,
+            "vulnerable": c.vulnerable,
         })),
         "ns_score": contract.map_or(0, |c| c.score_for(Seat::North)),
     });

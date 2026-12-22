@@ -56,24 +56,10 @@ fn game(strain: Option<Suit>) -> usize {
     super::game_tricks(strain) - 6
 }
 
-/// The score of an undoubled contract: not vulnerable as [`crate::ai::knowledge::score`] has it, or vulnerable.
-fn score_by(vulnerable: bool, level: usize, strain: Option<Suit>, tricks: usize) -> i32 {
-    if !vulnerable {
-        return crate::ai::knowledge::score(level, strain, false, tricks);
-    }
-    let need = level + 6;
-    if tricks < need {
-        return -100 * (need - tricks) as i32;
-    }
-    let per = if matches!(strain, None | Some(Suit::Hearts | Suit::Spades)) { 30 } else { 20 };
-    let contracted = per * level as i32 + if strain.is_none() { 10 } else { 0 };
-    contracted + (tricks - need) as i32 * per + if contracted >= 100 { 500 } else { 50 } + match level { 6 => 750, 7 => 1500, _ => 0 }
-}
-
 /// What each contract (game, a small slam, a grand slam) gains over game,
 /// in IMPs, when the declarer takes `tricks`.
 fn gains(vulnerable: bool, strain: Option<Suit>, tricks: usize) -> [f64; 3] {
-    let score = |level| score_by(vulnerable, level, strain, tricks);
+    let score = |level| crate::ai::knowledge::score(vulnerable, level, strain, false, tricks);
     [game(strain), 6, 7].map(|level| f64::from(crate::ai::knowledge::imps(score(level) - score(game(strain)))))
 }
 

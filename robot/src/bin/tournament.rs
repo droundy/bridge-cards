@@ -16,7 +16,9 @@
 //! play against the robots, and not against each other, since a player costs
 //! tokens.  On each board the pair plays both sides, North-South in one table
 //! and East-West in another, and each result is scored in IMPs against what
-//! the robots score for that side on the board when they play alone.
+//! the robots score for that side on the board when they play alone.  Board
+//! *i* of a tournament has the vulnerability of board *i* (`text-game new
+//! --board`), so that IMPs are won and lost on vulnerable boards too.
 //!
 //! **`setup`** takes the first `--boards` seeds of `tournament/boards-v1.txt`
 //! (after `--offset`), and for each makes a table in `RUN/tables` for each of
@@ -242,10 +244,13 @@ fn setup(options: &Options) {
     for (i, seed) in seeds.iter().enumerate() {
         let name = board_name(i + 1);
         let baseline = dir.join("baseline").join(format!("{name}.json")).display().to_string();
-        made.push(["new", &baseline, "--seed", &seed.to_string(), "--system", &system, "--humans", "none", "--force"].map(String::from).to_vec());
+        // Board i has the vulnerability of board i, so that IMPs are on
+        // vulnerable boards too.
+        let number = (i + 1).to_string();
+        made.push(["new", &baseline, "--seed", &seed.to_string(), "--board", &number, "--system", &system, "--humans", "none", "--force"].map(String::from).to_vec());
         for side in &sides {
             let table = dir.join("tables").join(table_file(i + 1, side)).display().to_string();
-            let mut args = ["new", &table, "--seed", &seed.to_string(), "--system", &system, "--humans", side, "--advice", &advice].map(String::from).to_vec();
+            let mut args = ["new", &table, "--seed", &seed.to_string(), "--board", &number, "--system", &system, "--humans", side, "--advice", &advice].map(String::from).to_vec();
             for seat in side_seats(side) {
                 args.extend(["--player".to_string(), format!("{}={label}", seat.long_name())]);
             }

@@ -167,3 +167,44 @@ fn the_robots_always_do_the_same() {
     let again = Comparison::new(game, Seat::South).unwrap();
     assert_eq!(first.html(None, None), again.html(None, None));
 }
+
+#[test]
+fn a_vulnerable_declarer_scores_the_vulnerable_amounts() {
+    let made = |vulnerable| Contract {
+        bid: Bid::Suit(4, bridge_deck::Suit::Spades),
+        doubling: None,
+        declarer: Seat::South,
+        tricks: 10,
+        vulnerable,
+    };
+    assert_eq!(420, made(false).score_for(Seat::North));
+    assert_eq!(620, made(true).score_for(Seat::North));
+    assert_eq!(-620, made(true).score_for(Seat::East));
+    let doubled_down_two = Contract {
+        doubling: Some(Bid::Double),
+        tricks: 8,
+        ..made(true)
+    };
+    assert_eq!(-500, doubled_down_two.score_for(Seat::South));
+    assert_eq!(500, doubled_down_two.score_for(Seat::West));
+    let redoubled_down_two = Contract {
+        doubling: Some(Bid::Redouble),
+        ..doubled_down_two
+    };
+    assert_eq!(-1000, redoubled_down_two.score_for(Seat::South));
+}
+
+#[test]
+fn every_row_is_scored_by_the_boards_vulnerability() {
+    for board in [1, 2, 3, 4] {
+        let mut game = finished(5, &one_notrump());
+        game.board = board;
+        let vulnerability = game.vulnerability();
+        let comparison = Comparison::new(game, Seat::South).unwrap();
+        for row in &comparison.rows {
+            if let Some(contract) = row.contract() {
+                assert_eq!(vulnerability.is_vulnerable(contract.declarer), contract.vulnerable, "board {board}");
+            }
+        }
+    }
+}
