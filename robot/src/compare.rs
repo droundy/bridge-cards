@@ -8,9 +8,9 @@
 //! at the table is shown the same results.
 
 use crate::datagen::table_auction;
-use crate::knowledge::{imps, score_times};
+use crate::knowledge::imps;
 use crate::{
-    Action, AuctionTable, Bid, BiddingSystem, BridgeAi, GameState, PlayableHand, Seat, TrickCards,
+    Action, AuctionTable, Bid, BiddingSystem, BridgeAi, Contract, GameState, PlayableHand, Seat, TrickCards,
 };
 use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
@@ -52,19 +52,7 @@ struct Row {
 impl Row {
     /// The contract and tricks, or `None` if it was passed out.
     fn contract(&self) -> Option<Contract> {
-        let declarer = self.end.find_declarer()?;
-        let last = self.end.bids.iter().rposition(|b| b.is_contract())?;
-        let after = &self.end.bids[last..];
-        let doubling = [Bid::Redouble, Bid::Double]
-            .into_iter()
-            .find(|call| after.contains(call));
-        Some(Contract {
-            bid: self.end.bids[last],
-            doubling,
-            declarer,
-            tricks: self.end.declarer_tricks()?,
-            vulnerable: self.end.vulnerability().is_vulnerable(declarer),
-        })
+        self.end.contract()
     }
 
     /// The cards in the order they were played, none for a passed out deal.
@@ -84,42 +72,6 @@ impl Row {
             deal.play(card);
         }
         deal
-    }
-}
-
-/// The contract that an auction ends in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Contract {
-    bid: Bid,
-    /// `Bid::Double` or `Bid::Redouble` if it was left doubled or redoubled.
-    doubling: Option<Bid>,
-    declarer: Seat,
-    /// The tricks that the declarer's side took.
-    tricks: usize,
-    /// Whether the declarer's side was vulnerable.
-    vulnerable: bool,
-}
-
-impl Contract {
-    /// The score of the side of `seat`, with the declarer's side vulnerable
-    /// or not as the board has it.
-    fn score_for(self, seat: Seat) -> i32 {
-        let (level, strain) = match self.bid {
-            Bid::Suit(level, suit) => (level, Some(suit)),
-            Bid::NT(level) => (level, None),
-            _ => return 0,
-        };
-        let times = match self.doubling {
-            Some(Bid::Redouble) => 4,
-            Some(_) => 2,
-            None => 1,
-        };
-        let declarers = score_times(self.vulnerable, level, strain, times, self.tricks);
-        if seat.is_north_south() == self.declarer.is_north_south() {
-            declarers
-        } else {
-            -declarers
-        }
     }
 }
 

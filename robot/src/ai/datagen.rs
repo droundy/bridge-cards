@@ -308,6 +308,15 @@ pub fn deal(seed: u64) -> (Seated<Cards>, Seat) {
     (seated, dealer)
 }
 
+/// The board of the deal of `seed`, whose dealer is the deal's (see
+/// [`deal`]) and whose vulnerability goes round the four that go with that
+/// dealer as the seed goes up in fours, so that deals of different seeds are
+/// on boards of every vulnerability.
+pub fn board_of_deal(seed: u64) -> u32 {
+    let dealer = [Seat::North, Seat::East, Seat::South, Seat::West].iter().position(|&seat| seat == Seat::from(seed as usize)).unwrap();
+    1 + 4 * (seed / 4 % 4) as u32 + dealer as u32
+}
+
 /// The auction that `table` bids with `hands` from `dealer`, cut short with
 /// passes after 60 calls.
 pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> Vec<Bid> {
@@ -642,6 +651,19 @@ mod read {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deal_is_on_a_board_with_its_dealer_and_every_vulnerability() {
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..16 {
+            let board = board_of_deal(seed);
+            assert!((1..=16).contains(&board));
+            assert_eq!(deal(seed).1, crate::dealer_of_board(board));
+            seen.insert(board);
+        }
+        // Sixteen seeds in a row are the sixteen boards.
+        assert_eq!(16, seen.len());
+    }
 
     #[test]
     fn hands_are_written_with_a_letter_for_each_suit() {
