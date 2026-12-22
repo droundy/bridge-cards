@@ -1,6 +1,7 @@
 //! First-round control bids after uncontested raises of a suit opening.
 
 use super::datagen::game_in;
+use super::sayc::is_major;
 use super::{Auctions, Convention, Explanation, Forcing};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -13,10 +14,6 @@ const SLAM: &str = "Slam after a cue bid";
 const PASS: &str = "Pass after the cue auction";
 const SLAM_INTEREST: u8 = 16;
 const JACOBY_REBID: &str = "Rebid after Jacoby 2NT";
-
-pub(super) fn is_minor(suit: Suit) -> bool {
-    matches!(suit, Suit::Clubs | Suit::Diamonds)
-}
 
 /// How this system raises a minor.
 #[derive(Clone, Copy)]
@@ -109,10 +106,15 @@ fn starts(raises: Raises) -> Vec<(Suit, Raise)> {
     starts
 }
 
+/// `bid` as it is written in an auction pattern.
+fn token(bid: Bid) -> String {
+    super::bids_string(&[bid]).trim().to_owned()
+}
+
 fn cue_start(trumps: Suit, raise: Raise) -> String {
     let raise = match raise {
         Raise::Jacoby => "2N".to_owned(),
-        Raise::AfterJacoby(rebid) => format!("2N P {}", super::bids_string(&[rebid]).trim()),
+        Raise::AfterJacoby(rebid) => format!("2N P {}", token(rebid)),
         Raise::Natural => format!("[23]{trumps:?}"),
         Raise::Inverted => format!("2{trumps:?}"),
     };
@@ -126,10 +128,9 @@ fn cue_start(trumps: Suit, raise: Raise) -> String {
 /// suit is cued as cheaply as it can be; one that only game or more could
 /// show comes last and is never cued, so it stays unshown.
 fn calls(trumps: Suit, raise: Raise) -> ([(Bid, Suit); 3], usize) {
-    use Suit::*;
     if let Raise::AfterJacoby(rebid) = raise {
         let level = rebid.level().expect("a contract");
-        let mut calls = [Clubs, Diamonds, Hearts, Spades]
+        let mut calls = Suit::ALL
             .into_iter()
             .filter(|&suit| suit != trumps)
             .map(|suit| {
@@ -147,33 +148,19 @@ fn calls(trumps: Suit, raise: Raise) -> ([(Bid, Suit); 3], usize) {
 
 /// [`calls`] straight after a raise.
 fn below_game(trumps: Suit, jacoby: bool) -> [(Bid, Suit); 3] {
-    use Suit::*;
-    let level = if jacoby { 3 } else { 4 };
-    match trumps {
-        Clubs => [
-            (Bid::Suit(4, Diamonds), Diamonds),
-            (Bid::Suit(4, Hearts), Hearts),
-            (Bid::Suit(4, Spades), Spades),
-        ],
-        Diamonds => [
-            (Bid::Suit(4, Clubs), Clubs),
-            (Bid::Suit(4, Hearts), Hearts),
-            (Bid::Suit(4, Spades), Spades),
-        ],
-        Hearts if !jacoby => [
-            (Bid::Suit(3, Spades), Spades),
-            (Bid::Suit(4, Clubs), Clubs),
-            (Bid::Suit(4, Diamonds), Diamonds),
-        ],
-        Hearts | Spades => {
-            let side = if trumps == Hearts { Spades } else { Hearts };
-            [
-                (Bid::Suit(level, Clubs), Clubs),
-                (Bid::Suit(level, Diamonds), Diamonds),
-                (Bid::Suit(level, side), side),
-            ]
-        }
+    if trumps == Suit::Hearts && !jacoby {
+        return [
+            (Bid::Suit(3, Suit::Spades), Suit::Spades),
+            (Bid::Suit(4, Suit::Clubs), Suit::Clubs),
+            (Bid::Suit(4, Suit::Diamonds), Suit::Diamonds),
+        ];
     }
+    let level = if jacoby { 3 } else { 4 };
+    let mut sides = Suit::ALL.into_iter().filter(|&suit| suit != trumps);
+    [(); 3].map(|()| {
+        let side = sides.next().unwrap();
+        (Bid::Suit(level, side), side)
+    })
 }
 
 /// The controls established so far and the ones the last bidder denied.
@@ -269,7 +256,7 @@ pub(super) fn natural_raise(bids: &[Bid]) -> Option<Suit> {
     let [leading @ .., Bid::Suit(1, trumps), Bid::Pass, Bid::Suit(2 | 3, raised)] = bids else {
         return None;
     };
-    (trumps == raised && !is_minor(*trumps) && leading.iter().all(|&b| b == Bid::Pass))
+    (trumps == raised && is_major(*trumps) && leading.iter().all(|&b| b == Bid::Pass))
         .then_some(*trumps)
 }
 
@@ -277,14 +264,16 @@ pub(super) fn natural_raise(bids: &[Bid]) -> Option<Suit> {
 /// after its start.  After Jacoby 2NT, a rebid that `table` reads as the
 /// booklet's starts it one round later.
 fn start<'a>(table: &Convention, history: &'a [Bid]) -> Option<(Exchange, &'a [Bid])> {
-    if history.len() > 13 {
+    // The longest exchange: three passes, the opening, the raise and the
+    // rebid after Jacoby 2NT, and three cues, each with its pass.
+    if history.len() > 15 {
         return None;
     }
     let first = history.iter().position(|&bid| bid != Bid::Pass)?;
     let [Bid::Suit(1, trumps), Bid::Pass, raise, Bid::Pass, rest @ ..] = &history[first..] else {
         return None;
     };
-    let jacoby = *raise == Bid::NT(2) && !is_minor(*trumps);
+    let jacoby = *raise == Bid::NT(2) && is_major(*trumps);
     if let ([rebid, Bid::Pass, after @ ..], true) = (rest, jacoby) {
         if table.refine(&history[..=first + 4]).is_some_and(|c| c.is_jacoby_rebid()) {
             return Some((Exchange::new(*trumps, Raise::AfterJacoby(*rebid)), after));
@@ -301,7 +290,10 @@ pub(super) fn starting_fit(table: &Convention, history: &[Bid]) -> Option<Suit> 
     rest.is_empty().then_some(state.trumps)
 }
 
-/// The active control exchange after one or more cues and a pass.
+/// The active control exchange after one or more cues and a pass.  Each
+/// call of it has to be one that `table` reads as a cue, not merely a bid
+/// that a cue could be: another entry, such as a game try, may make the same
+/// bid without promising the control.
 pub(super) fn active(table: &Convention, history: &[Bid]) -> Option<Exchange> {
     let (mut state, mut rest) = start(table, history)?;
     if rest.is_empty() {
@@ -309,17 +301,14 @@ pub(super) fn active(table: &Convention, history: &[Bid]) -> Option<Exchange> {
     }
     while let [call, Bid::Pass, more @ ..] = rest {
         let index = state.calls[..state.len].iter().position(|&(cue, _)| cue == *call)?;
-        if index < state.next {
+        let made = history.len() - rest.len();
+        if index < state.next || !table.refine(&history[..=made]).is_some_and(|bid| bid.is_cue()) {
             return None;
         }
         state = state.advance(index);
         rest = more;
     }
-    (rest.is_empty()
-        && table
-            .refine(&history[..history.len() - 1])
-            .is_some_and(|bid| bid.is_cue()))
-    .then_some(state)
+    rest.is_empty().then_some(state)
 }
 
 /// Each possible prefix of the exchange, excluding the auction before the
@@ -327,8 +316,7 @@ pub(super) fn active(table: &Convention, history: &[Bid]) -> Option<Exchange> {
 fn replies(trumps: Suit, raise: Raise) -> Vec<(String, Exchange)> {
     fn extend(prefix: &str, state: Exchange, out: &mut Vec<(String, Exchange)>) {
         for index in state.next..state.len {
-            let call = super::bids_string(&[state.calls[index].0]);
-            let next = format!("{prefix} {} P", call.trim());
+            let next = format!("{prefix} {} P", token(state.calls[index].0));
             let advanced = state.advance(index);
             extend(&next, advanced, out);
             out.push((next, advanced));
@@ -394,23 +382,23 @@ impl Convention {
             + "below four of"
             + Suit::Hearts
             + ".";
-        let mut explanation = vec![match raises.jacoby {
-            JacobyRebids::Cues => Text::from(format!(
-                "After an uncontested raise, cue with {SLAM_INTEREST}+ suit high card points \
-                 in trumps and, over a natural raise, a game worth bidding. Six of trumps must \
-                 beat game if partner covers the missing controls. Cues show an ace or a void. \
-                 Cue at three over Jacoby 2NT or"
-            )) + over_natural,
-            JacobyRebids::Booklet => Text::from(format!(
-                "After an uncontested raise, cue with {SLAM_INTEREST}+ suit high card points \
-                 in trumps and, over a natural raise, a game worth bidding. Six of trumps must \
-                 beat game if partner covers the missing controls. Cues show an ace or a void. \
-                 Over Jacoby 2NT opener first rebids: three of a side suit shows a singleton or \
+        let over_jacoby = match raises.jacoby {
+            JacobyRebids::Cues => "Cue at three over Jacoby 2NT or",
+            JacobyRebids::Booklet => {
+                "Over Jacoby 2NT opener first rebids: three of a side suit shows a singleton or \
                  void, and with no shortness three of the major shows 18+ points, 3NT 15–17 and \
                  four of the major a minimum. Responder then cues each side suit as cheaply as \
                  it can below game. Cue"
+            }
+        };
+        let mut explanation = vec![
+            Text::from(format!(
+                "After an uncontested raise, cue with {SLAM_INTEREST}+ suit high card points \
+                 in trumps and, over a natural raise, a game worth bidding. Six of trumps must \
+                 beat game if partner covers the missing controls. Cues show an ace or a void. \
+                 {over_jacoby}"
             )) + over_natural,
-        }];
+        ];
         let mut reply = Text::from(
             "A return cue covers partner's skipped suits and shows its own suit. Skipping \
              denies control. Signing off in game denies a lone unshown control \
@@ -454,27 +442,21 @@ impl Convention {
                 );
             }
             let game = game_in(Some(trumps)).level().unwrap();
-            for (prefix, _) in replies(trumps, raise) {
-                self.add(Convention::Simple {
-                    the_name: PASS,
-                    auctions: Auctions::new([format!("{prefix} [{game}6]{trumps:?} P P$")])
-                        .unwrap(),
-                    the_description: format_as!(HTML, ""),
-                    max: HandValuation::MAX,
-                    min: HandValuation::MIN,
-                    forcing: Forcing::Passable,
-                });
-            }
+            self.add_passable(
+                PASS,
+                replies(trumps, raise)
+                    .into_iter()
+                    .map(|(prefix, _)| format!("{prefix} [{game}6]{trumps:?} P P$")),
+                "",
+                HandValuation::MAX,
+            );
             if matches!(raise, Raise::Jacoby | Raise::AfterJacoby(_)) {
-                self.add(Convention::Simple {
-                    the_name: "Game after Jacoby 2NT",
-                    auctions: Auctions::new([format!("{} 4{trumps:?}$", cue_start(trumps, raise))])
-                        .unwrap(),
-                    the_description: format_as!(HTML, "To play"),
-                    max: HandValuation::MAX,
-                    min: HandValuation::MIN,
-                    forcing: Forcing::Passable,
-                });
+                self.add_passable(
+                    "Game after Jacoby 2NT",
+                    [format!("{} 4{trumps:?}$", cue_start(trumps, raise))],
+                    "To play",
+                    HandValuation::MAX,
+                );
             }
         }
     }
@@ -483,10 +465,9 @@ impl Convention {
     fn add_jacoby_rebids(&mut self) {
         for major in [Suit::Hearts, Suit::Spades] {
             for (rebid, description, min, max) in jacoby_rebids(major) {
-                let bid = super::bids_string(&[rebid]);
                 self.add(Convention::Simple {
                     the_name: JACOBY_REBID,
-                    auctions: Auctions::new([format!("^(P )*1{major:?} P 2N P {}$", bid.trim())]).unwrap(),
+                    auctions: Auctions::new([format!("^(P )*1{major:?} P 2N P {}$", token(rebid))]).unwrap(),
                     the_description: format_as!(HTML, description),
                     max,
                     min,
@@ -494,6 +475,24 @@ impl Convention {
                 });
             }
         }
+    }
+
+    /// An entry that partner may pass, of any hand up to `max`.
+    fn add_passable(
+        &mut self,
+        name: &'static str,
+        auctions: impl IntoIterator<Item = String>,
+        description: &str,
+        max: HandValuation,
+    ) {
+        self.add(Convention::Simple {
+            the_name: name,
+            auctions: Auctions::new(auctions).unwrap(),
+            the_description: format_as!(HTML, description),
+            max,
+            min: HandValuation::MIN,
+            forcing: Forcing::Passable,
+        });
     }
 
     fn add_control_cue(
@@ -504,10 +503,9 @@ impl Convention {
         min: HandValuation,
         max: HandValuation,
     ) {
-        let bid = super::bids_string(&[call]);
         self.add(Convention::Simple {
             the_name: name,
-            auctions: Auctions::new([format!("{prefix} {}$", bid.trim())]).unwrap(),
+            auctions: Auctions::new([format!("{prefix} {}$", token(call))]).unwrap(),
             the_description: format_as!(HTML, ""),
             max,
             min,
@@ -524,14 +522,12 @@ impl Convention {
                     let (min, max) = state.cue_bounds(index);
                     self.add_control_cue(RETURN, &prefix, state.calls[index].0, min, max);
                 }
-                self.add(Convention::Simple {
-                    the_name: "Sign-off after a cue bid",
-                    auctions: Auctions::new([format!("{prefix} {game}{trumps:?}$")]).unwrap(),
-                    the_description: format_as!(HTML, "To play"),
-                    max: state.signoff_max(),
-                    min: HandValuation::MIN,
-                    forcing: Forcing::Passable,
-                });
+                self.add_passable(
+                    "Sign-off after a cue bid",
+                    [format!("{prefix} {game}{trumps:?}$")],
+                    "To play",
+                    state.signoff_max(),
+                );
             }
         }
     }

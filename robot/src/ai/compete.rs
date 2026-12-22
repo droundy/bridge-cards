@@ -62,6 +62,7 @@ use super::datagen::{game_in, STRAINS};
 use super::points_formula::people::{people_chance, people_count, people_parts, people_threshold, PeopleParts, Told};
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, quick_losers, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::{trump, Kind as ContractKind};
+use super::sayc::is_major;
 use super::{Convention, Forcing, Hand};
 use asking::{answers, Scheme, ASK};
 use crate::{bid_follows, Bid};
@@ -670,8 +671,7 @@ impl Situation {
             // Above 3NT there is no way to return to it. Explore a minor
             // slam only when committing to the suit game is worthwhile.
             let notrump = game_in(None);
-            let games = [game, notrump];
-            let games = if super::cue::is_minor(trumps) { &games[..] } else { &games[..1] };
+            let games: &[Bid] = if is_major(trumps) { &[game] } else { &[game, notrump] };
             let weighed = self.weigh_calls(
                 games, Weighing::Placing { prune: true }, hand, &partners, None, &mut Worked::default(), false,
             ).0;

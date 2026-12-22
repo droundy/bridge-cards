@@ -207,7 +207,8 @@ impl Convention {
                 let meaning = if Some(bid) == robot { meaning } else { meaning.deals_only() };
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
                 Some(Candidate::new(bid, meaning, &hand, rank, || {
-                    self.situation(history).map_or(compete::cueing_needs(false), |s| s.what_cueing_needs())
+                    super::cue::starting_fit(self, history)?;
+                    Some(self.situation(history).map_or(compete::cueing_needs(false), |s| s.what_cueing_needs()))
                 }))
             })
             .collect();
@@ -574,16 +575,17 @@ struct Candidate {
 }
 
 impl Candidate {
-    /// `cueing` says what the judgement asks of a hand before a cue bid
-    /// ([`compete::cueing_needs`]), for a cue that
-    /// the hand fits but the judgement would not make.
-    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>, cueing: impl FnOnce() -> &'static str) -> Self {
+    /// `cueing` says what the judgement asks of a hand before the first cue
+    /// bid of an exchange ([`compete::cueing_needs`]), and is `None` for a
+    /// later cue, which the judgement does not gate; it is asked only for a
+    /// cue that the hand fits but the robot would not make.
+    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>, cueing: impl FnOnce() -> Option<&'static str>) -> Self {
         let (min, _) = meaning.bounds();
         let (misses, distance) = closest_misses(&meaning, hand);
-        let (misses, distance) = if rank.is_none() && meaning.is_cue() && distance == 0 {
-            (Text::from(cueing()), 1)
-        } else {
-            (and(misses.into_iter().map(Miss::text)), distance)
+        let gated = (rank.is_none() && meaning.is_cue() && distance == 0).then(cueing).flatten();
+        let (misses, distance) = match gated {
+            Some(needs) => (Text::from(needs), 1),
+            None => (and(misses.into_iter().map(Miss::text)), distance),
         };
         let (judged, merit) = match &meaning {
             Convention::Judging { call, situation, .. } => {
@@ -1151,16 +1153,19 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
     }
 }
 
-/// How a score in IMPs compares with passing, in words: only whether it beats
-/// passing, not by how many IMPs, since a player cannot use the numbers.
-fn versus_passing(score: f64) -> &'static str {
+/// How a score in IMPs compares with `baseline`, in words: only whether it
+/// beats it, not by how many IMPs, since a player cannot use the numbers.
+fn versus(score: f64, baseline: Text) -> Text {
     if score.abs() < WORTH_A_LOOK {
-        "about as good as passing"
-    } else if score > 0.0 {
-        "better than passing"
+        Text::from("about as good as") + baseline
     } else {
-        "worse than passing"
+        Text::from(if score > 0.0 { "better than" } else { "worse than" }) + baseline
     }
+}
+
+/// [`versus`] passing.
+fn versus_passing(score: f64) -> Text {
+    versus(score, Text::from("passing"))
 }
 
 /// What the competitive judgement weighs for `call` in its `situation` with
@@ -1226,16 +1231,8 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         .filter(|_| call == compete::asking::ASK || compete::is_slam(call))
         .and_then(|game| weighed.iter().find(|w| w.call == game));
     let verdict = match signoff {
-        Some(game) => {
-            let score = w.score - game.score;
-            let than = Text::from("than signing off in") + game.contract;
-            if score.abs() < WORTH_A_LOOK {
-                Text::from("about as good") + than
-            } else {
-                Text::from(if score > 0.0 { "better" } else { "worse" }) + than
-            }
-        }
-        None => Text::from(versus_passing(w.score)),
+        Some(game) => versus(w.score - game.score, Text::from("signing off in") + game.contract),
+        None => versus_passing(w.score),
     };
     let invitation = situation.invitation_by(call);
     // The ask is no contract: what it is worth is the contract placed after
@@ -1288,7 +1285,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             };
             let but = if made_by < 0 && end.theirs >= 0.5 { ", but" } else { ", and" };
             let still = if made_by < 0 && end.score.round() > 0.0 { "still" } else { "" };
-            Text::from("If partner has") + partner + "," + ours + but + theirs + ":" + still + Text::from(versus_passing(end.score))
+            Text::from("If partner has") + partner + "," + ours + but + theirs + ":" + still + versus_passing(end.score)
         };
         end(strong, Text::from(format!("about {:.0} high card points", strong.partner))) + "." + end(weak, Text::from(format!("about {:.0}", weak.partner)))
     });

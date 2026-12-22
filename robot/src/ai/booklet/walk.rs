@@ -2,6 +2,8 @@
 //! each call of them means, and the page each is on.
 
 use crate::ai::advice::{describe, Feature};
+use crate::ai::cue;
+use crate::ai::sayc::is_major;
 use crate::ai::rules::Rule;
 use crate::ai::{bids_string, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
@@ -133,8 +135,8 @@ pub(super) fn described(
                 // Likewise after opener's rebid over Jacoby 2NT the booklet
                 // shows responder's first cues, and the explanation the rest.
                 if entry.is_cue()
-                    && (super::super::cue::starting_fit(table, history).is_some_and(super::super::cue::is_minor)
-                        || super::super::cue::active(table, history).is_some_and(|cue| cue.after_rebid))
+                    && (cue::starting_fit(table, history).is_some_and(|trumps| !is_major(trumps))
+                        || cue::active(table, history).is_some_and(|cue| cue.after_rebid))
                 {
                     continue;
                 }
@@ -149,12 +151,14 @@ pub(super) fn described(
             .as_ref()
             .and_then(Meaning::of_invitation)
             .or_else(|| {
-                let trumps = super::super::cue::natural_raise(&bids)?;
+                let trumps = cue::natural_raise(&bids)?;
                 let Some(Convention::Judging { situation, .. }) = meaning else {
                     return None;
                 };
+                // SAYC calls only the raise to three a limit raise.
+                let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
                 situation.invites(bid).then(|| Meaning {
-                    name: "Limit raise",
+                    name,
                     said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
                     forcing: Forcing::Passable,
                     fits: Vec::new(),
@@ -195,7 +199,7 @@ pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
         // answered by a cue bid. Other natural invitations need no page.
         let has_continuation = |&&(i, bid): &&(usize, Bid)| {
             i < table.entries().len()
-                || super::super::cue::natural_raise(&followed_by(&history, bid)).is_some()
+                || cue::natural_raise(&followed_by(&history, bid)).is_some()
         };
         let mut calls: Vec<Bid> = described
             .iter()

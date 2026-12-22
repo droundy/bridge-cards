@@ -204,7 +204,7 @@ fn cheapest_level(suit: Suit, over: Suit) -> usize {
     }
 }
 
-fn is_major(suit: Suit) -> bool {
+pub(super) fn is_major(suit: Suit) -> bool {
     suit == Suit::Hearts || suit == Suit::Spades
 }
 
