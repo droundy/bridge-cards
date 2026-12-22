@@ -408,11 +408,6 @@ impl<C> GameState<C> {
         Vulnerability::of_board(self.board)
     }
 
-    /// The board and who is vulnerable, as "Board 5, N–S vulnerable".
-    pub fn board_text(&self) -> String {
-        format!("Board {}, {}", self.board, self.vulnerability().text())
-    }
-
     /// The calls whose meanings the play model may read (see
     /// [`GameState::known_calls`]).
     pub fn known_bids(&self) -> &[Bid] {

@@ -363,7 +363,7 @@ impl Session {
         let seed = if show_seed { format!(" {}", self.table.seed) } else { String::new() };
         println!(
             "Deal{seed}: {}, dealer {}, bidding system {}",
-            self.game.board_text(),
+            self.game.vulnerability().text(),
             self.game.dealer.name(),
             self.table.system.name()
         );
@@ -506,7 +506,7 @@ fn show_result(game: &GameState<()>) {
             contract.tricks,
             contract.score_for(Seat::North),
             contract.score_for(Seat::East),
-            game.board_text()
+            game.vulnerability().text()
         ),
         None => println!("Result: passed out."),
     }

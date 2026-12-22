@@ -147,7 +147,7 @@ Cameras need https or `localhost`.
 
 **Boards fix the dealer and who is vulnerable.** `GameState.board` (serialized, so that the robot tab sees it; a game saved without one is on board 1) fixes `dealer` (`dealer_of_board`: N, E, S, W in turn) and the vulnerability (`Vulnerability::of_board`, the standard cycle of 16) in `robot/src/vulnerability.rs`.
 A new table starts at a random board (`GameState::new`; `GameState::on_board(n)` is for tests that need a given dealer, as South deals board 3), and `redeal` moves on to the next board.
-`knowledge::score` and `score_times` are the one scorer, and take whether the declaring side is vulnerable; the table's page shows "Board 5, N–S vulnerable" above the auction, and `Comparison` scores every row by the board's vulnerability.
+`knowledge::score` and `score_times` are the one scorer, and take whether the declaring side is vulnerable; the table's page shows who is vulnerable ("N–S vulnerable") above the auction, without the board number, and `Comparison` scores every row by the board's vulnerability.
 The robots' judgement (`compete::VULNERABLE`) still counts every deal as not vulnerable.
 A tournament's board *i* is on board *i* (`tournament setup` gives it to `text-game new --board`), so its IMPs include vulnerable boards.
 

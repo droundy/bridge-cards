@@ -351,8 +351,8 @@ button:disabled {
     margin-left: 0.5em;
 }
 
-/* The board's number and who is vulnerable, above the auction. */
-.boardnumber {
+/* Who is vulnerable, above the auction. */
+.vulnerability {
     margin: 0.4em 0;
     font-weight: bold;
 }
