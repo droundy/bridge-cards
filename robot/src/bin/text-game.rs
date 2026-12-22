@@ -194,7 +194,7 @@ struct Table {
     /// The board, which gives the vulnerability (see
     /// [`robot::Vulnerability::of_board`]).  A table saved without one is not
     /// vulnerable, as board 1 is.
-    #[serde(default)]
+    #[serde(default = "first_board")]
     board: u32,
     system: BiddingSystem,
     /// The seats that people play; the robots play the others.
@@ -212,6 +212,11 @@ struct Table {
     play_model: bool,
 }
 
+/// The number of the first board, where nobody is vulnerable.
+fn first_board() -> u32 {
+    1
+}
+
 /// A table and the game that its moves have led to.
 struct Session {
     table: Table,
@@ -226,7 +231,7 @@ impl Session {
         game.hands = hands;
         game.original_hands = hands;
         game.dealer = dealer;
-        game.board = table.board.max(1);
+        game.board = table.board;
         game.system = table.system;
         // The robots read a human's opening lead as no one's convention, as
         // the server tells them to (`GameState::starting`).
@@ -357,9 +362,8 @@ impl Session {
     fn header(&self, show_seed: bool) {
         let seed = if show_seed { format!(" {}", self.table.seed) } else { String::new() };
         println!(
-            "Deal{seed}: board {}, {}, dealer {}, bidding system {}",
-            self.game.board,
-            self.game.vulnerability().text(),
+            "Deal{seed}: {}, dealer {}, bidding system {}",
+            self.game.board_text(),
             self.game.dealer.name(),
             self.table.system.name()
         );
@@ -496,14 +500,13 @@ fn show_result(game: &GameState<()>) {
     }
     match game.contract() {
         Some(contract) => println!(
-            "Result: {} by {} took {} tricks. Score for North-South {}, East-West {} (board {}: {}).",
+            "Result: {} by {} took {} tricks. Score for North-South {}, East-West {} ({}).",
             contract_text(contract),
             contract.declarer.name(),
             contract.tricks,
             contract.score_for(Seat::North),
             contract.score_for(Seat::East),
-            game.board,
-            game.vulnerability().text()
+            game.board_text()
         ),
         None => println!("Result: passed out."),
     }

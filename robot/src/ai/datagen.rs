@@ -313,7 +313,8 @@ pub fn deal(seed: u64) -> (Seated<Cards>, Seat) {
 /// dealer as the seed goes up in fours, so that deals of different seeds are
 /// on boards of every vulnerability.
 pub fn board_of_deal(seed: u64) -> u32 {
-    let dealer = [Seat::North, Seat::East, Seat::South, Seat::West].iter().position(|&seat| seat == Seat::from(seed as usize)).unwrap();
+    // How many seats clockwise from North, the dealer of board 1, the dealer is.
+    let dealer = Seat::from(seed as usize) - Seat::North;
     1 + 4 * (seed / 4 % 4) as u32 + dealer as u32
 }
 

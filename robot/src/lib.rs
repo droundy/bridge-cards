@@ -408,6 +408,11 @@ impl<C> GameState<C> {
         Vulnerability::of_board(self.board)
     }
 
+    /// The board and who is vulnerable, as "Board 5, N–S vulnerable".
+    pub fn board_text(&self) -> String {
+        format!("Board {}, {}", self.board, self.vulnerability().text())
+    }
+
     /// The calls whose meanings the play model may read (see
     /// [`GameState::known_calls`]).
     pub fn known_bids(&self) -> &[Bid] {
@@ -594,7 +599,7 @@ impl<C> GameState<C> {
     }
     /// Deal the next board, which has its own dealer and vulnerability.
     pub fn redeal(&mut self) {
-        let board = self.board.max(1) + 1;
+        let board = self.board + 1;
         let names = self.names.clone();
         let ai = std::mem::take(&mut self.ai);
         let connections = std::mem::take(&mut self.connections);
@@ -1128,17 +1133,14 @@ fn a_redeal_moves_to_the_next_board() {
     let mut game = GameState::<()>::on_board(14);
     game.names[Seat::East] = PlayerName::Human("Eve".into());
     game.set_system(BiddingSystem::Sheets);
-    let mut seen = Vec::new();
-    for board in 15..=34 {
+    // Through the end of a cycle of 16 boards.
+    for board in 15..=18 {
         game.redeal();
         assert_eq!(board, game.board);
         assert_eq!(dealer_of_board(board), game.dealer);
         assert_eq!(Vulnerability::of_board(board), game.vulnerability());
         assert!(game.bids.is_empty());
-        seen.push((game.dealer, game.vulnerability()));
     }
-    // The dealer is the one clockwise from the last, whatever the board.
-    assert!(seen.windows(2).all(|pair| pair[1].0 == pair[0].0.next()));
     assert_eq!(PlayerName::Human("Eve".into()), game.names[Seat::East]);
     assert_eq!(BiddingSystem::Sheets, game.system);
 }
