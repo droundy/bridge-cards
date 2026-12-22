@@ -577,22 +577,24 @@ fn read_results(dir: &Path) -> (String, Results) {
     (label, imps)
 }
 
-/// The common tables of each deal, by seed.
-type ByDeal = std::collections::BTreeMap<u64, Vec<(u64, String)>>;
+/// The sides that any run scored, the seeds of the deals of which every one of
+/// those sides is a common table, and how many deals were left out.  The sides
+/// come from every run's whole results, not from the common tables, so that a
+/// side that no table of the runs shares still keeps a deal from counting as
+/// complete.
+fn complete_deals(runs: &[&Results], common: &[&(u64, String)]) -> (Vec<String>, Vec<u64>, usize) {
+    let sides: Vec<String> = runs.iter().flat_map(|imps| imps.keys().map(|key| key.1.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let mut tables = std::collections::BTreeMap::<u64, usize>::new();
+    for key in common { *tables.entry(key.0).or_default() += 1; }
+    let deals = tables.len();
+    let seeds: Vec<u64> = tables.into_iter().filter(|&(_, n)| n == sides.len()).map(|(seed, _)| seed).collect();
+    let skipped = deals - seeds.len();
+    (sides, seeds, skipped)
+}
 
-/// The number of sides that any run scored, the common tables grouped by deal
-/// for the deals of which every one of those sides is common, and how many
-/// deals were left out.  The sides come from every run's whole results, not
-/// from the common tables, so that a side that no table of the runs shares
-/// still keeps a deal from counting as complete.
-fn complete_deals(runs: &[&Results], common: &[&(u64, String)]) -> (usize, ByDeal, usize) {
-    let sides = runs.iter().flat_map(|imps| imps.keys().map(|key| &key.1)).collect::<std::collections::BTreeSet<_>>().len();
-    let mut by_seed = ByDeal::new();
-    for key in common { by_seed.entry(key.0).or_default().push((*key).clone()); }
-    let all = by_seed.len();
-    by_seed.retain(|_, keys| keys.len() == sides);
-    let skipped = all - by_seed.len();
-    (sides, by_seed, skipped)
+/// What a run's team scored on one deal, summed over its sides.
+fn deal_total(results: &Results, seed: u64, sides: &[String]) -> f64 {
+    sides.iter().map(|side| results[&(seed, side.clone())].1).sum()
 }
 
 fn compare(options: &Options) {
@@ -604,11 +606,11 @@ fn compare(options: &Options) {
     if common.is_empty() {
         die("the runs have no table in common");
     }
-    let (sides, by_seed, skipped) = complete_deals(&runs.iter().map(|(_, imps)| imps).collect::<Vec<_>>(), &common);
-    if by_seed.is_empty() {
+    let (sides, seeds, skipped) = complete_deals(&runs.iter().map(|(_, imps)| imps).collect::<Vec<_>>(), &common);
+    if seeds.is_empty() {
         die("no deal has every side finished in every run");
     }
-    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", by_seed.len(), by_seed.len() * sides);
+    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", seeds.len(), seeds.len() * sides.len());
     if skipped > 0 {
         report += &format!("{skipped} deals with a side unfinished in some run are left out.\n\n");
     }
@@ -619,23 +621,26 @@ fn compare(options: &Options) {
     report += "\n|---|---|---|";
     report += &"---|".repeat(runs.len());
     report += "\n";
-    for key in common.iter().filter(|key| by_seed.contains_key(&key.0)) {
-        report += &format!("| {} | {} | {} |", key.0, runs[0].1[*key].0, key.1);
-        for (_, results) in &runs {
-            report += &format!(" {:+} |", results[*key].1);
+    for &seed in &seeds {
+        for side in &sides {
+            let key = (seed, side.clone());
+            report += &format!("| {seed} | {} | {side} |", runs[0].1[&key].0);
+            for (_, results) in &runs {
+                report += &format!(" {:+} |", results[&key].1);
+            }
+            report += "\n";
         }
-        report += "\n";
     }
     report += "\nTeam IMPs against the robots per deal (NS + EW; standard error):\n\n";
     for (label, results) in &runs {
-        let deal_scores: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| results[key].1).sum()).collect();
+        let deal_scores: Vec<f64> = seeds.iter().map(|&seed| deal_total(results, seed, &sides)).collect();
         let (mean, error) = mean_and_error(&deal_scores);
         report += &format!("- {label}: {mean:+.2} ({})\n", error_text(error));
     }
     report += "\nDifference of each pair on the same deals, after summing NS and EW:\n\n";
     for (i, (a, ia)) in runs.iter().enumerate() {
         for (b, ib) in &runs[i + 1..] {
-            let differences: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| ia[key].1 - ib[key].1).sum()).collect();
+            let differences: Vec<f64> = seeds.iter().map(|&seed| deal_total(ia, seed, &sides) - deal_total(ib, seed, &sides)).collect();
             let (mean, error) = mean_and_error(&differences);
             // Runs that differ by nothing, or always by the same, have no error.
             let verdict = if error.is_nan() || mean.abs() <= 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
@@ -715,9 +720,9 @@ mod tests {
         let a = results(&[(1, "ns"), (2, "ns"), (1, "ew")]);
         let b = results(&[(1, "ns"), (2, "ns"), (2, "ew")]);
         let common: Vec<&(u64, String)> = a.keys().filter(|key| b.contains_key(*key)).collect();
-        let (sides, by_seed, skipped) = complete_deals(&[&a, &b], &common);
-        assert_eq!(sides, 2);
-        assert!(by_seed.is_empty());
+        let (sides, seeds, skipped) = complete_deals(&[&a, &b], &common);
+        assert_eq!(sides, ["ew", "ns"]);
+        assert!(seeds.is_empty());
         assert_eq!(skipped, 2);
     }
 
@@ -726,7 +731,7 @@ mod tests {
         let a = results(&[(1, "ns"), (1, "ew"), (2, "ns")]);
         let b = results(&[(1, "ns"), (1, "ew"), (2, "ns"), (2, "ew")]);
         let common: Vec<&(u64, String)> = a.keys().filter(|key| b.contains_key(*key)).collect();
-        let (sides, by_seed, skipped) = complete_deals(&[&a, &b], &common);
-        assert_eq!((sides, by_seed.keys().copied().collect::<Vec<_>>(), skipped), (2, vec![1], 1));
+        let (sides, seeds, skipped) = complete_deals(&[&a, &b], &common);
+        assert_eq!((sides.len(), seeds, skipped), (2, vec![1], 1));
     }
 }
