@@ -271,6 +271,11 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
         auctions: Auctions::new(["[1-7][CDHSN]$"]).unwrap(),
     });
     s.0.explain(super::rules::explanation(ask));
+    s.0.explain(super::explore::explanation());
+    s.0.add(Convention::Explore {
+        the_name: "Explore",
+        auctions: Auctions::new(["[1-4][CDHS]$"]).unwrap(),
+    });
     let explore = std::mem::replace(&mut s.1, Convention::new(""));
     s.0.append(explore);
     s.add_block(|t| {

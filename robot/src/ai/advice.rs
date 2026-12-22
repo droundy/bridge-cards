@@ -365,6 +365,7 @@ impl Convention {
             | Convention::SlamAsk { .. }
             | Convention::Ordered { .. }
             | Convention::Contract { .. }
+            | Convention::Explore { .. }
             | Convention::Judged { .. } => None,
         }
     }

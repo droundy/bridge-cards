@@ -126,14 +126,11 @@ pub(crate) fn explanation(ask: Option<super::compete::asking::Scheme>) -> Explan
             )),
             slam_paragraph(ask),
             Text::from(format!(
-                "When your side has forced to game, nothing is invited, and the cheapest bid \
-                 that is true explores, with a raise of partner's suit that makes {TRUMPS} \
-                 trumps, a suit of your own one longer than shown, or a new suit of {A_SUIT} \
-                 cards, so that skipping a bid denies it. A suit of {OWN_SUIT} cards, or as \
-                 many as you have shown, may be played as the game without a fit, but you \
-                 explore first if you can. When you cannot, a suit you have shown you may \
-                 insist on, and one you have not shown comes after any other game, such \
-                 as 3NT."
+                "When your side has forced to game, nothing is invited. A suit of {OWN_SUIT} \
+                 cards, or as many as you have shown, may be played as the game without a \
+                 fit, but you explore first if you can (see Exploring in a game force). When \
+                 you cannot, a suit you have shown you may insist on, and one you have not \
+                 shown comes after any other game, such as 3NT."
             )),
             Text::from(format!(
                 "Nothing is bid for a \
@@ -631,97 +628,6 @@ fn reach(lo: u8, hi: u8) -> u8 {
     }
 }
 
-/// What a bid that explores says about its suit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Explore {
-    /// Partner's suit, with the cards that make eight.
-    Raise,
-    /// A suit of one's own, with one more card than shown.
-    Rebid,
-    /// A suit neither has shown, with four cards.
-    NewSuit,
-}
-
-/// Why the rules explore with a bid in a game force, and what decides it
-/// for a hand.  The robot explores only when the rules do not know the
-/// contract, with the cheapest bid that is true of its hand, so a bid
-/// denies the cheaper ones (in its bounds).
-#[derive(Clone, Debug)]
-pub struct Exploration {
-    explore: Explore,
-    suit: Suit,
-    /// The cards in `suit` that the bid shows.
-    length: u8,
-    /// Does the bid go past 3NT, as only a raise does, when a slam in its
-    /// suit is possible?
-    past_notrump: bool,
-    /// The cheaper bids past 3NT, each suit with the cards it would show
-    /// and how its points count, which a hand that might make a slam would
-    /// bid instead.
-    cheaper_past_notrump: Vec<(Suit, u8, Points)>,
-    /// The points with which a slam is possible, within `reach`, counted as
-    /// suit high card points for a raise and long points for a suit of one's
-    /// own.
-    slam: u8,
-    /// What the rules would place instead, which a hand that fits them
-    /// bids rather than explore.
-    placements: Vec<Convention>,
-}
-
-impl Explore {
-    /// How a hand counts its points for a slam in `suit`.
-    fn points(self, suit: Suit) -> Points {
-        match self {
-            Explore::Raise => Points::Shcp(suit),
-            _ => Points::Lhcp,
-        }
-    }
-}
-
-impl Exploration {
-    /// The exploration in words.
-    pub(crate) fn text(&self) -> Text {
-        let mut text =
-            Text::from("In a game force, the cheapest bid that is true explores, so this shows")
-                + Text::from(format!("{}+", self.length))
-                + self.suit
-                + match self.explore {
-                    Explore::Raise => ", a fit with partner.",
-                    Explore::Rebid => ", one more than shown.",
-                    Explore::NewSuit => ".",
-                };
-        if self.past_notrump {
-            text += "It goes past 3NT, so a slam is possible.";
-        }
-        text + "It denies the cheaper bids."
-    }
-}
-
-/// Does a hand fit a bid that explores?  It must lie within the bounds,
-/// which deny the cheaper bids, and the rules must not know the contract.
-/// A raise past 3NT needs a slam to be possible, and with one possible,
-/// the hand makes a cheaper raise past 3NT if it can.
-pub(crate) fn explored_fits(
-    min: &HandValuation,
-    max: &HandValuation,
-    exploration: &Exploration,
-    hand: &super::Hand,
-) -> bool {
-    if !hand.within(*min, *max) {
-        return false;
-    }
-    let slam = |points: Points| points.of(hand) >= exploration.slam;
-    if exploration.past_notrump && !slam(exploration.explore.points(exploration.suit)) {
-        return false;
-    }
-    let cheaper =
-        |&(suit, length, points): &(Suit, u8, Points)| hand.length[suit] >= length && slam(points);
-    if exploration.cheaper_past_notrump.iter().any(cheaper) {
-        return false;
-    }
-    exploration.placements.iter().all(|p| !p.fits(hand))
-}
-
 /// Is `meaning` a limit bid: one that does not force, and whose points span
 /// at most four values?
 fn is_limit_bid(meaning: &Convention) -> bool {
@@ -854,7 +760,7 @@ impl Strain<'_> {
 impl Convention {
     /// Does a table entry, rather than a default, describe the last of
     /// `bids`?
-    fn conventional(&self, bids: &[Bid]) -> bool {
+    pub(crate) fn conventional(&self, bids: &[Bid]) -> bool {
         let auction = bids_string(bids);
         self.candidates(bids, &auction).into_iter().any(|i| {
             matches!(
@@ -882,7 +788,7 @@ impl Convention {
 
     /// What the contract rules make of the last of `bids`, a natural bid in
     /// an auction where the opponents have only passed or doubled, if they make it at
-    /// all: a contract it places or invites, or a bid that explores.
+    /// all: a contract it places or invites.
     pub(crate) fn contract_meaning(
         &self,
         bids: &[Bid],
@@ -916,7 +822,6 @@ impl Convention {
                     .filter(|ask| ask.bid(false) == bid)?;
                 asked.is_none().then(|| self.asking(history, ask, None))?
             })
-            .or_else(|| self.explored_meaning(bids))
             .map(Some)
     }
 
@@ -933,106 +838,6 @@ impl Convention {
             && earlier_auctions(history, 1)
                 .chain(earlier_auctions(history, 3))
                 .any(|earlier| self.check_forcing(earlier) == Forcing::GameForcing)
-    }
-
-    /// What the last of `bids` shows, if it explores: a suit bid below game,
-    /// the cheapest in its suit, in a game force that has not reached game
-    /// (see `Exploration`).
-    fn explored_meaning(&self, bids: &[Bid]) -> Option<Convention> {
-        let (&bid, history) = bids.split_last()?;
-        if !self.game_forced(bids) {
-            return None;
-        }
-        let partner = self.promise(bids, 2);
-        let mine = self.promise(bids, 4);
-        let legal = legal_bids(history);
-        // What a bid would show, if it explores.
-        let explores = |b: Bid| {
-            let Bid::Suit(level, suit) = b else {
-                return None;
-            };
-            let cheapest = legal.iter().find(|c| trump(**c) == Some(suit)) == Some(&b);
-            if !cheapest || Kind::of(b) != Kind::PartScore {
-                return None;
-            }
-            let (shown, theirs) = (mine.min.length[suit], partner.min.length[suit]);
-            let (explore, length) = if shown >= A_SUIT && shown >= theirs {
-                (Explore::Rebid, shown + 1)
-            } else if theirs >= 3 {
-                (Explore::Raise, TRUMPS.saturating_sub(theirs).max(shown))
-            } else {
-                (Explore::NewSuit, A_SUIT)
-            };
-            let below_notrump = level < 4;
-            (length <= 13 && (below_notrump || explore == Explore::Raise)).then_some((
-                suit,
-                explore,
-                length,
-                below_notrump,
-            ))
-        };
-        let (suit, explore, length, below_notrump) = explores(bid)?;
-
-        let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
-        min.length[suit] = length;
-        let mut cheaper_past_notrump = Vec::new();
-        for &cheaper in legal.iter().take_while(|&&c| c != bid) {
-            let mut auction = history.to_vec();
-            auction.push(cheaper);
-            if self.conventional(&auction) {
-                continue;
-            }
-            match explores(cheaper) {
-                Some((s, _, n, true)) => max.length[s] = max.length[s].min(n - 1),
-                Some((s, e, n, false)) => cheaper_past_notrump.push((s, n, e.points(s))),
-                None => (),
-            }
-        }
-        if min.exceeds(max) {
-            return None;
-        }
-        // What the rules would place instead.
-        let placements = legal
-            .iter()
-            .filter(|&&p| Kind::of(p) >= Kind::Game)
-            .filter_map(|&p| {
-                let mut auction = history.to_vec();
-                auction.push(p);
-                // Only a bid whose default is the rules' can be placed by
-                // them; and finding what a bid of another default means could
-                // weigh this very auction (the judgement's does), which asks
-                // what this bid explores.
-                let default = self.default_for(&bids_string(&auction), &auction);
-                if !default.is_some_and(|i| matches!(self.entries()[i], Convention::Contract { .. })) {
-                    return None;
-                }
-                match self.refine(&auction) {
-                    Some(c @ Convention::Contracted { .. }) => Some(c),
-                    _ => None,
-                }
-            })
-            .collect();
-        let (lo, hi) = partner.points();
-        let small = contract_points(Bid::NT(6))?;
-        let exploration = Exploration {
-            explore,
-            suit,
-            length,
-            past_notrump: !below_notrump,
-            cheaper_past_notrump,
-            slam: small.saturating_sub(reach(lo, hi)),
-            placements,
-        };
-        Some(Convention::Explored {
-            the_name: match explore {
-                Explore::Raise => "Raise",
-                Explore::Rebid => "Rebid",
-                Explore::NewSuit => "New suit",
-            },
-            min,
-            max,
-            exploration,
-        })
     }
 
     /// The contract that the last of `bids` places or invites, if any.

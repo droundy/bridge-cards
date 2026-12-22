@@ -643,6 +643,8 @@ mod auction;
 mod compete;
 mod cue;
 mod dealing;
+mod explore;
+use explore::Exploration;
 #[cfg(feature = "benchmarks")]
 mod benches;
 mod booklet;
@@ -669,7 +671,7 @@ mod sayc;
 use auction::{Auctions, Pattern};
 pub use booklet::Booklet;
 use rules::{
-    asking_fits, comes_last, contracted_fits, explored_fits, Asking, Choice, Exploration, Reason,
+    asking_fits, comes_last, contracted_fits, Asking, Choice, Reason,
 };
 
 /// How a system plays the strong artificial 2C opening, for
@@ -840,6 +842,14 @@ pub enum Convention {
     /// it mean (see `rules`).  Like `Forced`, it is a default, and only when the
     /// rules give the bid a meaning.
     Contract {
+        the_name: &'static str,
+        auctions: Auctions,
+    },
+    /// A natural bid in a suit below 3NT, in a game force with no fit
+    /// known, which means what exploring makes it mean (see `explore`): the
+    /// cheapest that is true of the hand.  Like `Forced`, it is a default,
+    /// and only when the bid explores.
+    Explore {
         the_name: &'static str,
         auctions: Auctions,
     },
@@ -1236,9 +1246,10 @@ impl Convention {
             }
             Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
             Convention::Judging { call, situation, deal_again, .. } => situation.bounds(*call, *deal_again),
-            Convention::Ordered { .. } | Convention::Contract { .. } | Convention::Judged { .. } => {
-                (HandValuation::MIN, HandValuation::MAX)
-            }
+            Convention::Ordered { .. }
+            | Convention::Contract { .. }
+            | Convention::Explore { .. }
+            | Convention::Judged { .. } => (HandValuation::MIN, HandValuation::MAX),
         }
     }
     /// What this bid probably shows: its [`Convention::bounds`], but for a
@@ -1264,12 +1275,6 @@ impl Convention {
                 choice,
                 ..
             } => contracted_fits(min, max, reason, choice, hand, true),
-            Convention::Explored {
-                min,
-                max,
-                exploration,
-                ..
-            } => explored_fits(min, max, exploration, hand),
             Convention::SlamAsk { asking, .. } => asking_fits(asking, hand),
             Convention::Judging { call, situation, .. } => hand.judged && situation.best(hand) == *call,
             _ => {
@@ -1360,6 +1365,11 @@ impl Convention {
                 }
                 Convention::Contract { auctions, .. }
                     if default.is_none() && auctions.matches(bids) && self.rules_decide(bids) =>
+                {
+                    default = Some(i);
+                }
+                Convention::Explore { auctions, .. }
+                    if default.is_none() && auctions.matches(bids) && self.explored_meaning(bids).is_some() =>
                 {
                     default = Some(i);
                 }
@@ -1513,6 +1523,12 @@ impl Convention {
                 }
                 self.contract_meaning(bids, the_name)
             }
+            Convention::Explore { auctions, .. } if auctions.matches(bids) => {
+                if !in_table || !is_default {
+                    return None;
+                }
+                self.explored_meaning(bids)
+            }
             Convention::Ordered { .. } => entry.refine(bids),
             _ => None,
         }
@@ -1591,7 +1607,9 @@ impl Convention {
             Convention::Forced { the_name, .. } => {
                 format_as!(HTML, "<strong><i>" the_name "</i></strong>")
             }
-            Convention::Contract { the_name, .. } | Convention::Judged { the_name, .. } => {
+            Convention::Contract { the_name, .. }
+            | Convention::Explore { the_name, .. }
+            | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
             Convention::Judging { the_name, call, situation, .. } => {
@@ -1674,6 +1692,7 @@ impl Convention {
             | Convention::Rule { the_name, .. }
             | Convention::Forced { the_name, .. }
             | Convention::Contract { the_name, .. }
+            | Convention::Explore { the_name, .. }
             | Convention::Contracted { the_name, .. }
             | Convention::Explored { the_name, .. }
             | Convention::SlamAsk { the_name, .. }
@@ -1690,6 +1709,7 @@ impl Convention {
             Convention::Rule { the_name, .. } => format_as!(HTML, the_name),
             Convention::Forced { the_name, .. } => format_as!(HTML, the_name),
             Convention::Contract { the_name, .. }
+            | Convention::Explore { the_name, .. }
             | Convention::Contracted { the_name, .. }
             | Convention::Explored { the_name, .. }
             | Convention::SlamAsk { the_name, .. }
@@ -1707,6 +1727,7 @@ impl Convention {
             Convention::Contract { .. }
             | Convention::Contracted { .. }
             | Convention::Judged { .. } => Forcing::Passable,
+            Convention::Explore { .. } => Forcing::GameForcing,
             // The judgement's ask: partner answers it.
             Convention::Judging { call, situation, .. } if *call == compete::asking::ASK && situation.asking().is_some() => Forcing::Forcing,
             Convention::Judging { .. } => Forcing::Passable,
@@ -1825,6 +1846,7 @@ impl Convention {
             | Convention::Rule { auctions, .. }
             | Convention::Forced { auctions, .. }
             | Convention::Contract { auctions, .. }
+            | Convention::Explore { auctions, .. }
             | Convention::Judged { auctions, .. } => Some(auctions),
             _ => None,
         }
@@ -1837,6 +1859,7 @@ impl Convention {
             | Convention::Rule { auctions, .. }
             | Convention::Forced { auctions, .. }
             | Convention::Contract { auctions, .. }
+            | Convention::Explore { auctions, .. }
             | Convention::Judged { auctions, .. } => *auctions = Auctions::of(pattern.clone()),
             _ => unreachable!(),
         }

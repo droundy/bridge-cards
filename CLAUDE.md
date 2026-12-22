@@ -147,7 +147,7 @@ Cameras need https or `localhost`.
 A convention set is a table (`Convention::Ordered`) of entries, each with its `Auctions`.
 An entry holds min/max `HandValuation` bounds (`Simple`), or several `Fit`s whose bounds can carry `ShapeRule`s such as "spades at least as long as hearts" or balanced (`Rule`), plus a `Forcing` level that only says what the bid means.
 The table's order is the robot's preference: `ConventionalBid` bids the first entry that matches a legal bid and fits the hand.
-Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Forced`, `Contract` and `Judged` entries are defaults, used only when no other entry matches.
+Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Forced`, `Contract`, `Explore` and `Judged` entries are defaults, used only when no other entry matches.
 Natural bids and slams are the judgement's.
 The judgement weighs the bids after our side's redouble too, and the table's own entries decide the redouble, the pass that defends and the penalty doubles of the escape.
 `Convention::sheets()` builds the house convention set.
@@ -155,7 +155,7 @@ It is long and generated programmatically, and was written for the most forcing 
 It has no fallbacks (no two of its entries describe the same bid, which `sheets_entries_do_not_overlap` checks), so in that order it bids as it did before tables were read in order.
 `Convention::sayc()` and `Convention::two_over_one()` (`robot/src/ai/sayc.rs`) are separate sets built by one function and written in preference order, following the ACBL SAYC booklet.
 They have their own notrump structure, and share the strong 2C, preempt, splinter and judgement blocks with `sheets()` through the `add_*` helpers in `ai.rs`, each sorted the Sheets way.
-Their natural games and slams, when the opponents have only passed, come from the contract rules (`robot/src/ai/rules.rs`) through one `Convention::Contract` entry, which comes after the entries that describe a hand and before those that explore, such as new suits over a major.
+Their natural games and slams, when the opponents have only passed, come from the contract rules (`robot/src/ai/rules.rs`) through one `Convention::Contract` entry, which comes after the entries that describe a hand and before those that explore. In a game force with no eight-card fit known, the `Convention::Explore` entry after it (`robot/src/ai/explore.rs`) bids the cheapest natural bid that is true of the hand, so that skipping a bid denies it: a raise that makes eight trumps, a suit one longer than shown, or a new suit of four, below 3NT except a raise. Then come the table's other exploring entries, such as new suits over a major.
 Game takes 25 points (28 in a minor) and slams 33 and 37; a contract is bid when it makes opposite partner's promised minimum, invited when it makes opposite two more, and, with no bid left to invite with, bid when it makes opposite one more.
 Where the booklet is specific the table agrees with it, as in the single raise (6–10 dummy points) and the limit raise (10–11, 10–12 in 2/1), which comes first and so takes the 10; where it leaves a call to the player's judgement, the call is meant to be the judgement's.
 Raises count suit high card points in the raised suit (`HandValuation::shcp_in`, SHCP; `shcp2` is twice those of the longest suit, with the half kept).
