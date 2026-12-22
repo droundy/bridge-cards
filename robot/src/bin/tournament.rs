@@ -237,8 +237,9 @@ fn setup(options: &Options) {
     // A run that is replaced starts over: what the old one scored and recorded
     // must not pass for the new one's.
     for old in ["results.jsonl", "report.md", "technical.jsonl"] {
-        match std::fs::remove_file(dir.join(old)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => die(format!("{}: {e}", dir.join(old).display())),
+        let file = dir.join(old);
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => die(format!("{}: {e}", file.display())),
             _ => {}
         }
     }
@@ -586,7 +587,7 @@ type ByDeal<'a> = std::collections::BTreeMap<u64, Vec<&'a (u64, String)>>;
 /// still keeps a deal from counting as complete.
 fn complete_deals<'a>(runs: &[&Results], common: &[&'a (u64, String)]) -> (usize, ByDeal<'a>, usize) {
     let sides = runs.iter().flat_map(|imps| imps.keys().map(|key| &key.1)).collect::<std::collections::BTreeSet<_>>().len();
-    let mut by_seed = std::collections::BTreeMap::<u64, Vec<&(u64, String)>>::new();
+    let mut by_seed = ByDeal::new();
     for key in common { by_seed.entry(key.0).or_default().push(key); }
     let all = by_seed.len();
     by_seed.retain(|_, keys| keys.len() == sides);
