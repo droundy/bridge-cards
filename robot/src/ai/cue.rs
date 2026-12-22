@@ -851,6 +851,20 @@ mod tests {
             // Opener's minimum leaves no room to cue.
             let minimum = [Suit(1, Hearts), Pass, NT(2), Pass, Suit(4, Hearts), Pass];
             assert!(super::active(&table, &minimum).is_none());
+
+            // Passes before the opening still leave the whole exchange: three
+            // passes, the opening, the raise, the rebid and three cues.
+            for passes in 0..=3 {
+                let mut cued = vec![Pass; passes];
+                cued.extend([short.as_slice(), &[Suit(3, Spades), Pass, Suit(4, Clubs), Pass]].concat());
+                let exchange = super::active(&table, &cued).unwrap_or_else(|| panic!("{}: {cued:?}", system.name()));
+                assert!(table.refine2(Suit(4, Diamonds), &cued).unwrap().is_cue(), "{}: {cued:?}", system.name());
+                cued.extend([Suit(4, Diamonds), Pass]);
+                let all = super::active(&table, &cued).unwrap_or_else(|| panic!("{}: {cued:?}", system.name()));
+                assert_eq!(all.unshown().count(), 0, "{}: {cued:?}", system.name());
+                assert!(exchange.unshown().count() > 0);
+            }
         }
     }
 }
+
