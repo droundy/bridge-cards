@@ -578,17 +578,17 @@ fn read_results(dir: &Path) -> (String, Results) {
 }
 
 /// The common tables of each deal, by seed.
-type ByDeal<'a> = std::collections::BTreeMap<u64, Vec<&'a (u64, String)>>;
+type ByDeal = std::collections::BTreeMap<u64, Vec<(u64, String)>>;
 
 /// The number of sides that any run scored, the common tables grouped by deal
 /// for the deals of which every one of those sides is common, and how many
 /// deals were left out.  The sides come from every run's whole results, not
 /// from the common tables, so that a side that no table of the runs shares
 /// still keeps a deal from counting as complete.
-fn complete_deals<'a>(runs: &[&Results], common: &[&'a (u64, String)]) -> (usize, ByDeal<'a>, usize) {
+fn complete_deals(runs: &[&Results], common: &[&(u64, String)]) -> (usize, ByDeal, usize) {
     let sides = runs.iter().flat_map(|imps| imps.keys().map(|key| &key.1)).collect::<std::collections::BTreeSet<_>>().len();
     let mut by_seed = ByDeal::new();
-    for key in common { by_seed.entry(key.0).or_default().push(key); }
+    for key in common { by_seed.entry(key.0).or_default().push((*key).clone()); }
     let all = by_seed.len();
     by_seed.retain(|_, keys| keys.len() == sides);
     let skipped = all - by_seed.len();
@@ -628,14 +628,14 @@ fn compare(options: &Options) {
     }
     report += "\nTeam IMPs against the robots per deal (NS + EW; standard error):\n\n";
     for (label, results) in &runs {
-        let deal_scores: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| results[*key].1).sum()).collect();
+        let deal_scores: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| results[key].1).sum()).collect();
         let (mean, error) = mean_and_error(&deal_scores);
         report += &format!("- {label}: {mean:+.2} ({})\n", error_text(error));
     }
     report += "\nDifference of each pair on the same deals, after summing NS and EW:\n\n";
     for (i, (a, ia)) in runs.iter().enumerate() {
         for (b, ib) in &runs[i + 1..] {
-            let differences: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| ia[*key].1 - ib[*key].1).sum()).collect();
+            let differences: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| ia[key].1 - ib[key].1).sum()).collect();
             let (mean, error) = mean_and_error(&differences);
             // Runs that differ by nothing, or always by the same, have no error.
             let verdict = if error.is_nan() || mean.abs() <= 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
