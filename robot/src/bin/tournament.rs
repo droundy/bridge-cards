@@ -210,6 +210,7 @@ fn setup(options: &Options) {
     for sub in ["tables", "baseline", "prompts"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap_or_else(|e| die(e));
     }
+    let tournament = std::env::current_exe().unwrap_or_else(|e| die(e.to_string())).display().to_string();
     for (i, &seed) in seeds.iter().enumerate() {
         let name = board_name(i + 1);
         let seed_text = seed.to_string();
@@ -233,8 +234,8 @@ fn setup(options: &Options) {
             }
             for seat in seats {
                 let file = dir.join("prompts").join(format!("{name}-{side}-{seat}.txt"));
-                let tournament = std::env::current_exe().unwrap_or_else(|e| die(e.to_string())).display().to_string();
-                std::fs::write(&file, prompt(seat, side, &name, &dir, &tournament, &binary, &table, &advice)).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
+                let table = TableInfo { side, board: &name, run: &dir, tournament: &tournament, binary: &binary, table: &table, advice: &advice };
+                std::fs::write(&file, prompt(seat, &table)).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
             }
         }
     }
@@ -250,8 +251,20 @@ fn setup(options: &Options) {
     );
 }
 
+/// What a prompt says about the table it is for.
+struct TableInfo<'a> {
+    side: &'a str,
+    board: &'a str,
+    run: &'a Path,
+    tournament: &'a str,
+    binary: &'a str,
+    table: &'a str,
+    advice: &'a str,
+}
+
 /// The prompt for the player in `seat`, who has the seat opposite for a partner.
-fn prompt(seat: &str, side: &str, board: &str, dir: &Path, tournament: &str, binary: &str, table: &str, advice: &str) -> String {
+fn prompt(seat: &str, info: &TableInfo) -> String {
+    let TableInfo { side, board, run, tournament, binary, table, advice } = *info;
     let friend = partner(seat);
     let ours = seat == "north" || seat == "south";
     PROMPT
@@ -270,7 +283,7 @@ fn prompt(seat: &str, side: &str, board: &str, dir: &Path, tournament: &str, bin
         .replace("{BIN}", binary)
         .replace("{TOURNAMENT}", tournament)
         .replace("{TABLE}", table)
-        .replace("{RUN}", &dir.display().to_string())
+        .replace("{RUN}", &run.display().to_string())
         .replace("{BOARD}", board)
         .replace("{SIDE}", side)
         .replace("{seat}", seat)
@@ -435,7 +448,7 @@ fn score(options: &Options) {
     }
     let mut lines = String::new();
     let mut all: Vec<f64> = Vec::new();
-    let mut by_board = std::collections::BTreeMap::<usize, f64>::new();
+    let mut by_board = std::collections::BTreeMap::<usize, (f64, usize)>::new();
     let mut by_side = [(0, 0), (0, 0)];
     let mut costs = [0; 2];
     let mut report = format!("# {}\n\n", manifest.label);
@@ -454,7 +467,9 @@ fn score(options: &Options) {
         let (a, b) = (seen(&scored.table, north_south), seen(&scored.baseline, north_south));
         let imps = imps(a.score - b.score);
         all.push(f64::from(imps));
-        *by_board.entry(scored.board).or_default() += f64::from(imps);
+        let deal = by_board.entry(scored.board).or_default();
+        deal.0 += f64::from(imps);
+        deal.1 += 1;
         let slot = &mut by_side[usize::from(!north_south)];
         slot.0 += imps;
         slot.1 += 1;
@@ -469,14 +484,22 @@ fn score(options: &Options) {
         lines.push('\n');
     }
     let n = all.len() as f64;
-    let deal_scores: Vec<f64> = by_board.values().copied().collect();
+    // A deal counts for the team only when every side has finished it.
+    let deal_scores: Vec<f64> = by_board.values().filter(|(_, sides)| *sides == manifest.sides.len()).map(|(imps, _)| *imps).collect();
+    let skipped = by_board.len() - deal_scores.len();
+    if deal_scores.is_empty() {
+        die("no deal has every side finished");
+    }
     let (mean, error) = mean_and_error(&deal_scores);
     report += &format!(
         "\n**Total {:+} IMPs** for the team over {} deals ({} tables): {mean:+.2} a deal, standard error {error:.2}.\n\n",
-        all.iter().sum::<f64>() as i32,
+        deal_scores.iter().sum::<f64>() as i32,
         deal_scores.len(),
-        all.len()
+        deal_scores.len() * manifest.sides.len()
     );
+    if skipped > 0 {
+        report += &format!("{skipped} deals with a table unfinished are left out of that total and its average.\n\n");
+    }
     for (name, (imps, tables)) in ["North-South", "East-West"].iter().zip(by_side) {
         if tables > 0 {
             report += &format!("- {name}: {imps:+} IMPs over {tables} tables\n");
@@ -516,8 +539,11 @@ fn score(options: &Options) {
     print!("{report}");
 }
 
+/// The board name and IMPs of each scored table, by seed and side.
+type Results = std::collections::BTreeMap<(u64, String), (String, f64)>;
+
 /// The IMPs of each scored table of a run, by seed and side, and its label.
-fn read_results(dir: &Path) -> (String, std::collections::BTreeMap<(u64, String), (String, f64)>) {
+fn read_results(dir: &Path) -> (String, Results) {
     let file = dir.join("results.jsonl");
     let text = std::fs::read_to_string(&file).unwrap_or_else(|e| die(format!("{}: {e} (run score first)", file.display())));
     let mut label = String::new();
@@ -550,7 +576,18 @@ fn compare(options: &Options) {
     }
     let mut by_seed = std::collections::BTreeMap::<u64, Vec<&(u64, String)>>::new();
     for key in &common { by_seed.entry(key.0).or_default().push(key); }
-    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", by_seed.len(), common.len());
+    // A deal counts only when every side that any run played of it is in common.
+    let sides = common.iter().map(|key| &key.1).collect::<std::collections::BTreeSet<_>>().len();
+    let skipped = by_seed.len();
+    by_seed.retain(|_, keys| keys.len() == sides);
+    let skipped = skipped - by_seed.len();
+    if by_seed.is_empty() {
+        die("no deal has every side finished in every run");
+    }
+    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", by_seed.len(), by_seed.len() * sides);
+    if skipped > 0 {
+        report += &format!("{skipped} deals with a side unfinished in some run are left out.\n\n");
+    }
     report += "| seed | board | side |";
     for (label, _) in &runs {
         report += &format!(" {label} |");
@@ -558,7 +595,7 @@ fn compare(options: &Options) {
     report += "\n|---|---|---|";
     report += &"---|".repeat(runs.len());
     report += "\n";
-    for key in &common {
+    for key in common.iter().filter(|key| by_seed.contains_key(&key.0)) {
         report += &format!("| {} | {} | {} |", key.0, runs[0].1[*key].0, key.1);
         for (_, results) in &runs {
             report += &format!(" {:+} |", results[*key].1);
