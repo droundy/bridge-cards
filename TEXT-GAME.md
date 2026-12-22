@@ -37,6 +37,6 @@ When the hand is over, `Seed: N` names the seed: `--seed N` deals the same hands
 
 ## For experiments
 
-`new` takes `--advice full|short|none` (how much bidding advice the players see; `short` is its summary and suggested bid as text) and `--player SEAT=LABEL` (say `south=haiku-high`, to record who plays), and `text-game result t.json` prints a finished hand as JSON: the contract, scores and whether the robots had the play model.
+`new` takes `--advice full|short|none` (how much bidding advice the players see; `short` is its summary and suggested bid as text) and `--player SEAT=LABEL` (say `south=haiku-high`, to record who plays), and `text-game result t.json` prints a finished hand as JSON: the contract, scores and whether the robots had the play model (for a hand in progress, only `"over": false` and whose move it is).
 
 To compare players on fixed boards, see the `bridge-tournament` skill: `tournament setup` writes a prompt for each player, you start the players, and `tournament score` scores them in IMPs against the robots.

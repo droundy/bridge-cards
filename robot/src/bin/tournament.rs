@@ -46,6 +46,7 @@
 //! `~/bridge-tournaments`, where `setup` is meant to put them, so that every
 //! tool that runs one finds the others' results) and their progress.
 use serde::{Deserialize, Serialize};
+use robot::Seat;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -78,27 +79,36 @@ fn die(message: impl std::fmt::Display) -> ! {
 }
 
 /// The seats of a side, `ns` or `ew`.
-fn side_seats(side: &str) -> [&'static str; 2] {
+fn side_seats(side: &str) -> [Seat; 2] {
     match side {
-        "ns" => ["south", "north"],
-        "ew" => ["west", "east"],
+        "ns" => [Seat::South, Seat::North],
+        "ew" => [Seat::West, Seat::East],
         other => die(format!("no side {other}: ns or ew")),
-    }
-}
-
-/// The seat opposite `seat`.
-fn partner(seat: &str) -> &'static str {
-    match seat {
-        "north" => "south",
-        "south" => "north",
-        "east" => "west",
-        _ => "east",
     }
 }
 
 fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// `job` done to each of `items` on every core, the results in the order of
+/// `items`.
+fn in_parallel<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<R>>> = Mutex::new(items.iter().map(|_| None).collect());
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let k = next.fetch_add(1, Ordering::SeqCst);
+                let Some(item) = items.get(k) else { break };
+                let result = job(item);
+                results.lock().unwrap()[k] = Some(result);
+            });
+        }
+    });
+    results.into_inner().unwrap().into_iter().map(|r| r.expect("every item is done")).collect()
 }
 
 /// Runs `binary` with `args`, returning whether it succeeded and what it
@@ -171,6 +181,16 @@ fn board_name(index: usize) -> String {
     format!("b{index:03}")
 }
 
+/// The file of the table of board number `index` played by `side`.
+fn table_file(index: usize, side: &str) -> String {
+    format!("{}-{side}.json", board_name(index))
+}
+
+/// A flag's value, which the command needs.
+fn need<'a>(value: &'a Option<String>, flag: &str) -> &'a str {
+    value.as_deref().unwrap_or_else(|| die(format!("this command needs {flag}")))
+}
+
 fn read_manifest(dir: &Path) -> Manifest {
     try_read_manifest(dir).unwrap_or_else(|e| die(e))
 }
@@ -191,7 +211,7 @@ fn setup(options: &Options) {
     for side in &sides {
         side_seats(side);
     }
-    let label = options.label.clone().unwrap_or_else(|| die("--label says who the players are, such as haiku-high"));
+    let label = need(&options.label, "--label, who the players are (such as haiku-high)").to_string();
     let advice = options.advice.clone().unwrap_or_else(|| "full".to_string());
     let system = options.system.clone().unwrap_or_else(|| "sayc".to_string());
     let binary = options.binary.clone().map(PathBuf::from).unwrap_or_else(|| {
@@ -216,31 +236,36 @@ fn setup(options: &Options) {
         std::fs::create_dir_all(dir.join(sub)).unwrap_or_else(|e| die(e));
     }
     let tournament = std::env::current_exe().unwrap_or_else(|e| die(e.to_string())).display().to_string();
-    for (i, &seed) in seeds.iter().enumerate() {
+    // Every table of the run, the robots' baseline of each board and a table
+    // for each side, made in parallel.
+    let mut made: Vec<Vec<String>> = Vec::new();
+    for (i, seed) in seeds.iter().enumerate() {
         let name = board_name(i + 1);
-        let seed_text = seed.to_string();
         let baseline = dir.join("baseline").join(format!("{name}.json")).display().to_string();
-        let (ok, out) = run(&binary, &["new", &baseline, "--seed", &seed_text, "--system", &system, "--humans", "none", "--force"]);
+        made.push(["new", &baseline, "--seed", &seed.to_string(), "--system", &system, "--humans", "none", "--force"].map(String::from).to_vec());
+        for side in &sides {
+            let table = dir.join("tables").join(table_file(i + 1, side)).display().to_string();
+            let mut args = ["new", &table, "--seed", &seed.to_string(), "--system", &system, "--humans", side, "--advice", &advice].map(String::from).to_vec();
+            for seat in side_seats(side) {
+                args.extend(["--player".to_string(), format!("{}={label}", seat.long_name())]);
+            }
+            args.push("--force".to_string());
+            made.push(args);
+        }
+    }
+    for (ok, out) in in_parallel(&made, |args| run(&binary, &args.iter().map(String::as_str).collect::<Vec<_>>())) {
         if !ok {
             die(format!("text-game new failed: {out}"));
         }
+    }
+    for i in 1..=seeds.len() {
+        let name = board_name(i);
         for side in &sides {
-            let seats = side_seats(side);
-            let table = dir.join("tables").join(format!("{name}-{side}.json")).display().to_string();
-            let players: Vec<String> = seats.iter().map(|seat| format!("{seat}={label}")).collect();
-            let mut args = vec!["new", &table, "--seed", &seed_text, "--system", &system, "--humans", side, "--advice", &advice];
-            for player in &players {
-                args.extend(["--player", player]);
-            }
-            args.push("--force");
-            let (ok, out) = run(&binary, &args);
-            if !ok {
-                die(format!("text-game new failed: {out}"));
-            }
-            for seat in seats {
-                let file = dir.join("prompts").join(format!("{name}-{side}-{seat}.txt"));
-                let table = TableInfo { side, board: &name, run: &dir, tournament: &tournament, binary: &binary, table: &table, advice: &advice };
-                std::fs::write(&file, prompt(seat, &table)).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
+            let table = dir.join("tables").join(table_file(i, side)).display().to_string();
+            let info = TableInfo { side, board: &name, run: &dir, tournament: &tournament, binary: &binary, table: &table, advice: &advice };
+            for seat in side_seats(side) {
+                let file = dir.join("prompts").join(format!("{name}-{side}-{}.txt", seat.long_name()));
+                std::fs::write(&file, prompt(seat, &info)).unwrap_or_else(|e| die(format!("{}: {e}", file.display())));
             }
         }
     }
@@ -268,14 +293,13 @@ struct TableInfo<'a> {
 }
 
 /// The prompt for the player in `seat`, who has the seat opposite for a partner.
-fn prompt(seat: &str, info: &TableInfo) -> String {
+fn prompt(seat: Seat, info: &TableInfo) -> String {
     let TableInfo { side, board, run, tournament, binary, table, advice } = *info;
-    let friend = partner(seat);
-    let ours = seat == "north" || seat == "south";
+    let friend = (seat + 2).long_name();
     PROMPT
-        .replace("{SEAT}", &seat.to_uppercase())
+        .replace("{SEAT}", &seat.long_name().to_uppercase())
         .replace("{PARTNER}", &format!(", partner of {} (a second agent)", friend.to_uppercase()))
-        .replace("{OPPONENTS}", if ours { "robots East and West" } else { "robots North and South" })
+        .replace("{OPPONENTS}", if seat.is_north_south() { "robots East and West" } else { "robots North and South" })
         .replace(
             "{ADVICE}",
             match advice {
@@ -291,53 +315,29 @@ fn prompt(seat: &str, info: &TableInfo) -> String {
         .replace("{RUN}", &run.display().to_string())
         .replace("{BOARD}", board)
         .replace("{SIDE}", side)
-        .replace("{seat}", seat)
-}
-
-/// How far the hand at `table` has got.
-enum State {
-    Over,
-    /// The seat, in lower case, that has to move.
-    ToMove(String),
-    Unknown,
-}
-
-fn state(binary: &str, table: &Path) -> State {
-    let (ok, out) = run(binary, &["show", &table.display().to_string()]);
-    if !ok {
-        return State::Unknown;
-    }
-    if out.contains("Status: The hand is over.") {
-        return State::Over;
-    }
-    // "Status: Waiting for N (north)."
-    match out.split("Waiting for ").nth(1).and_then(|rest| rest.split('(').nth(1)).and_then(|rest| rest.split(')').next()) {
-        Some(seat) => State::ToMove(seat.to_string()),
-        None => State::Unknown,
-    }
+        .replace("{seat}", seat.long_name())
 }
 
 /// The names of the tables of the run, board by board and side by side.
-fn tables(manifest: &Manifest) -> Vec<(usize, String, String)> {
-    (1..=manifest.boards.len())
-        .flat_map(|i| manifest.sides.iter().map(move |side| (i, side.clone(), format!("{}-{side}.json", board_name(i)))))
-        .collect()
+fn tables(manifest: &Manifest) -> Vec<(usize, String)> {
+    (1..=manifest.boards.len()).flat_map(|i| manifest.sides.iter().map(move |side| (i, side.clone()))).collect()
 }
 
 fn status(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
     let tables = tables(&manifest);
+    let results = in_parallel(&tables, |(board, side)| result(&manifest.binary, &dir.join("tables").join(table_file(*board, side))));
     let mut waiting = Vec::new();
-    for (board, side, file) in &tables {
-        match state(&manifest.binary, &dir.join("tables").join(file)) {
-            State::Over => {}
-            State::ToMove(seat) => waiting.push(format!(
-                "{}-{side}: {seat} to move; to restart that player, use prompts/{}-{side}-{seat}.txt",
-                board_name(*board),
-                board_name(*board)
-            )),
-            State::Unknown => waiting.push(format!("{}-{side}: unreadable", board_name(*board))),
+    for ((board, side), result) in tables.iter().zip(results) {
+        let name = board_name(*board);
+        match result {
+            Some(result) if result["over"] == true => {}
+            Some(result) => {
+                let seat = result["to_move"].as_str().unwrap_or("?");
+                waiting.push(format!("{name}-{side}: {seat} to move; to restart that player, use prompts/{name}-{side}-{seat}.txt"));
+            }
+            None => waiting.push(format!("{name}-{side}: unreadable")),
         }
     }
     println!("{} of {} tables finished", tables.len() - waiting.len(), tables.len());
@@ -346,7 +346,8 @@ fn status(options: &Options) {
     }
 }
 
-/// `text-game result` of a table, or `None` if it is not over.
+/// `text-game result` of a table: the result of a finished hand or, with
+/// `"over": false`, whose move it is; `None` if the table cannot be read.
 fn result(binary: &str, table: &Path) -> Option<Value> {
     let (ok, out) = run(binary, &["result", &table.display().to_string()]);
     if ok { serde_json::from_str(&out).ok() } else { None }
@@ -360,19 +361,18 @@ struct Seen {
 }
 
 fn seen(result: &Value, north_south: bool) -> Seen {
-    let sign = if north_south { 1 } else { -1 };
-    let number = |key: &str| result[key].as_i64().unwrap_or(0) as i32 * sign;
+    let score = result["ns_score"].as_i64().unwrap_or(0) as i32 * if north_south { 1 } else { -1 };
     let contract = match result["contract"].as_object() {
         Some(c) => format!(
             "{} {} {}t {:+}",
             c["bid"].as_str().unwrap_or("?"),
             c["declarer"].as_str().unwrap_or("?"),
             c["tricks"],
-            number("ns_score")
+            score
         ),
         None => "passed out".to_string(),
     };
-    Seen { score: number("ns_score"), contract }
+    Seen { score, contract }
 }
 
 /// A finished table, scored against the robots' baseline on its board.
@@ -399,17 +399,23 @@ fn mean_and_error(values: &[f64]) -> (f64, f64) {
 fn event(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
-    let board = options.board.as_deref().unwrap_or_else(|| die("event needs --board"));
+    let board = need(&options.board, "--board");
     let index: usize = board.strip_prefix('b').and_then(|n| n.parse().ok()).unwrap_or_else(|| die("--board must be a board name such as b001"));
     if index == 0 || index > manifest.boards.len() || board != board_name(index) {
         die(format!("unknown board {board}"));
     }
-    let side = options.side.as_deref().unwrap_or_else(|| die("event needs --side"));
-    if !manifest.sides.iter().any(|s| s == side) { die(format!("side {side} is not in this run")); }
-    let seat = options.seat.as_deref().unwrap_or_else(|| die("event needs --seat"));
-    if !side_seats(side).contains(&seat) { die(format!("seat {seat} is not on side {side}")); }
-    let kind = options.kind.as_deref().unwrap_or_else(|| die("event needs --kind"));
-    if !["start", "timeout", "command-error"].contains(&kind) { die(format!("unknown event kind {kind}")); }
+    let side = need(&options.side, "--side");
+    if !manifest.sides.iter().any(|s| s == side) {
+        die(format!("side {side} is not in this run"));
+    }
+    let seat = need(&options.seat, "--seat");
+    if !side_seats(side).iter().any(|s| s.long_name() == seat) {
+        die(format!("seat {seat} is not on side {side}"));
+    }
+    let kind = need(&options.kind, "--kind");
+    if !["start", "timeout", "command-error"].contains(&kind) {
+        die(format!("unknown event kind {kind}"));
+    }
     let row = json!({
         "board": board, "side": side, "seat": seat, "kind": kind,
         "detail": options.detail.as_deref().unwrap_or(""),
@@ -428,31 +434,16 @@ fn score(options: &Options) {
     // share, read in parallel.
     let files: Vec<PathBuf> = tables
         .iter()
-        .map(|(_, _, file)| dir.join("tables").join(file))
+        .map(|(board, side)| dir.join("tables").join(table_file(*board, side)))
         .chain((1..=manifest.boards.len()).map(|board| dir.join("baseline").join(format!("{}.json", board_name(board)))))
         .collect();
-    let next = AtomicUsize::new(0);
-    let results: Mutex<Vec<Option<Value>>> = Mutex::new(vec![None; files.len()]);
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(files.len());
-    std::thread::scope(|scope| {
-        for _ in 0..workers {
-            scope.spawn(|| loop {
-                let k = next.fetch_add(1, Ordering::SeqCst);
-                let Some(file) = files.get(k) else { break };
-                let value = result(&manifest.binary, file);
-                results.lock().unwrap()[k] = value;
-            });
-        }
-    });
-    let mut results = results.into_inner().unwrap();
+    let mut results: Vec<Option<Value>> = in_parallel(&files, |file| result(&manifest.binary, file).filter(|r| r["over"] == true));
     let baselines = results.split_off(tables.len());
-    let found: Vec<(usize, Scored)> = tables
+    let found: Vec<Scored> = tables
         .iter()
         .zip(results)
-        .enumerate()
-        .filter_map(|(k, ((board, side, _), table))| {
-            let baseline = baselines[board - 1].clone()?;
-            Some((k, Scored { board: *board, side: side.clone(), table: table?, baseline }))
+        .filter_map(|((board, side), table)| {
+            Some(Scored { board: *board, side: side.clone(), table: table?, baseline: baselines[board - 1].clone()? })
         })
         .collect();
     if found.is_empty() {
@@ -472,7 +463,7 @@ fn score(options: &Options) {
         manifest.commit.as_ref().map_or(String::new(), |c| format!(", commit {c}")),
     );
     report += "| board | side | players | robots | IMPs |\n|---|---|---|---|---|\n";
-    for (_, scored) in &found {
+    for scored in &found {
         let north_south = scored.side == "ns";
         let (a, b) = (seen(&scored.table, north_south), seen(&scored.baseline, north_south));
         let imps = robot::knowledge::imps(a.score - b.score);
@@ -515,13 +506,12 @@ fn score(options: &Options) {
     let technical = dir.join("technical.jsonl");
     if technical.exists() {
         let text = std::fs::read_to_string(&technical).unwrap_or_else(|e| die(e));
-        let mut counts = [0usize; 3];
+        let (mut timeouts, mut errors) = (0, 0);
         let mut starts = std::collections::BTreeMap::<(String, String, String), usize>::new();
         for line in text.lines() {
             let row: Value = serde_json::from_str(line).unwrap_or_else(|e| die(format!("{}: {e}", technical.display())));
             match row["kind"].as_str().unwrap_or("") {
                 "start" => {
-                    counts[0] += 1;
                     let key = (
                         row["board"].as_str().unwrap_or("").to_string(),
                         row["side"].as_str().unwrap_or("").to_string(),
@@ -529,13 +519,14 @@ fn score(options: &Options) {
                     );
                     *starts.entry(key).or_default() += 1;
                 }
-                "timeout" => counts[1] += 1,
-                "command-error" => counts[2] += 1,
+                "timeout" => timeouts += 1,
+                "command-error" => errors += 1,
                 _ => {}
             }
         }
-        let restarts: usize = starts.values().map(|n| n.saturating_sub(1)).sum();
-        report += &format!("\nTechnical events recorded: {} player starts ({} restarts of an already-started seat), {} timed-out waits, and {} failed commands.\n", counts[0], restarts, counts[1], counts[2]);
+        let launches: usize = starts.values().sum();
+        let restarts = launches - starts.len();
+        report += &format!("\nTechnical events recorded: {launches} player starts ({restarts} restarts of an already-started seat), {timeouts} timed-out waits, and {errors} failed commands.\n");
     } else {
         report += "\nTechnical events were not recorded for this run.\n";
     }
@@ -663,9 +654,12 @@ fn list(options: &Options) {
     }
 }
 
+/// The commands, for a message that names them.
+const COMMANDS: &str = "setup, status, event, score, compare or list";
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    let command = args.next().unwrap_or_else(|| die("setup, status, score, compare or list"));
+    let command = args.next().unwrap_or_else(|| die(COMMANDS));
     let options = Options::parse(args);
     match command.as_str() {
         "setup" => setup(&options),
@@ -674,6 +668,6 @@ fn main() {
         "event" => event(&options),
         "compare" => compare(&options),
         "list" => list(&options),
-        other => die(format!("no command {other}: setup, status, event, score, compare or list")),
+        other => die(format!("no command {other}: {COMMANDS}")),
     }
 }

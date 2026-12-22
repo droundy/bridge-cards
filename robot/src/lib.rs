@@ -1,6 +1,6 @@
 #[cfg(any(test, feature = "benchmarks"))]
 pub use ai::{EnsemblePlay, PlayAI, PlayoutPlay};
-pub use ai::{choose_play, has_play_model, BiddingSystem, Booklet, BridgeAi, Convention};
+pub use ai::{choose_play, has_play_model, legal_bids, BiddingSystem, Booklet, BridgeAi, Convention};
 use bridge_deck::{Card, Cards};
 use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
@@ -794,6 +794,17 @@ impl<C> GameState<C> {
         })
     }
 
+    /// The contract that the auction ended in and the tricks its declarer's
+    /// side has taken, or `None` before the auction ends or when it was
+    /// passed out.
+    pub fn contract(&self) -> Option<Contract> {
+        let declarer = self.find_declarer()?;
+        let last = self.bids.iter().rposition(|b| b.is_contract())?;
+        let after = &self.bids[last..];
+        let doubling = [Bid::Redouble, Bid::Double].into_iter().find(|call| after.contains(call));
+        Some(Contract { bid: self.bids[last], doubling, declarer, tricks: self.declarer_tricks()? })
+    }
+
     /// Play `card` from the hand whose turn it is.  The caller checks that
     /// the play is legal.
     pub fn play(&mut self, card: Card) {
@@ -943,6 +954,42 @@ impl Seat {
     pub fn long_name(self) -> &'static str {
         const NAMES: Seated<&'static str> = Seated::new(["south", "west", "north", "east"]);
         NAMES[self]
+    }
+}
+
+/// The contract that an auction ends in ([`GameState::contract`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contract {
+    /// The last bid of the auction.
+    pub bid: Bid,
+    /// `Bid::Double` or `Bid::Redouble` if it was left doubled or redoubled.
+    pub doubling: Option<Bid>,
+    /// The seat that plays it.
+    pub declarer: Seat,
+    /// The tricks that the declarer's side took.
+    pub tricks: usize,
+}
+
+impl Contract {
+    /// The score of the side of `seat`, not vulnerable, as the game has no
+    /// vulnerability.
+    pub fn score_for(self, seat: Seat) -> i32 {
+        let (level, strain) = match self.bid {
+            Bid::Suit(level, suit) => (level, Some(suit)),
+            Bid::NT(level) => (level, None),
+            _ => return 0,
+        };
+        let times = match self.doubling {
+            Some(Bid::Redouble) => 4,
+            Some(_) => 2,
+            None => 1,
+        };
+        let declarers = knowledge::score_times(level, strain, times, self.tricks);
+        if seat.is_north_south() == self.declarer.is_north_south() {
+            declarers
+        } else {
+            -declarers
+        }
     }
 }
 

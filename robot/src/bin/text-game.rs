@@ -40,10 +40,9 @@
 //! advice is shown, `--player SEAT=LABEL` names who plays a seat in the table
 //! file, and `result` prints a finished hand as JSON: the contract and the
 //! scores.
-use bridge_deck::{Card, Cards, Suit};
+use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
-use robot::knowledge::score_times;
-use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, GameState, PlayerName, Seat};
+use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, PlayerName, Seat};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
@@ -86,13 +85,6 @@ fn bid_text(bid: Bid) -> String {
 /// A card as it is typed: rank then suit, as in `AS`, `TH`, `4C`.
 fn card_text(card: Card) -> String {
     format!("{}{}", card.rankchar(), card.suit().latin())
-}
-
-/// The cards, highest suit and rank first.
-fn sorted(cards: Cards) -> Vec<Card> {
-    let mut cards: Vec<Card> = cards.collect();
-    cards.sort_by_key(|card| std::cmp::Reverse((card.suit(), card.rank())));
-    cards
 }
 
 fn parse_suit(c: char) -> Option<Suit> {
@@ -178,16 +170,6 @@ fn seat_label(seat: Seat) -> String {
 
 /// The order that the page lays the hands out in.
 const DISPLAY_ORDER: [Seat; 4] = [Seat::North, Seat::West, Seat::East, Seat::South];
-
-/// Every call, from pass up to 7NT.
-fn all_calls() -> Vec<Bid> {
-    let mut calls = vec![Bid::Pass, Bid::Double, Bid::Redouble];
-    for level in 1..=7 {
-        calls.extend(Suit::ALL.iter().map(|&suit| Bid::Suit(level, suit)));
-        calls.push(Bid::NT(level));
-    }
-    calls
-}
 
 /// How much of the bidding advice a player is shown, which is a setting of
 /// an experiment as much as of the display: a player who follows the advice
@@ -325,7 +307,7 @@ impl Session {
         } else {
             let card = parse_card(text).ok_or("Not a card: try AS, TH, 10H, 4C")?;
             let playing = self.game.hand_playing().unwrap();
-            if self.game.playable_cards(playing, me).playable.contains(card) {
+            if self.game.could_be_played().contains(card) {
                 Ok(Action::Play(playing, card))
             } else {
                 Err(format!("{} cannot be played now", card_text(card)))
@@ -392,6 +374,15 @@ impl Session {
         }
     }
 
+    /// What anyone may see: the result of a finished hand, and whose move
+    /// it is.
+    fn show_anyone(&self) {
+        if self.actor().is_none() {
+            self.show_over();
+        }
+        println!("Status: {}", self.whose_move());
+    }
+
     /// Everything that `me` is to see now, and whose move it is.
     fn show(&self, me: Seat) {
         if self.game.hand_done {
@@ -435,11 +426,7 @@ fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
             println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text)).trim_start_matches("Bidding advice "));
         }
     }
-    let legal: Vec<String> = all_calls()
-        .into_iter()
-        .filter(|&bid| game.bid_is_legal(me, bid))
-        .map(bid_text)
-        .collect();
+    let legal: Vec<String> = robot::legal_bids(&game.bids).into_iter().map(bid_text).collect();
     println!("Legal calls: {}", legal.join(" "));
 }
 
@@ -462,17 +449,20 @@ fn show_play(game: &GameState<()>, me: Seat) {
     show_history(game);
     let current = game.current_trick();
     match game.lead {
-        Some(lead) if !current.is_empty() => {
-            let cards: Vec<String> = current.iter().enumerate().map(|(i, &card)| format!("{} {}", (lead + i).name(), card_text(card))).collect();
-            println!("This trick: {}", cards.join(", "));
-        }
+        Some(lead) if !current.is_empty() => println!("This trick: {}", trick_text(lead, current)),
         Some(lead) => println!("This trick: {} leads", lead.name()),
         None => {}
     }
     if let Some(playing) = game.hand_playing().filter(|_| game.turn() == Some(me)) {
-        let legal: Vec<String> = sorted(game.could_be_played()).into_iter().map(card_text).collect();
+        let legal: Vec<String> = game.could_be_played().rev().map(card_text).collect();
         println!("Legal cards from {}'s hand: {}", playing.name(), legal.join(" "));
     }
+}
+
+/// The cards of a trick from `leader` on, as in `N QD, E 2D, S 4D`.
+fn trick_text(leader: Seat, cards: &[Card]) -> String {
+    let cards: Vec<String> = cards.iter().enumerate().map(|(i, &card)| format!("{} {}", (leader + i).name(), card_text(card))).collect();
+    cards.join(", ")
 }
 
 /// The tricks played so far, one to a line: the cards from the leader on, and
@@ -480,62 +470,13 @@ fn show_play(game: &GameState<()>, me: Seat) {
 fn show_history(game: &GameState<()>) {
     for (i, (leader, cards)) in game.tricks.iter().enumerate() {
         let winner = *leader + bridge_solver::winner_so_far(cards, game.trump());
-        let cards: Vec<String> = cards
-            .iter()
-            .enumerate()
-            .map(|(j, &card)| format!("{} {}", (*leader + j).name(), card_text(card)))
-            .collect();
-        println!("Trick {}: {}; {} won", i + 1, cards.join(", "), winner.name());
+        println!("Trick {}: {}; {} won", i + 1, trick_text(*leader, cards), winner.name());
     }
 }
 
-/// The contract of a finished hand and how it was played.
-struct Played {
-    bid: Bid,
-    /// 1, 2 when doubled or 4 when redoubled.
-    times: i32,
-    level: usize,
-    strain: Option<Suit>,
-    declarer: Seat,
-    tricks: usize,
-}
-
-impl Played {
-    /// What the declaring side scores, not vulnerable, with `tricks`.
-    fn declarer_score(&self, tricks: usize) -> i32 {
-        score_times(self.level, self.strain, self.times, tricks)
-    }
-
-    /// [`Played::declarer_score`] for North-South.
-    fn ns_score(&self, tricks: usize) -> i32 {
-        let score = self.declarer_score(tricks);
-        if self.declarer.is_north_south() { score } else { -score }
-    }
-
-    /// `X` or `XX` when the contract was doubled or redoubled.
-    fn doubling(&self) -> &'static str {
-        ["", "X", "", "XX"][self.times as usize - 1]
-    }
-}
-
-/// The contract that the auction ended in and what it took, or `None` when
-/// the hand was passed out or is not over.
-fn played(game: &GameState<()>) -> Option<Played> {
-    let last = game.bids.iter().rposition(|b| b.is_contract())?;
-    let after = &game.bids[last..];
-    let times = if after.contains(&Bid::Redouble) {
-        4
-    } else if after.contains(&Bid::Double) {
-        2
-    } else {
-        1
-    };
-    let (level, strain) = match game.bids[last] {
-        Bid::Suit(level, suit) => (level, Some(suit)),
-        Bid::NT(level) => (level, None),
-        _ => unreachable!(),
-    };
-    Some(Played { bid: game.bids[last], times, level, strain, declarer: game.find_declarer()?, tricks: game.declarer_tricks()? })
+/// A contract as `4H`, `4HX` or `4HXX`.
+fn contract_text(contract: Contract) -> String {
+    bid_text(contract.bid) + &contract.doubling.map_or(String::new(), bid_text)
 }
 
 /// The result of a finished hand: every hand as dealt, the contract and the
@@ -545,15 +486,14 @@ fn show_result(game: &GameState<()>) {
     for seat in DISPLAY_ORDER {
         println!("{} dealt: {}", seat.name(), datagen::hand_text(game.original_hands[seat]));
     }
-    match played(game) {
-        Some(played) => println!(
-            "Result: {}{} by {} took {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
-            bid_text(played.bid),
-            played.doubling(),
-            played.declarer.name(),
-            played.tricks,
-            played.ns_score(played.tricks),
-            -played.ns_score(played.tricks)
+    match game.contract() {
+        Some(contract) => println!(
+            "Result: {} by {} took {} tricks. Score for North-South {}, East-West {} (not vulnerable).",
+            contract_text(contract),
+            contract.declarer.name(),
+            contract.tricks,
+            contract.score_for(Seat::North),
+            contract.score_for(Seat::East)
         ),
         None => println!("Result: passed out."),
     }
@@ -595,14 +535,14 @@ fn play_hand(table: Table) -> bool {
 
 /// Reports a mistake of the command line or of the table and ends the
 /// program, with the message where a reader of the output sees it.
-fn die(message: impl std::fmt::Display, code: i32) -> ! {
+fn die(message: impl std::fmt::Display) -> ! {
     println!("Error: {message}");
-    std::process::exit(code)
+    std::process::exit(1)
 }
 
 fn load(file: &str) -> Session {
-    let text = std::fs::read_to_string(file).unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
-    let table = serde_json::from_str(&text).unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
+    let text = std::fs::read_to_string(file).unwrap_or_else(|e| die(format!("{file}: {e}")));
+    let table = serde_json::from_str(&text).unwrap_or_else(|e| die(format!("{file}: {e}")));
     Session::new(table)
 }
 
@@ -613,19 +553,19 @@ fn save(file: &str, table: &Table) {
     let text = serde_json::to_string_pretty(table).unwrap();
     std::fs::write(&temporary, text)
         .and_then(|()| std::fs::rename(&temporary, file))
-        .unwrap_or_else(|e| die(format!("{file}: {e}"), 1));
+        .unwrap_or_else(|e| die(format!("{file}: {e}")));
 }
 
 /// The number that a flag is given.
 fn number(flag: &str, text: String) -> u64 {
-    text.parse().unwrap_or_else(|_| die(format!("{flag} is a whole number, not {text}"), 1))
+    text.parse().unwrap_or_else(|_| die(format!("{flag} is a whole number, not {text}")))
 }
 
 /// Holds the table's lock until dropped, so that one command at a time
 /// changes it.
 fn lock(file: &str) -> std::fs::File {
-    let lock = std::fs::File::create(format!("{file}.lock")).unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
-    lock.lock().unwrap_or_else(|e| die(format!("{file}.lock: {e}"), 1));
+    let lock = std::fs::File::create(format!("{file}.lock")).unwrap_or_else(|e| die(format!("{file}.lock: {e}")));
+    lock.lock().unwrap_or_else(|e| die(format!("{file}.lock: {e}")));
     lock
 }
 
@@ -651,7 +591,7 @@ impl Options {
         let mut args = args;
         let mut options = Options::default();
         while let Some(arg) = args.next() {
-            let mut value = || args.next().unwrap_or_else(|| die(format!("{arg} needs a value"), 1));
+            let mut value = || args.next().unwrap_or_else(|| die(format!("{arg} needs a value")));
             match arg.as_str() {
                 "--seed" => options.seed = Some(number(&arg, value())),
                 "--hands" => options.hands = Some(number(&arg, value())),
@@ -659,36 +599,36 @@ impl Options {
                 "--after" => options.after = Some(number(&arg, value()) as usize),
                 "--seat" => {
                     let wanted = value();
-                    options.seat = Some(parse_seat(&wanted).unwrap_or_else(|| die(format!("no seat {wanted}"), 1)));
+                    options.seat = Some(parse_seat(&wanted).unwrap_or_else(|| die(format!("no seat {wanted}"))));
                 }
                 "--humans" => {
                     let wanted = value();
-                    options.humans = Some(parse_seats(&wanted).unwrap_or_else(|| die(format!("no seats {wanted}"), 1)));
+                    options.humans = Some(parse_seats(&wanted).unwrap_or_else(|| die(format!("no seats {wanted}"))));
                 }
                 "--system" => {
                     let wanted = value();
                     options.system = BiddingSystem::ALL
                         .into_iter()
                         .find(|s| s.slug() == wanted || s.name().eq_ignore_ascii_case(&wanted))
-                        .unwrap_or_else(|| die(format!("unknown system {wanted}"), 1));
+                        .unwrap_or_else(|| die(format!("unknown system {wanted}")));
                 }
                 "--advice" => {
                     options.advice = Some(match value().as_str() {
                         "full" => Advice::Full,
                         "short" => Advice::Short,
                         "none" => Advice::None,
-                        other => die(format!("--advice is full, short or none, not {other}"), 1),
+                        other => die(format!("--advice is full, short or none, not {other}")),
                     });
                 }
                 "--player" => {
                     let wanted = value();
-                    let (seat, label) = wanted.split_once('=').unwrap_or_else(|| die("--player is SEAT=LABEL", 1));
-                    let seat = parse_seat(seat).unwrap_or_else(|| die(format!("no seat {seat}"), 1));
+                    let (seat, label) = wanted.split_once('=').unwrap_or_else(|| die("--player is SEAT=LABEL"));
+                    let seat = parse_seat(seat).unwrap_or_else(|| die(format!("no seat {seat}")));
                     options.players.push((seat, label.to_string()));
                 }
                 "--wait" => options.wait = true,
                 "--force" => options.force = true,
-                flag if flag.starts_with("--") => die(format!("unknown flag {flag}"), 1),
+                flag if flag.starts_with("--") => die(format!("unknown flag {flag}")),
                 _ => options.words.push(arg),
             }
         }
@@ -716,14 +656,14 @@ impl Options {
 
     /// The table file, the first word.
     fn file(&self) -> &str {
-        self.words.first().map_or_else(|| die("which table file?", 1), String::as_str)
+        self.words.first().map_or_else(|| die("which table file?"), String::as_str)
     }
 
     /// The seat of `--seat`, which must be one of the table's people.
     fn seat_of(&self, session: &Session) -> Seat {
-        let me = self.seat.unwrap_or_else(|| die("--seat is needed", 1));
+        let me = self.seat.unwrap_or_else(|| die("--seat is needed"));
         if !session.table.humans.contains(&me) {
-            die(format!("{} is a robot's seat", seat_label(me)), 1);
+            die(format!("{} is a robot's seat", seat_label(me)));
         }
         me
     }
@@ -734,17 +674,14 @@ fn new_table(options: &Options) {
     let file = options.file();
     let _lock = lock(file);
     if std::path::Path::new(file).exists() && !options.force {
-        die(format!("{file} exists (--force replaces it)"), 1);
+        die(format!("{file} exists (--force replaces it)"));
     }
     let humans = options.humans.clone().unwrap_or_else(|| parse_seats("ns").unwrap());
     let mut session = Session::new(options.table(options.seed(), humans));
     session.header(true);
     session.advance();
     save(file, &session.table);
-    if session.actor().is_none() {
-        session.show_over();
-    }
-    println!("Status: {}", session.whose_move());
+    session.show_anyone();
 }
 
 /// `text-game show`: what a seat sees, after waiting for its move if asked.
@@ -758,10 +695,7 @@ fn show_table(options: &Options) {
             // Whoever has no seat sees only whose move it is, and the result
             // of a finished hand.
             session.header(false);
-            if session.actor().is_none() {
-                session.show_over();
-            }
-            return println!("Status: {}", session.whose_move());
+            return session.show_anyone();
         }
         let me = options.seat_of(&session);
         // The dummy waits for nothing: its partner plays its cards.
@@ -786,10 +720,10 @@ fn act(options: &Options) {
     // A retry of a move that was made, whose output was lost, must not make
     // the next one.
     if let Some(after) = options.after.filter(|&after| after != session.table.moves.len()) {
-        die(format!("The table is not after {after} moves any more. {}", session.status(me)), 1);
+        die(format!("The table is not after {after} moves any more. {}", session.status(me)));
     }
     let text = options.words[1..].join(" ");
-    let action = session.parse_action(me, &text).unwrap_or_else(|e| die(e, 1));
+    let action = session.parse_action(me, &text).unwrap_or_else(|e| die(e));
     session.header(false);
     session.record(&action);
     session.advance();
@@ -799,32 +733,35 @@ fn act(options: &Options) {
 }
 
 /// `text-game result`: the facts of a finished hand as JSON: who played it,
-/// the auction, the contract and the score.
+/// the auction, the contract and the score; or, for a hand that is not
+/// over, only whose move it is, so that a program never reads the text that
+/// players read.
 fn result(options: &Options) {
     let session = load(options.file());
-    let game = &session.game;
-    if session.actor().is_some() {
-        die("The hand is not over.", 1);
+    if let Some(seat) = session.actor() {
+        let value = serde_json::json!({ "over": false, "to_move": seat.long_name() });
+        return println!("{}", serde_json::to_string_pretty(&value).unwrap());
     }
-    let played = played(game);
-    let ns_score = played.as_ref().map_or(0, |p| p.ns_score(p.tricks));
+    let game = &session.game;
+    let contract = game.contract();
     let table = &session.table;
     let value = serde_json::json!({
+        "over": true,
         "seed": table.seed,
         "system": table.system.name(),
         "dealer": game.dealer.name(),
         "players": table.players,
         "humans": table.humans.iter().map(|seat| seat.long_name()).collect::<Vec<_>>(),
-        "advice": match table.advice { Advice::Full => "full", Advice::Short => "short", Advice::None => "none" },
+        "advice": table.advice,
         "play_model": table.play_model,
         "moves": table.moves.len(),
         "auction": game.bids.iter().map(|&bid| bid_text(bid)).collect::<Vec<_>>(),
-        "contract": played.as_ref().map(|p| serde_json::json!({
-            "bid": format!("{}{}", bid_text(p.bid), p.doubling()),
-            "declarer": p.declarer.name(),
-            "tricks": p.tricks,
+        "contract": contract.map(|c| serde_json::json!({
+            "bid": contract_text(c),
+            "declarer": c.declarer.name(),
+            "tricks": c.tricks,
         })),
-        "ns_score": ns_score,
+        "ns_score": contract.map_or(0, |c| c.score_for(Seat::North)),
     });
     println!("{}", serde_json::to_string_pretty(&value).unwrap());
 }
@@ -834,7 +771,7 @@ fn play(options: &Options) {
     let humans = match &options.humans {
         None => vec![options.seat.unwrap_or(Seat::South)],
         Some(humans) if humans.len() <= 1 => humans.clone(),
-        Some(_) => die("play has one person at most: --humans none, or --seat", 1),
+        Some(_) => die("play has one person at most: --humans none, or --seat"),
     };
     let seed = options.seed();
     for i in 0..options.hands.unwrap_or(1) {
