@@ -351,6 +351,18 @@ button:disabled {
     margin-left: 0.5em;
 }
 
+/* The board's number and who is vulnerable, above the auction. */
+.boardnumber {
+    margin: 0.4em 0;
+    font-weight: bold;
+}
+
+/* A declarer who was vulnerable, in the table of results. */
+.results .vulnerable {
+    color: #ff6b6b;
+    font-size: small;
+}
+
 .advice th {
     vertical-align: top;
     padding-right: 0.5em;

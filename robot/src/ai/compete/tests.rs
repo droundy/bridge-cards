@@ -427,7 +427,7 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
     let tricks = usize::from(record.tricks(declarer)[s]);
     let level = contract.level().unwrap();
-    let points = score(level, strain, doubled || (penalised && tricks + 2 <= level + 6), tricks);
+    let points = score(false, level, strain, doubled || (penalised && tricks + 2 <= level + 6), tricks);
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
@@ -588,7 +588,7 @@ fn read_judged_bids() {
                     let tricks = usize::from(record.tricks(seat)[s]);
                     if tricks < level + 6 {
                         count.doubtful_down[level - 1] += 1;
-                        count.doubled_cost[level - 1] += imps(score(level, strain, false, tricks) - score(level, strain, true, tricks));
+                        count.doubled_cost[level - 1] += imps(score(false, level, strain, false, tricks) - score(false, level, strain, true, tricks));
                     }
                 }
             }

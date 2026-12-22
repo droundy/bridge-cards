@@ -63,6 +63,7 @@ impl Row {
             doubling,
             declarer,
             tricks: self.end.declarer_tricks()?,
+            vulnerable: self.end.vulnerability().is_vulnerable(declarer),
         })
     }
 
@@ -95,11 +96,13 @@ struct Contract {
     declarer: Seat,
     /// The tricks that the declarer's side took.
     tricks: usize,
+    /// Whether the declarer's side was vulnerable.
+    vulnerable: bool,
 }
 
 impl Contract {
-    /// The score of the side of `seat`, not vulnerable, as the game has no
-    /// vulnerability.
+    /// The score of the side of `seat`, with the declarer's side vulnerable
+    /// or not as the board has it.
     fn score_for(self, seat: Seat) -> i32 {
         let (level, strain) = match self.bid {
             Bid::Suit(level, suit) => (level, Some(suit)),
@@ -111,7 +114,7 @@ impl Contract {
             Some(_) => 2,
             None => 1,
         };
-        let declarers = score_times(level, strain, times, self.tricks);
+        let declarers = score_times(self.vulnerable, level, strain, times, self.tricks);
         if seat.is_north_south() == self.declarer.is_north_south() {
             declarers
         } else {

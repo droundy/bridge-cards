@@ -96,31 +96,53 @@ impl Declarer {
     }
 }
 
-/// The score of the declaring side, not vulnerable, of a contract of `level`
-/// in `strain`, `doubled` or not, that takes `tricks` tricks.
-pub fn score(level: usize, strain: Option<Suit>, doubled: bool, tricks: usize) -> i32 {
-    score_times(level, strain, if doubled { 2 } else { 1 }, tricks)
+/// The score of the declaring side of a contract of `level` in `strain`,
+/// `doubled` or not, that takes `tricks` tricks, when the declaring side is
+/// `vulnerable` or not.
+pub fn score(vulnerable: bool, level: usize, strain: Option<Suit>, doubled: bool, tricks: usize) -> i32 {
+    score_times(vulnerable, level, strain, if doubled { 2 } else { 1 }, tricks)
 }
 
 /// [`score`] for a contract that counts `times` over: 1, 2 when doubled or 4
-/// when redoubled.
-pub fn score_times(level: usize, strain: Option<Suit>, times: i32, tricks: usize) -> i32 {
+/// when redoubled.  This is the one scorer of contracts: the table's results,
+/// the comparison after a hand, the points formula and the robots'
+/// judgement all score with it.
+pub fn score_times(vulnerable: bool, level: usize, strain: Option<Suit>, times: i32, tricks: usize) -> i32 {
     let doubled = times > 1;
     let need = level + 6;
     if tricks < need {
         let down = (need - tricks) as i32;
-        return if doubled { -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) * times / 2 } else { -50 * down };
+        return if !doubled {
+            -(if vulnerable { 100 } else { 50 }) * down
+        } else if vulnerable {
+            // 200 for the first, then 300 each.
+            -(200 + 300 * (down - 1)) * times / 2
+        } else {
+            // 100 for the first, 200 each for the next two, then 300 each.
+            -(100 + 200 * (down - 1).min(2) + 300 * (down - 3).max(0)) * times / 2
+        };
     }
     let per = match strain {
         None | Some(Suit::Hearts | Suit::Spades) => 30,
         Some(_) => 20,
     };
     let contracted = times * (per * level as i32 + if strain.is_none() { 10 } else { 0 });
-    let over = (tricks - need) as i32 * if doubled { 50 * times } else { per };
-    let bonus = if contracted >= 100 { 300 } else { 50 };
-    let slam = match level {
-        6 => 500,
-        7 => 1000,
+    let over = (tricks - need) as i32
+        * if doubled {
+            (if vulnerable { 100 } else { 50 }) * times
+        } else {
+            per
+        };
+    let bonus = match (contracted >= 100, vulnerable) {
+        (true, true) => 500,
+        (true, false) => 300,
+        (false, _) => 50,
+    };
+    let slam = match (level, vulnerable) {
+        (6, false) => 500,
+        (6, true) => 750,
+        (7, false) => 1000,
+        (7, true) => 1500,
         _ => 0,
     };
     contracted + over + bonus + slam + if doubled { 25 * times } else { 0 }

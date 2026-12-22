@@ -23,6 +23,15 @@ async fn serve() -> (SocketAddr, AppState) {
     (addr, app)
 }
 
+/// The game of the new table `name`, made as board 3 so that South deals,
+/// whatever board a new table starts at.  A table that players have already
+/// reached is not new: look it up with `app.tables.entry` instead.
+fn table(app: &AppState, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+    let game = Arc::clone(&app.tables.entry(name.to_string()));
+    *game.try_write().unwrap() = GameState::on_board(3);
+    game
+}
+
 /// The head (status line and headers) and body of the response to a GET with
 /// these extra header lines.
 async fn get_with(addr: SocketAddr, path: &str, extra: &str) -> (String, String) {
@@ -147,7 +156,7 @@ fn names_are_trimmed_and_kept_short() {
 #[tokio::test]
 async fn a_player_changes_their_name_but_not_to_nothing() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     // The page's field takes as many characters as the server keeps.
     let (_, page) = get(addr, "/t/north").await;
     assert!(
@@ -295,7 +304,7 @@ async fn the_index_long_poll_waits_for_a_change() {
 #[tokio::test]
 async fn a_websocket_sits_and_gives_up_its_seat() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let (mut south, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/ws"))
         .await
         .unwrap();
@@ -332,7 +341,7 @@ async fn a_websocket_sits_and_gives_up_its_seat() {
 #[tokio::test]
 async fn closing_an_old_connection_keeps_the_new_one() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     for path in ["t/south/ws", "t/south/robot/ws"] {
         let (mut old, _) = tokio_tungstenite::connect_async(ws_url(addr, path))
             .await
@@ -411,7 +420,7 @@ async fn send(client: &mut Client, action: &Action) {
 #[tokio::test]
 async fn an_empty_table_waits_for_its_players_to_come_back() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
     south.close(None).await.unwrap();
     assert!(eventually(&game, |g| g.connections[Seat::South].is_none()).await);
@@ -428,7 +437,7 @@ async fn an_empty_table_waits_for_its_players_to_come_back() {
 #[tokio::test]
 async fn playing_after_a_long_pause_keeps_the_table() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
     // A clock that started under two hours ago can't go back that far.
     let Some(long_ago) = Instant::now().checked_sub(Duration::from_hours(2)) else {
@@ -447,7 +456,7 @@ async fn playing_after_a_long_pause_keeps_the_table() {
 #[tokio::test]
 async fn players_act_only_for_their_own_seat() {
     let (addr, app) = serve().await;
-    let game: Arc<RwLock<GameState<WsSender>>> = Arc::clone(&app.tables.entry("t".to_string()));
+    let game: Arc<RwLock<GameState<WsSender>>> = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
 
     // South passes, and then tries to bid for West too.
@@ -490,7 +499,7 @@ async fn players_act_only_for_their_own_seat() {
 #[tokio::test]
 async fn only_legal_bids_count() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
 
     // South opens the bidding, so there is nothing to redouble, and there is
@@ -549,7 +558,7 @@ async fn robot_tab(addr: SocketAddr) -> (Client, u64) {
 #[tokio::test]
 async fn the_robot_acts_only_for_seats_nobody_is_at() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let (mut robot, asked) = robot_tab(addr).await;
     let mut south = connect(addr, "t/south/ws").await;
 
@@ -583,7 +592,7 @@ async fn west_to_play_last(game: &RwLock<GameState<WsSender>>) {
 #[tokio::test]
 async fn the_robot_answers_only_the_latest_question() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let (mut robot, _) = robot_tab(addr).await;
     let mut south = connect(addr, "t/south/ws").await;
     west_to_play_last(&game).await;
@@ -613,7 +622,7 @@ async fn the_robot_answers_only_the_latest_question() {
 #[tokio::test]
 async fn the_robot_bids_in_a_new_deal_only_for_the_new_hand() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
     send(&mut south, &Action::Bid(Seat::South, Bid::Pass)).await;
     recv(&mut south).await;
@@ -633,7 +642,7 @@ async fn the_robot_bids_in_a_new_deal_only_for_the_new_hand() {
 #[tokio::test]
 async fn a_seat_whose_page_never_connected_is_shown_as_a_robot() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     // West's page is loaded, but its websocket never connects.
     get(addr, "/t/west").await;
     assert!(matches!(
@@ -658,7 +667,7 @@ async fn a_seat_whose_page_never_connected_is_shown_as_a_robot() {
 async fn a_websocket_takes_its_seat_with_its_name() {
     use tungstenite::client::IntoClientRequest;
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     // With a name cookie, that name.
     let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
     request
@@ -705,7 +714,7 @@ async fn the_robots_files_are_sent_only_when_they_change() {
 #[tokio::test]
 async fn a_finished_hand_is_in_the_page() {
     let (addr, app) = serve().await;
-    let game = app.tables.entry("t".into()).clone();
+    let game = table(&app, "t");
     let (_, body) = get(addr, "/t/south").await;
     assert!(!body.contains("class=\"finished-hand\""), "{body}");
     {
@@ -895,7 +904,7 @@ async fn taking_a_seat_does_not_take_its_place_in_the_call() {
 #[tokio::test]
 async fn setting_up_video_is_not_a_move_in_the_game() {
     let (addr, app) = serve().await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
+    let game = table(&app, "t");
     let (mut robot, asked) = robot_tab(addr).await;
     let mut south = connect(addr, "t/south/ws").await;
     let id = join(&mut south, "secret").await;
@@ -949,7 +958,7 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
 #[tokio::test]
 async fn the_page_says_when_it_is_your_turn() {
     let (addr, app) = serve().await;
-    let game = app.tables.entry("t".into()).clone();
+    let game = table(&app, "t");
     let turn = game.read().await.turn().expect("somebody is to bid");
     let page_of = |seat: Seat| format!("/t/{}", seat.long_name());
     let (_, body_of_turn) = get(addr, &page_of(turn)).await;

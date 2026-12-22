@@ -14,6 +14,8 @@ pub mod benches;
 #[cfg(any(test, feature = "benchmarks"))]
 mod situations;
 mod utils;
+mod vulnerability;
+pub use vulnerability::{dealer_of_board, Vulnerability};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Bid {
@@ -121,7 +123,8 @@ fn calls_are_in_one_order() {
 #[test]
 fn bids_go_from_one_to_seven() {
     use bridge_deck::Suit::Clubs;
-    let game = GameState::<()>::new();
+    // South deals board 3.
+    let game = GameState::<()>::on_board(3);
     assert!(game.bid_is_legal(Seat::South, Bid::Suit(1, Clubs)));
     assert!(game.bid_is_legal(Seat::South, Bid::Suit(7, Clubs)));
     assert!(!game.bid_is_legal(Seat::South, Bid::Suit(8, Clubs)));
@@ -288,6 +291,11 @@ pub struct GameState<C> {
 
     pub hand_done: bool,
 
+    /// The number of the board, which fixes the dealer and who is
+    /// vulnerable (see [`Vulnerability::of_board`]).  Games saved before
+    /// boards were numbered are on board 1, where nobody is vulnerable.
+    #[serde(default = "first_board")]
+    pub board: u32,
     pub dealer: Seat,
     pub bids: Vec<Bid>,
 
@@ -333,6 +341,11 @@ pub struct GameState<C> {
     pub known_calls: Option<usize>,
 }
 
+/// The number of the first board.
+fn first_board() -> u32 {
+    1
+}
+
 /// No cards at any seat.
 fn no_cards() -> Seated<Cards> {
     Seated::new([Cards::EMPTY; 4])
@@ -345,7 +358,15 @@ impl<C> Default for GameState<C> {
 }
 
 impl<C> GameState<C> {
+    /// A new game, dealt on a board chosen at random, so that a short visit
+    /// is not always when nobody is vulnerable.
     pub fn new() -> GameState<C> {
+        use rand::Rng;
+        Self::on_board(rand::thread_rng().gen_range(1..=16))
+    }
+
+    /// A new game on board `board`, which is dealt by that board's dealer.
+    pub fn on_board(board: u32) -> GameState<C> {
         let mut deck = Cards::ALL;
         let north = deck.pick(13).unwrap();
         let south = deck.pick(13).unwrap();
@@ -365,7 +386,8 @@ impl<C> GameState<C> {
             original_hands: [south, west, north, east].into(),
             count_for_me: [false, false, false, false].into(),
             hand_done: false,
-            dealer: Seat::South,
+            board,
+            dealer: dealer_of_board(board),
             bids: Vec::new(),
             lead: None,
             played: Vec::new(),
@@ -379,6 +401,11 @@ impl<C> GameState<C> {
             hands_called_by: None,
             known_calls: None,
         }
+    }
+
+    /// Who is vulnerable on this board.
+    pub fn vulnerability(&self) -> Vulnerability {
+        Vulnerability::of_board(self.board)
     }
 
     /// The calls whose meanings the play model may read (see
@@ -408,6 +435,7 @@ impl<C> GameState<C> {
             original_hands: self.original_hands,
             count_for_me: Default::default(),
             hand_done: self.hand_done,
+            board: self.board,
             dealer: self.dealer,
             bids: self.bids.clone(),
             lead: self.lead,
@@ -564,8 +592,9 @@ impl<C> GameState<C> {
     pub fn touch(&mut self) {
         self.last_action = Some(std::time::Instant::now());
     }
+    /// Deal the next board, which has its own dealer and vulnerability.
     pub fn redeal(&mut self) {
-        let dealer = self.dealer.next();
+        let board = self.board.max(1) + 1;
         let names = self.names.clone();
         let ai = std::mem::take(&mut self.ai);
         let connections = std::mem::take(&mut self.connections);
@@ -576,7 +605,8 @@ impl<C> GameState<C> {
         let robot_asked = self.robot_asked;
         *self = Self {
             names,
-            dealer,
+            board,
+            dealer: dealer_of_board(board),
             connections,
             ai,
             count_for_me,
@@ -1015,6 +1045,59 @@ fn test_bidding_system_survives_redeal_and_serialization() {
     assert_eq!(BiddingSystem::default(), old.system);
 }
 
+#[test]
+fn a_new_table_starts_at_a_random_board() {
+    let boards: std::collections::HashSet<u32> = (0..200).map(|_| GameState::<()>::new().board).collect();
+    assert!(boards.iter().all(|board| (1..=16).contains(board)));
+    assert!(boards.len() > 8, "{boards:?}");
+}
+
+#[test]
+fn a_board_fixes_the_dealer_and_the_vulnerability() {
+    for board in 1..=40 {
+        let game = GameState::<()>::on_board(board);
+        assert_eq!(board, game.board);
+        assert_eq!(dealer_of_board(board), game.dealer);
+        assert_eq!(Vulnerability::of_board(board), game.vulnerability());
+    }
+    let first = GameState::<()>::on_board(1);
+    assert_eq!(Seat::North, first.dealer);
+    assert_eq!(Vulnerability::NONE, first.vulnerability());
+    let fifth = GameState::<()>::on_board(5);
+    assert_eq!(Seat::North, fifth.dealer);
+    assert_eq!(Vulnerability::NORTH_SOUTH, fifth.vulnerability());
+}
+
+#[test]
+fn a_redeal_moves_to_the_next_board() {
+    let mut game = GameState::<()>::on_board(14);
+    game.names[Seat::East] = PlayerName::Human("Eve".into());
+    game.set_system(BiddingSystem::Sheets);
+    let mut seen = Vec::new();
+    for board in 15..=34 {
+        game.redeal();
+        assert_eq!(board, game.board);
+        assert_eq!(dealer_of_board(board), game.dealer);
+        assert_eq!(Vulnerability::of_board(board), game.vulnerability());
+        assert!(game.bids.is_empty());
+        seen.push((game.dealer, game.vulnerability()));
+    }
+    // The dealer is the one clockwise from the last, whatever the board.
+    assert!(seen.windows(2).all(|pair| pair[1].0 == pair[0].0.next()));
+    assert_eq!(PlayerName::Human("Eve".into()), game.names[Seat::East]);
+    assert_eq!(BiddingSystem::Sheets, game.system);
+}
+
+#[test]
+fn a_game_saved_before_boards_is_on_board_one() {
+    let mut json = serde_json::to_value(GameState::<()>::on_board(7)).unwrap();
+    assert_eq!(serde_json::json!(7), json["board"]);
+    json.as_object_mut().unwrap().remove("board");
+    let old: GameState<()> = serde_json::from_value(json).unwrap();
+    assert_eq!(1, old.board);
+    assert_eq!(Vulnerability::NONE, old.vulnerability());
+}
+
 /// A card sent by a browser must be one of the 52.  An offset of 64 or more
 /// would shift past the end of a `Cards` bitset, so that `contains` tests
 /// another card, or panics in a debug build.
@@ -1045,7 +1128,7 @@ fn test_a_card_from_the_wire_must_be_a_real_card() {
 /// out, and dummy wins the trick.
 #[cfg(test)]
 fn west_shows_out() -> GameState<()> {
-    let mut game = GameState::<()>::new();
+    let mut game = GameState::<()>::on_board(3);
     game.bids = vec![Bid::NT(1), Bid::Pass, Bid::Pass, Bid::Pass];
     game.lead = Some(Seat::South);
     game.hands = ["S AJ82", "D 5432", "S K963", "S Q754"]

@@ -142,6 +142,11 @@ It starts with `--domain`, at the domain's address, or with `--relay-ip`; withou
 The `turn` crate sends wherever a client asks, so the relay's sockets are wrapped to refuse private and loopback addresses (unless `--relay-ip` is itself private, for trying it out).
 Cameras need https or `localhost`.
 
+**Boards fix the dealer and who is vulnerable.** `GameState.board` (serialized, so that the robot tab sees it; a game saved without one is on board 1) fixes `dealer` (`dealer_of_board`: N, E, S, W in turn) and the vulnerability (`Vulnerability::of_board`, the standard cycle of 16) in `robot/src/vulnerability.rs`.
+A new table starts at a random board (`GameState::new`; `GameState::on_board(n)` is for tests that need a given dealer, as South deals board 3), and `redeal` moves on to the next board.
+`knowledge::score` and `score_times` are the one scorer, and take whether the declaring side is vulnerable; the table's page shows "Board 5, N–S vulnerable" above the auction, and `Comparison` scores every row by the board's vulnerability.
+The robots' judgement (`compete::VULNERABLE`) still counts every deal as not vulnerable.
+
 **Bidding conventions are patterns over the auction.** `bids_string` writes the auction as tokens such as `P 1C X 2N XX`, and an entry's `Auctions` (`robot/src/ai/auction.rs`) are written in that notation with a few regex-like parts (`^(P )*1N [PX] 2C$`, classes such as `[CD]`, `.` and `..?` for any call, `.*` for any calls, and `(a|b)` groups).
 `Auctions::new` reads it into patterns of call sets that match a `&[Bid]` directly, with no regex crate, and panics on anything it does not understand, so a typo shows up as soon as a table is built.
 A convention set is a table (`Convention::Ordered`) of entries, each with its `Auctions`.
