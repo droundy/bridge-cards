@@ -113,7 +113,7 @@ pub trait PlayAI: std::fmt::Debug {
 
 /// The bids that may follow `history`, lowest priority first: Pass, then
 /// Double, then contract bids from lowest to highest.
-fn legal_bids(history: &[Bid]) -> Vec<Bid> {
+pub fn legal_bids(history: &[Bid]) -> Vec<Bid> {
     let mut candidates = all_bids();
     candidates.retain(|&b| bid_follows(history, b));
     candidates
@@ -651,6 +651,12 @@ pub(crate) mod ensemble;
 pub(crate) mod opening_lead;
 mod fitting;
 pub(crate) mod fitted_play;
+
+/// Whether this build has the play model that [`choose_play`] plays by, or
+/// plays as [`RandomPlay`] does (see `fetch-play-model.sh`).
+pub fn has_play_model() -> bool {
+    fitted_play::model().is_some()
+}
 #[cfg(test)]
 mod locations;
 #[cfg(any(test, feature = "benchmarks"))]

@@ -26,6 +26,7 @@ A Cargo workspace with four bridge crates, layered bottom to top, and one genera
 cargo test -p bridge-deck -p bridge-solver -p robot -p wording   # all real tests (avoid --workspace, see below)
 cargo test -p robot test_sheets                        # single test by name filter
 cargo run -p bridge-solver --release --bin time        # quick solver timing
+cargo run -p robot --release --bin text-game -- --seed 7  # play South against three robots in a terminal, as text (see TEXT-GAME.md)
 ./run.sh                                               # build robot wasm, then run the server on :8087
 cargo run --release -p train-play-model -- --rounds 500  # more self-play for the play model; publishes it if no worse
 prek run --all-files                                   # quick checks, including clippy with warnings as errors
@@ -107,6 +108,8 @@ With the play model the robot is deterministic, so everyone sees the same.
 The panel is outside `#main`, which the server replaces, and its clicks call `show_robots`, never `send_message`.
 Code that runs there must not read the clock, which panics in wasm, as `GameState::new` does; only a browser shows that, since the tests are native.
 The server sends `robot.js`, the wasm and the worker with entity tags, so a browser fetches each once per deployment.
+
+**`text-game` is the web page without a browser**, for a person or an AI to play and find bugs in the advice and the play (`robot/src/bin/text-game.rs`, with its guide in `TEXT-GAME.md`). It prints `bidding_advice` as the page's HTML snippet, and the rest as compact plain text to save an AI's tokens: the auction (with what each call shows, from `bid_convention` stripped of its tags), the hands, the tricks and the legal calls or cards. A table is a seed and the moves so far, which every command plays again (the robots' moves are saved, so they are not chosen twice), so that several agents can play one hand a command at a time; a seed gives a hand that shows a bug again.
 
 **Video is the one thing the browsers do themselves.** The players at a table can see and hear each other, each browser sending straight to each of the others (WebRTC, a mesh), so there is no media server.
 `abridge/src/video.js` does the calls, and `abridge/src/video.rs` only says who is in a call and passes along what the browsers tell each other, as JSON over each seat's websocket (the page tells it from the HTML by its leading `{`).
