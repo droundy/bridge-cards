@@ -2,6 +2,8 @@
 //! each call of them means, and the page each is on.
 
 use crate::ai::advice::{describe, Feature};
+use crate::ai::cue;
+use crate::ai::sayc::is_major;
 use crate::ai::rules::Rule;
 use crate::ai::{bids_string, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
@@ -103,8 +105,8 @@ impl Meaning {
 
 /// What says outright what a call after `history` shows, each with its
 /// call: the entries of `table` by their place in it, in its order, and then
-/// each invitation that its contract rules make of a response to an opening
-/// bid that no entry describes, which goes on the end of `invitations` and
+/// the contract rules' opening responses that invite game and the judgement's
+/// direct major raises. Each goes on the end of `invitations` and
 /// is numbered from the end of the table.  That leaves out the `Forced`,
 /// `Contract` and `Judged` entries, which are defaults for any auction, the contracts that
 /// the rules place, and their invitations later in the auction, which would
@@ -124,8 +126,20 @@ pub(super) fn described(
         for i in table.candidates(&bids, &auction) {
             let entry = &entries[i];
             if matches!(entry, Convention::Simple { .. } | Convention::Rule { .. })
+                // The cue convention already explains passing a sign-off.
+                && !entry.is_cue_pass()
                 && entry.matches(&bids)
             {
+                // The explanation shows how the same control exchange
+                // works in a minor without repeating all its paths.
+                // Likewise after opener's rebid over Jacoby 2NT the booklet
+                // shows responder's first cues, and the explanation the rest.
+                if entry.is_cue()
+                    && (cue::starting_fit(table, history).is_some_and(|trumps| !is_major(trumps))
+                        || cue::active(table, history).is_some_and(|cue| cue.after_rebid))
+                {
+                    continue;
+                }
                 found.push((i, bid));
             }
         }
@@ -133,7 +147,24 @@ pub(super) fn described(
             continue;
         }
         let meaning = table.refine(&bids);
-        if let Some(invitation) = meaning.as_ref().and_then(Meaning::of_invitation) {
+        let invitation = meaning
+            .as_ref()
+            .and_then(Meaning::of_invitation)
+            .or_else(|| {
+                let trumps = cue::natural_raise(&bids)?;
+                let Some(Convention::Judging { situation, .. }) = meaning else {
+                    return None;
+                };
+                // SAYC calls only the raise to three a limit raise.
+                let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
+                situation.invites(bid).then(|| Meaning {
+                    name,
+                    said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
+                    forcing: Forcing::Passable,
+                    fits: Vec::new(),
+                })
+            });
+        if let Some(invitation) = invitation {
             found.push((entries.len() + invitations.len(), bid));
             invitations.push(invitation);
         }
@@ -164,12 +195,15 @@ pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
             continue;
         }
         let described = described(table, &history, &mut invitations);
-        // An invitation is answered by the contract rules, like any natural
-        // bid, so the auctions after one are not followed.
-        let in_table = |&&(i, _): &&(usize, Bid)| i < table.entries().len();
+        // Follow direct major raises, including the invitations that are
+        // answered by a cue bid. Other natural invitations need no page.
+        let has_continuation = |&&(i, bid): &&(usize, Bid)| {
+            i < table.entries().len()
+                || cue::natural_raise(&followed_by(&history, bid)).is_some()
+        };
         let mut calls: Vec<Bid> = described
             .iter()
-            .filter(in_table)
+            .filter(has_continuation)
             .map(|&(_, bid)| bid)
             .collect();
         calls.sort();

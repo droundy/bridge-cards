@@ -180,9 +180,9 @@ fn slam_paragraph(ask: Option<super::compete::asking::Scheme>) -> Text {
         Some(scheme) => Text::from(format!(
             "A slam in a suit is the judgement's to ask for first, with 4NT by {} (see \
              \"Asking for aces or key cards\"), which comes before these rules: a small slam in a \
-             suit is bid here only when it is sure and the judgement would rather not ask, or \
-             cannot, with no suit that you have both bid, and a grand slam in a suit only after \
-             it has asked. A hand that would bid a slam asks for aces first, whether or not it \
+             suit is bid here only when it is sure and the judgement prefers to place the \
+             contract or has no agreed suit for its ask. A grand slam in a suit is bid only \
+             after it has asked. A hand that would bid a slam asks for aces first, whether or not it \
              has an ace, with",
             scheme.name()
         )) + gerber
@@ -904,7 +904,7 @@ impl Convention {
     /// it: `Some(None)` when it means nothing.
     fn rules_meaning(&self, bids: &[Bid], the_name: &'static str) -> Option<Option<Convention>> {
         let (&bid, history) = bids.split_last()?;
-        if !bid.is_contract() || !uncontested(&bids_string(bids)) {
+        if !bid.is_contract() || !uncontested(&bids_string(bids)) || super::cue::active(self, history).is_some() {
             return None;
         }
         let asked = self.asked(history);

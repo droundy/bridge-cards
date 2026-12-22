@@ -206,7 +206,10 @@ impl Convention {
                 // auction's deals alone, which is much quicker.
                 let meaning = if Some(bid) == robot { meaning } else { meaning.deals_only() };
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
-                Some(Candidate::new(bid, meaning, &hand, rank))
+                Some(Candidate::new(bid, meaning, &hand, rank, || {
+                    super::cue::starting_fit(self, history)?;
+                    Some(self.situation(history).map_or(compete::cueing_needs(false), |s| s.what_cueing_needs()))
+                }))
             })
             .collect();
         let mut chosen = candidates.iter().find(|c| Some(c.bid) == robot);
@@ -572,9 +575,18 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>) -> Self {
+    /// `cueing` says what the judgement asks of a hand before the first cue
+    /// bid of an exchange ([`compete::cueing_needs`]), and is `None` for a
+    /// later cue, which the judgement does not gate; it is asked only for a
+    /// cue that the hand fits but the robot would not make.
+    fn new(bid: Bid, meaning: Convention, hand: &super::Hand, rank: Option<usize>, cueing: impl FnOnce() -> Option<&'static str>) -> Self {
         let (min, _) = meaning.bounds();
         let (misses, distance) = closest_misses(&meaning, hand);
+        let gated = (rank.is_none() && meaning.is_cue() && distance == 0).then(cueing).flatten();
+        let (misses, distance) = match gated {
+            Some(needs) => (Text::from(needs), 1),
+            None => (and(misses.into_iter().map(Miss::text)), distance),
+        };
         let (judged, merit) = match &meaning {
             Convention::Judging { call, situation, .. } => {
                 let weighed = situation.weigh(hand);
@@ -586,7 +598,7 @@ impl Candidate {
         Candidate {
             bid,
             rank,
-            misses: and(misses.into_iter().map(Miss::text)),
+            misses,
             distance,
             strain: Strain::of(bid, &min),
             meaning,
@@ -1141,16 +1153,19 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
     }
 }
 
-/// How a score in IMPs compares with passing, in words: only whether it beats
-/// passing, not by how many IMPs, since a player cannot use the numbers.
-fn versus_passing(score: f64) -> &'static str {
+/// How a score in IMPs compares with `baseline`, in words: only whether it
+/// beats it, not by how many IMPs, since a player cannot use the numbers.
+fn versus(score: f64, baseline: Text) -> Text {
     if score.abs() < WORTH_A_LOOK {
-        "about as good as passing"
-    } else if score > 0.0 {
-        "better than passing"
+        Text::from("about as good as") + baseline
     } else {
-        "worse than passing"
+        Text::from(if score > 0.0 { "better than" } else { "worse than" }) + baseline
     }
+}
+
+/// [`versus`] passing.
+fn versus_passing(score: f64) -> Text {
+    versus(score, Text::from("passing"))
 }
 
 /// What the competitive judgement weighs for `call` in its `situation` with
@@ -1210,8 +1225,15 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         return Some(theirs);
     }
     let w = weighed.iter().find(|w| w.call == call)?;
-    // The pass line says what passing leaves.
-    let verdict = versus_passing(w.score);
+    // A slam or an ask after a cue bid is weighed against signing off in
+    // game, and anything else against passing, which the pass line tells.
+    let signoff = situation.cue_signoff()
+        .filter(|_| call == compete::asking::ASK || compete::is_slam(call))
+        .and_then(|game| weighed.iter().find(|w| w.call == game));
+    let verdict = match signoff {
+        Some(game) => versus(w.score - game.score, Text::from("signing off in") + game.contract),
+        None => versus_passing(w.score),
+    };
     let invitation = situation.invitation_by(call);
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
@@ -1223,12 +1245,15 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in five of")
             + trumps
             + ", or six or seven of it or of notrump";
+        let comparison = signoff.map_or(theirs, |game| {
+            Text::from(game.contract) + "would make about" + percent(game.chance)
+        });
         return Some(
             partner_holds(situation, hand, call)
                 + compete::asking::ASK
                 + asks
                 + ", where"
-                + theirs
+                + comparison
                 + "."
                 + placed,
         );
@@ -1260,7 +1285,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             };
             let but = if made_by < 0 && end.theirs >= 0.5 { ", but" } else { ", and" };
             let still = if made_by < 0 && end.score.round() > 0.0 { "still" } else { "" };
-            Text::from("If partner has") + partner + "," + ours + but + theirs + ":" + still + Text::from(versus_passing(end.score))
+            Text::from("If partner has") + partner + "," + ours + but + theirs + ":" + still + versus_passing(end.score)
         };
         end(strong, Text::from(format!("about {:.0} high card points", strong.partner))) + "." + end(weak, Text::from(format!("about {:.0}", weak.partner)))
     });
@@ -1273,6 +1298,13 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             Some(told) => made + "." + told,
             None => made + "," + verdict,
         });
+    }
+    if let Some(game) = signoff {
+        return Some(
+            Text::from("The side suits are controlled. The slam makes about")
+                + percent(w.chance) + "," + verdict + ", where"
+                + game.contract + "would make about" + percent(game.chance),
+        );
     }
     let threshold = situation.likely_threshold(hand, call)?;
     let partner = partner_holds(situation, hand, call);
@@ -1738,6 +1770,89 @@ fn advice_follows_every_seeded_auction() {
                 );
             }
         });
+    }
+}
+
+#[test]
+fn advice_explains_cue_bids_in_every_system() {
+    use super::Hand;
+    use crate::Bid::*;
+    use bridge_deck::Suit::{Clubs, Diamonds, Hearts};
+
+    let opener: Cards = "S A32 H AKQ432 D 43 C A2".parse().unwrap();
+    let responder: Cards = "S KQJ H T987 D QJ5 C KJ3".parse().unwrap();
+    let opening = [Suit(1, Hearts), Pass];
+    let jacoby = [Suit(1, Hearts), Pass, NT(2), Pass];
+    let cue = [Suit(1, Hearts), Pass, NT(2), Pass, Suit(3, Clubs), Pass];
+    for system in super::BiddingSystem::ALL {
+        let table = system.convention();
+        assert_eq!(
+            table.bid_for(&[], &Hand::from(opener)), Suit(1, Hearts), "{}", system.name()
+        );
+        if system != super::BiddingSystem::Sheets {
+            // Opener rebids as the SAYC booklet says, and responder cues
+            // after it.
+            let short = "S A32 H AKQ43 D 5 C K432".parse().unwrap();
+            let text = format_as!(UTF8, table.advice(&jacoby, short)).into_string();
+            assert!(text.contains("Suggested: 3♦ Rebid after Jacoby 2NT"), "{}: {text}", system.name());
+            assert!(text.contains("at most 1 diamond"), "{}: {text}", system.name());
+            let rebid = [jacoby.as_slice(), &[Suit(3, Diamonds), Pass]].concat();
+            let slammy = "S AQ H J7432 D AKJT C 65".parse().unwrap();
+            let text = format_as!(UTF8, table.advice(&rebid, slammy)).into_string();
+            assert!(text.contains("Suggested: 3♠ Cue bid"), "{}: {text}", system.name());
+            continue;
+        }
+        assert_eq!(
+            table.bid_for(&opening, &Hand::from(responder)), NT(2), "{}", system.name()
+        );
+
+        let text = format_as!(UTF8, table.advice(&jacoby, opener)).into_string();
+        assert!(text.contains("Suggested: 3♣ Cue bid"), "{}: {text}", system.name());
+        assert!(
+            text.contains("and first-round control of clubs"), "{}: {text}", system.name()
+        );
+
+        let text = format_as!(UTF8, table.advice(&cue, responder)).into_string();
+        assert!(
+            text.contains("Suggested: 4♥ Sign-off after a cue bid"), "{}: {text}", system.name()
+        );
+        assert!(text.contains("first-round control of clubs"), "{}: {text}", system.name());
+
+        let returning = "S KQJ H T987 D A54 C KQ3".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&cue, returning)).into_string();
+        assert!(text.contains("Suggested: 3♦ Return cue"), "{}: {text}", system.name());
+        assert!(text.contains("It shows first-round control of diamonds"), "{}: {text}", system.name());
+
+        let returned = [cue.as_slice(), &[Suit(3, Diamonds), Pass]].concat();
+        let no_spades = "S K32 H AKQ432 D 43 C A2".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&returned, no_spades)).into_string();
+        assert!(text.contains("Suggested: 4♥ Sign-off after a cue bid"), "{}: {text}", system.name());
+        assert!(text.contains("no first-round control of spades"), "{}: {text}", system.name());
+
+        let strong = "S A54 H AKJ9 D AK5 C QJ3".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&cue, strong)).into_string();
+        assert!(text.contains("Suggested: 4NT") || text.contains("Suggested: 6♥"), "{}: {text}", system.name());
+        assert!(text.contains("signing off in 4♥"), "{}: {text}", system.name());
+    }
+}
+
+#[test]
+fn advice_explains_a_minor_cue_and_signoff() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::{Clubs, Diamonds, Hearts};
+
+    let raise = [Suit(1, Clubs), Pass, Suit(2, Clubs), Pass];
+    let return_cue = [raise.as_slice(), &[Suit(4, Diamonds), Pass, Suit(4, Hearts), Pass]].concat();
+    for system in super::BiddingSystem::ALL {
+        let table = system.convention();
+        let opener = "S A32 H A32 C AKQJ432".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&raise, opener)).into_string();
+        assert!(text.contains("Suggested: 4♦ Cue bid"), "{}: {text}", system.name());
+
+        let no_spades = "S K32 H K32 C AKQJ432".parse().unwrap();
+        let text = format_as!(UTF8, table.advice(&return_cue, no_spades)).into_string();
+        assert!(text.contains("Suggested: 5♣ Sign-off after a cue bid"), "{}: {text}", system.name());
+        assert!(text.contains("no first-round control of spades"), "{}: {text}", system.name());
     }
 }
 
