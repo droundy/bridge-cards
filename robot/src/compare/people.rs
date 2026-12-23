@@ -114,7 +114,7 @@ impl Comparison {
         let game = &self.rows[0].end;
         let players = seated(game, table);
         let system = vote(&players);
-        let bidders: Seated<Convention> = Seat::ALL.map(|seat| system.convention().with_aggression(players[seat].aggression)).into();
+        let bidders: Seated<Convention> = Seat::ALL.map(|seat| system.table_at(game.vulnerable()).with_aggression(players[seat].aggression)).into();
         let bids = auction_by(|seat| &bidders[seat], game.original_hands, game.dealer);
         let mut cards = LoosePlay { temperature: TEMPERATURE, rng: luck(game, table) };
         let end = play_out(deal_of(game, system, &bids), &mut cards);

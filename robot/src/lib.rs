@@ -15,7 +15,7 @@ pub mod benches;
 mod situations;
 mod utils;
 mod vulnerability;
-pub use vulnerability::{dealer_of_board, Vulnerability};
+pub use vulnerability::{dealer_of_board, Vulnerability, Vulnerable};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Bid {
@@ -408,6 +408,17 @@ impl<C> GameState<C> {
         Vulnerability::of_board(self.board)
     }
 
+    /// Who is vulnerable on this board, by side of the auction.
+    pub fn vulnerable(&self) -> Vulnerable {
+        Vulnerable::on(self.vulnerability(), self.dealer)
+    }
+
+    /// The table that this game's system bids by on this board, whose
+    /// judgement scores contracts by its vulnerability.
+    pub(crate) fn table(&self) -> &'static std::sync::Arc<Convention> {
+        self.system.table_at(self.vulnerable())
+    }
+
     /// The calls whose meanings the play model may read (see
     /// [`GameState::known_calls`]).
     pub fn known_bids(&self) -> &[Bid] {
@@ -571,7 +582,7 @@ impl<C> GameState<C> {
         }
     }
     pub fn bid_convention(&self, bids: &[Bid]) -> Option<impl DisplayAs<HTML>> {
-        self.system.table().refine(bids).map(|c| c.description())
+        self.table().refine(bids).map(|c| c.description())
     }
     pub fn bid_convention2(&self, bid: Bid, oldbids: &[Bid]) -> Option<impl DisplayAs<HTML>> {
         let mut bids = oldbids.to_vec();
@@ -579,14 +590,14 @@ impl<C> GameState<C> {
         self.bid_convention(&bids)
     }
     pub fn bid_understood2(&self, bid: Bid, otherbids: &[Bid]) -> bool {
-        self.system.table().refine2(bid, otherbids).is_some()
+        self.table().refine2(bid, otherbids).is_some()
     }
     /// Advice for `seat` on its next bid, when it is that seat's turn to bid.
     pub fn bidding_advice(&self, seat: Seat) -> Option<impl DisplayAs<HTML>> {
         if self.bidder() != Some(seat) {
             return None;
         }
-        Some(self.system.table().advice(&self.bids, self.hands[seat]))
+        Some(self.table().advice(&self.bids, self.hands[seat]))
     }
     /// Notes that something just happened at this table.
     pub fn touch(&mut self) {
@@ -1089,7 +1100,7 @@ fn test_bidding_system_survives_redeal_and_serialization() {
     // The convention that explains bids is the one chosen.
     assert_eq!(
         "Sheets",
-        format_as!(HTML, game.system.table().name()).into_string()
+        format_as!(HTML, game.table().name()).into_string()
     );
 
     let mut json: serde_json::Value = serde_json::to_value(&game).unwrap();

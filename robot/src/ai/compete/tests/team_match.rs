@@ -5,17 +5,13 @@
 use super::*;
 use std::io::{BufRead, Write};
 
-/// The call of `record`'s next bidder after `bids`, by its system's table.
-fn next_call(tables: &[(BiddingSystem, std::sync::Arc<Convention>)], record: &Record, bids: &[Bid]) -> Bid {
+/// The call of `record`'s next bidder after `bids`, by its system's table at
+/// the vulnerability of the deal's board.
+fn next_call(record: &Record, bids: &[Bid]) -> Bid {
     if bids.len() >= 60 {
         return Bid::Pass;
     }
-    let table = &tables.iter().find(|(s, _)| *s == record.system).unwrap().1;
-    table.bid_for(bids, &record.hands[record.dealer + bids.len()].into())
-}
-
-fn tables() -> Vec<(BiddingSystem, std::sync::Arc<Convention>)> {
-    BiddingSystem::ALL.into_iter().map(|s| (s, s.convention())).collect()
+    record.table().bid_for(bids, &record.hands[record.dealer + bids.len()].into())
 }
 
 /// Answers requests for calls on its standard input, for [`team_match`]: each
@@ -25,14 +21,13 @@ fn tables() -> Vec<(BiddingSystem, std::sync::Arc<Convention>)> {
 #[test]
 #[ignore = "serves calls to another version's team_match"]
 fn bid_server() {
-    let tables = tables();
     let by_seed: HashMap<u64, Record> = records().into_iter().map(|r| (r.seed, r)).collect();
     let mut batch: Vec<(u64, Vec<Bid>)> = Vec::new();
     let stdout = std::io::stdout();
     for line in std::io::stdin().lock().lines() {
         let line = line.unwrap();
         if line == "END" {
-            let calls: Vec<Bid> = batch.par_iter().map(|(seed, bids)| next_call(&tables, &by_seed[seed], bids)).collect();
+            let calls: Vec<Bid> = batch.par_iter().map(|(seed, bids)| next_call(&by_seed[seed], bids)).collect();
             let mut out = stdout.lock();
             for call in calls {
                 writeln!(out, "CALL {}", crate::ai::bids_string(&[call])).unwrap();
@@ -54,7 +49,8 @@ fn bid_server() {
 /// sits North–South, at the other East–West, every call is made by the
 /// version whose seat it is, by each deal's system, and each table's final
 /// contract is scored in double dummy as the data give it, doubled if the
-/// auction doubled it.  Prints this version's IMPs a deal, and writes each
+/// auction doubled it, at the vulnerability of the deal's board
+/// ([`crate::ai::datagen::board_of_deal`]), which this version bids by too.  Prints this version's IMPs a deal, and writes each
 /// deal's to `SCORE_OUT` with the auctions.
 #[test]
 #[ignore = "needs another version's test binary"]
@@ -69,7 +65,6 @@ fn team_match() {
         .unwrap();
     let mut to_server = server.stdin.take().unwrap();
     let mut from_server = std::io::BufReader::new(server.stdout.take().unwrap()).lines();
-    let tables = tables();
     let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
     let started = std::time::Instant::now();
     // Each deal at two tables: at the first this version sits North–South.
@@ -87,7 +82,7 @@ fn team_match() {
         }
         writeln!(to_server, "END").unwrap();
         to_server.flush().unwrap();
-        let calls: Vec<Bid> = mine.par_iter().map(|&t| next_call(&tables, &records[t / 2], &auctions[t])).collect();
+        let calls: Vec<Bid> = mine.par_iter().map(|&t| next_call(&records[t / 2], &auctions[t])).collect();
         for (&t, call) in mine.iter().zip(calls) {
             auctions[t].push(call);
         }
@@ -110,7 +105,7 @@ fn team_match() {
         .iter()
         .enumerate()
         .map(|(i, record)| {
-            let ns = |t: usize| our_score(record, &auctions[t], record.dealer, Seat::South, false);
+            let ns = |t: usize| our_score_at(record.vulnerability(), record, &auctions[t], record.dealer, Seat::South, false);
             imps(ns(2 * i) - ns(2 * i + 1))
         })
         .collect();

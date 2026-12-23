@@ -201,7 +201,7 @@ mod tests {
         let models: Vec<Model> = shapes.iter().zip(10..).map(|(&shape, seed)| super::super::random_model_of(shape, seed)).collect();
         let mut rng = StdRng::seed_from_u64(4);
         for mut game in deals(6, 12) {
-            let convention = game.system.table();
+            let convention = game.table();
             while !game.hand_done {
                 let legal: Vec<Card> = game.could_be_played().collect();
                 if legal.len() > 1 {

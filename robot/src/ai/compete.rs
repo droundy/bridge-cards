@@ -117,12 +117,6 @@ pub(crate) fn trump(bid: Bid) -> Option<Suit> {
 /// against opponents who double what goes two down.
 pub(crate) const CAUTION: f64 = 3.0;
 
-/// Whether the judgement scores its contracts as vulnerable.  It does not:
-/// it counts every deal as played with nobody vulnerable, whatever the
-/// board, until it weighs vulnerability, so that its decisions are no worse
-/// than before while the table's scores are right.
-const VULNERABLE: bool = false;
-
 /// The judgement weighs a slam only when it expects it to make at least this
 /// often.  A slam takes more than half the time to be worth bidding over its
 /// game, so this changes none of those choices; it keeps slams from being bid
@@ -259,6 +253,11 @@ pub struct Situation {
     /// How the seat counts its hand (`Convention::with_aggression`), which
     /// the judgement does itself: it starts from the cards.
     aggression: super::Aggression,
+    /// Whether our side is vulnerable, which our contracts are scored by
+    /// ([`Convention::vulnerable`]).
+    we_are_vulnerable: bool,
+    /// Whether the opponents are vulnerable, which theirs are scored by.
+    they_are_vulnerable: bool,
     /// For a seat with an aggression, the situation as the system has it,
     /// which says what bids mean ([`Situation::as_read`]).
     system: Option<Arc<Situation>>,
@@ -666,7 +665,7 @@ impl Situation {
         // Partner's contract, if it is the bid that stands and partner's.
         let preempt = ours && history.iter().rposition(|b| b.is_contract()).and_then(|i| table.refine(&history[..=i])).is_some_and(|m| m.is_preempt());
         let forces_them = !ours && history.last().is_some_and(|b| b.is_contract()) && table.check_forcing(history) >= Forcing::Forcing;
-        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, forces_them, caution, aggression: table.aggression().in_eighths(), system: table.system().and_then(|system| system.situation(history)), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, forces_them, caution, aggression: table.aggression().in_eighths(), we_are_vulnerable: table.vulnerable().ours(history.len()), they_are_vulnerable: table.vulnerable().theirs(history.len()), system: table.system().and_then(|system| system.situation(history)), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -1139,7 +1138,7 @@ impl Situation {
             if let (true, Some(double)) = (part_score_double, &mut double) {
                 let (fit, count, slam) = self.standing_counts(mine, partner, without);
                 let chances = self.standing_chances(false, fit, count, slam, losers);
-                let gain = same_tricks(&passed_outcomes(standing, 2, &chances), &passed_outcomes(standing, 1, &chances));
+                let gain = same_tricks(&self.passed_outcomes(standing, 2, &chances), &self.passed_outcomes(standing, 1, &chances));
                 double.add(share, standing_made, gain, count);
             }
             // Each strain's count, once for all its levels, the suits by
@@ -1270,7 +1269,7 @@ impl Situation {
         let (defence, chances) = self.defended(mine, defence::partner_least(&self.shown, mine))?;
         let standing = self.standing;
         let need = standing.level()? + 6;
-        let score = same_tricks(&passed_outcomes(standing, 2, &chances), &passed_outcomes(standing, 1, &chances));
+        let score = same_tricks(&self.passed_outcomes(standing, 2, &chances), &self.passed_outcomes(standing, 1, &chances));
         Some(Weighed { call: Bid::Double, contract: standing, chance: chances[need], score, count: defence, ends: None })
     }
 
@@ -1363,9 +1362,9 @@ impl Situation {
         let (standing, times) = (self.standing, self.times);
         let (level, strain) = (standing.level().unwrap(), trump(standing));
         match (self.ours, times) {
-            (false, _) => passed_outcomes(standing, times, at_least),
-            (true, 1) => competing_outcomes(standing, doubling, at_least),
-            (true, _) => outcomes(at_least, |tricks| score_times(VULNERABLE, level, strain, times, tricks)),
+            (false, _) => self.passed_outcomes(standing, times, at_least),
+            (true, 1) => self.competing_outcomes(standing, doubling, at_least),
+            (true, _) => outcomes(at_least, |tricks| score_times(self.we_are_vulnerable, level, strain, times, tricks)),
         }
     }
 
@@ -1375,7 +1374,7 @@ impl Situation {
     /// passing that have a chance.  In the strain of partner's contract, the
     /// two take the same tricks, so passing is scored on `chances` instead.
     fn gain_over_passing(&self, contract: Bid, doubling: bool, chances: &[f64], passed: &[(f64, i32)]) -> (f64, f64) {
-        let bid = competing_outcomes(contract, doubling, chances);
+        let bid = self.competing_outcomes(contract, doubling, chances);
         let gain = if self.ours && trump(contract) == trump(self.standing) {
             same_tricks(&bid, &self.standing_outcomes(doubling, chances))
         } else {
@@ -1462,12 +1461,12 @@ impl Situation {
                 let game = game_in(strain);
                 let (mut gain, mut below) = if game > standing {
                     let gain = self.gain_with(&mut worked.gains, game, doubling, (our_fit, count), standing_key, passed).1;
-                    (gain, Some(competing_outcomes(game, doubling, &chances)))
+                    (gain, Some(self.competing_outcomes(game, doubling, &chances)))
                 } else {
                     (0.0, None)
                 };
                 for w in &mut slams {
-                    let bid = competing_outcomes(w.call, doubling, &chances);
+                    let bid = self.competing_outcomes(w.call, doubling, &chances);
                     gain += match &below {
                         Some(below) => same_tricks(&bid, below),
                         None => self.gain_over_passing(w.call, doubling, &chances, passed).1,
@@ -1504,11 +1503,11 @@ impl Situation {
         for &bidder in partners {
             let count = self.counted(mine, bidder, strain, true, None);
             let chances = self.game_chances(true, bidder.fit(mine, strain, true), count);
-            let passed = competing_outcomes(standing, doubling, &chances);
+            let passed = self.competing_outcomes(standing, doubling, &chances);
             let stands = made(&passed, standing);
             pass.add(share, stands, -self.caution * (1.0 - stands), count);
             for w in &mut bids {
-                let raised = competing_outcomes(w.call, doubling, &chances);
+                let raised = self.competing_outcomes(w.call, doubling, &chances);
                 let gain = same_tricks(&raised, &passed);
                 let chance = made(&raised, w.call);
                 w.add(share, chance, gain - self.caution * (1.0 - chance), count);
@@ -2250,26 +2249,28 @@ fn outcomes(at_least: &[f64], score: impl Fn(usize) -> i32) -> Outcomes {
     at_least.windows(2).zip(0..).map(|(chances, tricks)| (chances[0] - chances[1], score(tricks))).collect()
 }
 
-/// Our side's scores of the opponents' `contract`, which passing leaves,
-/// with their chances, from the chances that they take at least each number
-/// of tricks from none: its overtricks do not count, since the opponents
-/// would show the strength that takes them by bidding on, and the judgement
-/// weighs again when they do.  It counts `times` over, as doubled or
-/// redoubled.
-fn passed_outcomes(contract: Bid, times: i32, at_least: &[f64]) -> Outcomes {
-    let (level, strain) = (contract.level().unwrap(), trump(contract));
-    outcomes(at_least, |tricks| -score_times(VULNERABLE, level, strain, times, tricks.min(level + 6)))
-}
+impl Situation {
+    /// Our side's scores of the opponents' `contract`, which passing leaves,
+    /// with their chances, from the chances that they take at least each number
+    /// of tricks from none: its overtricks do not count, since the opponents
+    /// would show the strength that takes them by bidding on, and the judgement
+    /// weighs again when they do.  It counts `times` over, as doubled or
+    /// redoubled, and is scored by the opponents' vulnerability.
+    fn passed_outcomes(&self, contract: Bid, times: i32, at_least: &[f64]) -> Outcomes {
+        let (level, strain) = (contract.level().unwrap(), trump(contract));
+        outcomes(at_least, |tricks| -score_times(self.they_are_vulnerable, level, strain, times, tricks.min(level + 6)))
+    }
 
-/// Our side's scores of our `contract`, with their chances, from the
-/// chances that we take at least each number of tricks from none: doubled
-/// when it fails, if it is a game and `doubling`, since opponents who have
-/// shown strength double a game that they expect to beat, and a contract
-/// below game is doubled for takeout.
-fn competing_outcomes(contract: Bid, doubling: bool, at_least: &[f64]) -> Outcomes {
-    let (level, strain) = (contract.level().unwrap(), trump(contract));
-    let doubled = doubling && level + 6 >= game_tricks(strain);
-    outcomes(at_least, |tricks| score(VULNERABLE, level, strain, doubled && tricks < level + 6, tricks))
+    /// Our side's scores of our `contract`, with their chances, from the
+    /// chances that we take at least each number of tricks from none: doubled
+    /// when it fails, if it is a game and `doubling`, since opponents who have
+    /// shown strength double a game that they expect to beat, and a contract
+    /// below game is doubled for takeout.  It is scored by our vulnerability.
+    fn competing_outcomes(&self, contract: Bid, doubling: bool, at_least: &[f64]) -> Outcomes {
+        let (level, strain) = (contract.level().unwrap(), trump(contract));
+        let doubled = doubling && level + 6 >= game_tricks(strain);
+        outcomes(at_least, |tricks| score(self.we_are_vulnerable, level, strain, doubled && tricks < level + 6, tricks))
+    }
 }
 
 /// The chance that `contract` makes, of `outcomes`.

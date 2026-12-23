@@ -419,6 +419,11 @@ fn final_contract(bids: &[Bid], dealer: Seat) -> Option<(Bid, Seat, bool)> {
 /// that goes two or more down is scored doubled, as opponents who saw
 /// every good penalty would make it.
 fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised: bool) -> i32 {
+    our_score_at(crate::Vulnerability::NONE, record, bids, dealer, ours, penalised)
+}
+
+/// [`our_score`] where `vulnerability` says who is vulnerable.
+fn our_score_at(vulnerability: crate::Vulnerability, record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised: bool) -> i32 {
     let Some((contract, declarer, doubled)) = final_contract(bids, dealer) else { return 0 };
     let strain = match contract {
         Bid::Suit(_, suit) => Some(suit),
@@ -427,7 +432,7 @@ fn our_score(record: &Record, bids: &[Bid], dealer: Seat, ours: Seat, penalised:
     let s = crate::ai::datagen::STRAINS.iter().position(|&x| x == strain).unwrap();
     let tricks = usize::from(record.tricks(declarer)[s]);
     let level = contract.level().unwrap();
-    let points = score(false, level, strain, doubled || (penalised && tricks + 2 <= level + 6), tricks);
+    let points = score(vulnerability.is_vulnerable(declarer), level, strain, doubled || (penalised && tricks + 2 <= level + 6), tricks);
     if declarer == ours || declarer == ours + 2 { points } else { -points }
 }
 
@@ -881,7 +886,8 @@ fn count_partner_as_told() {
     println!("ROW both sides: the shape, weights fitted: {shape_loss:.5}");
 }
 /// Writes the auction that each system's table bids on each test deal, at
-/// most `COMPETE_DEALS` of them, to `AUCTIONS_OUT`, a line of the seed and
+/// its board's vulnerability ([`Record::table`]), at most `COMPETE_DEALS` of
+/// them, to `AUCTIONS_OUT`, a line of the seed and
 /// the calls for each deal, so that `match_written_auctions` can match two
 /// versions of the code, such as before and after a change to the count.
 #[test]
@@ -892,14 +898,15 @@ fn write_auctions() {
     let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
     let lines: Vec<String> = records
         .par_iter()
-        .map(|record| format!("{}\t{}\n", record.seed, crate::ai::bids_string(&table_auction(record.system.table(), record.hands, record.dealer)).trim()))
+        .map(|record| format!("{}\t{}\n", record.seed, crate::ai::bids_string(&table_auction(record.table(), record.hands, record.dealer)).trim()))
         .collect();
     std::fs::write(path, lines.concat()).unwrap();
 }
 
 /// A match of the auctions written by `write_auctions` to `AUCTIONS_A`
 /// against those in `AUCTIONS_B`, scored double dummy as the data give the
-/// tricks, undoubled and doubled when two or more down.  Each version bids
+/// tricks, at each deal's board's vulnerability, undoubled and doubled when
+/// two or more down.  Each version bids
 /// all four seats, so a deal is scored for the side that made the first call
 /// in which the two auctions differ, whose bidding the change is taken to
 /// have changed: A's score for that side less B's.
@@ -930,7 +937,8 @@ fn match_written_auctions() {
                         return 0.0;
                     }
                     let side = r.dealer + one.iter().zip(other).take_while(|(a, b)| a == b).count();
-                    f64::from(imps(our_score(r, one, r.dealer, side, penalised) - our_score(r, other, r.dealer, side, penalised)))
+                    let score = |bids| our_score_at(r.vulnerability(), r, bids, r.dealer, side, penalised);
+                    f64::from(imps(score(one) - score(other)))
                 })
                 .collect();
             let (mean, error) = crate::ai::fitting::mean_and_error(&gained);
@@ -1782,4 +1790,96 @@ fn it_weighs_a_penalty_double_of_their_part_score_after_a_redouble() {
     let weighed = situation.weigh(&hand);
     let double = weighed.iter().find(|w| w.call == Bid::Double).expect("no double weighed");
     assert!(double.score > 0.0, "{weighed:?}");
+}
+
+/// The calls of `bids` that save against the opponents' game: bids over a
+/// game or more of theirs, by a side that has not bid a game itself.  Each
+/// is given by how many calls came before it.
+fn saves(bids: &[Bid]) -> Vec<usize> {
+    let game_or_more = |bid: Bid| ContractKind::of(bid) >= ContractKind::Game;
+    let mut found = Vec::new();
+    let mut standing: Option<usize> = None;
+    for (i, &bid) in bids.iter().enumerate() {
+        if !bid.is_contract() {
+            continue;
+        }
+        let ours_before = || bids[..i].iter().enumerate().any(|(j, &b)| (i - j) % 2 == 0 && game_or_more(b));
+        if standing.is_some_and(|s| (i - s) % 2 == 1 && game_or_more(bids[s])) && !ours_before() {
+            found.push(i);
+        }
+        standing = Some(i);
+    }
+    found
+}
+
+#[test]
+#[ignore = "prints how vulnerability changes games and saves against their game; SACRIFICE_DEALS deals (2000)"]
+fn measure_games_and_saves() {
+    use crate::Vulnerable;
+    let deals: u64 = std::env::var("SACRIFICE_DEALS").map_or(2000, |d| d.parse().unwrap());
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+        for (dealers, others) in [(false, false), (true, true), (true, false), (false, true)] {
+            let vulnerable = Vulnerable { dealers, others };
+            let table = system.table_at(vulnerable);
+            let auctions: Vec<(u64, crate::Seated<Cards>, Seat, Vec<Bid>)> = (0..deals)
+                .into_par_iter()
+                .map(|seed| {
+                    let (hands, dealer) = crate::ai::datagen::deal(seed);
+                    (seed, hands, dealer, table_auction(table, hands, dealer))
+                })
+                .collect();
+            // By side, the dealer's first: each save's trumps between the hands.
+            let found: Vec<(usize, usize, String)> = auctions
+                .iter()
+                .flat_map(|(seed, hands, dealer, bids)| {
+                    saves(bids).into_iter().map(move |i| {
+                        let seat = *dealer + i;
+                        let trumps = trump(bids[i]).map_or(0, |suit| (hands[seat] + hands[seat + 2]).in_suit(suit).len());
+                        (i % 2, trumps, format!("{seed} {}", crate::ai::bids_string(bids)))
+                    })
+                })
+                .collect();
+            // By side, the games and slams that each side's contract is.
+            let games = |side: usize| {
+                auctions
+                    .iter()
+                    .filter(|(_, _, _, bids)| {
+                        bids.iter().rposition(|b| b.is_contract()).is_some_and(|last| {
+                            last % 2 == side && ContractKind::of(bids[last]) >= ContractKind::Game
+                        })
+                    })
+                    .count()
+            };
+            for side in 0..2 {
+                let (us, them) = (vulnerable.ours(side), vulnerable.theirs(side));
+                let of: Vec<_> = found.iter().filter(|f| f.0 == side).collect();
+                let short: Vec<_> = of.iter().filter(|f| f.1 < 10).collect();
+                println!("{system:?} {} side, {}vulnerable against {}vulnerable: {} games, {} saves, {} with fewer than 10 trumps", ["dealer's", "other"][side], if us { "" } else { "not " }, if them { "" } else { "not " }, games(side), of.len(), short.len());
+                if us && !them {
+                    for f in &short {
+                        println!("    {} trumps: {}", f.1, f.2);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Over their 1♥, partner's 1♠ overcall and their jump to game, a weak hand
+/// with four or five spades saves in 4♠ only at favourable vulnerability:
+/// vulnerable against not, going down costs too much, even with ten trumps
+/// between the hands.
+#[test]
+fn a_save_depends_on_the_vulnerability() {
+    use crate::Vulnerable;
+    let bids = calls("1H 1S 4H");
+    // The seat to call sits on the other side from the dealer.
+    let favourable = Vulnerable { dealers: true, others: false };
+    let unfavourable = Vulnerable { dealers: false, others: true };
+    for hand in ["S K932 H 32 D Q8432 C 92", "S K9832 H 2 D Q843 C 932"] {
+        let hand: Hand = hand.parse::<Cards>().unwrap().into();
+        let bid = |vulnerable| BiddingSystem::Sayc.table_at(vulnerable).bid_for(&bids, &hand);
+        assert_eq!(bid(favourable), Bid::Suit(4, bridge_deck::Suit::Spades), "{hand:?}");
+        assert_eq!(bid(unfavourable), Bid::Pass, "{hand:?}");
+    }
 }

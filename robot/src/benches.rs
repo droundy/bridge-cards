@@ -249,8 +249,8 @@ fn reference_values(situation: &str, game: &GameState<()>) -> Option<Values> {
 /// that.
 fn real_values(situation: &str, game: &GameState<()>) -> Option<Values> {
     remembered("real", situation, || {
-        let convention = game.system.convention();
-        let hidden = Hidden::new(game, &convention)?;
+        let convention = game.table();
+        let hidden = Hidden::new(game, convention)?;
         let real = hidden.seats().map(|seat| game.hands[seat]);
         let (starting, in_trick) = starting_with(game, &hidden, real)?;
         Some(card_values(
@@ -279,10 +279,10 @@ fn remembered(
 }
 
 fn work_out_reference_values(situation: &str, game: &GameState<()>) -> Option<Values> {
-    let convention = game.system.convention();
-    let hidden = Hidden::new(game, &convention)?;
+    let convention = game.table();
+    let hidden = Hidden::new(game, convention)?;
     let mut rng = StdRng::seed_from_u64(seed_from(situation));
-    let replay = reference_replays().then_some(&*convention);
+    let replay = reference_replays().then_some(&**convention);
     let deals = hidden.ensemble(&mut rng, REFERENCE_DEALS, replay);
     if deals.is_empty() {
         return None;

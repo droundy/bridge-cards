@@ -184,6 +184,14 @@ impl Convention {
         // The bid the robot would make, so that the advice never disagrees
         // with it.
         let robot = self.choose(history, &hand).map(|(bid, _)| bid);
+        // Who is vulnerable is said only where it changes the robot's call.
+        let vulnerable = self.vulnerable();
+        if vulnerable != crate::Vulnerable::default() {
+            let without = self.nobody_vulnerable().choose(history, &hand).map_or(Bid::Pass, |(bid, _)| bid);
+            if without != robot.unwrap_or(Bid::Pass) {
+                situation.extend(vulnerability_text(vulnerable.ours(n), vulnerable.theirs(n), without));
+            }
+        }
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let candidates: Vec<Candidate> = legal_bids(history)
@@ -1131,6 +1139,23 @@ fn passing_out(history: &[Bid]) -> Option<Text> {
     Some(Text::from("No bid fits your hand, and passing ends the auction in") + whose + history[last] + doubled + ".")
 }
 
+/// Who is vulnerable, by whether our side is and whether theirs is, where it
+/// changes the robot's call: `without` is the call it would make with nobody
+/// vulnerable.
+fn vulnerability_text(us: bool, them: bool, without: Bid) -> Option<Text> {
+    let who = match (us, them) {
+        (false, false) => return None,
+        (true, false) => "You are vulnerable and they are not",
+        (false, true) => "They are vulnerable and you are not",
+        (true, true) => "Both sides are vulnerable",
+    };
+    let call = match without {
+        Bid::Pass => Text::from("pass"),
+        bid => Text::from("bid") + bid,
+    };
+    Some(Text::from(who) + ": with nobody vulnerable, the robot would" + call + "instead.")
+}
+
 /// A chance, as a whole percentage.
 fn percent(chance: f64) -> String {
     format!("{:.0}%", 100.0 * chance)
@@ -2076,6 +2101,28 @@ fn advice_on_their_forcing_bid_and_on_passing_out() {
     // With nothing that fits, the pass that ends the auction is named.
     let out = [Pass, Suit(1, Diamonds), Suit(2, Diamonds), Pass, Suit(2, Spades), Pass, Pass];
     assert_eq!(suggested(&out), "Suggested: Pass. No bid fits your hand, and passing ends the auction in their 2♠.");
+}
+
+#[test]
+fn advice_names_the_vulnerability_where_it_changes_the_call() {
+    use crate::Bid::*;
+    use crate::Vulnerable;
+    use bridge_deck::Suit::*;
+    // Over their 1♥, partner's 1♠ and their 4♥, the seat to call is on the
+    // other side from the dealer.
+    let bids = [Suit(1, Hearts), Suit(1, Spades), Suit(4, Hearts)];
+    let advice = |vulnerable| advice_text((**super::BiddingSystem::Sayc.table_at(vulnerable)).clone(), &bids, "S K932 H 32 D Q8432 C 92");
+    // Vulnerability is said only where it changes the call: at favourable
+    // vulnerability the hand saves, where with nobody vulnerable it passes,
+    // as it does at unfavourable.
+    let favourable = advice(Vulnerable { dealers: true, others: false });
+    assert!(favourable.contains("They are vulnerable and you are not: with nobody vulnerable, the robot would pass instead."), "{favourable}");
+    assert!(favourable.contains("Suggested: 4♠"), "{favourable}");
+    let unfavourable = advice(Vulnerable { dealers: false, others: true });
+    assert!(unfavourable.contains("Suggested: Pass."), "{unfavourable}");
+    assert!(!unfavourable.contains("vulnerable"), "{unfavourable}");
+    let nobody = advice(Vulnerable::default());
+    assert!(!nobody.contains("vulnerable"), "{nobody}");
 }
 
 #[test]

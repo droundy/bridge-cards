@@ -106,7 +106,7 @@ impl PlayAI for PlayoutPlay {
         }) else {
             return RandomPlay.play(game);
         };
-        let convention = &**game.system.table();
+        let convention = &**game.table();
         let Some(hidden) = Hidden::new(game, convention) else {
             return RandomPlay.play(game);
         };

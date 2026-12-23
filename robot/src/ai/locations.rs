@@ -1672,11 +1672,11 @@ mod tests {
         prior.weights.iter_mut().for_each(|w| *w += rng.gen_range(-0.5..0.5));
         let mut checked = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(31, 10) {
-            let convention = game.system.convention();
+            let convention = game.table();
             for tracker in trackers(&game) {
                 let first = game.hands[tracker.first];
                 let mut started = tracker.clone();
-                let opening = started.start(&game, &convention, &prior);
+                let opening = started.start(&game, convention, &prior);
                 let mut slope = vec![0.0; prior.weights.len()];
                 opening.add_slope(&started.beliefs, first, &mut slope);
                 let used: Vec<usize> = (0..slope.len()).filter(|&i| slope[i] != 0.0).take(40).collect();
@@ -1685,7 +1685,7 @@ mod tests {
                         let mut moved = prior.clone();
                         moved.weights[entry] += by;
                         let mut t = tracker.clone();
-                        t.start(&game, &convention, &moved);
+                        t.start(&game, convention, &moved);
                         t.beliefs.log_likelihood(first)
                     };
                     let e = 1e-5;
@@ -1707,7 +1707,7 @@ mod tests {
         evidence.weights.iter_mut().for_each(|w| *w = rng.gen_range(-0.5..0.5));
         let mut compared = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(43, 8) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let declarer = game.dummy().unwrap() + 2;
             // Several plays of the same deal, which share their starts.
             for _ in 0..4 {
@@ -1715,9 +1715,9 @@ mod tests {
                 let mut plays = Vec::new();
                 while !played.hand_done {
                     for viewer in [declarer, declarer + 1, declarer + 3] {
-                        let kept = replayed(&game, &convention, viewer, plays.iter().copied(), &prior, &evidence).unwrap();
+                        let kept = replayed(&game, convention, viewer, plays.iter().copied(), &prior, &evidence).unwrap();
                         let mut afresh = Tracker::new(&game, viewer).unwrap();
-                        afresh.start(&game, &convention, &prior);
+                        afresh.start(&game, convention, &prior);
                         let mut replay = game.without_connections();
                         for &card in &plays {
                             afresh.observe(&replay, card, &evidence);
@@ -1804,13 +1804,13 @@ mod tests {
         let prior = Prior::walls(5.0);
         let (mut checked, mut fourth) = (0, 0);
         for game in crate::ai::opening_lead::candidates::opening_leads(17, 120) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             let leader = game.turn().unwrap();
             let lead = likely_opening_leads(&Auction::new(&game).unwrap(), game.hands[leader])[0];
             let mut trackers = trackers(&game);
             for tracker in &mut trackers {
-                tracker.start(&game, &convention, &prior);
+                tracker.start(&game, convention, &prior);
                 tracker.observe(&game, lead, &Evidence::none());
             }
             game.play(lead);
