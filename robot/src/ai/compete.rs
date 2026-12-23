@@ -56,7 +56,7 @@
 //! fit.
 
 pub(crate) use super::points_formula::Part;
-use super::dealing::{deal, deal_three};
+use super::dealing::{deal, deal_three, deal_three_by_suits};
 use super::knowledge::{imps, score, score_times};
 use super::datagen::{game_in, STRAINS};
 use super::points_formula::people::{people_chance, people_count, people_parts, people_threshold, PeopleParts, Told};
@@ -1533,8 +1533,12 @@ impl Situation {
     /// other three hands at random, from a seed of the auction and the hand,
     /// and the deal is kept if each fits what its calls have shown
     /// ([`deal_three`]), so that partner's hands never hold the seat's cards.
-    /// After [`DEALT`] × [`ATTEMPTS`] tries it keeps however many fit; if none
-    /// do, the calls are as good as impossible with the seat's hand, and
+    /// After [`DEALT`] × [`ATTEMPTS`] tries it keeps however many fit, and
+    /// where they are fewer than [`ENOUGH`], as opposite a strong notrump,
+    /// it deals more with partner's hand drawn suit by suit to fit its
+    /// lengths and points ([`deal_three_by_suits`]), which deals the same
+    /// hands as likely but finds more of them where they are rare.  If none fit, the
+    /// calls are as good as impossible with the seat's hand, and
     /// partner's hands are dealt to fit partner's calls alone, then in a cue
     /// auction to fit only the side controls that partner has shown and
     /// denied, and at last at random, so that there are always some.
@@ -1555,7 +1559,14 @@ impl Situation {
         (self.seed, held).hash(&mut hasher);
         let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
-        let mut deal = |bounds| deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+        let mut deal = |bounds: [&(HandValuation, HandValuation); 3]| {
+            let mut dealt = deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
+            if dealt.len() < ENOUGH {
+                // Partner's hands are rare: deal them suit by suit.
+                dealt.extend(deal_three_by_suits(&cards, bounds, DEALT - dealt.len(), DEALT * ATTEMPTS, &mut rng));
+            }
+            dealt
+        };
         let mut bounds = [partner, right, left];
         let mut partners = deal(bounds);
         if partners.is_empty() {

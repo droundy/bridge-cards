@@ -2071,9 +2071,9 @@ fn advice_on_a_judged_raise() {
             Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
             Together you have 22–26 high card points and 10+ hearts.
             You should bid, since passing would do worse.
-            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, where partner's 3♥ would make about 98%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
+            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28½ for 4♥: it makes about 84%, where partner's 3♥ would make about 99%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
             NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 8–12).
-            Pass: partner's 3♥ would make about 98%."#]],
+            Pass: partner's 3♥ would make about 99%."#]],
     );
 }
 

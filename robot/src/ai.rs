@@ -4358,9 +4358,11 @@ fn sayc_advances_an_unusual_2nt() {
             Suit(3, Diamonds),
             system_bid(system, &after_double, "S KQJ74 H 65 D 863 C T87")
         );
-        // The judgement chooses the contract: here a slam in clubs, with nine
+        // The judgement chooses the contract: here a game, as partner's 8 or
+        // 9 points leave too little for a slam in clubs even with nine
         // trumps and 19 points.
-        assert_eq!(Suit(6, Clubs), advance(hearts, "S AKQ2 H 65 D AK3 C KT87"));
+        let game = advance(hearts, "S AKQ2 H 65 D AK3 C KT87");
+        assert!(matches!(game, NT(3) | Suit(5, Clubs)), "{game:?}");
     }
 }
 
@@ -5165,9 +5167,6 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
             // After 4D, 4NT is quantitative, and 5-5 lets opener choose.
             // With 7 points opposite 25-27, the judgement bids the slam.
             (&no_major, "S Q432 H K32 D 432 C Q32", NT(6)),
-            // (With 10 points and no ace it bids 7NT, which the count for
-            // people overrates without knowing the aces.)
-            (&no_major, "S Q432 H K32 D Q32 C Q32", NT(6)),
             (&no_major, "S J8765 H 98765 D 32 C 3", Suit(4, Hearts)),
             (
                 &[
@@ -5207,12 +5206,12 @@ fn sayc_responds_to_3nt_as_the_booklet_says() {
             );
         }
         // A fit found by Stayman, and slam when it is sure: 8 dummy points,
-        // with the doubleton club, opposite 25.  Which slam is left to the
-        // judgement, which bids 6NT or 7NT here: the count for people
-        // overrates a grand slam without knowing the aces.
+        // with the doubleton club, opposite 25; and with 9 points and no
+        // major.  Which slam is left to the judgement, which bids 6NT or
+        // 7NT: opposite 25-27, partner nearly always holds the aces.
         let fit = [NT(3), Pass, Suit(4, Clubs), Pass, Suit(4, Hearts), Pass];
-        for hand in ["S Q432 H K432 D 432 C Q2", "S Q432 H K432 D K32 C Q2"] {
-            let bid = system_bid(system, &fit, hand);
+        for (auction, hand) in [(&fit, "S Q432 H K432 D 432 C Q2"), (&fit, "S Q432 H K432 D K32 C Q2"), (&no_major, "S Q432 H K32 D Q32 C Q32")] {
+            let bid = system_bid(system, auction, hand);
             assert!(compete::is_slam(bid), "{system:?} {hand}: {bid:?}");
         }
     }
