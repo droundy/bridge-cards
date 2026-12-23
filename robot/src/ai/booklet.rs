@@ -91,8 +91,8 @@ struct Invite {
 pub struct Booklet {
     system: BiddingSystem,
     parts: Vec<Part>,
-    /// Whether the pages of responses show invitations that the contract
-    /// rules make.
+    /// Whether the pages of responses show raises that the judgement makes
+    /// to invite game.
     invitations: bool,
     /// What the table says about how it bids.
     explanations: Vec<Explanation>,
@@ -437,32 +437,19 @@ mod tests {
         );
     }
 
-    /// The booklet prints what a table says about how it bids, so only the
-    /// systems that bid by the contract rules explain them.
+    /// The booklet prints what a table says about how it bids: the
+    /// judgement's explanations, and in SAYC its asks, Gerber among them.
     #[test]
     fn a_table_explains_how_it_bids() {
-        let rules = "<h3>When the opponents have only passed</h3>";
         let sheets = html(BiddingSystem::Sheets);
-        assert!(!sheets.contains(rules));
         assert!(sheets.contains("<h3>Passing, bidding and competing</h3>"));
         // The judgement's defence against their game, worded from its lines.
         let defence = words(&sheets[sheets.find("<h3>Against their game: defence points</h3>").expect("no defence points")..]);
         assert!(defence.contains("with 22 defence points you set them half the time"), "{defence}");
         let html = html(BiddingSystem::Sayc);
-        let explained = words(&html[html.find(rules).expect("no contract rules")..]);
-        assert!(
-            explained.contains("a game in notrump or a major needs 25 points"),
-            "{explained}"
-        );
-        assert!(explained.contains("Passing, bidding and competing\n"), "{explained}");
-    }
-
-    /// The bids that no page describes are left to the contract rules.
-    #[test]
-    fn bids_that_no_page_describes_are_left_to_the_rules() {
-        let html = html(BiddingSystem::Sayc);
-        let natural = &html[html.find("<h2 id=\"natural\">").unwrap()..];
-        assert!(natural.contains("a game in notrump or a major needs 25 points"), "{natural}");
+        let natural = words(&html[html.find("<h2 id=\"natural\">").expect("no natural bids")..]);
+        assert!(natural.contains("Passing, bidding and competing\n"), "{natural}");
+        assert!(natural.contains("asks for aces instead, by Gerber"), "{natural}");
     }
 
     /// A suit is always its coloured symbol, whether the booklet wrote it, the

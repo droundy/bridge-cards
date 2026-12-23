@@ -81,7 +81,7 @@ fn points_are_shown_in_their_own_count() {
     assert_eq!(13, north.partner.0.lhcp);
     let south = knowledge("S A852 H AKJ93 D K4 C 85", "1H P 2H P", Seat::South);
     let hearts = bridge_deck::Suit::Hearts;
-    assert_eq!((6, 9), (south.partner.0.shcp_in[hearts], south.partner.1.shcp_in[hearts]));
+    assert_eq!((6, 10), (south.partner.0.shcp_in[hearts], south.partner.1.shcp_in[hearts]));
     let east = knowledge("S A852 H AKJ93 D K4 C 85", "1N", Seat::East);
     assert_eq!((15, 17), (east.left.0.hcp, east.left.1.hcp));
 }

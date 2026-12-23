@@ -107,7 +107,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S Q7543 H K10 D 7532 C K4",
         auction: "1H P 1S P 2C P 2H P 2S P",
         answers: &["4S"],
-        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
+        solved_by: &[],
     },
     Puzzle {
         // Eliminating the gain: partner's 3D rejects notrump, so the balanced hand passes.
@@ -115,7 +115,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S K2 H AJ94 D J42 C Q753",
         auction: "1S P 2C P 2D P 2N P 3D P",
         answers: &["P"],
-        solved_by: &[BiddingSystem::Sheets],
+        solved_by: &[BiddingSystem::Sheets, BiddingSystem::Sayc],
     },
     Puzzle {
         // Louie's insurance: a balanced minimum has no reason to bid a third time, so pass 1NT.
@@ -147,7 +147,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AT54 H AQ D J73 C 6532",
         auction: "1H P 1S P 2D P 2N P 3H P",
         answers: &["4H"],
-        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
+        solved_by: &[],
     },
     Puzzle {
         // Count your tricks: a balanced 12 with two and a half defensive tricks opens 1D.

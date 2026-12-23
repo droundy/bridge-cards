@@ -1,13 +1,21 @@
-//! Asking for aces or key cards before a slam: the schemes that partner
-//! answers by, the answers, and the suit that an ask counts key cards in.
+//! The judgement's asks: for aces or key cards before a slam, and for a
+//! feature over partner's weak two.  The schemes that partner answers by,
+//! the answers, and the suit that an ask counts key cards in.
 //!
-//! An ask is 4NT, and its answers are the four calls above it, each a step
-//! that shows a count of the scheme's cards (and for key cards, in two
-//! steps, whether partner holds the queen of trumps). A step shows more
-//! than one count, which the asker's own cards tell apart: a hand that
-//! holds an ace knows partner cannot hold all four.
+//! An ask for aces is 4NT, or where the table plays it, Gerber's 4C over
+//! partner's natural 1NT or 2NT ([`ask_after`]).  Its answers are the four
+//! calls above it, each a step that shows a count of the scheme's cards (and
+//! for key cards, in two steps, whether partner holds the queen of trumps).
+//! A step shows more than one count, which the asker's own cards tell apart:
+//! a hand that holds an ace knows partner cannot hold all four.
+//!
+//! The ask for a feature is 2NT directly over partner's weak two, where the
+//! table plays it, as the SAYC booklet has it: opener rebids the suit with a
+//! minimum, and with a maximum bids another suit in which it holds the ace
+//! or king, or with none, 3NT.
 
-use super::super::{Explanation, Fit};
+use super::super::{Convention, Explanation, Fit};
+use super::super::datagen::game_in;
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use wording::{and, or, Text};
@@ -27,6 +35,56 @@ pub enum Scheme {
     KeyCards0314,
 }
 
+/// What an ask asks partner for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// A count of aces or key cards, answered by the scheme.
+    Cards(Scheme),
+    /// A feature over a weak two: with a minimum ([`MINIMUM_WEAK_TWO`]),
+    /// three of the suit; with a maximum, three of the cheapest other suit
+    /// in which the hand holds the ace or king, or with none, 3NT.
+    Feature,
+}
+
+/// The most high card points of a minimum weak two, which the SAYC booklet
+/// gives as 5–8.
+pub(crate) const MINIMUM_WEAK_TWO: u8 = 8;
+
+/// The answers to the ask for a feature, by step: three of each suit, from
+/// clubs up, and 3NT.
+const FEATURE_ANSWERS: [Bid; 5] = [
+    Bid::Suit(3, Suit::Clubs),
+    Bid::Suit(3, Suit::Diamonds),
+    Bid::Suit(3, Suit::Hearts),
+    Bid::Suit(3, Suit::Spades),
+    Bid::NT(3),
+];
+
+/// Whether `hand` holds the ace or king of `suit`.
+fn feature(hand: &HandValuation, suit: Suit) -> bool {
+    hand.ace_in_suit[suit] + hand.king_in_suit[suit] > 0
+}
+
+/// The step with which `hand` answers the ask for a feature over a weak
+/// two in `suit`: the suit's own with a minimum, otherwise the cheapest
+/// other suit's with its ace or king, or 3NT's.
+fn feature_step(hand: &HandValuation, suit: Suit) -> usize {
+    if hand.hcp <= MINIMUM_WEAK_TWO {
+        return suit as usize;
+    }
+    Suit::ALL.into_iter().find(|&s| s != suit && feature(hand, s)).map_or(4, |s| s as usize)
+}
+
+/// What answering the ask for a feature over a weak two in `suit` with
+/// `step` shows, in words.
+fn describe_feature(step: usize, suit: Suit) -> String {
+    match FEATURE_ANSWERS[step] {
+        Bid::Suit(_, s) if s == suit => format!("Answers partner's ask for a feature: a minimum, at most {MINIMUM_WEAK_TWO} high card points."),
+        Bid::Suit(_, s) => format!("Answers partner's ask for a feature: a maximum, with the ace or king of {}.", s.name()),
+        _ => format!("Answers partner's ask for a feature: a maximum, with no ace or king outside {}.", suit.name()),
+    }
+}
+
 impl Scheme {
     /// How many cards the scheme counts: the four aces, or with the king of
     /// trumps five key cards.
@@ -37,11 +95,12 @@ impl Scheme {
         }
     }
 
-    /// The scheme's cards in `hand`, with `trumps` as trumps.
-    pub(crate) fn held(self, hand: &HandValuation, trumps: Suit) -> u8 {
+    /// The scheme's cards in `hand`, with `trumps` as trumps.  Key cards
+    /// are counted only in an agreed suit ([`ask_after`]).
+    pub(crate) fn held(self, hand: &HandValuation, trumps: Option<Suit>) -> u8 {
         match self {
             Scheme::Aces => hand.aces,
-            Scheme::KeyCards1430 | Scheme::KeyCards0314 => hand.keycards[trumps],
+            Scheme::KeyCards1430 | Scheme::KeyCards0314 => hand.keycards[key_suit(trumps)],
         }
     }
 
@@ -49,14 +108,13 @@ impl Scheme {
     /// trumps.  Key cards go by their count less threes: the steps for one
     /// or four and none or three, and for two (or all five) a step without
     /// the queen of trumps and one with it.
-    pub(crate) fn step(self, hand: &HandValuation, trumps: Suit) -> usize {
+    pub(crate) fn step(self, hand: &HandValuation, trumps: Option<Suit>) -> usize {
         let held = self.held(hand, trumps);
-        let queen = usize::from(hand.queen_in_suit[trumps] > 0);
         match (self, held % 3) {
             (Scheme::Aces, _) => usize::from(held % 4),
             (Scheme::KeyCards1430, 1) | (Scheme::KeyCards0314, 0) => 0,
             (Scheme::KeyCards1430, 0) | (Scheme::KeyCards0314, 1) => 1,
-            _ => 2 + queen,
+            _ => 2 + usize::from(hand.queen_in_suit[key_suit(trumps)] > 0),
         }
     }
 
@@ -70,15 +128,15 @@ impl Scheme {
     }
 
     /// What answering with `step` shows, in words, with `trumps` agreed.
-    pub(crate) fn describe(self, step: usize, trumps: Suit) -> String {
+    pub(crate) fn describe(self, step: usize, trumps: Option<Suit>) -> String {
         let counts: Vec<String> = self.shown(step).iter().filter(|&&(n, _)| n <= self.cards()).map(|(n, _)| n.to_string()).collect();
         let what = match self {
             Scheme::Aces => "aces".to_string(),
-            _ => format!("key cards (the aces and the king of {})", trumps.name()),
+            _ => format!("key cards (the aces and the king of {})", key_suit(trumps).name()),
         };
         let queen = match self.shown(step)[0].1 {
-            Some(true) => format!(", with the queen of {}", trumps.name()),
-            Some(false) => format!(", without the queen of {}", trumps.name()),
+            Some(true) => format!(", with the queen of {}", key_suit(trumps).name()),
+            Some(false) => format!(", without the queen of {}", key_suit(trumps).name()),
             None => String::new(),
         };
         format!("Answers partner's ask: {} {what}{queen}.", counts.join(" or "))
@@ -99,7 +157,7 @@ impl Scheme {
 
     /// The hands that answer with `step`, with `trumps` as trumps, as fits
     /// for a table's entry: one for each count that it may mean.
-    pub(crate) fn fits(self, step: usize, trumps: Suit) -> Vec<Fit> {
+    pub(crate) fn fits(self, step: usize, trumps: Option<Suit>) -> Vec<Fit> {
         self.shown(step)
             .into_iter()
             .filter(|&(n, _)| n <= self.cards())
@@ -107,9 +165,13 @@ impl Scheme {
                 let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
                 match self {
                     Scheme::Aces => (min.aces, max.aces) = (n, n),
-                    Scheme::KeyCards1430 | Scheme::KeyCards0314 => (min.keycards[trumps], max.keycards[trumps]) = (n, n),
+                    Scheme::KeyCards1430 | Scheme::KeyCards0314 => {
+                        let trumps = key_suit(trumps);
+                        (min.keycards[trumps], max.keycards[trumps]) = (n, n);
+                    }
                 }
                 if let Some(queen) = queen {
+                    let trumps = key_suit(trumps);
                     (min.queen_in_suit[trumps], max.queen_in_suit[trumps]) = (u8::from(queen), u8::from(queen));
                 }
                 Fit::new(min, max)
@@ -118,46 +180,304 @@ impl Scheme {
     }
 }
 
-/// What a table whose judgement asks by `scheme` says of the ask, its
-/// answers and the placement after them, worded from the scheme itself.
-pub(crate) fn explanation(scheme: Scheme) -> Explanation {
+/// The hands that answer the ask for a feature over a weak two in `suit`
+/// with `step`, as fits for a table's entry.
+fn feature_fits(step: usize, suit: Suit) -> Vec<Fit> {
+    let maximum = HandValuation::MIN.with_hcp(MINIMUM_WEAK_TWO + 1);
+    // No ace or king in the other suits below `below`.
+    let none_below = |below: Option<Suit>| {
+        let mut max = HandValuation::MAX;
+        for s in Suit::ALL.into_iter().filter(|&s| s != suit && below.is_none_or(|b| s < b)) {
+            (max.ace_in_suit[s], max.king_in_suit[s]) = (0, 0);
+        }
+        max
+    };
+    match FEATURE_ANSWERS[step] {
+        Bid::Suit(_, s) if s == suit => vec![Fit::new(HandValuation::MIN, HandValuation::MAX.with_hcp(MINIMUM_WEAK_TWO))],
+        Bid::Suit(_, s) => {
+            let max = none_below(Some(s));
+            let (mut ace, mut king) = (maximum, maximum);
+            ace.ace_in_suit[s] = 1;
+            king.king_in_suit[s] = 1;
+            vec![Fit::new(ace, max), Fit::new(king, max)]
+        }
+        _ => vec![Fit::new(maximum, none_below(None))],
+    }
+}
+
+/// The suit that key cards are counted in: an ask for them is made only
+/// with a suit agreed ([`ask_after`]).
+fn key_suit(trumps: Option<Suit>) -> Suit {
+    trumps.expect("key cards are counted only in an agreed suit")
+}
+
+/// An ask that the judgement may make ([`ask_after`]): the bid that asks,
+/// what it asks for, and the suit that it takes for trumps, if any (over a
+/// weak two, its suit), with whether the judgement asks only when it knows
+/// of a fit (`Situation::knows_a_fit`), as with 4NT and no suit agreed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub(crate) bid: Bid,
+    pub(crate) asked: Asked,
+    pub(crate) trumps: Option<Suit>,
+    pub(crate) needs_a_fit: bool,
+}
+
+impl Ask {
+    /// Whether this is Gerber's 4C.
+    pub(crate) fn is_gerber(self) -> bool {
+        self.bid == GERBER
+    }
+
+    /// How many answers the ask has: four for aces or key cards, and five
+    /// for a feature.
+    pub(crate) fn steps(self) -> usize {
+        match self.asked {
+            Asked::Cards(_) => 4,
+            Asked::Feature => FEATURE_ANSWERS.len(),
+        }
+    }
+
+    /// The answer `step`: for aces or key cards, a call above the ask, and
+    /// for a feature, [`FEATURE_ANSWERS`].
+    pub(crate) fn answer(self, step: usize) -> Bid {
+        match self.asked {
+            Asked::Cards(_) => Bid::from_index(self.bid.index() + 1 + step),
+            Asked::Feature => FEATURE_ANSWERS[step],
+        }
+    }
+
+    /// The answers to the ask, by step.
+    pub(crate) fn answers(self) -> impl Iterator<Item = Bid> {
+        (0..self.steps()).map(move |step| self.answer(step))
+    }
+
+    /// The step of `call` among the answers, if it is one.
+    pub(crate) fn step_of(self, call: Bid) -> Option<usize> {
+        self.answers().position(|a| a == call)
+    }
+
+    /// Whether this is the ask for a feature over a weak two.
+    pub(crate) fn is_feature(self) -> bool {
+        self.asked == Asked::Feature
+    }
+
+    /// Whether the ask counts key cards, in the suit taken for trumps.
+    pub(crate) fn counts_key_cards(self) -> bool {
+        matches!(self.asked, Asked::Cards(Scheme::KeyCards1430 | Scheme::KeyCards0314))
+    }
+
+    /// What the ask asks for, in words: aces, key cards or a feature.
+    pub(crate) fn what(self) -> &'static str {
+        match self.asked {
+            Asked::Cards(scheme) => scheme_cards(scheme),
+            Asked::Feature => "a feature",
+        }
+    }
+
+    /// The suit taken for trumps, which an ask for key cards or a feature
+    /// always has.
+    fn suit(self) -> Suit {
+        self.trumps.expect("key cards and a feature are asked for only with a suit")
+    }
+
+    /// The step with which `hand` answers.
+    pub(crate) fn step(self, hand: &HandValuation) -> usize {
+        match self.asked {
+            Asked::Cards(scheme) => scheme.step(hand, self.trumps),
+            Asked::Feature => feature_step(hand, self.suit()),
+        }
+    }
+
+    /// The name of the ask.
+    pub(crate) fn name(self) -> &'static str {
+        match self.asked {
+            _ if self.is_gerber() => "Gerber",
+            Asked::Cards(scheme) => scheme.name(),
+            Asked::Feature => "Feature ask",
+        }
+    }
+
+    /// The contracts that the asker may place after an answer, below the
+    /// slams: 4NT after Gerber, and otherwise five of the agreed suit, or
+    /// with none agreed, of any suit.  Then the slams in those suits and in
+    /// notrump.  With no suit agreed, the asker places a suit contract only
+    /// where its own hand is long enough to bid it
+    /// ([`super::Situation::weigh_continuations`]).
+    fn placements(self) -> Vec<Bid> {
+        if self.is_feature() {
+            // Three of the suit, 3NT, the game in the suit, and the slams.
+            let suit = self.suit();
+            return vec![Bid::Suit(3, suit), Bid::NT(3), game_in(Some(suit)), Bid::Suit(6, suit), Bid::NT(6)];
+        }
+        let suits: Vec<Suit> = self.trumps.map_or(Suit::ALL.to_vec(), |trumps| vec![trumps]);
+        let below = if self.is_gerber() { vec![Bid::NT(4)] } else { suits.iter().map(|&suit| Bid::Suit(5, suit)).collect() };
+        let slams = [6, 7].into_iter().flat_map(|level| suits.iter().map(move |&suit| Bid::Suit(level, suit)).chain([Bid::NT(level)]));
+        below.into_iter().chain(slams).collect()
+    }
+
+    /// Whether the asker may place the contract in `call` after partner's
+    /// answer `step` ([`Ask::placements`]): one that is not below the answer,
+    /// and when it is the answer, by passing.
+    pub(crate) fn continues(self, step: usize, call: Bid) -> bool {
+        self.continuations(step).contains(&call)
+    }
+
+    /// The contracts that the asker may place after partner's answer `step`.
+    pub(crate) fn continuations(self, step: usize) -> Vec<Bid> {
+        let answer = self.answer(step);
+        self.placements().into_iter().filter(|&call| call >= answer).collect()
+    }
+
+    /// What answering with `step` shows, in words.
+    pub(crate) fn describe(self, step: usize) -> String {
+        match self.asked {
+            Asked::Cards(scheme) => scheme.describe(step, self.trumps),
+            Asked::Feature => describe_feature(step, self.suit()),
+        }
+    }
+
+    /// The hands that answer with `step`, as fits for a table's entry.
+    pub(crate) fn fits(self, step: usize) -> Vec<Fit> {
+        match self.asked {
+            Asked::Cards(scheme) => scheme.fits(step, self.trumps),
+            Asked::Feature => feature_fits(step, self.suit()),
+        }
+    }
+}
+
+/// The ask that the judgement of `table` may make after `history`, if its
+/// table asks ([`Convention::slam_ask`]): in a cue auction, 4NT in its
+/// trumps; the ask for a feature over partner's weak two
+/// ([`feature_ask`]); where the table plays it, Gerber's
+/// 4C directly over partner's 1NT or 2NT that shows a balanced hand, for
+/// aces whatever the table's scheme; otherwise 4NT, in the suit that our
+/// side has agreed ([`agreed_suit`]).  With none agreed, when neither
+/// partner has bid notrump (after which 4NT is natural), plain Blackwood
+/// asks all the same, in no suit, and key cards are asked for in partner's
+/// last suit, if partner's last call was one.
+pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
+    if let Some(cue) = super::super::cue::active(table, history) {
+        return table.slam_ask().map(|scheme| Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: Some(cue.trumps), needs_a_fit: false });
+    }
+    if let Some(ask) = feature_ask(table, history) {
+        return Some(ask);
+    }
+    let scheme = table.slam_ask()?;
+    let n = history.len();
+    let agreed = agreed_suit(history);
+    let over_notrump = n >= 2
+        && matches!(history[n - 2], Bid::NT(1) | Bid::NT(2))
+        && history[n - 1] == Bid::Pass
+        && table.plays_gerber()
+        && table.refine(&history[..n - 1]).is_some_and(|m| m.bounds().0.length.iter().all(|&l| l >= 2));
+    if over_notrump {
+        return Some(Ask { bid: GERBER, asked: Asked::Cards(Scheme::Aces), trumps: agreed, needs_a_fit: false });
+    }
+    if agreed.is_some() {
+        return Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: agreed, needs_a_fit: false });
+    }
+    let notrump = (0..n).filter(|i| (n - i).is_multiple_of(2)).any(|i| matches!(history[i], Bid::NT(_)));
+    let trumps = match (scheme, n.checked_sub(2).map(|i| history[i])) {
+        _ if notrump => return None,
+        (Scheme::Aces, _) => None,
+        (_, Some(Bid::Suit(_, suit))) => Some(suit),
+        _ => return None,
+    };
+    Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps, needs_a_fit: true })
+}
+
+/// The ask for a feature, 2NT, directly over partner's weak two, after a
+/// pass or a double, where the table plays it
+/// ([`Convention::plays_feature_ask`]).
+fn feature_ask(table: &Convention, history: &[Bid]) -> Option<Ask> {
+    let n = history.len();
+    let (Bid::Suit(2, suit), Bid::Pass | Bid::Double) = (*history.get(n.checked_sub(2)?)?, history[n - 1]) else {
+        return None;
+    };
+    (table.plays_feature_ask() && table.refine(&history[..n - 1]).is_some_and(|m| m.is_preempt()))
+        .then_some(Ask { bid: FEATURE, asked: Asked::Feature, trumps: Some(suit), needs_a_fit: false })
+}
+
+/// What a table says of the ask for a feature over a weak two.
+pub(crate) fn feature_explanation() -> Explanation {
+    Explanation::new(
+        "Asking for a feature over a weak two",
+        [format!(
+            "Directly over partner's weak two, 2NT asks for a feature, and forces. Partner rebids \
+             the suit with a minimum, at most {MINIMUM_WEAK_TWO} high card points. With more, \
+             partner bids the cheapest other suit in which they hold the ace or king, or with none, \
+             3NT. The asker then places the contract, against the hands it dealt partner that give \
+             that answer: in three of partner's suit if that is no lower than the answer, in 3NT, \
+             in game in the suit, or in a slam, whichever gains most. Partner passes it. It is the \
+             judgement's: the hand asks when it expects asking, and then placing the contract, to \
+             gain more IMPs than any other call it weighs, against the hands that it deals partner. \
+             A raise of the weak two is to play."
+        )],
+    )
+}
+
+/// What a table whose judgement asks by `scheme`, and if `gerber` by
+/// Gerber over partner's notrump, says of the ask, its answers and the
+/// placement after them, worded from the scheme itself.
+pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
     let what = match scheme {
         Scheme::Aces => "aces",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards, the four aces and the king of the agreed suit,",
     };
-    let steps = answers().into_iter().enumerate().map(|(step, answer)| {
-        let shown = scheme.shown(step);
-        let counts = or(shown.iter().filter(|&&(n, _)| n <= scheme.cards()).map(|(n, _)| n.to_string()));
-        let queen = match shown[0].1 {
-            Some(true) => "with the queen of trumps",
-            Some(false) => "without the queen of trumps",
-            None => "",
-        };
-        Text::from(answer) + counts + queen
-    });
-    Explanation::new(
-        "Asking for aces or key cards",
-        [
-            Text::from(format!(
-                "When your side has agreed a suit by both bidding it, or by Jacoby 2NT followed by a cue bid, \
-                 4NT asks partner how many {what} \
-                 they hold, by {}. It is the judgement's: the hand asks when it expects asking, and \
-                 then placing the contract, to gain more IMPs than any other call it weighs, against the \
-                 hands that it deals partner. It does not ask in response to partner's judged bid.",
-                scheme.name(),
-            )),
-            Text::from("Partner answers in steps:")
-                + and(steps)
-                + format!(". Where a step may mean either of two counts, the asker's own {} tell which.", scheme_cards(scheme)),
-            Text::from(
-                "The asker then places the contract against the hands it dealt partner that give that \
-                 answer: in five of the agreed suit, if the answer is no higher (passing an answer that \
-                 is that bid), or in six or seven of the suit or of notrump, whichever gains most. \
-                 Partner passes it. A double of the ask or of the answer changes nothing: partner \
-                 still answers, and the asker still places the contract.",
-            ),
-        ],
-    )
+    let steps = |ask: Bid, scheme: Scheme| {
+        let ask = Ask { bid: ask, asked: Asked::Cards(scheme), trumps: None, needs_a_fit: false };
+        and(ask.answers().enumerate().map(move |(step, answer)| {
+            let shown = scheme.shown(step);
+            let counts = or(shown.iter().filter(|&&(n, _)| n <= scheme.cards()).map(|(n, _)| n.to_string()));
+            let queen = match shown[0].1 {
+                Some(true) => "with the queen of trumps",
+                Some(false) => "without the queen of trumps",
+                None => "",
+            };
+            Text::from(answer) + counts + queen
+        }))
+    };
+    let unagreed = match scheme {
+        Scheme::Aces => " With no suit agreed, 4NT asks for aces all the same, unless either of you has bid notrump, when it is natural.",
+        Scheme::KeyCards1430 | Scheme::KeyCards0314 => " With no suit agreed, unless either of you has bid notrump, when it is natural, 4NT asks for key cards in partner's last suit.",
+    };
+    let mut paragraphs = vec![Text::from(format!(
+        "When your side has agreed a suit by both bidding it, or by Jacoby 2NT followed by a cue bid, \
+         4NT asks partner how many {what} \
+         they hold, by {}.{unagreed} It is the judgement's: the hand asks when it expects asking, and \
+         then placing the contract, to gain more IMPs than any other call it weighs, against the \
+         hands that it deals partner. It does not ask in response to partner's judged bid.",
+        scheme.name(),
+    ))];
+    if gerber {
+        paragraphs.push(
+            Text::from("Directly over partner's 1NT or 2NT that shows a balanced hand,")
+                + GERBER
+                + "asks for aces instead, by Gerber, and 4NT is natural. Partner answers"
+                + steps(GERBER, Scheme::Aces)
+                + ".",
+        );
+    }
+    paragraphs.push(
+        Text::from("Partner answers 4NT in steps:")
+            + steps(ASK, scheme)
+            + format!(". Where a step may mean either of two counts, the asker's own {} tell which.", scheme_cards(scheme)),
+    );
+    let unagreed = match scheme {
+        Scheme::Aces => "of a suit that the asker could bid",
+        Scheme::KeyCards1430 | Scheme::KeyCards0314 => "of partner's suit",
+    };
+    let after_gerber = if gerber { ", or after Gerber in 4NT," } else { "" };
+    paragraphs.push(Text::from(format!(
+        "The asker then places the contract against the hands it dealt partner that give that \
+         answer: in five of the agreed suit (with none agreed, {unagreed}){after_gerber} if the \
+         answer is no higher (passing an answer that is that bid), or in six or seven of the \
+         suit or of notrump, whichever gains most. Partner passes it. A double of the ask or of \
+         the answer changes nothing: partner still answers, and the asker still places the \
+         contract."
+    )));
+    Explanation::new("Asking for aces or key cards", paragraphs)
 }
 
 /// What the ask of `scheme` counts, in words.
@@ -168,32 +488,21 @@ pub(crate) fn scheme_cards(scheme: Scheme) -> &'static str {
     }
 }
 
-/// The ask for aces or key cards.
+/// Blackwood's ask for aces or key cards.
 pub(crate) const ASK: Bid = Bid::NT(4);
 
-/// The answers to the ask, by step: the four calls above it.
-pub(crate) fn answers() -> [Bid; 4] {
-    std::array::from_fn(|step| Bid::from_index(ASK.index() + 1 + step))
-}
+/// Gerber's ask for aces over partner's notrump.
+pub(crate) const GERBER: Bid = Bid::Suit(4, Suit::Clubs);
 
-/// Five of the agreed suit `trumps`, in which the asker stops short of a
-/// slam if the answer is below it.
-pub(crate) fn sign_off(trumps: Suit) -> Bid {
-    Bid::Suit(5, trumps)
-}
+/// The ask for a feature over partner's weak two.
+pub(crate) const FEATURE: Bid = Bid::NT(2);
 
-/// Whether the asker may place the contract in `call` after partner's
-/// answer `step`, with `trumps` agreed: in five of the suit if the answer
-/// is not above it (which it is when it is that bid, by passing), or in a
-/// small or grand slam in the suit or in notrump.
-pub(crate) fn continues(step: usize, trumps: Suit, call: Bid) -> bool {
-    let answer = answers()[step];
-    match call {
-        Bid::Suit(5, suit) => suit == trumps && call >= answer,
-        Bid::Suit(6 | 7, suit) => suit == trumps,
-        Bid::NT(6 | 7) => true,
-        _ => false,
-    }
+/// Whether the last of `bids` may be an ask ([`ask_after`]), as a cheap
+/// test of the calls before asking the table: 4NT anywhere, Gerber's 4C
+/// only directly over 1NT or 2NT and a pass, and 2NT only directly over a
+/// weak two and a pass or a double.
+pub(crate) fn may_ask(bids: &[Bid]) -> bool {
+    matches!(bids, [.., ASK] | [.., Bid::NT(1 | 2), Bid::Pass, GERBER] | [.., Bid::Suit(2, _), Bid::Pass | Bid::Double, FEATURE])
 }
 
 /// The suit that an ask after `history` counts key cards in: the last suit
@@ -230,8 +539,8 @@ mod tests {
         calls.split_whitespace().map(|c| parse_call(c).unwrap()).collect()
     }
 
-    /// The booklet says what each table's judgement asks by, and the
-    /// contract rules say Blackwood only where they still ask with it.
+    /// The booklet says what each table's judgement asks by, and that SAYC
+    /// and 2/1 ask with Gerber over partner's notrump.
     #[test]
     fn the_booklet_says_how_each_table_asks() {
         use crate::ai::Convention;
@@ -239,14 +548,15 @@ mod tests {
         let words = |table: &Convention| -> String {
             table.explanations().iter().flat_map(|e| std::iter::once(e.title.to_string()).chain(e.paragraphs.iter().map(|p| format_as!(UTF8, p).into_string()))).collect::<Vec<_>>().join("\n")
         };
-        let (sayc, two_over_one, sheets, old) = (words(&Convention::sayc()), words(&Convention::two_over_one()), words(&Convention::sheets()), words(&Convention::sayc_with(None)));
+        let (sayc, two_over_one, sheets) = (words(&Convention::sayc()), words(&Convention::two_over_one()), words(&Convention::sheets()));
         assert!(sayc.contains("by Blackwood.") && sayc.contains("5♣ 0 or 4"), "{sayc}");
+        assert!(sayc.contains("With no suit agreed, 4NT asks for aces all the same"), "{sayc}");
         assert!(two_over_one.contains("by Key-card Blackwood 1430") && two_over_one.contains("5♥ 2 or 5 without the queen of trumps"), "{two_over_one}");
         assert!(sheets.contains("by Key-card Blackwood 1430"), "{sheets}");
         for (name, text) in [("sayc", &sayc), ("two_over_one", &two_over_one)] {
-            assert!(!text.contains("Blackwood's answers go up to") && text.contains("is the judgement's to ask for first"), "{name}: {text}");
+            assert!(text.contains("asks for aces instead, by Gerber") && text.contains("4♦ 0 or 4"), "{name}: {text}");
         }
-        assert!(old.contains("Blackwood's answers go up to") && !old.contains("Asking for aces or key cards"), "{old}");
+        assert!(!sheets.contains("Gerber"), "{sheets}");
     }
 
     #[test]
@@ -254,23 +564,23 @@ mod tests {
         // Two key cards in spades without the queen: the ace of clubs and
         // the king of spades.
         let two = hand("♠K432♥5432♦32♣A32");
-        assert_eq!(Scheme::KeyCards1430.step(&two, Suit::Spades), 2);
-        assert_eq!(Scheme::KeyCards0314.step(&two, Suit::Spades), 2);
-        assert_eq!(Scheme::Aces.step(&two, Suit::Spades), 1);
+        assert_eq!(Scheme::KeyCards1430.step(&two, Some(Suit::Spades)), 2);
+        assert_eq!(Scheme::KeyCards0314.step(&two, Some(Suit::Spades)), 2);
+        assert_eq!(Scheme::Aces.step(&two, Some(Suit::Spades)), 1);
         // With the queen of trumps too.
         let with_queen = hand("♠KQ43♥5432♦32♣A32");
-        assert_eq!(Scheme::KeyCards1430.step(&with_queen, Suit::Spades), 3);
+        assert_eq!(Scheme::KeyCards1430.step(&with_queen, Some(Suit::Spades)), 3);
         // Hearts as trumps: the king of spades is no key card.
-        assert_eq!(Scheme::KeyCards1430.step(&two, Suit::Hearts), 0);
-        assert_eq!(Scheme::KeyCards0314.step(&two, Suit::Hearts), 1);
+        assert_eq!(Scheme::KeyCards1430.step(&two, Some(Suit::Hearts)), 0);
+        assert_eq!(Scheme::KeyCards0314.step(&two, Some(Suit::Hearts)), 1);
         // All four aces answer as none.
         let four = hand("♠A432♥A432♦A2♣A32");
-        assert_eq!(Scheme::Aces.step(&four, Suit::Spades), 0);
-        assert_eq!(Scheme::KeyCards1430.step(&four, Suit::Clubs), 0);
+        assert_eq!(Scheme::Aces.step(&four, Some(Suit::Spades)), 0);
+        assert_eq!(Scheme::KeyCards1430.step(&four, Some(Suit::Clubs)), 0);
         // Four aces and the king of trumps are all five key cards, which
         // answer as two.
         let five = hand("♠AK32♥A432♦A2♣A32");
-        assert_eq!(Scheme::KeyCards1430.step(&five, Suit::Spades), 2);
+        assert_eq!(Scheme::KeyCards1430.step(&five, Some(Suit::Spades)), 2);
     }
 
     #[test]
@@ -279,10 +589,10 @@ mod tests {
             let v = hand(cards);
             for scheme in [Scheme::Aces, Scheme::KeyCards1430, Scheme::KeyCards0314] {
                 for trumps in Suit::ALL {
-                    let step = scheme.step(&v, trumps);
-                    assert!(scheme.fits(step, trumps).iter().any(|f| f.holds(&v)), "{cards} {scheme:?} {trumps:?} step {step}");
+                    let step = scheme.step(&v, Some(trumps));
+                    assert!(scheme.fits(step, Some(trumps)).iter().any(|f| f.holds(&v)), "{cards} {scheme:?} {trumps:?} step {step}");
                     for other in (0..4).filter(|&s| s != step) {
-                        assert!(!scheme.fits(other, trumps).iter().any(|f| f.holds(&v)), "{cards} {scheme:?} {trumps:?} fits step {other} too");
+                        assert!(!scheme.fits(other, Some(trumps)).iter().any(|f| f.holds(&v)), "{cards} {scheme:?} {trumps:?} fits step {other} too");
                     }
                 }
             }
@@ -304,8 +614,8 @@ mod tests {
             assert_eq!(table.bid_for(&bids, hand), parse_call(call).unwrap(), "after {bids:?}");
             bids.extend([parse_call(call).unwrap(), Bid::Pass]);
         }
-        // In 2/1, whose sorted table splits the judgement's entry by bid and
-        // whose contract rules take 5C for a game, partner still answers:
+        // In 2/1, whose sorted table splits the judgement's entry by bid,
+        // where 5C is a game, partner still answers:
         // one key card, the ace of diamonds.
         let two_over_one = Convention::two_over_one();
         let partner: Hand = "♠Q95♥9♦AT6432♣KQ3".parse::<Cards>().unwrap().into();

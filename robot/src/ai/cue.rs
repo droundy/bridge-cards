@@ -342,6 +342,7 @@ impl Convention {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn is_judged_cue_slam(&self) -> bool {
         matches!(self, Convention::Judged { the_name: SLAM, .. })
     }
@@ -586,7 +587,7 @@ mod tests {
                 let (_, max) = table.refine2(Suit(5, trumps), &returned).unwrap().bounds();
                 assert_eq!(max.first_round_control[Spades], 0);
                 let situation = table.situation(&returned).unwrap();
-                assert_eq!(situation.asking().unwrap().1, trumps);
+                assert_eq!(situation.ask_by(crate::Bid::NT(4)).unwrap().trumps, Some(trumps));
                 assert_eq!(situation.cue_signoff(), Some(Suit(5, trumps)));
             }
         }
@@ -674,7 +675,7 @@ mod tests {
                 );
 
                 let cue = [raise.as_slice(), &[Suit(4, Clubs), Pass]].concat();
-                assert_eq!(table.situation(&cue).unwrap().asking().unwrap().1, Spades);
+                assert_eq!(table.situation(&cue).unwrap().ask_by(crate::Bid::NT(4)).unwrap().trumps, Some(Spades));
                 assert!(table.refine2(Suit(4, Spades), &cue).is_some());
             }
             let single_raise = [Suit(1, Spades), Pass, Suit(2, Spades), Pass];
@@ -730,7 +731,7 @@ mod tests {
             let signoff = [cue.as_slice(), &[Suit(4, Hearts), Pass]].concat();
             assert_eq!(bid(&signoff, opener), Pass, "{}", system.name());
 
-            assert_eq!(table.situation(&cue).unwrap().asking().unwrap().1, Hearts);
+            assert_eq!(table.situation(&cue).unwrap().ask_by(crate::Bid::NT(4)).unwrap().trumps, Some(Hearts));
             let strong = "S A54 H AKJ9 D AK5 C QJ3";
             let opposite = "S QJ3 H QT8765 D QJ C AK";
             assert_eq!(
