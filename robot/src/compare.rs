@@ -9,7 +9,6 @@
 //! at the table is shown the same results.
 
 use crate::ai::PlayAI;
-use crate::knowledge::imps;
 use crate::{
     AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, Seated, TrickCards,
 };
@@ -120,11 +119,6 @@ impl Comparison {
         row.contract()
             .map_or(0, |contract| contract.score_for(self.seat))
     }
-
-    /// The IMPs that the player's table won against `row`.
-    fn my_imps(&self, row: &Row) -> i32 {
-        imps(self.my_score(&self.rows[0]) - self.my_score(row))
-    }
 }
 
 #[wasm_bindgen]
@@ -181,10 +175,11 @@ impl<'a> Panel<'a> {
         ResultRow { panel: self, i }
     }
 
-    /// Who sat at the table whose auction is shown, if they were people.
+    /// Who sat at the table whose auction is shown, and the system they bid,
+    /// if they were people.
     fn players(&self) -> Option<String> {
         match &self.row().who {
-            Who::People(players) => Some(people::introduced(players)),
+            Who::People(players) => Some(format!("Bidding {}: {}", self.row().end.system.name(), people::introduced(players))),
             _ => None,
         }
     }

@@ -13,10 +13,4 @@
     [% } } else { %]
     <th class="who" colspan="2">Your table</th>
     [% } %]
-    <td>[% row.end.system.name() %]</td>
-    <td class="number">[% if i > 0 {
-        let won = comparison.my_imps(row);
-        if won > 0 { %]+[% }
-        won
-    } %]</td>
 </tr>

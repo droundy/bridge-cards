@@ -7,7 +7,7 @@
 [% } %]
 <p>[% game.vulnerability().text() %]</p>
 <table class="results">
-<tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th><th>System</th><th>You, IMPs</th></tr>
+<tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th></tr>
 [% for i in comparison.by_score() { %]
 [% self.line(i) %]
 [% } %]

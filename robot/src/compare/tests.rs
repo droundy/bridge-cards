@@ -41,16 +41,15 @@ fn the_table_row_is_what_the_table_did() {
     assert_eq!(tricks, contract.tricks);
 }
 
-/// Both sides read the same rows, with their scores and IMPs the other way
-/// round.
+/// Both sides read the same rows, with their scores the other way round.
 #[test]
 fn the_two_sides_see_opposite_results() {
     let mut comparison = Comparison::new(finished(5, &one_notrump()), Seat::South).unwrap();
     comparison.another_table();
-    let results = |comparison: &Comparison| -> Vec<(i32, i32)> { comparison.rows.iter().map(|row| (comparison.my_score(row), comparison.my_imps(row))).collect() };
-    let south = results(&comparison);
+    let scores = |comparison: &Comparison| -> Vec<i32> { comparison.rows.iter().map(|row| comparison.my_score(row)).collect() };
+    let south = scores(&comparison);
     comparison.seat = Seat::West;
-    assert_eq!(south, results(&comparison).into_iter().map(|(score, imps)| (-score, -imps)).collect::<Vec<_>>());
+    assert_eq!(south, scores(&comparison).into_iter().map(|score| -score).collect::<Vec<_>>());
 }
 
 #[test]
