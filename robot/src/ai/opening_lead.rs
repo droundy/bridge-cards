@@ -388,6 +388,12 @@ fn weights_for(auction: &Auction) -> &'static [f64; FEATURES.len()] {
 /// first, as far as can be told from the hand and the auction alone, of
 /// those that the lead conventions allow ([`lead_allowed`]).
 pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> {
+    scored_opening_leads(auction, hand).into_iter().map(|(_, card)| card).collect()
+}
+
+/// [`likely_opening_leads`] with their scores, whose softmax is the chance
+/// that each is best.
+pub(super) fn scored_opening_leads(auction: &Auction, hand: Cards) -> Vec<(f64, Card)> {
     let weights = weights_for(auction);
     let allowed: Cards = hand.filter(|&card| lead_allowed(auction, hand, card)).fold(Cards::EMPTY, Cards::insert);
     // Every hand has a suit of four or more, so some lead is always allowed;
@@ -397,7 +403,7 @@ pub(crate) fn likely_opening_leads(auction: &Auction, hand: Cards) -> Vec<Card> 
         .map(|card| (lead_score(auction, hand, card, weights), card))
         .collect();
     leads.sort_by(|a, b| b.0.total_cmp(&a.0));
-    leads.into_iter().map(|(_, card)| card).collect()
+    leads
 }
 
 /// Whether the opening lead of `card` from `hand` keeps the partnership's

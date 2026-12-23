@@ -536,7 +536,6 @@ impl Adam {
 }
 
 /// The softmax of `scores`: each one's exponential, as a share of them all.
-#[cfg(test)]
 pub(crate) fn softmax(scores: impl IntoIterator<Item = f64>) -> Vec<f64> {
     let scores: Vec<f64> = scores.into_iter().collect();
     let most = scores.iter().copied().fold(f64::MIN, f64::max);
