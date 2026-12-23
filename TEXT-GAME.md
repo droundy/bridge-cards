@@ -1,6 +1,6 @@
 # Playing text-game (for AI players)
 
-`text-game` is a bridge game against robots. The advice is the web page's HTML snippet, and the rest (auction, hands, play) is plain text. Your job is to play and report anything wrong in the **bidding advice, bid meanings (tooltips) or the robots' play**: advice that contradicts your hand, a tooltip that contradicts its bid, an illegal move, a crash.
+`text-game` is a bridge game against robots. The advice and the rest (auction, hands, play) are plain text. Your job is to play and report anything wrong in the **bidding advice, bid meanings (tooltips) or the robots' play**: advice that contradicts your hand, a tooltip that contradicts its bid, an illegal move, a crash.
 
 Build: `cargo build --release -p robot --bin text-game` → `target/release/text-game`.
 
@@ -24,8 +24,8 @@ text-game act  t.json --seat north 1H            # prints the new view (add --af
 
 ## Reading the output
 
-- `Auction`: rows of four calls from the dealer, then a line for each call that has a meaning: what that call shows (the page's tooltip).
-- `<div class="advice">` (HTML): the robot's advice for your call. `Suggested:` is what it would bid, and it explains each bid by the points formula.
+- `Auction`: rows of four calls from the dealer, then a line for each call that has a meaning: what that call shows (the page's tooltip). With `--advice none` there are no such lines.
+- `Advice:` (text; the page's HTML with `--advice html`): the robot's advice for your call. `Suggested:` is what it would bid, and it explains each bid by the points formula. With `--advice hover` there is instead `What each call would mean:`, a line for each legal call that has a meaning (its tooltip).
 - `Legal calls:` and `Legal cards from N's hand:` are everything you may type, so never try a move to see whether it is legal.
 - A hand is `S AK83 H J874 D - C 973` (spades first, `-` for none). In play you see your own hand and dummy's, which appears once the opening lead is made; the others show a count of cards.
 - `Trick N: N QD, E 2D, S 4D, W AD; W won` lists a trick from its leader, and `This trick:` the cards played to the trick now.
@@ -37,6 +37,6 @@ When the hand is over, `Seed: N` names the seed: `--seed N` deals the same hands
 
 ## For experiments
 
-`new` takes `--advice full|short|none` (how much bidding advice the players see; `short` is its summary and suggested bid as text) and `--player SEAT=LABEL` (say `south=haiku-high`, to record who plays), and `text-game result t.json` prints a finished hand as JSON: the contract, scores and whether the robots had the play model (for a hand in progress, only `"over": false` and whose move it is).
+`new` takes `--advice full|html|short|hover|none` (how much bidding advice the players see: `full` is all of it as text, `html` the page's snippet, `short` its summary and suggested bid, `hover` only what each call made and each legal call means, and `none` the bare auction) and `--player SEAT=LABEL` (say `south=haiku-high`, to record who plays), and `text-game result t.json` prints a finished hand as JSON: the contract, scores and whether the robots had the play model (for a hand in progress, only `"over": false` and whose move it is).
 
 To compare players on fixed boards, see the `bridge-tournament` skill: `tournament setup` writes a prompt for each player, you start the players, and `tournament score` scores them in IMPs against the robots.

@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! tournament setup  RUN --label LABEL [--boards N] [--offset N] [--sides ns,ew]
-//!                       [--system SYSTEM] [--advice full|short|none] [--binary PATH]
+//!                       [--system SYSTEM] [--advice full|html|short|hover|none] [--binary PATH]
 //!                       [--boards-file FILE] [--harness NAME] [--force]
 //! tournament status RUN
 //! tournament score  RUN
@@ -64,6 +64,10 @@ struct Manifest {
     label: String,
     system: String,
     advice: String,
+    /// Which meaning of `advice` this is: before 2, `full` was the page's HTML
+    /// snippet, which is `html` now that `full` is plain text.
+    #[serde(default)]
+    format: u32,
     /// The sides that the pair plays, `ns` and `ew`.
     sides: Vec<String>,
     binary: String,
@@ -73,6 +77,16 @@ struct Manifest {
     harness: Option<String>,
     /// The seed of each board, from the first.
     boards: Vec<u64>,
+}
+
+/// The `format` that `setup` writes.
+const FORMAT: u32 = 2;
+
+impl Manifest {
+    /// The advice that the players saw, as `--advice` names it today.
+    fn advice_shown(&self) -> &str {
+        if self.format < 2 && self.advice == "full" { "html" } else { &self.advice }
+    }
 }
 
 fn die(message: impl std::fmt::Display) -> ! {
@@ -284,7 +298,7 @@ fn setup(options: &Options) {
         }
     }
     let commit = Command::new("git").args(["rev-parse", "--short", "HEAD"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let manifest = Manifest { label, system, advice, sides, binary, commit, harness: options.harness.clone(), boards: seeds };
+    let manifest = Manifest { label, system, advice, format: FORMAT, sides, binary, commit, harness: options.harness.clone(), boards: seeds };
     std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap_or_else(|e| die(e));
     println!(
         "{} boards, {} tables and {} prompts in {}",
@@ -317,8 +331,10 @@ fn prompt(seat: Seat, info: &TableInfo) -> String {
         .replace(
             "{ADVICE}",
             match advice {
-                "full" => " then advice as HTML (the robot's suggestion; just a hint),",
+                "full" => " then advice (the robot's suggestion, with a table of the other bids; just a hint),",
+                "html" => " then advice as HTML (the robot's suggestion; just a hint),",
                 "short" => " then a line of advice (the robot's suggestion; just a hint),",
+                "hover" => " then what each legal call would mean,",
                 _ => "",
             },
         )
@@ -474,7 +490,7 @@ fn score(options: &Options) {
         found.len(),
         tables.len(),
         manifest.system,
-        manifest.advice,
+        manifest.advice_shown(),
         manifest.harness.as_ref().map_or(String::new(), |h| format!(", run by {h}")),
         manifest.commit.as_ref().map_or(String::new(), |c| format!(", commit {c}")),
     );
@@ -613,6 +629,12 @@ fn compare(options: &Options) {
     let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", seeds.len(), seeds.len() * sides.len());
     if skipped > 0 {
         report += &format!("{skipped} deals with a side unfinished in some run are left out.\n\n");
+    }
+    // Runs from before `full` was plain text name the same advice differently.
+    let advice: Vec<Option<String>> = options.words.iter().map(|dir| try_read_manifest(Path::new(dir)).ok().map(|m| m.advice_shown().to_string())).collect();
+    if advice.iter().any(|a| a != &advice[0]) {
+        let shown: Vec<String> = runs.iter().zip(&advice).map(|((label, _), a)| format!("{label}: {}", a.as_deref().unwrap_or("unknown"))).collect();
+        report += &format!("**The runs saw different advice** ({}), so a difference may be the advice's.\n\n", shown.join(", "));
     }
     report += "| seed | board | side |";
     for (label, _) in &runs {

@@ -1,8 +1,9 @@
 //! Plays bridge in a terminal against robots, so that a tester (a person or
 //! an AI) exercises the real bidding advice, the bid meanings (the page's
 //! tooltips) and the contract play, not a re-implementation of them.  The
-//! advice is printed as the HTML snippet that the web page is made of; the
-//! rest (auction, hands, tricks, legal calls and cards) is compact text.
+//! advice is printed as plain text (`--advice html` has the HTML snippet that
+//! the web page is made of); the rest (auction, hands, tricks, legal calls and
+//! cards) is compact text.
 //!
 //! ```text
 //! text-game [play] [--seed N] [--board N] [--hands N] [--system SYSTEM] [--seat SEAT]
@@ -36,8 +37,8 @@
 //! The seed deals the hands and fixes the dealer, so `new` prints it for whoever makes the table
 //! and the other commands only when the hand is over.
 //!
-//! For experiments, `--advice full|short|none` sets how much of the bidding
-//! advice is shown, `--player SEAT=LABEL` names who plays a seat in the table
+//! For experiments, `--advice full|html|short|hover|none` sets how much of the
+//! bidding advice is shown, `--player SEAT=LABEL` names who plays a seat in the table
 //! file, and `result` prints a finished hand as JSON: the contract and the
 //! scores.
 use bridge_deck::{Card, Suit};
@@ -52,23 +53,45 @@ fn html<T: DisplayAs<HTML>>(thing: T) -> String {
     format_as!(HTML, "" thing).into_string()
 }
 
-/// `html` as the plain text that a reader sees: tags gone, the tags of blocks
-/// and table cells as spaces, and runs of spaces as one.
+/// `html` as the plain text that a reader sees, on one line: tags gone, the
+/// tags of blocks and table cells as spaces, and runs of spaces as one.
 fn plain(html: &str) -> String {
+    plain_text(html, false)
+}
+
+/// `html` as the plain text that a reader sees, a line for each paragraph and
+/// each row of a table (the row's heading and a colon, then its cells).
+fn plain_lines(html: &str) -> String {
+    plain_text(html, true)
+}
+
+fn plain_text(html: &str, lines: bool) -> String {
     let mut text = String::new();
     let mut rest = html;
     while let Some(open) = rest.find('<') {
         text.push_str(&rest[..open]);
         let close = rest[open..].find('>').map_or(rest.len(), |close| open + close + 1);
-        let name = rest[open + 1..close].trim_start_matches('/').split([' ', '/', '>']).next().unwrap_or("");
-        if ["p", "br", "div", "tr", "td", "th", "li", "ul", "table", "summary", "details"].contains(&name) {
+        let tag = rest[open + 1..close].trim_end_matches('>');
+        let closing = tag.starts_with('/');
+        let name = tag.trim_start_matches('/').split([' ', '/']).next().unwrap_or("");
+        if lines && closing && name == "th" {
+            text.push(':');
+        }
+        if ["p", "br", "div", "tr", "li", "ul", "table", "summary", "details"].contains(&name) && lines {
+            text.push('\n');
+        } else if ["p", "br", "div", "tr", "td", "th", "li", "ul", "table", "summary", "details"].contains(&name) {
             text.push(' ');
         }
         rest = &rest[close..];
     }
     text.push_str(rest);
     let text = text.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#x27;", "'");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let one_line = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if lines {
+        text.lines().map(one_line).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+    } else {
+        one_line(&text)
+    }
 }
 
 /// A call as it is typed: `P`, `X`, `XX`, `1C`, `3NT`.
@@ -177,13 +200,28 @@ const DISPLAY_ORDER: [Seat; 4] = [Seat::North, Seat::West, Seat::East, Seat::Sou
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Advice {
-    /// The page's HTML, with a table of every bid.
+    /// All of the advice as plain text: the hand's summary, the suggested
+    /// bid, and a table of every bid, and what each call made shows.
     #[default]
     Full,
-    /// The hand's summary and the suggested bid, as text.
+    /// The page's HTML snippet of the advice, as `Full` has it as text.
+    Html,
+    /// The hand's summary and the suggested bid, as text, and what each call
+    /// made shows.
     Short,
-    /// None.
+    /// Only what a call means (the page's tooltips): of each call made, by
+    /// either side, and of each call that may be made now.
+    Hover,
+    /// The bare auction.
     None,
+}
+
+impl Advice {
+    /// Whether the calls made are shown with what they show: the page's
+    /// tooltips on the auction.
+    fn explains_calls(self) -> bool {
+        self != Advice::None
+    }
 }
 
 /// A deal and the moves made in it so far: all that a table file holds, and
@@ -372,14 +410,14 @@ impl Session {
     /// Everything about a finished hand, which nobody needs to keep secret.
     fn show_over(&self) {
         show_history(&self.game);
-        show_result(&self.game);
+        show_result(&self.game, self.table.advice);
         println!("Seed: {}", self.table.seed);
     }
 
     /// What `me` sees of a hand in progress.
     fn view(&self, me: Seat) {
         if self.game.bidder().is_some() {
-            show_auction(&self.game);
+            show_auction(&self.game, self.table.advice);
             show_bidding(&self.game, me, self.table.advice);
         } else {
             show_play(&self.game, me);
@@ -406,16 +444,17 @@ impl Session {
     }
 }
 
-/// The auction as rows of four calls under the seats' letters, then what
-/// each call that has a meaning means (the page's tooltips), as plain text.
-fn show_auction(game: &GameState<()>) {
+/// The auction as rows of four calls under the seats' letters, then, unless
+/// `advice` is none, what each call that has a meaning means (the page's
+/// tooltips), as plain text.
+fn show_auction(game: &GameState<()>, advice: Advice) {
     println!("Auction, dealer {}:", game.dealer.name());
     let row = |cells: Vec<String>| println!("{}", cells.iter().map(|c| format!("{c:<5}")).collect::<String>().trim_end());
     row((0..4).map(|i| (game.dealer + i).name().to_string()).collect());
     for calls in game.bids.chunks(4) {
         row(calls.iter().map(|&bid| bid_text(bid)).collect());
     }
-    for (i, &bid) in game.bids.iter().enumerate() {
+    for (i, &bid) in game.bids.iter().enumerate().filter(|_| advice.explains_calls()) {
         if let Some(meaning) = game.bid_convention(&game.bids[..=i]) {
             println!("{} {}: {}", (game.dealer + i).name(), bid_text(bid), plain(&html(meaning)));
         }
@@ -429,17 +468,28 @@ fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
     if game.bidder() != Some(me) {
         return;
     }
-    if let (Some(text), true) = (game.bidding_advice(me), advice != Advice::None) {
+    if let Some(text) = game.bidding_advice(me) {
         let text = html(text);
-        if advice == Advice::Full {
-            println!("<div class=\"advice\">{text}</div>");
-        } else {
+        match advice {
+            Advice::Full => println!("Advice:\n{}", plain_lines(&text).trim_start_matches("Bidding advice").trim_start()),
+            Advice::Html => println!("<div class=\"advice\">{text}</div>"),
             // What comes before the table of every bid.
-            println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text)).trim_start_matches("Bidding advice "));
+            Advice::Short => println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text)).trim_start_matches("Bidding advice ")),
+            Advice::Hover | Advice::None => {}
         }
     }
-    let legal: Vec<String> = robot::legal_bids(&game.bids).into_iter().map(bid_text).collect();
-    println!("Legal calls: {}", legal.join(" "));
+    let legal: Vec<Bid> = robot::legal_bids(&game.bids).into_iter().collect();
+    if advice == Advice::Hover {
+        // What each call would show, as its tooltip on the page's button.
+        println!("What each call would mean:");
+        for &bid in &legal {
+            if let Some(meaning) = game.bid_convention2(bid, &game.bids) {
+                println!("{}: {}", bid_text(bid), plain(&html(meaning)));
+            }
+        }
+    }
+    let names: Vec<String> = legal.iter().map(|&bid| bid_text(bid)).collect();
+    println!("Legal calls: {}", names.join(" "));
 }
 
 /// The contract, the hands that `me` can see, the tricks so far and, when it
@@ -493,8 +543,8 @@ fn contract_text(contract: Contract) -> String {
 
 /// The result of a finished hand: every hand as dealt, the contract and the
 /// score.
-fn show_result(game: &GameState<()>) {
-    show_auction(game);
+fn show_result(game: &GameState<()>, advice: Advice) {
+    show_auction(game, advice);
     for seat in DISPLAY_ORDER {
         println!("{} dealt: {}", seat.name(), datagen::hand_text(game.original_hands[seat]));
     }
@@ -630,9 +680,11 @@ impl Options {
                 "--advice" => {
                     options.advice = Some(match value().as_str() {
                         "full" => Advice::Full,
+                        "html" => Advice::Html,
                         "short" => Advice::Short,
+                        "hover" => Advice::Hover,
                         "none" => Advice::None,
-                        other => die(format!("--advice is full, short or none, not {other}")),
+                        other => die(format!("--advice is full, html, short, hover or none, not {other}")),
                     });
                 }
                 "--player" => {
@@ -810,5 +862,19 @@ fn main() {
         Some("act") => act(&options),
         Some("result") => result(&options),
         _ => play(&options),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advice_is_plain_text_a_line_to_a_paragraph_and_a_row() {
+        let html = "<details><summary>Bidding advice</summary><p>Your hand: 16 &amp; more.</p>\
+            <table><tr><th>NT</th><td><p><strong>3NT</strong> game.</p><p><strong>1NT</strong> Opening.</p></td></tr>\
+            <tr><th>Other</th><td><p>2C strong.</p></td></tr></table></details>";
+        assert_eq!(plain_lines(html), "Bidding advice\nYour hand: 16 & more.\nNT:\n3NT game.\n1NT Opening.\nOther:\n2C strong.");
+        assert_eq!(plain(html), "Bidding advice Your hand: 16 & more. NT 3NT game. 1NT Opening. Other 2C strong.");
     }
 }
