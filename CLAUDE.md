@@ -107,7 +107,7 @@ It shows the player's table in a list by score with six others, and any table's 
 Twelve personas sit there (`robot/src/compare/people.rs`), such as the bold Dana and the careful Tim, each always bidding with the same aggression (`Convention::with_aggression`), in six pairs that each sit once each way.
 Each persona likes each system by a number, and a table bids the one that its four players together like best, whatever the player's table bids: all four bid the same one, since a bidder would misread opponents who bid another.
 They play the cards by `LoosePlay` (`fitted_play.rs`), which draws each card from the softmax of the play model's scores, in tricks, at a temperature.
-The worker adds the tables one at a time (`Comparison::another_table`), since they take a second or so; the rows keep their numbers, by which the page asks for them.
+The worker plays the tables one at a time (`Comparison::another_table`), so that it can answer clicks meanwhile, and shows them once they are all done, in a second or so; the rows keep their numbers, by which the page asks for them.
 With the play model the robot is deterministic, and who sits where and the cards they draw come from a seed of the deal, so everyone sees the same.
 The panel is outside `#main`, which the server replaces, and its clicks call `show_robots`, never `send_message`.
 Code that runs there must not read the clock, which panics in wasm, as `GameState::new` does; only a browser shows that, since the tests are native.

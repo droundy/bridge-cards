@@ -1056,7 +1056,7 @@ fn team_match(name: &str, tables: &[(BiddingSystem, Convention, Convention)]) {
     for (team, first) in [(name, true), ("other", false)] {
         let down: Vec<bool> = declared.iter().flatten().filter(|d| d.0 == first).map(|d| d.1).collect();
         let failed = down.iter().filter(|&&d| d).count();
-        println!("The {team} team declares {} contracts and goes down in {:.1}%", down.len(), 100.0 * failed as f64 / down.len() as f64);
+        println!("The {team} team declares {} contracts and goes down in {:.1}%", down.len(), 100.0 * failed as f64 / down.len().max(1) as f64);
     }
     if let Ok(path) = std::env::var("SCORE_OUT") {
         let lines: Vec<&String> = gains.iter().filter_map(|g| g.2.as_ref()).collect();

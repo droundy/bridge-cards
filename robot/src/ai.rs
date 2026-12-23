@@ -275,8 +275,10 @@ impl Convention {
     /// once so that it can be tried on many hands: [`CallMatcher::bid_for`]
     /// says what [`Convention::bid_for`] does, for the cost of comparing the
     /// hand with some bounds, where `bid_for` matches every entry of the
-    /// table against the auction of every legal bid.
+    /// table against the auction of every legal bid.  It counts a hand for
+    /// what it is worth, so it is not for a bidder with an aggression.
     pub(crate) fn matcher(&self, history: &[Bid]) -> CallMatcher {
+        debug_assert!(self.system().is_none(), "a matcher counts every hand for what it is worth");
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let mut entries: Vec<(usize, Bid, Convention)> = Vec::new();

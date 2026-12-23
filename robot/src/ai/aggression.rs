@@ -122,7 +122,8 @@ impl Convention {
     /// bidder counts it for that, so it goes by the bolder of its counts, and
     /// then by what the hand is worth.  Elsewhere a bold bidder makes the bid
     /// that the hand is worth, such as a weak two with 10 points, which are
-    /// too many for one counted as 11.
+    /// too many for one counted as 11.  This is for the entries of the table:
+    /// the judgement always counts by the aggression itself.
     pub(super) fn other_counts(&self, history: &[Bid], hand: &Hand) -> Vec<Hand> {
         let own = self.aggression();
         if hand.whole_points(own) == (0, 0) {

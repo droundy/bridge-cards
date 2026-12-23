@@ -3,7 +3,8 @@
 //
 // It is sent {game, seat, row, step}, and answers {game, html}, or
 // {game, error}.  It answers with the player's own table first, and then again
-// as it adds the others.
+// with the others once they are all done, so that the list, which is in order
+// of score, does not move under the player's pointer meanwhile.
 import init, { Comparison } from '/robot.js';
 
 const ready = init();
@@ -22,20 +23,12 @@ function breathe() {
     return new Promise(function (done) { setTimeout(done); });
 }
 
-// Adds the other tables to the results, showing them about twice a second.
+// Adds the other tables to the results, and shows them.
 async function add_tables() {
     if (adding) { return; }
     adding = true;
     try {
-        let last_shown = Date.now();
-        await breathe();
-        while (comparison.another_table()) {
-            if (Date.now() - last_shown > 500) {
-                show();
-                last_shown = Date.now();
-            }
-            await breathe();
-        }
+        do { await breathe(); } while (comparison.another_table());
         show();
     } catch (error) {
         postMessage({ game: compared, error: String(error) });

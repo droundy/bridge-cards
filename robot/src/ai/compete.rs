@@ -514,13 +514,16 @@ pub(crate) fn answering(table: &Convention, history: &[Bid]) -> Option<(Scheme, 
 /// Whether the seat to call after `history` asked with 4NT, as the
 /// judgement, and partner has answered, both with the opponents passing or
 /// doubling: the situation in which it asked, and the step of the answer.
+/// It is the seat's own, by whose count it asked, and not the system's, by
+/// which others read the ask (`Convention::with_aggression`).
 fn placing(table: &Convention, history: &[Bid]) -> Option<(Arc<Situation>, usize)> {
     let n = history.len();
     if n < 4 || !leaves(history[n - 1]) || !leaves(history[n - 3]) {
         return None;
     }
     let step = answers().iter().position(|&a| a == history[n - 2])?;
-    Some((asked_by_judgement(table, &history[..n - 3])?, step))
+    asked_by_judgement(table, &history[..n - 3])?;
+    Some((table.situation(&history[..n - 4])?, step))
 }
 
 /// Whether partner placed the contract after the seat's answer to its ask,
