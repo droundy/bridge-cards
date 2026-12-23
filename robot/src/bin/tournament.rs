@@ -234,6 +234,15 @@ fn setup(options: &Options) {
     if seeds.is_empty() {
         die("no boards");
     }
+    // A run that is replaced starts over: what the old one scored and recorded
+    // must not pass for the new one's.
+    for old in ["results.jsonl", "report.md", "technical.jsonl"] {
+        let file = dir.join(old);
+        match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => die(format!("{}: {e}", file.display())),
+            _ => {}
+        }
+    }
     for sub in ["tables", "baseline", "prompts"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap_or_else(|e| die(e));
     }
@@ -428,7 +437,9 @@ fn event(options: &Options) {
     });
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("technical.jsonl")).unwrap_or_else(|e| die(e));
-    writeln!(file, "{row}").unwrap_or_else(|e| die(e));
+    // One write for the whole line, so that players recording at once cannot
+    // interleave their records (`writeln!` may write the newline apart).
+    file.write_all(format!("{row}\n").as_bytes()).unwrap_or_else(|e| die(e));
 }
 
 fn score(options: &Options) {
@@ -566,6 +577,26 @@ fn read_results(dir: &Path) -> (String, Results) {
     (label, imps)
 }
 
+/// The sides that any run scored, the seeds of the deals of which every one of
+/// those sides is a common table, and how many deals were left out.  The sides
+/// come from every run's whole results, not from the common tables, so that a
+/// side that no table of the runs shares still keeps a deal from counting as
+/// complete.
+fn complete_deals(runs: &[&Results], common: &[&(u64, String)]) -> (Vec<String>, Vec<u64>, usize) {
+    let sides: Vec<String> = runs.iter().flat_map(|imps| imps.keys().map(|key| key.1.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let mut tables = std::collections::BTreeMap::<u64, usize>::new();
+    for key in common { *tables.entry(key.0).or_default() += 1; }
+    let deals = tables.len();
+    let seeds: Vec<u64> = tables.into_iter().filter(|&(_, n)| n == sides.len()).map(|(seed, _)| seed).collect();
+    let skipped = deals - seeds.len();
+    (sides, seeds, skipped)
+}
+
+/// What a run's team scored on one deal, summed over its sides.
+fn deal_total(results: &Results, seed: u64, sides: &[String]) -> f64 {
+    sides.iter().map(|side| results[&(seed, side.clone())].1).sum()
+}
+
 fn compare(options: &Options) {
     if options.words.len() < 2 {
         die("compare needs two or more scored runs");
@@ -575,17 +606,11 @@ fn compare(options: &Options) {
     if common.is_empty() {
         die("the runs have no table in common");
     }
-    let mut by_seed = std::collections::BTreeMap::<u64, Vec<&(u64, String)>>::new();
-    for key in &common { by_seed.entry(key.0).or_default().push(key); }
-    // A deal counts only when every side that any run played of it is in common.
-    let sides = common.iter().map(|key| &key.1).collect::<std::collections::BTreeSet<_>>().len();
-    let skipped = by_seed.len();
-    by_seed.retain(|_, keys| keys.len() == sides);
-    let skipped = skipped - by_seed.len();
-    if by_seed.is_empty() {
+    let (sides, seeds, skipped) = complete_deals(&runs.iter().map(|(_, imps)| imps).collect::<Vec<_>>(), &common);
+    if seeds.is_empty() {
         die("no deal has every side finished in every run");
     }
-    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", by_seed.len(), by_seed.len() * sides);
+    let mut report = format!("# Comparison on {} deals ({} tables) that every run finished\n\n", seeds.len(), seeds.len() * sides.len());
     if skipped > 0 {
         report += &format!("{skipped} deals with a side unfinished in some run are left out.\n\n");
     }
@@ -596,23 +621,26 @@ fn compare(options: &Options) {
     report += "\n|---|---|---|";
     report += &"---|".repeat(runs.len());
     report += "\n";
-    for key in common.iter().filter(|key| by_seed.contains_key(&key.0)) {
-        report += &format!("| {} | {} | {} |", key.0, runs[0].1[*key].0, key.1);
-        for (_, results) in &runs {
-            report += &format!(" {:+} |", results[*key].1);
+    for &seed in &seeds {
+        for side in &sides {
+            let key = (seed, side.clone());
+            report += &format!("| {seed} | {} | {side} |", runs[0].1[&key].0);
+            for (_, results) in &runs {
+                report += &format!(" {:+} |", results[&key].1);
+            }
+            report += "\n";
         }
-        report += "\n";
     }
     report += "\nTeam IMPs against the robots per deal (NS + EW; standard error):\n\n";
     for (label, results) in &runs {
-        let deal_scores: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| results[*key].1).sum()).collect();
+        let deal_scores: Vec<f64> = seeds.iter().map(|&seed| deal_total(results, seed, &sides)).collect();
         let (mean, error) = mean_and_error(&deal_scores);
         report += &format!("- {label}: {mean:+.2} ({})\n", error_text(error));
     }
     report += "\nDifference of each pair on the same deals, after summing NS and EW:\n\n";
     for (i, (a, ia)) in runs.iter().enumerate() {
         for (b, ib) in &runs[i + 1..] {
-            let differences: Vec<f64> = by_seed.values().map(|keys| keys.iter().map(|key| ia[*key].1 - ib[*key].1).sum()).collect();
+            let differences: Vec<f64> = seeds.iter().map(|&seed| deal_total(ia, seed, &sides) - deal_total(ib, seed, &sides)).collect();
             let (mean, error) = mean_and_error(&differences);
             // Runs that differ by nothing, or always by the same, have no error.
             let verdict = if error.is_nan() || mean.abs() <= 2.0 * error { "no clear difference" } else if mean > 0.0 { "first is better" } else { "second is better" };
@@ -674,5 +702,36 @@ fn main() {
         "compare" => compare(&options),
         "list" => list(&options),
         other => die(format!("no command {other}: {COMMANDS}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn results(tables: &[(u64, &str)]) -> Results {
+        tables.iter().map(|&(seed, side)| ((seed, side.to_string()), (String::new(), 0.0))).collect()
+    }
+
+    #[test]
+    fn a_side_that_no_table_shares_keeps_a_deal_from_counting() {
+        // Both runs finished NS on boards 1 and 2, but A finished only EW on
+        // board 1 and B only EW on board 2, so no EW table is common.
+        let a = results(&[(1, "ns"), (2, "ns"), (1, "ew")]);
+        let b = results(&[(1, "ns"), (2, "ns"), (2, "ew")]);
+        let common: Vec<&(u64, String)> = a.keys().filter(|key| b.contains_key(*key)).collect();
+        let (sides, seeds, skipped) = complete_deals(&[&a, &b], &common);
+        assert_eq!(sides, ["ew", "ns"]);
+        assert!(seeds.is_empty());
+        assert_eq!(skipped, 2);
+    }
+
+    #[test]
+    fn deals_with_every_side_in_common_count() {
+        let a = results(&[(1, "ns"), (1, "ew"), (2, "ns")]);
+        let b = results(&[(1, "ns"), (1, "ew"), (2, "ns"), (2, "ew")]);
+        let common: Vec<&(u64, String)> = a.keys().filter(|key| b.contains_key(*key)).collect();
+        let (sides, seeds, skipped) = complete_deals(&[&a, &b], &common);
+        assert_eq!((sides.len(), seeds, skipped), (2, vec![1], 1));
     }
 }
