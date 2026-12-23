@@ -7,15 +7,14 @@
 //! or break a tie with another bid, such as the "at most 5 hearts" of a 1S
 //! opening.  The bid the robot would make is the fitting one whose table entry
 //! comes first (`first_fit`), and the other bids are explained by the bounds
-//! the hand misses.  The contracts that the rules place state what the partnership
-//! needs between them, so for those the advice weighs the hand against what
-//! partner has shown, and turns them into the contracts worth aiming for
-//! (see `contracts`).  The
+//! the hand misses.  A game or slam needs about so many points between the
+//! partnership, so the advice weighs the hand against what partner has
+//! shown, and turns them into the contracts worth aiming for (see
+//! `contracts`).  The
 //! advice is arranged by strain: for each, the contracts to aim for and then
 //! the closest bids about it.  The sentences are built with `wording`, so
 //! counts, lists and verbs agree wherever a phrase ends up, and the advice
 //! reads the same as HTML or plain text.
-use super::rules::Rule;
 use super::{compete, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
 use bridge_deck::{Cards, HandValuation, Suit};
@@ -272,13 +271,10 @@ impl Convention {
         let others = candidates.iter().filter(|c| Some(c.bid) != chosen_bid);
         let listable = others
             .clone()
-            // The contracts the rules place are said as contracts, and why
-            // not to pass above.  An ask for aces shows
-            // nothing, so it is mentioned only when it fits.
-            .filter(|c| !c.places() && c.bid != Bid::Pass)
+            // Why not to pass is said above.
+            .filter(|c| c.bid != Bid::Pass)
             // A call that the competitive judgement does not weigh is not one.
-            .filter(|c| c.judged.is_some() || !matches!(c.meaning, Convention::Judging { .. }))
-            .filter(|c| c.fits() || !matches!(c.meaning, Convention::SlamAsk { .. }));
+            .filter(|c| c.judged.is_some() || !matches!(c.meaning, Convention::Judging { .. }));
         let (mut judged, mut closest): (Vec<&Candidate>, Vec<&Candidate>) = listable.partition(|c| c.judged.is_some());
         // The judgement's calls worth a look are those that it expects to do
         // better than passing, the best first, and any that fit.
@@ -307,7 +303,7 @@ impl Convention {
                     .iter()
                     // The suggestion already says why to bid it.  A bid that
                     // the judgement weighs says how often it makes, so what
-                    // the contract rules say it needs would be a second
+                    // the yardstick says it needs would be a second
                     // verdict on it.
                     .filter(|(s, line)| {
                         *s == strain
@@ -355,16 +351,13 @@ impl Convention {
             Convention::Simple { .. }
             | Convention::Rule { .. }
             | Convention::Forced { .. }
-            | Convention::Contracted { .. }
             | Convention::Explored { .. }
             | Convention::Judging { .. } => Some(self.bounds()),
             Convention::Either(options) if options.iter().all(|c| c.stated().is_some()) => {
                 Some(self.bounds())
             }
             Convention::Either(_)
-            | Convention::SlamAsk { .. }
             | Convention::Ordered { .. }
-            | Convention::Contract { .. }
             | Convention::Explore { .. }
             | Convention::Judged { .. } => None,
         }
@@ -530,7 +523,7 @@ struct Shown {
 
 impl Shown {
     /// The range partner has shown on `m`.  Points count whichever kind they
-    /// promised, long or suit high card points too, as the contract rules do.
+    /// promised, long or suit high card points too.
     fn range(&self, m: Measure) -> (u8, u8) {
         match m {
             Measure::Hcp => (most_points(&self.min).0, Measure::POINTS.iter().map(|m| m.of(&self.max)).min().expect("seven counts")),
@@ -608,12 +601,6 @@ impl Candidate {
         }
     }
 
-    /// Does the contract rules' meaning of this bid place a contract, which
-    /// the advice says as a contract rather than as a bid?
-    fn places(&self) -> bool {
-        matches!(&self.meaning, Convention::Contracted { reason, .. } if reason.rule != Rule::Invite)
-    }
-
     /// Does the hand fit this bid?
     fn fits(&self) -> bool {
         self.rank.is_some()
@@ -646,11 +633,6 @@ impl Candidate {
                     name + " (" + Raw(the_description.clone()) + ")"
                 }
             }
-            Convention::Contracted {
-                the_name, reason, ..
-            } if reason.rule == Rule::Invite => {
-                Text::from(*the_name) + " (invites" + reason.contract + ")"
-            }
             c => Text::from(c.the_name()),
         }
     }
@@ -659,9 +641,6 @@ impl Candidate {
     fn reason(&self, hand: &super::Hand) -> Text {
         if let Some(judged) = &self.judged {
             return judged.clone().capitalized() + ".";
-        }
-        if let Convention::Contracted { reason, .. } = &self.meaning {
-            return reason.text();
         }
         let (min, max) = self.meaning.bounds();
         let mut features = describe(&min, &max);
@@ -1148,8 +1127,6 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
             .map(|c| closest_misses(c, hand))
             .min_by_key(|&(_, distance)| distance)
             .unwrap_or_default(),
-        // What the robot bids it with, even when it shows nothing.
-        Convention::Contracted { min, max, .. } => misses(min, max, hand),
         c => {
             let (min, max) = c.bounds();
             misses(&min, &max, hand)
@@ -1196,7 +1173,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let Some((own, partner, quick, defence)) = situation.double_defence(hand) else {
             return Some(Text::from("Their") + w.contract + "would make about" + percent(w.chance) + "," + gain);
         };
-        let own = match super::rules::trump(w.contract) {
+        let own = match compete::trump(w.contract) {
             Some(suit) => Text::from(own) + "SHCP in" + suit,
             None => Text::from(own) + "high card points",
         };
@@ -1392,7 +1369,7 @@ fn own_count_noun(strain: Option<Suit>) -> Text {
 /// call's threshold and its chance by that count
 /// (`compete::Situation::counted_as_told`).
 fn people_text(situation: &compete::Situation, hand: &super::Hand, call: Bid) -> Option<Text> {
-    use super::rules::trump;
+    use compete::trump;
     let (parts, threshold, chance) = situation.counted_as_told(hand, call)?;
     let strain = trump(call);
     let noun = own_count_noun(strain);
@@ -1434,7 +1411,7 @@ const CLEAR_LOSS: f64 = 8.0;
 /// partner held to the promise, it would be clearly worse than what the
 /// judgement would do instead ([`CLEAR_LOSS`]).
 fn partner_holds(situation: &compete::Situation, hand: &super::Hand, call: Bid) -> Text {
-    use super::rules::trump;
+    use compete::trump;
     use compete::Held;
     let likely_hcp = situation.partner_hcp(hand);
     let (promised_hcp, points) = most_points(situation.promised());
@@ -2015,7 +1992,6 @@ fn hands_lie_within_the_bounds_of_their_calls() {
                     Convention::Simple { .. } | Convention::Rule { .. } => "simple or rule",
                     Convention::Either(_) => "either",
                     Convention::Forced { .. } => "forced",
-                    Convention::Contracted { .. } => "contracted",
                     Convention::Explored { .. } => "explored",
                     _ => "other",
                 };

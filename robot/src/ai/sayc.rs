@@ -19,9 +19,11 @@
 //! fallback, such as opener rebidding a five card suit when nothing else
 //! fits.
 //!
-//! Natural games and slams come from the contract rules (see `rules`),
-//! which come after the entries that describe a hand and before the new
-//! suit responses to a major, which explore.  The booklet's raises of a
+//! Where the booklet leaves the contract to the players' judgement, the
+//! judgement decides it (see `compete`), which weighs each natural bid by
+//! how often it makes opposite partner's hands dealt to fit the auction.
+//! The entries that describe a hand come first, then those that explore,
+//! such as the new suit responses to a major.  The booklet's raises of a
 //! major are written here: the single raise and the limit raise.
 //! Raises count suit high card points in the raised suit (`shcp_in`), as
 //! the booklet does.
@@ -44,20 +46,19 @@
 //! Sheets, though over a weak two's 2NT response opener rebids the suit
 //! with a minimum.
 //!
-//! Blackwood and Gerber come from the contract rules (see `rules::slam`).
+//! Blackwood and Gerber are the judgement's asks (see `compete::asking`).
 //!
 //! As the booklet has it, a double by the opponents turns off the
 //! conventions that answer the doubled bid, except over 1NT (see
 //! `undoubled`), so that over a double of 2C, 2D is natural and positive.
-//! Bids after a one-level response mean the same over a double, and the
-//! contract rules take a double for a pass.  Responder answers a takeout
+//! Bids after a one-level response mean the same over a double.  Responder answers a takeout
 //! double of a one-level opening as the booklet does (see
 //! `after_takeout_double`), with a weak jump shift, 2NT as a limit raise or
 //! better, a preemptive jump raise and a redouble that shows 10+ points.
 //!
 //! Splinters are not part of SAYC, but both play them as Sheets does (see
-//! `Convention::add_splinters`), and leave opener's answer to the contract
-//! rules.
+//! `Convention::add_splinters`), and leave opener's answer to the
+//! judgement.
 //!
 //! Not covered, though the booklet has them: negative doubles, the feature
 //! that opener shows over a weak two's 2NT with a maximum, and Michaels over
@@ -117,8 +118,7 @@ impl Shape for HandValuation {
 }
 
 /// A convention under construction: the entries that describe a hand, and
-/// those that explore, which come after the contract rules, so that a hand
-/// explores only when the rules do not know which contract to aim for.
+/// those that explore, which come after them.
 struct Sheet(Convention, Convention);
 
 /// An entry that a hand fits if it fits any of `fits`.
@@ -306,9 +306,9 @@ fn undoubled(calls: &[&str]) -> String {
 fn notrump(s: &mut Sheet) {
     use Suit::*;
     // Each opening, with responder's points to invite (if 1NT) and for
-    // game, as the contract rules give them: over 2NT there is no room to
+    // game, for the transfers and Stayman: over 2NT there is no room to
     // invite, so game takes 25 opposite 21.  The natural notrump bids
-    // themselves come from the rules.  The booklet answers 2NT after 2C-2D,
+    // themselves are the judgement's.  The booklet answers 2NT after 2C-2D,
     // which shows 22-24, as it answers a 2NT opening.
     for (nt, (lo, hi), invite, game) in [
         ("2N", (20, 21), None, 4),
@@ -663,8 +663,8 @@ fn notrump(s: &mut Sheet) {
 }
 
 /// Opener's rebid of a weak two's suit over 2NT, which the booklet makes
-/// forcing, with a minimum of 5-8 points.  With more, the contract rules
-/// answer 2NT as the invitation they make it.
+/// forcing, with a minimum of 5-8 points.  With more, the judgement
+/// answers 2NT.
 fn weak_two_rebids(s: &mut Sheet) {
     for suit in [Suit::Diamonds, Suit::Hearts, Suit::Spades] {
         let two = format!("2{}", suit.latin());
@@ -681,7 +681,7 @@ fn weak_two_rebids(s: &mut Sheet) {
 /// The 3NT opening, which comes before the strong 2C that its hands also
 /// fit, with the booklet's Stayman and transfers at the four level, which a
 /// double turns off.  The
-/// quantitative 4NT and the slams come from the contract rules.
+/// slams are the judgement's.
 fn three_notrump(s: &mut Sheet) {
     use Suit::*;
     let (lo, hi) = (25, 27);
@@ -920,7 +920,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
         // points or shape.  They take the 18 points that make a slam
         // possible opposite an opening and two more points, a five card
         // suit, the longest, and at most three cards in opener's suit, since
-        // Jacoby 2NT shows four.  After them the contract rules explore.
+        // Jacoby 2NT shows four.  After them the side explores.
         let jump_shifts = |s: &mut Sheet| {
             for response in suits_except(&[opening]) {
                 let level = cheapest_level(response, opening) + 1;
@@ -985,7 +985,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
                     MAX.with_shcp_in(opening, if two_over_one { 12 } else { 11 }),
                 )],
             );
-            // New suits explore, after the raises and the contract rules.
+            // New suits explore, after the raises.
             if opening == Hearts {
                 s.1.add(one_level_response(&after, opening, Spades));
             }
@@ -1076,7 +1076,7 @@ fn responses(s: &mut Sheet, two_over_one: bool) {
         }
     }
     // Responder may not pass with six or more points, so when nothing else
-    // fits, after the contract rules too, there is a forcing bid that may be
+    // fits, there is a forcing bid that may be
     // short.  With less than its strength, 1NT has already fit.
     for opening in Suit::ALL.iter().cloned() {
         let after = format!("^{OPEN}1{} P ", opening.latin());
@@ -1701,7 +1701,7 @@ fn responder_after(s: &mut Sheet, first: &str, opening: Suit, response: Suit, x:
     let notation = |bid: &str| format!("{after}{bid}$");
     let legal = |level, strain| above(level, strain, x);
     // Responder's high card points to invite, and to bid game, by the
-    // contract rules: with no bid left that any hand can invite with, which
+    // count that players learn: with no bid left that any hand can invite with, which
     // is 2NT, game takes 25 opposite one more than opener promised.
     let can_invite = legal(2, None);
     let (invite, game) = if can_invite {

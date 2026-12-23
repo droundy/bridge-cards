@@ -206,16 +206,9 @@ impl Convention {
     /// The bid that this table makes with `hand` after `history`, and what it
     /// means, or `None` to pass.
     fn choose(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
-        // With nothing else, it bids the contract that the rules know, and
-        // the judgement gives way to it: where the rules apply, they know
-        // better.  So the judgement, which deals hands, is asked only when
-        // they know nothing.  Over partner's forcing bid, with nothing in the
-        // table that fits, the judgement makes the best of its bids rather
-        // than pass.
-        let judged = self.entries().iter().position(Convention::gives_way);
-        self.first_fit_before(history, hand, judged.unwrap_or(usize::MAX))
-            .or_else(|| self.contract_known(history, hand))
-            .or_else(|| judged.and_then(|_| self.first_fit_before(history, hand, usize::MAX)))
+        // Over partner's forcing bid, with nothing in the table that fits,
+        // the judgement makes the best of its bids rather than pass.
+        self.first_fit_before(history, hand, usize::MAX)
             .or_else(|| self.forced_judgement(history, hand))
     }
 
@@ -263,7 +256,6 @@ impl Convention {
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let mut entries: Vec<(usize, Bid, Convention)> = Vec::new();
-        let mut known: Vec<(Bid, Convention)> = Vec::new();
         // Highest bid first, so that of entries with the same index the
         // stable sort below keeps the highest, as `bid_for` does.
         for b in legal_bids(history).into_iter().rev() {
@@ -279,13 +271,6 @@ impl Convention {
                     found.push((i, c));
                 }
             }
-            // What the contract rules make of the bid is what `refine` finds
-            // when one entry describes it, which is worked out here, and not
-            // asked of `refine`, so that the meanings that it remembers (and
-            // forgets all of at 1000) are left to what the play asks for.
-            if let [(_, c @ Convention::Contracted { .. })] = found.as_slice() {
-                known.push((b, c.clone()));
-            }
             entries.extend(found.into_iter().map(|(i, c)| (i, b, c)));
         }
         entries.sort_by_key(|&(i, _, _)| i);
@@ -294,40 +279,10 @@ impl Convention {
             .map(|trumps| (trumps, self.situation(history)));
         CallMatcher {
             entries: entries.into_iter().map(|(_, b, c)| (b, c)).collect(),
-            known,
             cue,
         }
     }
 
-    /// When no entry fits `hand` after `history`, the contract the rules know
-    /// for it, though they would rather have explored: the highest bid of
-    /// the rules that fits it, if any.  A game with no fit, in a suit the hand
-    /// has not shown (see `rules::comes_last`), is bid only if no other
-    /// contract fits.
-    pub(crate) fn contract_known(
-        &self,
-        history: &[Bid],
-        hand: &HandValuation,
-    ) -> Option<(Bid, Convention)> {
-        let mut bids = history.to_vec();
-        bids.push(Bid::Pass);
-        let fitting = legal_bids(history).into_iter().rev().filter_map(|b| {
-            *bids.last_mut().unwrap() = b;
-            self.refine(&bids)
-                .filter(|c| c.fits_when_nothing_explores(hand))
-                .map(|c| (b, c))
-        });
-        let mut last = None;
-        for (b, c) in fitting {
-            match &c {
-                Convention::Contracted { choice, .. } if comes_last(choice, hand) => {
-                    last = last.or(Some((b, c)));
-                }
-                _ => return Some((b, c)),
-            }
-        }
-        last
-    }
     /// The first entry of this table before the one at `before` that
     /// describes the last of `bids` and fits `hand`, with its index and what it
     /// says about that bid.  The robot bids the legal bid whose entry comes
@@ -376,8 +331,6 @@ pub(crate) struct CallMatcher {
     /// what the entry says of the bid.  Of entries with one index, the
     /// highest bid is first.
     entries: Vec<(Bid, Convention)>,
-    /// What the contract rules make of each legal bid, highest bid first.
-    known: Vec<(Bid, Convention)>,
     /// After a natural raise, cue bidding needs game and a plausible slam.
     cue: Option<(Suit, Option<Arc<compete::Situation>>)>,
 }
@@ -396,35 +349,25 @@ impl CallMatcher {
     /// this is for, which is whether [`CallMatcher::bid_for`] says `call`,
     /// but asking the entries only until that is known: once past the last
     /// entry of `call`, unless the robot could still come to it when no entry
-    /// fits (a pass, or a contract that the rules know), the answer is no
+    /// fits (a pass, or the judgement's last resort), the answer is no
     /// whatever comes after, so that the competitive judgement's entries,
     /// which deal hands, are asked only when they come first.
     pub(crate) fn makes(&self, hand: &Hand, call: Bid) -> bool {
         let last = self.entries.iter().rposition(|(b, _)| *b == call);
         let known = call == Bid::Pass
-            || self.known.iter().any(|(b, _)| *b == call)
             || self.forced().is_some_and(|_| self.entries.iter().any(|(b, c)| *b == call && matches!(c, Convention::Judging { .. })));
         self.bid_unless(hand, |i| !known && last.is_none_or(|last| i > last)).is_some_and(|b| b == call)
     }
 
     /// The bid that the robot makes with `hand`, as [`Convention::choose`]
-    /// finds it: the bid of the first entry that fits, but on reaching the
-    /// judgement's, which come last, the contract that the rules know, if
-    /// they know one, and with nothing that fits, that, or over partner's
-    /// forcing bid the judgement's last resort, or a pass.  Or `None`
-    /// if `stop` says to stop at the entry of that index before it is asked.
+    /// finds it: the bid of the first entry that fits, and with nothing that
+    /// fits, over partner's forcing bid the judgement's last resort, or a
+    /// pass.  Or `None` if `stop` says to stop at the entry of that index
+    /// before it is asked.
     fn bid_unless(&self, hand: &Hand, stop: impl Fn(usize) -> bool) -> Option<Bid> {
-        let mut known = None;
         for (i, (b, c)) in self.entries.iter().enumerate() {
             if stop(i) {
                 return None;
-            }
-            if matches!(c, Convention::Judging { call, situation, .. }
-                if !situation.asking().is_some_and(|ask| ask.bid == *call) && situation.cue_signoff().is_none())
-            {
-                if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
-                    return Some(k);
-                }
             }
             if c.fits(hand)
                 && (!c.is_cue()
@@ -435,8 +378,7 @@ impl CallMatcher {
                 return Some(*b);
             }
         }
-        let known = known.unwrap_or_else(|| self.known_for(hand));
-        Some(known.or_else(|| self.forced()?.forced_bid(hand)).unwrap_or(Bid::Pass))
+        Some(self.forced().and_then(|situation| situation.forced_bid(hand)).unwrap_or(Bid::Pass))
     }
 
     /// The judgement's situation, if partner's bid forces the seat and the
@@ -446,28 +388,6 @@ impl CallMatcher {
             Convention::Judging { situation, .. } if situation.is_forced() => Some(&**situation),
             _ => None,
         })
-    }
-
-    /// The bid of the contract rules when no entry but the judgement's fits
-    /// `hand`, if they know one.
-    fn known_for(&self, hand: &Hand) -> Option<Bid> {
-        // The contract the rules know for the hand, though
-        // they would rather have explored: the highest bid that fits it,
-        // unless that is a game with no fit in a suit that the hand has not
-        // shown, which is bid only if no other contract fits.
-        let mut last = None;
-        for (b, c) in &self.known {
-            if !c.fits_when_nothing_explores(hand) {
-                continue;
-            }
-            match c {
-                Convention::Contracted { choice, .. } if comes_last(choice, hand) => {
-                    last = last.or(Some(*b));
-                }
-                _ => return Some(*b),
-            }
-        }
-        last
     }
 }
 
@@ -670,15 +590,11 @@ pub use playout::PlayoutPlay;
 #[cfg(test)]
 mod daily_columns;
 pub mod datagen;
-pub(crate) mod rules;
 pub mod knowledge;
 pub mod points_formula;
 mod sayc;
 use auction::{Auctions, Pattern};
 pub use booklet::Booklet;
-use rules::{
-    asking_fits, comes_last, contracted_fits, Asking, Choice, Reason,
-};
 
 /// How a system plays the strong artificial 2C opening, for
 /// `Convention::add_strong_two_clubs`.
@@ -846,14 +762,6 @@ pub enum Convention {
         the_name: &'static str,
         auctions: Auctions,
     },
-    /// A natural bid of a contract in an auction where the opponents have
-    /// only passed or doubled, which means whatever the contract rules make
-    /// it mean (see `rules`).  Like `Forced`, it is a default, and only when the
-    /// rules give the bid a meaning.
-    Contract {
-        the_name: &'static str,
-        auctions: Auctions,
-    },
     /// A natural bid in a suit below 3NT, in a game force with no fit
     /// known, which means what exploring makes it mean (see `explore`): the
     /// cheapest that is true of the hand.  Like `Forced`, it is a default,
@@ -894,30 +802,13 @@ pub enum Convention {
         /// not make from the auction's deals alone.
         deal_again: bool,
     },
-    /// What the contract rules make of a bid: the hands that make it, and
-    /// why.  Placing a contract opposite a limit bid shows nothing, so then
-    /// its bounds say only when the robot bids it.
-    Contracted {
-        the_name: &'static str,
-        min: HandValuation,
-        max: HandValuation,
-        reason: Reason,
-        /// What the rules weigh to choose the bid for a hand.
-        choice: Choice,
-    },
-    /// What the contract rules make of a bid that explores in a game force:
-    /// the cheapest natural bid that is true of the hand.
+    /// What a bid that explores in a game force means (see `explore`): the
+    /// cheapest natural bid that is true of the hand.
     Explored {
         the_name: &'static str,
         min: HandValuation,
         max: HandValuation,
         exploration: Exploration,
-    },
-    /// An ask for aces or kings before a slam, which shows nothing (see
-    /// `rules::slam`).
-    SlamAsk {
-        the_name: &'static str,
-        asking: Asking,
     },
     Ordered {
         conventions: Vec<Convention>,
@@ -926,8 +817,8 @@ pub enum Convention {
         /// the bid as `bids_string` writes it, or by `*` for entries that
         /// can describe any bid.
         by_bid: std::collections::HashMap<String, Vec<usize>>,
-        /// What auctions have been found to mean, since the contract rules
-        /// ask about partner's calls again and again.
+        /// What auctions have been found to mean, since the judgement and
+        /// the advice ask about partner's calls again and again.
         meanings: Meanings,
         /// What the table says about how it bids: see `Convention::explain`.
         explanations: Vec<Explanation>,
@@ -938,8 +829,8 @@ pub enum Convention {
 }
 
 /// Something a table says in words about how it bids, which its entries
-/// cannot say of one bid at a time, such as the rules that natural bids go
-/// by.  The booklet prints it.
+/// cannot say of one bid at a time, such as how the asks for aces work.
+/// The booklet prints it.
 #[derive(Clone, Debug)]
 pub struct Explanation {
     /// What it is about, as a heading.
@@ -1247,16 +1138,9 @@ impl Convention {
             Convention::Forced { .. } => (HandValuation::MIN, HandValuation::MAX),
             Convention::Rule { fits, .. } => hull(fits.iter().map(Fit::shown)),
             Convention::Either(options) => hull(options.iter().map(|c| c.bounds())),
-            Convention::Contracted { reason, .. } if reason.shows_nothing() => {
-                (HandValuation::MIN, HandValuation::MAX)
-            }
-            Convention::Contracted { min, max, .. } | Convention::Explored { min, max, .. } => {
-                (*min, *max)
-            }
-            Convention::SlamAsk { asking, .. } => (asking.min, HandValuation::MAX),
+            Convention::Explored { min, max, .. } => (*min, *max),
             Convention::Judging { call, situation, deal_again, .. } => situation.bounds(*call, *deal_again),
             Convention::Ordered { .. }
-            | Convention::Contract { .. }
             | Convention::Explore { .. }
             | Convention::Judged { .. } => (HandValuation::MIN, HandValuation::MAX),
         }
@@ -1277,14 +1161,6 @@ impl Convention {
         match self {
             Convention::Rule { fits, .. } => fits.iter().any(|f| f.holds(hand)),
             Convention::Either(options) => options.iter().any(|c| c.fits(hand)),
-            Convention::Contracted {
-                min,
-                max,
-                reason,
-                choice,
-                ..
-            } => contracted_fits(min, max, reason, choice, hand, true),
-            Convention::SlamAsk { asking, .. } => asking_fits(asking, hand),
             Convention::Judging { call, situation, .. } => hand.judged && situation.best(hand) == *call,
             _ => {
                 let (min, max) = self.bounds();
@@ -1293,35 +1169,18 @@ impl Convention {
         }
     }
     /// Does this describe a hand, as far as partner can tell?  It does if the
-    /// hand fits it, or, for what the contract rules make of a bid, if the
+    /// hand fits it, or, for a bid that explores or the judgement's, if the
     /// hand lies within its bounds, whatever led the robot to choose it.
     #[cfg(test)]
     fn describes(&self, hand: &Hand) -> bool {
         match self {
-            Convention::Contracted { min, max, .. } | Convention::Explored { min, max, .. } => {
-                hand.within(*min, *max)
-            }
+            Convention::Explored { min, max, .. } => hand.within(*min, *max),
             Convention::Judging { .. } => {
                 let (min, max) = self.bounds();
                 hand.within(min, max)
             }
-            Convention::SlamAsk { .. } => true,
             Convention::Either(options) => options.iter().any(|c| c.describes(hand)),
             c => c.fits(hand),
-        }
-    }
-    /// Does a hand fit what the contract rules make of a bid, when nothing
-    /// else fits, so that it bids the contract it knows rather than explore?
-    fn fits_when_nothing_explores(&self, hand: &HandValuation) -> bool {
-        match self {
-            Convention::Contracted {
-                min,
-                max,
-                reason,
-                choice,
-                ..
-            } => contracted_fits(min, max, reason, choice, hand, false),
-            _ => false,
         }
     }
     /// The bounds on the hand that made the last of `actual_bids`.
@@ -1357,9 +1216,10 @@ impl Convention {
         }
     }
     /// The index of the default for the last bid of `auction`, whose bids are
-    /// `bids`: the first `Forced`, `Contract` or `Judged` entry of this table
-    /// to match it, when no `Simple` or `Rule` entry does.  A `Contract` entry
-    /// matches only when the contract rules give the bid a meaning.
+    /// `bids`: the first `Forced`, `Explore` or `Judged` entry of this table
+    /// to match it, when no `Simple` or `Rule` entry does.  An `Explore` entry
+    /// matches only when the bid explores, and a `Judged` one only where the
+    /// judgement weighs it.
     fn default_for(&self, auction: &str, bids: &[Bid]) -> Option<usize> {
         let mut default = None;
         for i in self.candidates(bids, auction) {
@@ -1370,11 +1230,6 @@ impl Convention {
                     return None;
                 }
                 Convention::Forced { auctions, .. } if default.is_none() && auctions.matches(bids) => {
-                    default = Some(i);
-                }
-                Convention::Contract { auctions, .. }
-                    if default.is_none() && auctions.matches(bids) && self.rules_decide(bids) =>
-                {
                     default = Some(i);
                 }
                 Convention::Explore { auctions, .. }
@@ -1428,7 +1283,7 @@ impl Convention {
         let mut table = Convention::new("without penalty doubles");
         for entry in self.entries() {
             table.add(match entry {
-                Convention::Judged { the_name, caution, told, ask, .. } if entry.gives_way() => Convention::Judged { the_name, auctions: judged_auctions(false, ask.is_some()), caution: *caution, told: *told, ask: *ask },
+                Convention::Judged { the_name, caution, told, ask, .. } if entry.is_main_judgement() => Convention::Judged { the_name, auctions: judged_auctions(false, ask.is_some()), caution: *caution, told: *told, ask: *ask },
                 other => other.clone(),
             });
         }
@@ -1535,12 +1390,6 @@ impl Convention {
                 }
                 Some(entry.clone())
             }
-            Convention::Contract { the_name, auctions } if auctions.matches(bids) => {
-                if !in_table || !is_default {
-                    return None;
-                }
-                self.contract_meaning(bids, the_name)
-            }
             Convention::Explore { auctions, .. } if auctions.matches(bids) => {
                 if !in_table || !is_default {
                     return None;
@@ -1625,9 +1474,7 @@ impl Convention {
             Convention::Forced { the_name, .. } => {
                 format_as!(HTML, "<strong><i>" the_name "</i></strong>")
             }
-            Convention::Contract { the_name, .. }
-            | Convention::Explore { the_name, .. }
-            | Convention::Judged { the_name, .. } => {
+            Convention::Explore { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
             Convention::Judging { the_name, call, situation, .. } => {
@@ -1665,17 +1512,6 @@ impl Convention {
                     )
                 }
             }
-            Convention::Contracted {
-                the_name, reason, ..
-            } => {
-                let (min, max) = self.bounds();
-                format_as!(HTML,
-                    "<strong>" the_name "</strong><br/>"
-                    point_ranges(&min, &max) ""
-                    suit_ranges(&min, &max) ""
-                    reason.text()
-                )
-            }
             Convention::Explored {
                 the_name,
                 min,
@@ -1687,9 +1523,6 @@ impl Convention {
                     suit_ranges(min, max) ""
                     exploration.text()
                 )
-            }
-            Convention::SlamAsk { the_name, asking } => {
-                format_as!(HTML, "<strong>" the_name "</strong><br/>" asking.text())
             }
             Convention::Ordered { the_name, .. } => {
                 FormattedString::from_formatted(the_name.to_string())
@@ -1709,11 +1542,8 @@ impl Convention {
             Convention::Simple { the_name, .. }
             | Convention::Rule { the_name, .. }
             | Convention::Forced { the_name, .. }
-            | Convention::Contract { the_name, .. }
             | Convention::Explore { the_name, .. }
-            | Convention::Contracted { the_name, .. }
             | Convention::Explored { the_name, .. }
-            | Convention::SlamAsk { the_name, .. }
             | Convention::Judged { the_name, .. }
             | Convention::Judging { the_name, .. }
             | Convention::Ordered { the_name, .. } => the_name,
@@ -1726,11 +1556,8 @@ impl Convention {
             Convention::Simple { the_name, .. } => format_as!(HTML, the_name),
             Convention::Rule { the_name, .. } => format_as!(HTML, the_name),
             Convention::Forced { the_name, .. } => format_as!(HTML, the_name),
-            Convention::Contract { the_name, .. }
-            | Convention::Explore { the_name, .. }
-            | Convention::Contracted { the_name, .. }
+            Convention::Explore { the_name, .. }
             | Convention::Explored { the_name, .. }
-            | Convention::SlamAsk { the_name, .. }
             | Convention::Judged { the_name, .. }
             | Convention::Judging { the_name, .. } => format_as!(HTML, the_name),
             Convention::Ordered { the_name, .. } => format_as!(HTML, the_name),
@@ -1742,16 +1569,13 @@ impl Convention {
     fn is_forcing(&self) -> Forcing {
         match self {
             Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } => *forcing,
-            Convention::Contract { .. }
-            | Convention::Contracted { .. }
-            | Convention::Judged { .. } => Forcing::Passable,
+            Convention::Judged { .. } => Forcing::Passable,
             Convention::Explore { .. } => Forcing::GameForcing,
             // The judgement's ask: partner answers it.
             Convention::Judging { call, situation, .. } if situation.asking().is_some_and(|ask| ask.bid == *call) => Forcing::Forcing,
             Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
-            Convention::SlamAsk { .. } => Forcing::Forcing,
             Convention::Ordered { .. } => Forcing::Passable,
             Convention::Either(options) => options.iter().map(|c| c.is_forcing()).max().unwrap(),
         }
@@ -1863,7 +1687,6 @@ impl Convention {
             Convention::Simple { auctions, .. }
             | Convention::Rule { auctions, .. }
             | Convention::Forced { auctions, .. }
-            | Convention::Contract { auctions, .. }
             | Convention::Explore { auctions, .. }
             | Convention::Judged { auctions, .. } => Some(auctions),
             _ => None,
@@ -1876,7 +1699,6 @@ impl Convention {
             Convention::Simple { auctions, .. }
             | Convention::Rule { auctions, .. }
             | Convention::Forced { auctions, .. }
-            | Convention::Contract { auctions, .. }
             | Convention::Explore { auctions, .. }
             | Convention::Judged { auctions, .. } => *auctions = Auctions::of(pattern.clone()),
             _ => unreachable!(),
@@ -2441,9 +2263,10 @@ impl Convention {
         });
     }
 
-    /// Whether this is a `Judged` entry that gives way to the contract
-    /// rules. An ask or a slam after a cue bid comes before those rules.
-    fn gives_way(&self) -> bool {
+    /// Whether this is the judgement's main `Judged` entry, rather than its
+    /// ask or its slam after a cue bid.
+    #[cfg(test)]
+    fn is_main_judgement(&self) -> bool {
         matches!(self, Convention::Judged { .. })
             && !self.is_judged_cue_slam()
             && !self.is_judged_ask()

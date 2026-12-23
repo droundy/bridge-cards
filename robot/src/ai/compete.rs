@@ -61,7 +61,6 @@ use super::knowledge::{imps, score, score_times};
 use super::datagen::{game_in, STRAINS};
 use super::points_formula::people::{people_chance, people_count, people_parts, people_threshold, PeopleParts, Told};
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, quick_losers, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
-use super::rules::{trump, Kind as ContractKind};
 use super::sayc::is_major;
 use super::{Convention, Forcing, Hand};
 use asking::{may_ask, Ask, ASK};
@@ -71,6 +70,44 @@ use rand::SeedableRng;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
+
+/// The kinds of contract, from the smallest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ContractKind {
+    PartScore,
+    Game,
+    SmallSlam,
+    GrandSlam,
+}
+
+impl ContractKind {
+    pub(crate) fn of(bid: Bid) -> Self {
+        match bid {
+            Bid::Suit(7, _) | Bid::NT(7) => ContractKind::GrandSlam,
+            Bid::Suit(6, _) | Bid::NT(6) => ContractKind::SmallSlam,
+            Bid::NT(level) if level >= 3 => ContractKind::Game,
+            Bid::Suit(level, Suit::Hearts | Suit::Spades) if level >= 4 => ContractKind::Game,
+            Bid::Suit(level, _) if level >= 5 => ContractKind::Game,
+            _ => ContractKind::PartScore,
+        }
+    }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            ContractKind::PartScore => "part-score",
+            ContractKind::Game => "game",
+            ContractKind::SmallSlam => "small slam",
+            ContractKind::GrandSlam => "grand slam",
+        }
+    }
+}
+
+/// The trump suit of a bid, which is `None` for notrump.
+pub(crate) fn trump(bid: Bid) -> Option<Suit> {
+    match bid {
+        Bid::Suit(_, suit) => Some(suit),
+        _ => None,
+    }
+}
 
 /// How many IMPs the judgement counts against a contract of ours that goes
 /// down, beyond what it scores.  At 0 it bids to gain the most IMPs, and

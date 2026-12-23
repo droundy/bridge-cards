@@ -1,7 +1,8 @@
 //! The contracts within reach, and how to bid toward them.
 //!
-//! The contract rules say what a partnership needs between them for a game
-//! or slam, such as 25 high card points for 3NT.  Weighing that
+//! A partnership needs about 25 high card points between them for 3NT or
+//! four of a major, 28 for five of a minor, 33 for a small slam and 37 for a
+//! grand slam (`contract_needs`).  Weighing that
 //! against the hand and what partner has shown says whether the contract is
 //! already sure, depends on partner, or is out of reach.  When it depends on
 //! partner, what matters is what our next bid tells them: once they know we
@@ -10,7 +11,8 @@ use super::{
     describe, partner_text, phrases, you, Bound, Candidate, Line, Measure, Need, Reach, Shown,
     Strain, KNOW,
 };
-use crate::ai::rules::{contract_needs, Kind};
+use crate::ai::compete::{trump, ContractKind as Kind};
+use crate::ai::explore::TRUMPS;
 use crate::ai::{legal_bids, Convention};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -49,9 +51,8 @@ impl Convention {
         let contracts: Vec<Contract> = legal_bids(history)
             .into_iter()
             .filter_map(|bid| {
-                // What the contract rules say a game or slam needs.
-                // Part-scores are the judgement's, which says how often
-                // each makes.
+                // What a game or slam needs.  Part-scores are the
+                // judgement's, which says how often each makes.
                 let needs = contract_needs(bid)?;
                 let reach = Reach::of(&needs, hand, partner);
                 Some(Contract { bid, needs, reach })
@@ -106,6 +107,23 @@ impl Convention {
             })
             .collect()
     }
+}
+
+/// What a partnership needs between them for a game or slam, with the
+/// points counted as high card points: the yardstick that players learn.
+fn contract_needs(bid: Bid) -> Option<HandValuation> {
+    let points = match (Kind::of(bid), bid) {
+        (Kind::PartScore, _) => return None,
+        (Kind::Game, Bid::Suit(_, Suit::Clubs | Suit::Diamonds)) => 28,
+        (Kind::Game, _) => 25,
+        (Kind::SmallSlam, _) => 33,
+        (Kind::GrandSlam, _) => 37,
+    };
+    let mut needs = HandValuation::MIN.with_hcp(points);
+    if let Some(suit) = trump(bid) {
+        needs.length[suit] = TRUMPS;
+    }
+    Some(needs)
 }
 
 /// What the hand and partner have between them, as far as anyone knows.

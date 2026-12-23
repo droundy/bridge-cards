@@ -91,8 +91,8 @@ struct Invite {
 pub struct Booklet {
     system: BiddingSystem,
     parts: Vec<Part>,
-    /// Whether the pages of responses show invitations that the contract
-    /// rules make.
+    /// Whether the pages of responses show raises that the judgement makes
+    /// to invite game.
     invitations: bool,
     /// What the table says about how it bids.
     explanations: Vec<Explanation>,

@@ -342,6 +342,7 @@ impl Convention {
         )
     }
 
+    #[cfg(test)]
     pub(super) fn is_judged_cue_slam(&self) -> bool {
         matches!(self, Convention::Judged { the_name: SLAM, .. })
     }

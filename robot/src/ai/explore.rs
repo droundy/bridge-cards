@@ -13,8 +13,8 @@
 //! contract, so a bid that only learns something is worth nothing to it.
 //! Until it can value that, exploring is an entry of the table.
 
-use super::rules::{trump, Kind};
-use super::{earlier_auctions, legal_bids, Convention, Explanation};
+use super::compete::{trump, ContractKind as Kind};
+use super::{bids_string, earlier_auctions, legal_bids, Convention, Explanation, Forcing};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use wording::Text;
@@ -150,4 +150,36 @@ impl Convention {
             exploration,
         })
     }
+}
+
+impl Convention {
+    /// Does a table entry, rather than a default, describe the last of
+    /// `bids`?
+    pub(crate) fn conventional(&self, bids: &[Bid]) -> bool {
+        let auction = bids_string(bids);
+        self.candidates(bids, &auction).into_iter().any(|i| {
+            matches!(
+                &self.entries()[i],
+                Convention::Simple { auctions, .. } | Convention::Rule { auctions, .. }
+                    if auctions.matches(bids)
+            )
+        })
+    }
+
+    /// Whether our side has forced to game and has not reached it, for the
+    /// seat to call after `history`.
+    pub(crate) fn game_forced_after(&self, history: &[Bid]) -> bool {
+        !ours(history).is_some_and(|c| Kind::of(c) >= Kind::Game)
+            && earlier_auctions(history, 1)
+                .chain(earlier_auctions(history, 3))
+                .any(|earlier| self.check_forcing(earlier) == Forcing::GameForcing)
+    }
+}
+
+/// The contract this side already plays after `history`, if it does.
+fn ours(history: &[Bid]) -> Option<Bid> {
+    history
+        .iter()
+        .rposition(|b| b.is_contract())
+        .and_then(|i| (history.len() - i).is_multiple_of(2).then(|| history[i]))
 }

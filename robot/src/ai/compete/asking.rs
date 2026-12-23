@@ -422,8 +422,8 @@ mod tests {
             assert_eq!(table.bid_for(&bids, hand), parse_call(call).unwrap(), "after {bids:?}");
             bids.extend([parse_call(call).unwrap(), Bid::Pass]);
         }
-        // In 2/1, whose sorted table splits the judgement's entry by bid and
-        // whose contract rules take 5C for a game, partner still answers:
+        // In 2/1, whose sorted table splits the judgement's entry by bid,
+        // where 5C is a game, partner still answers:
         // one key card, the ace of diamonds.
         let two_over_one = Convention::two_over_one();
         let partner: Hand = "♠Q95♥9♦AT6432♣KQ3".parse::<Cards>().unwrap().into();

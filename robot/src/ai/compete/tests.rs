@@ -146,7 +146,7 @@ fn it_weighs_passing_against_our_suits_up_to_game() {
     assert!(table.situation(&calls("P P")).is_none());
     assert!(table.situation(&calls("1S")).is_some());
     // When partner's contract stands, passing leaves it, against the bids
-    // that nothing else describes (here the raises are the contract rules').
+    // that nothing else describes.
     let situation = table.situation(&calls("1H P 2H P")).unwrap();
     assert!(situation.standing_is_ours());
     let weighed = situation.weigh(&Hand::from("S A8 H KJ94 D AQ9843 C 7".parse::<Cards>().unwrap()));
@@ -970,8 +970,7 @@ fn match_told_against_dealt() {
 
 /// A team match like `match_told_against_dealt`, of each system's table,
 /// whose judgement asks for aces or key cards with 4NT, against the same
-/// table without it: in SAYC and 2/1, the contract rules then ask with their
-/// own Blackwood and Gerber, as they did before; in Sheets nothing asks.
+/// table without it, in which nothing asks.
 /// The IMPs are the asking team's.
 #[test]
 #[ignore = "bids thousands of deals for minutes"]
@@ -1353,14 +1352,6 @@ fn meaning_text(meaning: &Convention) -> String {
     let (min, max) = meaning.bounds();
     let shown = format!("shows {}–{} hcp, lengths {:?}–{:?}", min.hcp, max.hcp, min.length, max.length).replace("PerSuit { internal: ", "").replace(" }", "");
     match meaning {
-        Convention::Contracted { the_name, reason, .. } => format!(
-            "contract rules, '{the_name}': rule {:?}, needs {}, partner promised {:?}, captain {}, shows nothing {}; {shown}",
-            reason.rule,
-            reason.needs,
-            reason.promised,
-            reason.captain,
-            reason.shows_nothing()
-        ),
         Convention::Judging { the_name, .. } => format!("judgement, '{the_name}'; {shown}"),
         Convention::Simple { the_name, .. } => format!("table entry (simple) '{the_name}'; {shown}"),
         Convention::Rule { the_name, .. } => format!("table entry (rule) '{the_name}'; {shown}"),
