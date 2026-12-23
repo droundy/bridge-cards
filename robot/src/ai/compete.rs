@@ -249,6 +249,10 @@ pub struct Situation {
     /// Whether partner's contract is a preempt, whose raise is to play and
     /// invites nothing ([`Convention::is_preempt`]).
     preempt: bool,
+    /// Whether the contract that stands is the opponent's on the right, a
+    /// bid that forces their partner to bid again, so that passing does not
+    /// leave it, as with Michaels.
+    forces_them: bool,
     /// How many IMPs a contract of ours that goes down counts against a
     /// call, as the table's `Judged` entry has it ([`CAUTION`]).
     caution: f64,
@@ -654,7 +658,8 @@ impl Situation {
         format!("{history:?}").hash(&mut hasher);
         // Partner's contract, if it is the bid that stands and partner's.
         let preempt = ours && history.iter().rposition(|b| b.is_contract()).and_then(|i| table.refine(&history[..=i])).is_some_and(|m| m.is_preempt());
-        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
+        let forces_them = !ours && history.last().is_some_and(|b| b.is_contract()) && table.check_forcing(history) >= Forcing::Forcing;
+        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, forces_them, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -1512,6 +1517,12 @@ impl Situation {
     /// Whether partner's bid forces the seat to bid.
     pub(crate) fn is_forced(&self) -> bool {
         self.forced
+    }
+
+    /// Whether the contract that stands is the opponents' bid that forces
+    /// their partner to bid again, so that passing does not leave it.
+    pub(crate) fn forces_them(&self) -> bool {
+        self.forces_them
     }
 
     /// Whether the contract that passing leaves is partner's.

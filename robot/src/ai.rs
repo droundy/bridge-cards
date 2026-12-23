@@ -1504,7 +1504,11 @@ impl Convention {
                     );
                 }
                 let asked;
-                let what = if *call == Bid::Pass {
+                let what = if *call == Bid::Pass && situation.standing_is_ours() {
+                    "Passing scores best: playing partner's contract, by the chances of the points sheet."
+                } else if *call == Bid::Pass && situation.forces_them() {
+                    "Passing scores best, by the chances of the points sheet: their bid forces their partner to bid again."
+                } else if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
                 } else if let Some(ask) = situation.ask_by(*call) {
                     asked = format!(

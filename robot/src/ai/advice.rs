@@ -261,6 +261,9 @@ impl Convention {
                 false => (c.bid, ".", reason),
             }
         });
+        // With nothing that fits, the robot passes; where that ends the
+        // auction, the advice says so and names the contract it leaves.
+        let suggestion = suggestion.or_else(|| Some((Bid::Pass, ".", passing_out(history)?)));
 
         let chosen_bid = chosen.map(|c| c.bid);
         let others = candidates.iter().filter(|c| Some(c.bid) != chosen_bid);
@@ -1107,6 +1110,27 @@ fn versus_passing(score: f64) -> Text {
     versus(score, Text::from("passing"))
 }
 
+/// What passing after `history` does, where it ends the auction: after two
+/// passes, the contract it leaves, with whose it is.
+fn passing_out(history: &[Bid]) -> Option<Text> {
+    let n = history.len();
+    if n < 3 || !history.ends_with(&[Bid::Pass, Bid::Pass]) || history[n - 3] == Bid::Pass {
+        return None;
+    }
+    let last = history.iter().rposition(|b| b.is_contract())?;
+    let whose = match (n - last) % 4 {
+        0 => "your",
+        2 => "partner's",
+        _ => "their",
+    };
+    let doubled = match history[last + 1..].iter().rfind(|b| matches!(b, Bid::Double | Bid::Redouble)) {
+        Some(Bid::Redouble) => " redoubled",
+        Some(_) => " doubled",
+        None => "",
+    };
+    Some(Text::from("No bid fits your hand, and passing ends the auction in") + whose + history[last] + doubled + ".")
+}
+
 /// A chance, as a whole percentage.
 fn percent(chance: f64) -> String {
     format!("{:.0}%", 100.0 * chance)
@@ -1130,7 +1154,12 @@ fn whose(situation: &compete::Situation) -> &'static str {
 /// passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool, weighed: &[compete::Weighed]) -> Option<Text> {
     let pass = &weighed[0];
-    let theirs = Text::from(whose(situation)) + pass.contract + "would make about" + percent(pass.chance);
+    let theirs = if situation.forces_them() {
+        // Their forcing bid is not where passing leaves them.
+        Text::from("their") + pass.contract + "forces their partner to bid again"
+    } else {
+        Text::from(whose(situation)) + pass.contract + "would make about" + percent(pass.chance)
+    };
     // A penalty double leaves their contract in, doubled, and is weighed by
     // our defence, counted with partner at the least that the calls show.
     if call == Bid::Double {
@@ -1147,7 +1176,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let partner = format!("at least {partner:.0} high card points from partner");
         let quick = format!("{quick} quick trick{}", if quick == 1 { "" } else { "s" });
         let counted = Text::from("You count") + format!("{defence:.0}") + "defence points (" + own + "," + partner + "and" + quick + ")";
-        return Some(counted + ", against which their" + w.contract + "would make about" + percent(w.chance) + "," + gain);
+        // Counted with partner at the least, their contract makes more
+        // often than over all of partner's hands, as the pass line has it.
+        return Some(counted + ", against which, if partner has no more, their" + w.contract + "would make about" + percent(w.chance) + "," + gain);
     }
     // An invitation of partner's is answered by its rule, not by the IMPs.
     if let Some(invitation) = situation.invited() {
@@ -1190,6 +1221,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         (None, Some(below)) => versus(w.score - below.score, Text::from(below.call)),
         (None, None) => versus_passing(w.score),
     };
+    // Where partner's bid forces the seat to bid, passing is no choice, and
+    // a bid is not said to be better or worse than it.
+    let compared = signoff.is_some() || below.is_some() || !situation.is_forced();
     let invitation = situation.invitation_by(call);
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
@@ -1203,16 +1237,12 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
             return Some(asks);
         }
         let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with:");
-        let placed = if ask.is_feature() {
-            placed + "in" + or(ask.continuations(0))
-        } else {
-            let below = match (ask.is_gerber(), ask.trumps) {
-                (true, _) => Text::from(Bid::NT(4)),
-                (false, Some(trumps)) => Text::from("five of") + trumps,
-                (false, None) => Text::from("five of a suit"),
-            };
-            let slams = if ask.trumps.is_some() { "or six or seven of it or of notrump" } else { "or six or seven of a suit or notrump" };
-            placed + "in" + below + "," + slams
+        // The contracts that the ask may place, as the robot places them;
+        // with no suit agreed, in any suit, which is too long to list.
+        let placed = match (ask.trumps, ask.is_gerber()) {
+            (Some(_), _) => placed + "in" + or(ask.continuations(0)),
+            (None, true) => placed + "in" + Bid::NT(4) + ", or six or seven of a suit or notrump",
+            (None, false) => placed + "in five of a suit, or six or seven of a suit or notrump",
         };
         let comparison = signoff.map_or(theirs, |game| {
             Text::from(game.contract) + "would make about" + percent(game.chance)
@@ -1271,7 +1301,8 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         };
         return Some(match told {
             Some(told) => made + "." + told,
-            None => made + "," + verdict,
+            None if compared => made + "," + verdict,
+            None => made,
         });
     }
     if let Some(game) = signoff {
@@ -2030,6 +2061,24 @@ fn advice_on_a_judged_notrump() {
 }
 
 #[test]
+fn advice_on_their_forcing_bid_and_on_passing_out() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    let hand = "S J974 H 63 D KJT C JT76";
+    let suggested = |bids: &[Bid]| {
+        let text = advice_text(Convention::sayc(), bids, hand);
+        text.lines().find(|line| line.starts_with("Suggested:")).unwrap_or_default().to_string()
+    };
+    // Over their Michaels cue bid, which forces their partner, passing does
+    // not leave them in 2♦.
+    let michaels = [Pass, Suit(1, Diamonds), Suit(2, Diamonds)];
+    assert_eq!(suggested(&michaels), "Suggested: Pass. Their 2♦ forces their partner to bid again.");
+    // With nothing that fits, the pass that ends the auction is named.
+    let out = [Pass, Suit(1, Diamonds), Suit(2, Diamonds), Pass, Suit(2, Spades), Pass, Pass];
+    assert_eq!(suggested(&out), "Suggested: Pass. No bid fits your hand, and passing ends the auction in their 2♠.");
+}
+
+#[test]
 fn advice_on_a_penalty_double() {
     use crate::Bid::*;
     use bridge_deck::Suit::Spades;
@@ -2042,7 +2091,7 @@ fn advice_on_a_penalty_double() {
         let suggested = text.lines().find(|line| line.starts_with("Suggested:")).unwrap_or_default();
         assert!(
             suggested.starts_with(
-                "Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about"
+                "Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which, if partner has no more, their 4♠ would make about"
             ),
             "{text}"
         );
