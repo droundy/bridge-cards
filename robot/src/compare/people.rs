@@ -1,8 +1,8 @@
-//! Other tables, where people sit instead of the usual robots: robots that
-//! bid the table's system, but each count their hand for a little more or
-//! less than it is worth and play the cards a little loosely, so that
-//! different tables come to different contracts, and take different tricks
-//! in the same one, as they do at a club.
+//! The other tables, where personas sit: robots with names, who each count
+//! their hand for a little more or less than it is worth and play the cards
+//! a little loosely, and like some bidding systems better than others, so
+//! that different tables come to different contracts, and take different
+//! tricks in the same one, as they do at a club.
 use super::{deal_of, play_out, Comparison, Row, Who};
 use crate::ai::fitted_play::LoosePlay;
 use crate::ai::{Aggression, Convention};
@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 /// How many tables of people a hand is compared with: the personas make as
 /// many pairs, and each pair sits North–South at one table and East–West at
-/// the next.
+/// another.
 pub(super) const TABLES: usize = PERSONAS.len() / 2;
 
 /// How loosely people play the cards ([`LoosePlay`]).  At 0.05 it costs a
@@ -32,24 +32,27 @@ pub(super) struct Persona {
     /// The points too many that they count their hand for, for suits and for
     /// notrump.
     points: (f64, f64),
+    /// How much they like each system, from 0 to 1, in the order of
+    /// [`BiddingSystem::ALL`].
+    likes: [f64; BiddingSystem::ALL.len()],
 }
 
-/// Everyone who may sit at a table.  Their points were drawn at random, once,
-/// about what each style says, so that nobody is quite regular but
+/// Everyone who may sit at a table.  Their numbers were drawn at random, once,
+/// about what each style says and a favourite system, so that nobody is quite regular but
 /// everybody is always the same.  Only Stella bids as the system says.
 static PERSONAS: [Persona; 12] = [
-    Persona { name: "Rex", style: "very bold", points: (1.3, 1.5) },
-    Persona { name: "Dana", style: "bold", points: (1.0, 0.9) },
-    Persona { name: "Bea", style: "a little bold", points: (0.4, 0.3) },
-    Persona { name: "Hank", style: "a little bold", points: (0.6, 0.7) },
-    Persona { name: "Trudy", style: "bold in the suits", points: (1.2, 0.0) },
-    Persona { name: "Nate", style: "bold in notrump", points: (0.1, 1.0) },
-    Persona { name: "Stella", style: "by the book", points: (0.0, 0.0) },
-    Persona { name: "Clara", style: "a little careful", points: (-0.8, -0.2) },
-    Persona { name: "Fred", style: "a little careful", points: (-0.6, -0.2) },
-    Persona { name: "Wanda", style: "shy of notrump", points: (0.1, -1.3) },
-    Persona { name: "Sid", style: "shy of the suits", points: (-1.2, 0.3) },
-    Persona { name: "Tim", style: "careful", points: (-0.9, -1.0) },
+    Persona { name: "Dana", style: "bold", points: (1.0, 0.9), likes: [0.1, 0.8, 0.4] },
+    Persona { name: "Hank", style: "a little bold", points: (0.6, 0.7), likes: [0.1, 0.9, 0.1] },
+    Persona { name: "Clara", style: "a little careful", points: (-0.8, -0.2), likes: [0.1, 0.8, 0.2] },
+    Persona { name: "Wanda", style: "shy of notrump", points: (0.1, -1.3), likes: [0.4, 1.0, 0.6] },
+    Persona { name: "Rex", style: "very bold", points: (1.3, 1.5), likes: [0.4, 0.3, 1.0] },
+    Persona { name: "Nate", style: "bold in notrump", points: (0.1, 1.0), likes: [0.3, 0.1, 0.7] },
+    Persona { name: "Stella", style: "by the book", points: (0.0, 0.0), likes: [0.5, 0.0, 0.9] },
+    Persona { name: "Fred", style: "a little careful", points: (-0.6, -0.2), likes: [0.2, 0.1, 0.7] },
+    Persona { name: "Trudy", style: "bold in the suits", points: (1.2, 0.0), likes: [0.7, 0.3, 0.1] },
+    Persona { name: "Bea", style: "a little bold", points: (0.4, 0.3), likes: [1.0, 0.2, 0.3] },
+    Persona { name: "Sid", style: "shy of the suits", points: (-1.2, 0.3), likes: [0.9, 0.3, 0.4] },
+    Persona { name: "Tim", style: "careful", points: (-0.9, -1.0), likes: [0.9, 0.4, 0.5] },
 ];
 
 impl Persona {
@@ -66,6 +69,15 @@ impl Persona {
     }
 }
 
+/// The system that a table of `players` bids: the one that the four of them
+/// together like best.  They all bid the same one, since a bidder reads
+/// everyone's bids by its own system.
+fn vote(players: &Seated<&'static Persona>) -> BiddingSystem {
+    let liked = |system: usize| Seat::ALL.map(|seat| players[seat].likes[system]).iter().sum::<f64>();
+    let best = (0..BiddingSystem::ALL.len()).max_by(|&a, &b| liked(a).total_cmp(&liked(b)));
+    BiddingSystem::ALL[best.expect("some system")]
+}
+
 /// Chance for the deal of `game`, from a seed of the deal and `of`, so that
 /// everyone who asks is shown the same.
 fn luck(game: &GameState<()>, of: usize) -> StdRng {
@@ -77,7 +89,8 @@ fn luck(game: &GameState<()>, of: usize) -> StdRng {
     StdRng::seed_from_u64(hasher.finish())
 }
 
-/// Who sits where at table number `table` of the deal of `game`.
+/// Who sits where at table number `table` of the deal of `game`.  Partners
+/// are drawn anew for each deal.
 fn seated(game: &GameState<()>, table: usize) -> Seated<&'static Persona> {
     let mut personas: Vec<&'static Persona> = PERSONAS.iter().collect();
     personas.shuffle(&mut luck(game, TABLES));
@@ -112,9 +125,10 @@ impl Comparison {
         let game = &self.rows[0].end;
         let table = self.tables();
         let players = seated(game, table);
-        let bids = auction_by(|seat| players[seat].table(game.system), game.original_hands, game.dealer);
+        let system = vote(&players);
+        let bids = auction_by(|seat| players[seat].table(system), game.original_hands, game.dealer);
         let mut cards = LoosePlay { temperature: TEMPERATURE, rng: luck(game, table) };
-        let end = play_out(deal_of(game, game.system, &bids), &mut cards);
+        let end = play_out(deal_of(game, system, &bids), &mut cards);
         self.rows.push(Row { who: Who::People(players), end });
     }
 

@@ -101,11 +101,13 @@ Seats with no human get `PlayerName::Robot` only while an AI connection is open.
 The page reloads when its own websocket is lost, so the tab (`sessionStorage`, `robots <path>`) remembers that it has the robots and starts them again; the worker itself reconnects when its websocket is lost, and tells the page when it cannot go on (the table has closed), which stops the robots like the button does, by `terminate()`.
 Only one connection is the table's `ai`, the latest.
 
-**After a hand, the browser compares it with the robots.** A finished hand's page holds the game as JSON, and `player-page.html` offers to ask the robots about the last hand, even after a redeal.
+**After a hand, the browser compares it with other tables.** A finished hand's page holds the game as JSON, and `player-page.html` offers to show how others did with the last hand, even after a redeal.
 A worker (`abridge/src/compare-worker.js`) loads the robot's wasm and asks `robot::Comparison` (`robot/src/compare.rs` and `compare.html`) for the HTML, so the server does none of the work.
-It shows the table's result beside what robots bidding and playing by each system would do, one row for the systems that agree, and beside robots playing the table's own auction, with IMPs against each and any row's auction and play to step through.
-Then come six other tables (`robot/src/compare/people.rs`), where twelve personas such as the bold Dana and the careful Tim sit, each pair of them once each way, always bidding the table's own system with the same aggression (`Convention::with_aggression`), and play the cards by `LoosePlay` (`fitted_play.rs`), which draws each card from the softmax of the play model's scores, in tricks, at a temperature.
-The worker shows the robots first and adds these a table at a time (`Comparison::another_table`), since they take a second or so; the rows keep their numbers, by which the page asks for them, and are shown by score with the player's own table among them.
+It shows the player's table in a list by score with six others, with IMPs against each and any table's auction and play to step through.
+Twelve personas sit there (`robot/src/compare/people.rs`), such as the bold Dana and the careful Tim, each always bidding with the same aggression (`Convention::with_aggression`), in six pairs that each sit once each way.
+Each persona likes each system by a number, and a table bids the one that its four players together like best, whatever the player's table bids: all four bid the same one, since a bidder would misread opponents who bid another.
+They play the cards by `LoosePlay` (`fitted_play.rs`), which draws each card from the softmax of the play model's scores, in tricks, at a temperature.
+The worker adds the tables one at a time (`Comparison::another_table`), since they take a second or so; the rows keep their numbers, by which the page asks for them.
 With the play model the robot is deterministic, and who sits where and the cards they draw come from a seed of the deal, so everyone sees the same.
 The panel is outside `#main`, which the server replaces, and its clicks call `show_robots`, never `send_message`.
 Code that runs there must not read the clock, which panics in wasm, as `GameState::new` does; only a browser shows that, since the tests are native.

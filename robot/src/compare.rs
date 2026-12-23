@@ -1,15 +1,14 @@
-//! What the robots make of a hand that has been played, beside what the table
-//! made of it, as a club shows its results after a session.
+//! What other tables make of a hand that has been played, beside what the
+//! player's own table made of it, as a club shows its results after a
+//! session.  Robots with names sit at the other tables ([`people`]).
 //!
 //! It runs in the player's browser, so that the server does none of the work:
 //! the server puts the finished game into the player's page, and a worker
-//! there asks [`Comparison`] for the HTML to show.  With its play model the
-//! robot always bids and plays the same way with the same cards, so everyone
+//! there asks [`Comparison`] for the HTML to show.  With their play model the
+//! others always bid and play the same way with the same cards, so everyone
 //! at the table is shown the same results.
 
-use crate::ai::fitted_play::ModelPlay;
 use crate::ai::PlayAI;
-use crate::datagen::table_auction;
 use crate::knowledge::imps;
 use crate::{
     AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, Seated, TrickCards,
@@ -24,28 +23,8 @@ use wasm_bindgen::prelude::*;
 enum Who {
     /// The people at the table.
     Table,
-    /// Robots bidding and playing by these systems, which all bid the same
-    /// auction and took the same tricks.
-    Robots(Vec<BiddingSystem>),
-    /// Robots playing the table's auction, which tells the table's bidding
-    /// from its card play.
-    TableAuction,
     /// A table of these people ([`people`]).
     People(Seated<&'static people::Persona>),
-}
-
-impl Who {
-    fn label(&self) -> String {
-        match self {
-            Who::Table => "Your table".into(),
-            Who::Robots(systems) => {
-                let names: Vec<&str> = systems.iter().map(|s| s.name()).collect();
-                format!("Robots: {}", names.join(", "))
-            }
-            Who::TableAuction => "Robots play your auction".into(),
-            Who::People(players) => people::pairs(players).join(" v. "),
-        }
-    }
 }
 
 /// One way that the deal went.
@@ -92,12 +71,6 @@ fn deal_of(game: &GameState<()>, system: BiddingSystem, bids: &[Bid]) -> GameSta
     deal
 }
 
-/// The deal as robots bidding by `system` play it out after the auction
-/// `bids`, choosing the cards that a robot tab would.
-fn robots_play(game: &GameState<()>, system: BiddingSystem, bids: &[Bid]) -> GameState<()> {
-    play_out(deal_of(game, system, bids), &mut ModelPlay)
-}
-
 /// The `deal` as `player` plays all four hands out.
 fn play_out(mut deal: GameState<()>, player: &mut impl PlayAI) -> GameState<()> {
     while !deal.hand_done {
@@ -124,50 +97,13 @@ impl Comparison {
         if !game.hand_done {
             return None;
         }
-        let mut comparison = Comparison {
+        Some(Comparison {
             seat,
             rows: vec![Row {
                 who: Who::Table,
                 end: game.without_connections(),
             }],
-        };
-        // The table's own system first, which a row that it shares with
-        // others is played and explained by.
-        let own = game.system;
-        let mut systems = BiddingSystem::ALL;
-        systems.sort_by_key(|&system| system != own);
-        for system in systems {
-            comparison.add_robots(&game, system);
-        }
-        if comparison.rows[0].contract().is_some() {
-            comparison.rows.push(Row {
-                who: Who::TableAuction,
-                end: robots_play(&game, own, &game.bids),
-            });
-        }
-        Some(comparison)
-    }
-
-    /// Adds what robots make of the deal of `game` with `system`, to the row
-    /// of another system if that one came to the same.
-    fn add_robots(&mut self, game: &GameState<()>, system: BiddingSystem) {
-        let bids = table_auction(&system.convention(), game.original_hands, game.dealer);
-        let row = Row {
-            who: Who::Robots(vec![system]),
-            end: robots_play(game, system, &bids),
-        };
-        let same = self.rows.iter_mut().find(|other| {
-            matches!(other.who, Who::Robots(_))
-                && other.end.bids == row.end.bids
-                && other.contract() == row.contract()
-        });
-        match same {
-            Some(Row {
-                who: Who::Robots(systems),
-                ..
-            }) => systems.push(system),
-            _ => self.rows.push(row),
-        }
+        })
     }
 
     /// The rows by their numbers, the best score for the player's side first,
@@ -203,7 +139,7 @@ impl Comparison {
 
     /// Adds one more table of people after the other rows, if there are
     /// more to come, and says whether there were.  Each takes a while, so
-    /// the page shows the robots first and then these as they come.
+    /// the page shows them as they come.
     pub fn another_table(&mut self) -> bool {
         let more = self.tables() < people::TABLES;
         if more {
@@ -213,11 +149,11 @@ impl Comparison {
     }
 
     /// The table of results, with the auction of the row `selected` (the
-    /// first row of robots if none is) and, when `step` is given, the hands
+    /// player's own table if none is) and, when `step` is given, the hands
     /// after that many of its cards have been played.  Clicking in it calls
     /// the page's `show_robots` with a row and a step.
     pub fn html(&self, selected: Option<usize>, step: Option<usize>) -> String {
-        let selected = selected.unwrap_or(1).min(self.rows.len() - 1);
+        let selected = selected.unwrap_or(0).min(self.rows.len() - 1);
         let cards = self.rows[selected].plays().len();
         let panel = Panel {
             comparison: self,

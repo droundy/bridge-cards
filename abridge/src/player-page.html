@@ -80,7 +80,7 @@
     }
     video.attach(send_message);
     connect();
-    // The last hand that was finished here, which the robots can be asked
+    // The last hand that was finished here, which other tables can be asked
     // about even after the table has redealt.  Their answer is shown outside
     // of #main, which the server replaces, and is worked out here in the
     // browser by a worker, so that the server does none of it.  The hand is
@@ -102,16 +102,16 @@
     }
     function offer_robots(trouble) {
         show_comparison((trouble ? '<p>' + trouble + '</p>' : '') +
-            '<p><button onclick="ask_robots()">How did the robots do?</button></p>');
+            '<p><button onclick="ask_robots()">How did other tables do?</button></p>');
     }
     function robots_failed(error) {
         console.log('the robots failed:', error);
         if (robots) { robots.terminate(); }
         robots = null;
-        offer_robots('The robots could not play that hand.');
+        offer_robots('The other tables could not play that hand.');
     }
     function ask_robots() {
-        show_comparison('<p>The robots are playing it&hellip;</p>');
+        show_comparison('<p>The other tables are playing it&hellip;</p>');
         if (!robots) {
             robots = new Worker('/compare-worker.js', { type: 'module' });
             robots.onerror = robots_failed;

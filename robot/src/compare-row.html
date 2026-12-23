@@ -11,8 +11,9 @@
         for pair in people::pairs(players) { %]
     <th class="who">[% pair %]</th>
     [% } } else { %]
-    <th class="who" colspan="2">[% row.who.label() %]</th>
+    <th class="who" colspan="2">Your table</th>
     [% } %]
+    <td>[% row.end.system.name() %]</td>
     <td class="number">[% if i > 0 {
         let won = comparison.my_imps(row);
         if won > 0 { %]+[% }

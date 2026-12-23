@@ -2,10 +2,12 @@
    let game = &comparison.rows[0].end; %]
 [% if let Some(standing) = comparison.standing() { %]
 <p class="standing">[% standing %]</p>
+[% } else { %]
+<p class="standing">The other tables are playing it…</p>
 [% } %]
-<p>[% game.vulnerability().text() %][% if comparison.tables() > 0 { %]. The other tables bid [% game.system.name() %], some boldly and some carefully.[% } %]</p>
+<p>[% game.vulnerability().text() %]</p>
 <table class="results">
-<tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th><th>You, IMPs</th></tr>
+<tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th><th>System</th><th>You, IMPs</th></tr>
 [% for i in comparison.by_score() { %]
 [% self.line(i) %]
 [% } %]

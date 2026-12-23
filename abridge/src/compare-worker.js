@@ -1,9 +1,9 @@
-// Works out what the robots would have done with a finished hand, away from
+// Works out what other tables of robots do with a finished hand, away from
 // the page, which stays free to play the next one meanwhile.
 //
 // It is sent {game, seat, row, step}, and answers {game, html}, or
-// {game, error}.  It answers with the robots' results first, and then again
-// as it adds other tables, a few at a time.
+// {game, error}.  It answers with the player's own table first, and then again
+// as it adds the others.
 import init, { Comparison } from '/robot.js';
 
 const ready = init();

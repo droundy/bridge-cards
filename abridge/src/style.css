@@ -935,7 +935,7 @@ body:has(#video-bar button) {
 
 .results th,
 .results td {
-    padding: 0.2em 0.6em;
+    padding: 0.2em 0.35em;
 }
 
 .results th {
