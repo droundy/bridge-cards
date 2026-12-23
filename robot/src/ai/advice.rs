@@ -1192,23 +1192,27 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     if let Some(ask) = ask {
         let cards = compete::asking::scheme_cards(ask.scheme);
         let what = match ask.trumps {
-            Some(trumps) if ask.scheme != compete::asking::Scheme::Aces => format!("asks for {cards} in {} ({})", trumps.name(), ask.name()),
+            Some(trumps) if !matches!(ask.scheme, compete::asking::Scheme::Aces | compete::asking::Scheme::Feature) => {
+                format!("asks for {cards} in {} ({})", trumps.name(), ask.name())
+            }
             _ => format!("asks for {cards} ({})", ask.name()),
         };
         let asks = Text::from(what) + "; placed after the answer, the contract makes about" + percent(w.chance) + "," + verdict;
         if !full {
             return Some(asks);
         }
-        let below = match (ask.is_gerber(), ask.trumps) {
-            (true, _) => Text::from(Bid::NT(4)),
-            (false, Some(trumps)) => Text::from("five of") + trumps,
-            (false, None) => Text::from("five of a suit"),
+        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with:");
+        let placed = if ask.is_feature() {
+            placed + "in" + or(ask.continuations(0))
+        } else {
+            let below = match (ask.is_gerber(), ask.trumps) {
+                (true, _) => Text::from(Bid::NT(4)),
+                (false, Some(trumps)) => Text::from("five of") + trumps,
+                (false, None) => Text::from("five of a suit"),
+            };
+            let slams = if ask.trumps.is_some() { "or six or seven of it or of notrump" } else { "or six or seven of a suit or notrump" };
+            placed + "in" + below + "," + slams
         };
-        let slams = if ask.trumps.is_some() { "or six or seven of it or of notrump" } else { "or six or seven of a suit or notrump" };
-        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in")
-            + below
-            + ","
-            + slams;
         let comparison = signoff.map_or(theirs, |game| {
             Text::from(game.contract) + "would make about" + percent(game.chance)
         });

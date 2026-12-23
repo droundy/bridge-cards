@@ -1502,8 +1502,15 @@ impl Convention {
                         invitation.asks()
                     );
                 }
+                let asked;
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
+                } else if let Some(ask) = situation.asking().filter(|ask| ask.bid == *call) {
+                    asked = format!(
+                        "Asks partner for {}, and forces. Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet.",
+                        compete::asking::scheme_cards(ask.scheme)
+                    );
+                    &asked
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
@@ -2315,7 +2322,6 @@ impl Convention {
         matches!(self, Convention::Judged { .. })
             && !self.is_judged_cue_slam()
             && !self.is_judged_ask()
-            && !matches!(self, Convention::Judged { the_name: FEATURE_ASK, .. })
     }
 
     /// Whether this is an opening preempt, a weak two or three, whose raise
@@ -2324,10 +2330,10 @@ impl Convention {
         matches!(self, Convention::Simple { the_name: WEAK_TWO | WEAK_THREE, .. })
     }
 
-    /// Whether this is the `Judged` entry of the judgement's ask alone
-    /// (`Convention::add_judged_ask`).
+    /// Whether this is the `Judged` entry of one of the judgement's asks
+    /// alone (`Convention::add_judged_ask`, `Convention::add_feature_ask`).
     fn is_judged_ask(&self) -> bool {
-        matches!(self, Convention::Judged { the_name: JUDGED_ASK, .. })
+        matches!(self, Convention::Judged { the_name: JUDGED_ASK | FEATURE_ASK, .. })
     }
 
     /// A notrump bid that partner forced and nothing else describes, which
@@ -5033,6 +5039,36 @@ fn a_raise_of_a_weak_two_is_to_play() {
         let raise = table.refine(&raised[..3]).unwrap();
         let said = raise.description().into_string();
         assert!(!said.contains("Invites"), "{system:?}: {said}");
+    }
+}
+
+#[test]
+fn sayc_asks_for_a_feature_over_a_weak_two() {
+    use bridge_deck::Suit::*;
+    use Bid::*;
+    // "2NT is forcing and shows game interest": opener rebids the suit with
+    // a minimum, and with a maximum shows a feature, the ace or king of
+    // another suit, or bids 3NT without one.
+    let asked = [Suit(2, Hearts), Pass, NT(2), Pass];
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+        for (hand, answer) in [
+            ("S 32 H AKJ932 D 432 C 32", Suit(3, Hearts)),
+            ("S K2 H KQJ932 D 432 C 32", Suit(3, Spades)),
+            ("S 32 H AQJ932 D K32 C 32", Suit(3, Diamonds)),
+            ("S 32 H AQJ932 D K32 C A2", Suit(3, Clubs)),
+            ("S Q2 H AKQ932 D Q32 C J2", NT(3)),
+        ] {
+            assert_eq!(answer, system_bid(system, &asked, hand), "{system:?}: {hand}");
+        }
+        let table = system.convention();
+        let ask = table.refine(&asked[..3]).unwrap().description().into_string();
+        assert!(ask.contains("feature"), "{system:?}: {ask}");
+        let shown = table.refine(&[Suit(2, Hearts), Pass, NT(2), Pass, Suit(3, Spades)]).unwrap().description().into_string();
+        assert!(shown.contains("spades"), "{system:?}: {shown}");
+        // A hand that may make a slam opposite a maximum asks; one that
+        // bids game opposite any weak two bids it.
+        assert_eq!(NT(2), system_bid(system, &asked[..2], "S AKQ2 H A4 D AKQ2 C 432"), "{system:?}");
+        assert_eq!(Suit(4, Hearts), system_bid(system, &asked[..2], "S AK32 H A4 D AK32 C 432"), "{system:?}");
     }
 }
 
