@@ -958,8 +958,9 @@ pub enum Convention {
         meanings: Meanings,
         /// What the table says about how it bids: see `Convention::explain`.
         explanations: Vec<Explanation>,
-        /// How the bidder counts its hand: see `Convention::with_aggression`.
-        aggression: Aggression,
+        /// How the bidder counts its hand, if not for what it is worth, and
+        /// the system's own table: see `Convention::with_aggression`.
+        counting: Option<(Aggression, Arc<Convention>)>,
     },
     /// Several entries that describe the same bid, of which the bidder may
     /// have used any.
@@ -1369,7 +1370,12 @@ impl Convention {
     }
     /// What the last of `actual_bids` means: the entry that describes it, or
     /// `Either` of them when several do.
+    ///
+    /// A bidder with an aggression reads every bid as the system has it.
     pub fn refine(&self, actual_bids: &[Bid]) -> Option<Convention> {
+        if let Convention::Ordered { counting: Some((_, system)), .. } = self {
+            return system.refine(actual_bids);
+        }
         if let Convention::Ordered { meanings, .. } = self {
             return meanings.get(actual_bids, || self.refine_afresh(actual_bids));
         }
@@ -1783,7 +1789,7 @@ impl Convention {
             by_bid: Default::default(),
             meanings: Meanings::default(),
             explanations: Vec::new(),
-            aggression: Aggression::default(),
+            counting: None,
         }
     }
     /// Have this table say `explanation` of how it bids, after what it

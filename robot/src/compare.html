@@ -2,25 +2,22 @@
    let ns = comparison.seat.is_north_south(); %]
 <table class="results">
 <tr><th></th><th>Contract</th><th>Tricks</th><th>[% if ns { %]N–S[% } else { %]E–W[% } %]</th><th>You, IMPs</th></tr>
-[% for (i, row) in comparison.rows.iter().enumerate() { %]
-<tr class="pick[% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
-    <th>[% row.who.label() %]</th>
-    [% if let Some(contract) = row.contract() { %]
-    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %][% if contract.vulnerable { %] <span class="vulnerable">vulnerable</span>[% } %]</td>
-    <td>[% contract.tricks %]</td>
-    [% } else { %]
-    <td>Passed out</td>
-    <td></td>
-    [% } %]
-    <td>[% comparison.my_score(row) %]</td>
-    <td>[% if i > 0 {
-        let won = comparison.my_imps(row);
-        if won > 0 { %]+[% }
-        won
-    } %]</td>
-</tr>
+[% for i in self.robot_rows() { %]
+[% self.line(i) %]
+[% } %]
+[% if !comparison.people.is_empty() { %]
+<tr class="people"><td colspan="5">Other tables bidding [% comparison.rows[0].end.system.name() %], with some bolder and some more careful players</td></tr>
+[% for i in comparison.people_rows() { %]
+[% self.line(i) %]
+[% } %]
 [% } %]
 </table>
+[% if !comparison.people.is_empty() { %]
+<p>[% comparison.standing() %]</p>
+[% } %]
+[% if let Some(players) = self.players() { %]
+<p>[% players %]</p>
+[% } %]
 [% let row = self.row();
    let cards = row.plays().len(); %]
 [% AuctionTable(&row.end) %]

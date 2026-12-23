@@ -948,6 +948,10 @@ body:has(#video-bar button) {
     font-weight: normal;
 }
 
+.results tr.people td {
+    padding-top: 0.8em;
+}
+
 .results tr.pick {
     cursor: pointer;
 }

@@ -7,10 +7,12 @@
 //! robot always bids and plays the same way with the same cards, so everyone
 //! at the table is shown the same results.
 
+use crate::ai::fitted_play::ModelPlay;
+use crate::ai::PlayAI;
 use crate::datagen::table_auction;
 use crate::knowledge::imps;
 use crate::{
-    Action, AuctionTable, Bid, BiddingSystem, BridgeAi, Contract, GameState, PlayableHand, Seat, TrickCards,
+    AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, TrickCards,
 };
 use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
@@ -27,6 +29,9 @@ enum Who {
     /// Robots playing the table's auction, which tells the table's bidding
     /// from its card play.
     TableAuction,
+    /// Tables of people with names, who all came to the same contract and
+    /// tricks ([`people`]).
+    People,
 }
 
 impl Who {
@@ -38,6 +43,7 @@ impl Who {
                 format!("Robots: {}", names.join(", "))
             }
             Who::TableAuction => "Robots play your auction".into(),
+            Who::People => "Other tables".into(),
         }
     }
 }
@@ -89,15 +95,15 @@ fn deal_of(game: &GameState<()>, system: BiddingSystem, bids: &[Bid]) -> GameSta
 /// The deal as robots bidding by `system` play it out after the auction
 /// `bids`, choosing the cards that a robot tab would.
 fn robots_play(game: &GameState<()>, system: BiddingSystem, bids: &[Bid]) -> GameState<()> {
-    let mut deal = deal_of(game, system, bids);
-    let mut robot = BridgeAi::with_system(system);
+    play_out(deal_of(game, system, bids), &mut ModelPlay)
+}
+
+/// The `deal` as `player` plays all four hands out.
+fn play_out(mut deal: GameState<()>, player: &mut impl PlayAI) -> GameState<()> {
     while !deal.hand_done {
         let mut legal = deal.could_be_played();
-        let card = match robot.play(&deal) {
-            Action::Play(_, card) if legal.contains(card) => card,
-            _ => legal.next().expect("a hand to play has a card"),
-        };
-        deal.play(card);
+        let card = player.play(&deal);
+        deal.play(if legal.contains(card) { card } else { legal.next().expect("a hand to play has a card") });
     }
     deal
 }
@@ -109,6 +115,8 @@ pub struct Comparison {
     seat: Seat,
     /// The table's own result first.
     rows: Vec<Row>,
+    /// The tables of people so far.
+    people: Vec<people::People>,
 }
 
 impl Comparison {
@@ -124,6 +132,7 @@ impl Comparison {
                 who: Who::Table,
                 end: game.without_connections(),
             }],
+            people: Vec::new(),
         };
         // The table's own system first, which a row that it shares with
         // others is played and explained by.
@@ -164,6 +173,15 @@ impl Comparison {
         }
     }
 
+    /// Whose result row `i` is.
+    fn label(&self, i: usize) -> String {
+        match self.tables_of(i).count() {
+            0 => self.rows[i].who.label(),
+            1 => "1 table".into(),
+            tables => format!("{tables} tables"),
+        }
+    }
+
     /// The score of `row` for the side of the player this is shown to.
     fn my_score(&self, row: &Row) -> i32 {
         row.contract()
@@ -184,6 +202,17 @@ impl Comparison {
         let game = serde_json::from_str(serialized_game).ok()?;
         let seat = serde_json::from_str(serialized_seat).ok()?;
         Comparison::new(game, seat)
+    }
+
+    /// Adds one more table of people to the results, if there are
+    /// more to come, and says whether there were.  Each takes a while, so
+    /// the page shows the robots first and then these as they come.
+    pub fn another_table(&mut self) -> bool {
+        let more = self.people.len() < people::TABLES;
+        if more {
+            self.add_people();
+        }
+        more
     }
 
     /// The table of results, with the auction of the row `selected` (the
@@ -213,6 +242,38 @@ impl<'a> Panel<'a> {
     fn row(&self) -> &'a Row {
         &self.comparison.rows[self.selected]
     }
+
+    /// The line of the table of results for row `i`.
+    fn line(&'a self, i: usize) -> ResultRow<'a> {
+        ResultRow { panel: self, i }
+    }
+
+    /// The rows that are not of people.
+    fn robot_rows(&self) -> impl Iterator<Item = usize> + use<'a> {
+        self.comparison.rows.iter().enumerate().filter(|(_, row)| row.who != Who::People).map(|(i, _)| i)
+    }
+
+    /// Who sat at the table whose auction is shown, if they were people.
+    fn players(&self) -> Option<String> {
+        let mut tables = self.comparison.tables_of(self.selected);
+        let players = &tables.next()?.players;
+        let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| {
+            let who = players[seat];
+            format!("{seat:?} {} ({})", who.name, who.style)
+        });
+        let others = match tables.count() {
+            0 => String::new(),
+            1 => " Another table came to the same.".into(),
+            n => format!(" {n} other tables came to the same."),
+        };
+        Some(format!("{north}, {east}, {south} and {west}.{others}"))
+    }
+}
+
+/// A line of the table of results: the row numbered `i`.
+struct ResultRow<'a> {
+    panel: &'a Panel<'a>,
+    i: usize,
 }
 
 /// One of the four hands as the play is stepped through.
@@ -237,8 +298,13 @@ impl ReplayHand<'_> {
 #[with_template("[%" "%]" "compare-hand.html")]
 impl<'a> DisplayAs<HTML> for ReplayHand<'a> {}
 
+#[with_template("[%" "%]" "compare-row.html")]
+impl<'a> DisplayAs<HTML> for ResultRow<'a> {}
+
 #[with_template("[%" "%]" "compare.html")]
 impl<'a> DisplayAs<HTML> for Panel<'a> {}
+
+mod people;
 
 #[cfg(test)]
 mod tests;

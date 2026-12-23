@@ -1,0 +1,18 @@
+[% let (i, comparison) = (self.i, self.panel.comparison);
+   let row = &comparison.rows[i]; %]
+<tr class="pick[% if i == self.panel.selected { %] selected[% } %]" onclick="show_robots([% i %])">
+    <th>[% comparison.label(i) %]</th>
+    [% if let Some(contract) = row.contract() { %]
+    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %][% if contract.vulnerable { %] <span class="vulnerable">vulnerable</span>[% } %]</td>
+    <td>[% contract.tricks %]</td>
+    [% } else { %]
+    <td>Passed out</td>
+    <td></td>
+    [% } %]
+    <td>[% comparison.my_score(row) %]</td>
+    <td>[% if i > 0 {
+        let won = comparison.my_imps(row);
+        if won > 0 { %]+[% }
+        won
+    } %]</td>
+</tr>

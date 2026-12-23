@@ -4,6 +4,7 @@ use super::{Convention, Forcing, Hand};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 /// How many points too many a bidder counts for its hand, or for a negative
 /// number too few: apart for contracts in a suit and in notrump, since a
@@ -16,11 +17,9 @@ use std::hash::{Hash, Hasher};
 /// half a point is a whole one with half of all hands: the hand says which,
 /// so the same bidder always counts a hand the same.
 ///
-/// A table with an aggression bids by it, but reads everyone's bids as the
-/// system has them, its own too: an opening that shows 13 points may be made
-/// with 12.  Only the judgement's bids mean the hands with which this
-/// bidder makes them.  Partners who bid by different tables misread each
-/// other a little, as people do.
+/// A bidder with an aggression reads everyone's bids as the system has them,
+/// its own too: an opening that shows 13 points may be made with 12, and
+/// partner is misled a little, as people are.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aggression {
     pub suits: f64,
@@ -33,9 +32,11 @@ impl Aggression {
         Aggression { suits: points, notrump: points }
     }
 
-    /// What is added to the count of our contract in `strain`.
+    /// What is added to the count of our contract in `strain`, in eighths of
+    /// a point, as the judgement counts.
     pub(super) fn points(self, strain: Option<Suit>) -> f64 {
-        if strain.is_some() { self.suits } else { self.notrump }
+        let points = if strain.is_some() { self.suits } else { self.notrump };
+        (8.0 * points).round() / 8.0
     }
 
     /// The points added to a hand to see whether it fits `bid`.  A pass says
@@ -106,11 +107,13 @@ impl Hand {
 }
 
 impl Convention {
-    /// This table for a bidder who counts its hand by `aggression`.
-    pub fn with_aggression(&self, by: Aggression) -> Convention {
-        let mut table = self.clone();
-        if let Convention::Ordered { aggression, .. } = &mut table {
-            *aggression = by;
+    /// This system for a bidder who counts its hand by `aggression`.  Such
+    /// bidders share what they find that bids mean, in the system's table.
+    pub fn with_aggression(self: &Arc<Self>, aggression: Aggression) -> Convention {
+        let mut table = (**self).clone();
+        if let Convention::Ordered { counting, .. } = &mut table {
+            let system = counting.take().map_or_else(|| self.clone(), |(_, system)| system);
+            *counting = Some((aggression, system));
         }
         table
     }
@@ -118,7 +121,7 @@ impl Convention {
     /// How this table's bidder counts its hand.
     pub(super) fn aggression(&self) -> Aggression {
         match self {
-            Convention::Ordered { aggression, .. } => *aggression,
+            Convention::Ordered { counting: Some((aggression, _)), .. } => *aggression,
             _ => Aggression::default(),
         }
     }

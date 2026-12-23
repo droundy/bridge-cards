@@ -3136,6 +3136,52 @@ impl super::PlayAI for ModelPlay {
     }
 }
 
+/// A player that does not always choose the card that the play model scores
+/// highest: it plays each card with a chance that falls off with how many
+/// tricks worse the model takes it to be, by the softmax of the scores over
+/// `temperature`.  So cards that are as good are played as often as each
+/// other, and at a low temperature a bad card hardly ever.  The same `rng`
+/// plays the same way.
+pub struct LoosePlay<R> {
+    /// How many tricks worse a card has to be to be played e times less.
+    pub temperature: f64,
+    pub rng: R,
+}
+
+impl<R> std::fmt::Debug for LoosePlay<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LoosePlay at {}", self.temperature)
+    }
+}
+
+/// The temperature at which [`LoosePlay`] leads with the chances that the
+/// leads are best, since their scores are not in tricks.
+const LEADS_BY_CHANCE: f64 = 0.2;
+
+impl<R: rand::Rng> super::PlayAI for LoosePlay<R> {
+    fn play<C>(&mut self, game: &GameState<C>) -> Card {
+        use super::opening_lead::{scored_opening_leads, Auction};
+        let Some(model) = model() else {
+            return super::RandomPlay.play(game);
+        };
+        let convention = game.system.convention();
+        let scored: Vec<(f64, Card)> = match View::new(game, &convention) {
+            Some(view) => view.legal().map(|card| (model.score(&view, card) / self.temperature, card)).collect(),
+            None => match (Auction::new(game), game.lead) {
+                (Some(auction), Some(leader)) => scored_opening_leads(&auction, game.hands[leader])
+                    .into_iter()
+                    .map(|(score, card)| (score * LEADS_BY_CHANCE / self.temperature, card))
+                    .collect(),
+                _ => return model_card(model, game, &convention),
+            },
+        };
+        // The highest of scores with noise from the Gumbel distribution
+        // added is a draw from their softmax.
+        let mut noisy = |score: f64| score - (-self.rng.gen_range(f64::MIN_POSITIVE..1.0).ln()).ln();
+        scored.into_iter().map(|(score, card)| (noisy(score), card)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("a hand to play has a card").1
+    }
+}
+
 /// The card that `model` scores highest for the player to play in `game`,
 /// from what the player can see, or for the opening lead, the first of
 /// `likely_opening_leads`.
