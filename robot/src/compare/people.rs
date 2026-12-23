@@ -5,9 +5,9 @@
 //! tricks in the same one, as they do at a club.
 use super::{deal_of, play_out, Comparison, Row};
 use crate::ai::fitted_play::LoosePlay;
-use crate::ai::{Aggression, Convention};
+use crate::ai::{Aggression, Convention, PlayAI};
 use crate::datagen::auction_by;
-use crate::{BiddingSystem, GameState, Seat, Seated};
+use crate::{Action, BiddingSystem, GameState, Seat, Seated};
 use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use std::hash::{Hash, Hasher};
 use wasm_bindgen::prelude::*;
@@ -21,11 +21,11 @@ pub(super) const TABLES: usize = PERSONAS.len() / 2;
 /// side about a tenth of a trick a deal, and about half of the deals come
 /// out a trick or more different; at 0.02, almost nothing and a third, and at
 /// 0.1, a quarter of a trick or so.
-const TEMPERATURE: f64 = 0.05;
+pub(super) const TEMPERATURE: f64 = 0.05;
 
 /// Somebody with a name and a way of bidding.
 #[derive(Debug)]
-pub(super) struct Persona {
+pub struct Persona {
     name: &'static str,
     /// How they bid, in a few words.
     style: &'static str,
@@ -54,6 +54,57 @@ static PERSONAS: [Persona; 12] = [
     Persona { name: "Sid", style: "shy of the suits", aggression: Aggression { suits: -1.2, notrump: 0.3 }, likes: [0.9, 0.3, 0.4] },
     Persona { name: "Tim", style: "careful", aggression: Aggression { suits: -0.9, notrump: -1.0 }, likes: [0.9, 0.4, 0.5] },
 ];
+
+impl Persona {
+    /// How loosely every persona plays the cards.
+    pub const TEMPERATURE: f64 = TEMPERATURE;
+
+    /// Everyone.
+    pub fn all() -> &'static [Persona] {
+        &PERSONAS
+    }
+
+    /// The persona called `name`, in capitals or not.
+    pub fn named(name: &str) -> Option<&'static Persona> {
+        PERSONAS.iter().find(|persona| persona.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// How they bid, in a few words.
+    pub fn style(&self) -> &'static str {
+        self.style
+    }
+}
+
+/// A persona who calls and plays in a game of any kind, in as many seats as
+/// it is asked to, as [`BridgeAi`](crate::BridgeAi) does for the robots.
+pub struct PersonaPlayer {
+    bidder: Convention,
+    cards: LoosePlay,
+}
+
+impl PersonaPlayer {
+    /// `persona` bidding `system`, whatever they like best, and playing the
+    /// cards at `temperature`, drawn by the luck of `seed`: the same seed
+    /// plays the same way.
+    pub fn new(persona: &Persona, system: BiddingSystem, temperature: f64, seed: u64) -> Self {
+        PersonaPlayer {
+            bidder: system.convention().with_aggression(persona.aggression),
+            cards: LoosePlay { temperature, rng: StdRng::seed_from_u64(seed) },
+        }
+    }
+
+    /// The call or the card for the seat whose turn it is.
+    pub fn play<C>(&mut self, game: &GameState<C>) -> Action {
+        match game.bidder() {
+            Some(seat) => Action::Bid(seat, self.bidder.bid_for(&game.bids, &game.hands[seat].into())),
+            None => Action::Play(game.hand_playing().expect("a hand in play"), self.cards.play(game)),
+        }
+    }
+}
 
 /// The system that a table of `players` bids: the one that the four of them
 /// together like best.  They all bid the same one, since a bidder reads
