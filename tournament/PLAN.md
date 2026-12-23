@@ -24,7 +24,7 @@ Every run plays with no advice (`--advice none`).
 
 | Family | Runs started by | Configurations |
 |---|---|---|
-| Claude | the laptop session ("Simplification", subagents) | Haiku 5.5; Sonnet 5.5 at low and at high effort; Opus 5.5 at medium |
+| Claude | the laptop session ("Simplification", subagents) | Haiku 5.6; Sonnet 5.6 at low and at high effort; Opus 5.6 at medium (the 5.5 models played the first screens, below) |
 | OpenAI | Bridge desktop (Codex) | GPT-6.1 Terra at medium; GPT-6.2 Sol at low and at high; GPT-6.3 Astra at medium |
 
 API prices (secondary sources, per million tokens in / out): Terra $1 / $5, Sol $2 / $10, Astra $8 / $40. A Plus subscription is flat-rate, so they only say how fast each model should use the allowance. No Fable.
@@ -139,3 +139,4 @@ PR 117 (the judgement in place of the contract rules) is in `main`, and this bra
 - **Every run that is compared must be built from one commit of `main`**, with the play model fetched. `tournament compare` says when the robots' own scores differ between runs ("the robots' own scores differ"); do not compare such runs.
 - **The finished model runs (stage 0 and 1, at `0ffd0d7`) are against the old robots**, as opponents and as the baseline, so they are not comparable with a run from this commit. Re-scoring them against a new baseline would not help, since their opponents' calls were the old robots'. They stay as the record of the first screen; the stage 1 figures above show the old robots' scale only.
 - **The persona runs cost no tokens**, so they are played again from this commit (`tournament persona RUN --persona NAME --boards 64`), and the model runs that the plan wants (stage 1 for the OpenAI configurations, the Claude stage 2) start from this commit as well. The Claude configurations whose 8-board screen is to stay a point of comparison have to be played again (about 14 to 34 points of the 5-hour allowance each, see `usage.md`), which David decides.
+- **The Claude models are the 5.6 ones** (changed 23 December): Haiku, Sonnet and Opus 5.6, at the efforts of the table above. The stage 0 and 1 figures are for 5.5, so with the new robots and the new models nothing from them carries over, and they are a record only. Name each run with the model's version in its label (such as `opus-5.6-medium`), and check which model the harness gives for an alias such as `opus` before the first player starts, since a run of the wrong version cannot be told from the right one afterwards.
