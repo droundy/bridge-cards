@@ -74,3 +74,31 @@ Haiku and Sonnet at low effort, boards 1 and 2, `none` and `full` advice (`tourn
 ## Decision: no advice (23 December)
 
 The advice is out of the tournament. After 7 of the 8 stage 1 screens the two advice levels were within noise of each other for every model (Haiku −9.9 `none` and −6.4 `full` a deal, standard errors about 2; Sonnet low −3.9 and −5.4; Opus medium −2.4 and −1.8), and players mostly called the advice neutral. It added a second variable to every comparison, a feedback line to every prompt and a second run for each model, so each setting costs half as much now and there is room for more boards or models. Checking the quality of the advice is a separate process, outside the tournament; the problems that players noticed so far are in `ADVICE-BUGS.md`, and the stage 1 `full` runs are data for it. The finished `full` runs stay in `tournament/results/`, and `tournament compare` still reads them, since `--advice` is still a setting.
+
+## Stage 1 findings (Claude, 22 and 23 December)
+
+Boards 1 to 8, commit `0ffd0d7`, 32 players a run, the numbers in IMPs a deal against the robots (NS + EW, standard error in brackets). `tournament/results/20261222-screen-*` has the reports.
+
+| configuration | no advice | full advice |
+|---|---|---|
+| Haiku 5.5 | −9.88 (1.66) | −6.38 (2.04) |
+| Sonnet 5.5, low effort | −3.88 (3.21) | −5.38 (2.08) |
+| Sonnet 5.5, high effort | −5.00 (1.79) | not run |
+| Opus 5.5, medium effort | −2.38 (2.51) | −1.75 (2.27) |
+
+- **Haiku is the weakest**, clearly: 4.9 IMPs a deal behind Sonnet high (standard error 1.6) and 7.5 behind Opus (2.75). Sonnet at either effort and Opus cannot be told apart on 8 deals (the gaps are 1 to 3 IMPs a deal with errors of 2.3 to 3.9), though Opus is nearest the robots. No configuration beat the robots on average, and the robots also count every deal as not vulnerable, so they are weaker than they will be.
+- **High effort did not help Sonnet**: +1.1 IMPs a deal for low over high (standard error 3.9), for about twice the allowance.
+- **The advice made no clear difference**: none minus full is −3.5 for Haiku (2.0), +1.5 for Sonnet low (2.3) and −0.6 for Opus (2.5). That is why the advice is out of the tournament (see below).
+- **What the players said of the advice** (the feedback line of this stage): mostly "neutral", and sometimes "helped". The problems they named are in `ADVICE-BUGS.md`: a 2C (22+) suggestion on 21 points, a Pass over 4H that missed a slam, "no bid fits" over 3S, a 4H described as four hearts when the bidder held three, a 2C overcall and a later 3C made with five clubs under a text that said 6+, and "about 8%" for a 3S that was doubled and made. One player chose a penalty double over the advice's 3NT, and it did worse.
+- **Players used Blackwood and RKCB**, and one slam was lost because two partners read a 5D response in different ways, which is a thing the robots do not suffer from.
+- **Output notes** from several players: `show` sometimes prints the same position twice, "This trick" sometimes lists the previous trick's cards, and after the last card the status can still say that it is waiting, with no final screen. None stopped a hand.
+- **Reliability**: Opus without advice had 33 starts (one restart of a player that stopped after 2 tool calls, before its move), 3 timed-out waits and 1 failed command; Opus with advice 34 starts (2 restarts, one of a stuck seat), 12 timed-out waits and no failed commands. No player opened a table file in the transcripts that were read.
+- **Cost**: the 5-hour allowance limits the pace, not the weekly one (stage 1 used 23 points of the weekly allowance, 35% to 58%, over seven runs). About 14 points of the 5-hour allowance for Haiku, 15 for Sonnet low, 34 for Sonnet high and 18 for Opus medium (36 for Opus with advice, which includes this session's own work while it waited). I started 32 players of a run at once and overlapped two runs at first, and that took the meter from 2% to 99%; one run at a time, with the meter read between runs, kept it under 75%. `tournament/results/usage.md` has the figures.
+
+### Sizing stage 2
+
+Eight deals give errors of 2 to 3 IMPs a deal; 16 deals give about 1.7 to 2.2, which will tell Sonnet from Opus only if they are 4 apart. With the advice out the money goes further:
+
+- **Claude**: Opus at medium effort and Sonnet at low effort, boards 1 to 16, `none` (64 sessions each, about 36 and 30 points of the 5-hour allowance, one run in each of two windows, about 12% of the week together). Haiku is only needed again as a floor, and Sonnet at high effort is not worth its cost.
+- **OpenAI**: stage 1 for the OpenAI configurations, boards 1 to 8, `none`, by Bridge desktop with `codex exec` (see the skill), after its pilot. Build from the tip of this branch: the robots' code is the same as at `0ffd0d7` (only `tournament.rs` and the docs changed since), unlike the stage 0 build `5d49563`, which has an older splinter rule and a different wording.
+- Stop after stage 2 and write what it shows. If the Claude and OpenAI results fit together, put the best of each family in front of people (goal 4).

@@ -41,3 +41,13 @@ These came from AI players' reports and have not been looked at.
 - A Stayman answer of 2S was suggested while the 2D row said "at most 3
   spades".
 - Michaels 2D is described as "Both majors Forcing", though a partner passed it.
+- Seed 285321507, SAYC, board 1 (stage 1 `full` runs). The advice suggested 2C
+  (22 or more) for a hand of 21 points. Another player's 3SX at the same board:
+  over 3S doubled the advice said "about 8%" that it makes, and it made.
+- Seed 2645009509, SAYC, board 5. A 4H was described as showing four or more
+  hearts, but the bidder held three, and the pair played a 4-3 fit.
+- A Pass was suggested over partner's 4H when the player held a hand that
+  wanted a slam (partner had AKQJ9654 of hearts), and "no bid fits" was shown
+  over 3S with no suggestion (stage 1 players; the boards were not recorded).
+- A 2C overcall and a later 3C made with five clubs, where the text said 6+
+  (a Sonnet player in stage 1; the board was not recorded).
