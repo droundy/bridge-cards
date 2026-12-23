@@ -12,3 +12,16 @@ One line for each run: label, boards, advice, sessions, tokens and tool calls (f
 A session is 60k tokens at the least (a player who is dummy or whose side passes out: 4 to 9 tool calls) and 125k at the most, 80k on average for a player who plays a hand, 30 or so tool calls. Almost all of it is the instructions and tools that the subagent starts with, and the history that it reads again with every call.
 
 The four runs together moved the laptop's Claude Pro meters from 39% to 55% of the 5-hour allowance and from 32% to 34% of the weekly one (the rest of that session's own work is in the same figures, and they are whole percents). So the 5-hour allowance, not the weekly one, limits how fast runs can go: about one 2-board run for each 4 points of it.
+
+## Stage 1 (8 boards each, 32 players a run, commit 0ffd0d7)
+
+Meters are the laptop's Claude Pro 5-hour / weekly percentages, read between runs (whole percents, and they include this session's own work).
+
+| run | advice | meters before → after | notes |
+|---|---|---|---|
+| 20261222-screen-haiku-none | none | 2% / 35% → 16% / 37% | Haiku |
+| 20261222-screen-haiku-full | full | 16% / 37% → about 34% / 40% | overlapped with the start of Sonnet low |
+| 20261222-screen-sonnet-low-none, -full | none, full | → 65% / 44% | the two runs together, with Haiku `full` finishing |
+| 20261222-screen-sonnet-high-none | none | 65% / 44% → 99% / 48% | one run at high effort took about 34 points of the 5-hour allowance |
+
+The weekly allowance is not the limit: stage 1 so far is 13 points of it. The 5-hour allowance is, and Sonnet at high effort costs about twice what Sonnet at low effort does. Sonnet (high) with advice and both Opus runs wait for the reset at 07:50Z on 2026-12-23.
