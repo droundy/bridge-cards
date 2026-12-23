@@ -107,6 +107,34 @@ impl Convention {
         }
     }
 
+    /// This table on a board where `vulnerable` says who is vulnerable,
+    /// which its judgement scores contracts by.  It finds what bids mean
+    /// afresh, since the judgement's calls mean other hands at another
+    /// vulnerability.
+    pub(super) fn at(self: &Arc<Self>, vulnerable: crate::Vulnerable) -> Convention {
+        let mut table = (**self).clone();
+        if let Convention::Ordered { vulnerable: v, .. } = &mut table {
+            *v = Some((vulnerable, self.clone()));
+        }
+        table
+    }
+
+    /// Who is vulnerable on the board that this table bids.
+    pub(super) fn vulnerable(&self) -> crate::Vulnerable {
+        match self {
+            Convention::Ordered { vulnerable: Some((vulnerable, _)), .. } => *vulnerable,
+            _ => crate::Vulnerable::default(),
+        }
+    }
+
+    /// This table with nobody vulnerable.
+    pub(super) fn nobody_vulnerable(&self) -> &Convention {
+        match self {
+            Convention::Ordered { vulnerable: Some((_, table)), .. } => table,
+            _ => self,
+        }
+    }
+
     /// How this table's bidder counts its hand.
     pub(super) fn aggression(&self) -> Aggression {
         match self {

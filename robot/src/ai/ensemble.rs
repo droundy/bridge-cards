@@ -655,7 +655,7 @@ impl EnsemblePlay {
         game: &GameState<C>,
         count: usize,
     ) -> Option<(Hidden, Vec<[Cards; 2]>)> {
-        let convention = game.system.table();
+        let convention = game.table();
         let hidden = Hidden::new(game, convention)?;
         let deals = if self.replay {
             let replay = hidden.replay(convention);
@@ -674,7 +674,7 @@ impl EnsemblePlay {
     /// leader cannot see.  Solving a lead with every trick left takes most
     /// of a second a deal, so only a few leads are tried, on a few deals.
     fn opening_lead<C>(&mut self, game: &GameState<C>) -> Option<Card> {
-        let convention = game.system.table();
+        let convention = game.table();
         let unseen = Unseen::new(game, convention)?;
         let hand = game.hands[game.turn()?];
         let leads = likely_opening_leads(&Auction::new(game)?, hand);
@@ -765,7 +765,7 @@ mod tests {
             if lead_facts(&game).is_none() {
                 continue;
             }
-            let convention = game.system.table();
+            let convention = game.table();
             let hidden = Hidden::new(&game, convention).unwrap();
             let Some(k) = hidden.seats.iter().position(|&s| s == leader) else {
                 continue;
@@ -940,8 +940,8 @@ mod tests {
     fn dealt_hands_have_the_right_cards_and_the_hands_that_were_bid() {
         for tricks_left in [12, 7, 3] {
             for game in games(tricks_left, 6) {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(&game, &convention).unwrap();
+                let convention = game.table();
+                let hidden = Hidden::new(&game, convention).unwrap();
                 // The hands that are really there fit the auction that they
                 // were bid with, which says that what the auction is read as
                 // showing agrees with the bidding of the robot.
@@ -971,8 +971,8 @@ mod tests {
         let games = games(7, 8);
         let mut with_choices = 0;
         for game in &games {
-            let convention = game.system.convention();
-            let hidden = Hidden::new(game, &convention).unwrap();
+            let convention = game.table();
+            let hidden = Hidden::new(game, convention).unwrap();
             let mut rng = StdRng::seed_from_u64(9);
             let deals: Vec<[Cards; 2]> = (0..12)
                 .map(|_| hidden.sample(&mut rng).unwrap().0)
@@ -1015,7 +1015,8 @@ mod tests {
     /// West opens 1NT with 15 points in SAYC, and everyone else passes, with
     /// North on lead.  The hands that North cannot see are South's and West's.
     fn one_notrump_by_west() -> GameState<()> {
-        let mut game = GameState::<()>::new();
+        // On board 1, where nobody is vulnerable.
+        let mut game = GameState::<()>::on_board(1);
         game.set_system(BiddingSystem::Sayc);
         let mut hands: Seated<Cards> = [
             Cards::from_str("S T98 H T98 D T98 C T987").unwrap(),
@@ -1038,12 +1039,12 @@ mod tests {
     fn the_hands_that_were_bid_make_every_call_of_their_auction() {
         for tricks_left in [12, 7, 3] {
             for game in games(tricks_left, 6) {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(&game, &convention).unwrap();
+                let convention = game.table();
+                let hidden = Hidden::new(&game, convention).unwrap();
                 let actual = hidden.seats.map(|seat| game.hands[seat]);
                 assert_eq!(
                     0,
-                    hidden.calls_missed(&actual, &convention),
+                    hidden.calls_missed(&actual, convention),
                     "{:?}",
                     game.bids
                 );
@@ -1114,7 +1115,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(21);
         let mut tried = 0;
         for game in games(12, 24) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut hands = random_hands(&mut rng, 40);
             hands.extend(game.original_hands.iter().map(|&hand| Hand::from(hand)));
             for call in 0..game.bids.len() {
@@ -1134,14 +1135,14 @@ mod tests {
     fn a_replay_misses_the_calls_that_calls_missed_does() {
         for tricks_left in [12, 7, 3] {
             for game in games(tricks_left, 12) {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(&game, &convention).unwrap();
-                let replay = hidden.replay(&convention);
+                let convention = game.table();
+                let hidden = Hidden::new(&game, convention).unwrap();
+                let replay = hidden.replay(convention);
                 let mut rng = StdRng::seed_from_u64(31);
                 for _ in 0..20 {
                     let (deal, _) = hidden.sample(&mut rng).unwrap();
                     assert_eq!(
-                        hidden.calls_missed(&deal, &convention),
+                        hidden.calls_missed(&deal, convention),
                         replay.calls_missed(&deal)
                     );
                 }
@@ -1159,7 +1160,7 @@ mod tests {
         let hands = random_hands(&mut rng, 200);
         let (mut compile, mut fast, mut slow, mut calls) = (std::time::Duration::ZERO, std::time::Duration::ZERO, std::time::Duration::ZERO, 0u32);
         for game in &games {
-            let convention = game.system.convention();
+            let convention = game.table();
             for call in 0..game.bids.len() {
                 let started = std::time::Instant::now();
                 let matcher = convention.matcher(&game.bids[..call]);
@@ -1348,8 +1349,8 @@ mod tests {
     fn a_proposer_deals_what_is_known_of_the_hidden_hands() {
         for tricks_left in [12, 7, 3] {
             for game in games(tricks_left, 6) {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(&game, &convention).unwrap();
+                let convention = game.table();
+                let hidden = Hidden::new(&game, convention).unwrap();
                 let proposer = hidden.proposer().unwrap();
                 let mut rng = StdRng::seed_from_u64(44);
                 for _ in 0..20 {
@@ -1384,17 +1385,17 @@ mod tests {
             let mut slowest = Duration::ZERO;
             let mut old_short = 0;
             for game in &games {
-                let convention = game.system.convention();
-                let Some(hidden) = Hidden::new(game, &convention) else {
+                let convention = game.table();
+                let Some(hidden) = Hidden::new(game, convention) else {
                     continue;
                 };
                 let mut rng = StdRng::seed_from_u64(5);
                 let started = Instant::now();
-                let deals = hidden.ensemble(&mut rng, count, Some(&convention));
+                let deals = hidden.ensemble(&mut rng, count, Some(convention));
                 old += started.elapsed();
                 old_short += (deals.len() < count / 2) as usize;
                 let started = Instant::now();
-                let replay = hidden.replay(&convention);
+                let replay = hidden.replay(convention);
                 compile += started.elapsed();
                 let started = Instant::now();
                 let dealt = hidden.posterior(&mut rng, count, &replay, MISS);
@@ -1433,8 +1434,8 @@ mod tests {
     fn card_values_agree_with_solving_every_play_with_naive() {
         for tricks_left in [2, 3, 4, 5, 6] {
             for game in games(tricks_left, 8) {
-                let convention = game.system.convention();
-                let hidden = Hidden::new(&game, &convention).unwrap();
+                let convention = game.table();
+                let hidden = Hidden::new(&game, convention).unwrap();
                 let mut rng = StdRng::seed_from_u64(12);
                 let (deal, _) = hidden.sample(&mut rng).unwrap();
                 let (starting, in_trick) = starting_with(&game, &hidden, deal).unwrap();

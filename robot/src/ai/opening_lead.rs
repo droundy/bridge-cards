@@ -187,7 +187,7 @@ impl Auction {
     /// the tables of the game's bidding system.
     pub(crate) fn new<C>(game: &GameState<C>) -> Option<Auction> {
         let leader = game.turn()?;
-        let convention = game.system.table();
+        let convention = game.table();
         let bounds = [leader + 1, leader + 2, leader + 3].map(|seat| convention.shown_by(game, seat));
         let (trump, level, doubled) = contract(&game.bids);
         Some(Auction {
@@ -469,7 +469,7 @@ pub(crate) fn lead_facts<C>(game: &GameState<C>) -> Option<LeadFact> {
         None if game.ns_tricks + game.ew_tricks == 0 => *game.played.first()?,
         None => return None,
     };
-    let (partner, _) = game.system.table().shown_by(game, leader + 2);
+    let (partner, _) = game.table().shown_by(game, leader + 2);
     let (trump, _, _) = contract(&game.bids);
     let shows = if partners_suit(partner.length[card.suit()]) {
         LeadShows::Highest
@@ -552,7 +552,8 @@ mod tests {
     fn a_synthetic_contract_sets_the_trump_but_shows_no_cards() {
         use Bid::{Pass, Suit};
         use bridge_deck::Suit::{Hearts, Spades};
-        let mut game = GameState::<()>::new();
+        // On board 1, where nobody is vulnerable.
+        let mut game = GameState::<()>::on_board(1);
         game.dealer = Seat::South;
         game.bids = vec![Suit(1, Hearts), Pass, Suit(4, Spades), Pass, Pass, Pass];
         game.lead = Some(Seat::East);
@@ -663,9 +664,9 @@ mod tests {
     fn a_replay_of_the_auction_misses_the_calls_that_the_robot_would_not_make() {
         let mut rng = StdRng::seed_from_u64(3);
         for game in opening_leads(2, 6) {
-            let convention = game.system.convention();
-            let unseen = Unseen::new(&game, &convention).unwrap();
-            let replay = Replay::new(&convention, &unseen.bids, &unseen.calls, [Cards::EMPTY; 3]);
+            let convention = game.table();
+            let unseen = Unseen::new(&game, convention).unwrap();
+            let replay = Replay::new(convention, &unseen.bids, &unseen.calls, [Cards::EMPTY; 3]);
             for _ in 0..10 {
                 let deal = unseen.sample(&mut rng);
                 let missed: usize = (0..3)
@@ -701,7 +702,7 @@ mod tests {
     fn report_the_acceptance_of_shown_bounds() {
         let (mut fraction, mut count, mut hopeless) = (0.0, 0, 0);
         for game in opening_leads(7, 150) {
-            let convention = game.system.table();
+            let convention = game.table();
             let unseen = Unseen::new(&game, convention).unwrap();
             let mut rng = StdRng::seed_from_u64(3);
             let fitting = (0..2000)
@@ -720,11 +721,11 @@ mod tests {
     #[test]
     fn the_unseen_hands_are_the_other_three() {
         for game in opening_leads(1, 6) {
-            let convention = game.system.convention();
-            let unseen = Unseen::new(&game, &convention).unwrap();
+            let convention = game.table();
+            let unseen = Unseen::new(&game, convention).unwrap();
             let leader = game.turn().unwrap();
             let mut rng = StdRng::seed_from_u64(2);
-            for deal in unseen.ensemble(&mut rng, game.hands[leader], 4, Some(&convention)) {
+            for deal in unseen.ensemble(&mut rng, game.hands[leader], 4, Some(convention)) {
                 assert_eq!(game.hands[leader], deal[0]);
                 assert_eq!(Cards::ALL, deal[0] + deal[1] + deal[2] + deal[3]);
                 assert!(deal.iter().all(|hand| hand.len() == 13));
@@ -746,13 +747,13 @@ mod tests {
         let mut times = [0.0; 4];
         let mut deals = 0;
         for game in opening_leads(5, count) {
-            let convention = game.system.convention();
-            let unseen = Unseen::new(&game, &convention).unwrap();
+            let convention = game.table();
+            let unseen = Unseen::new(&game, convention).unwrap();
             let hand = game.hands[game.turn().unwrap()];
             let likely = likely_opening_leads(&Auction::new(&game).unwrap(), hand);
             let trump = game.trump();
             let mut rng = StdRng::seed_from_u64(6);
-            for deal in unseen.ensemble(&mut rng, hand, 2, Some(&convention)) {
+            for deal in unseen.ensemble(&mut rng, hand, 2, Some(convention)) {
                 let mut time = |i: usize, f: &mut dyn FnMut()| {
                     let started = std::time::Instant::now();
                     f();
@@ -889,7 +890,7 @@ mod tests {
                         let Some(game) = games.get(i) else {
                             break;
                         };
-                        let convention = game.system.table();
+                        let convention = game.table();
                         let unseen = Unseen::new(game, convention).unwrap();
                         let leader = game.turn().unwrap();
                         let hand = game.hands[leader];

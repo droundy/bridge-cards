@@ -63,8 +63,8 @@ pub(crate) fn read_model(path: &str) -> Model {
 
 #[cfg(test)]
 /// The deals of the contest, from `seed`: the `count` first deals that are
-/// not passed out, each bid by the robot by SAYC, with the dealer going
-/// round as the board number does, ready for the opening lead.
+/// not passed out, each bid by the robot by SAYC on boards 1, 2, 3 and so on,
+/// with their dealers and vulnerability, ready for the opening lead.
 pub fn deals(seed: u64, count: usize) -> Vec<GameState<()>> {
     let mut rng = StdRng::seed_from_u64(seed);
     let mut ai = BridgeAi::with_system(BiddingSystem::Sayc);
@@ -72,15 +72,15 @@ pub fn deals(seed: u64, count: usize) -> Vec<GameState<()>> {
     let mut board = 0;
     while deals.len() < count {
         board += 1;
-        let mut game = GameState::new();
+        // The board fixes the dealer and who is vulnerable, which the robot
+        // bids by.
+        let mut game = GameState::on_board(board);
         game.set_system(BiddingSystem::Sayc);
         let mut deck = Cards::ALL;
         let mut deal = || deck.pick_rng(&mut rng, 13).unwrap();
         let hands: Seated<Cards> = [deal(), deal(), deal(), deal()].into();
         game.hands = hands;
         game.original_hands = hands;
-        // Board 1 is dealt by north, 2 by east, 3 by south and 4 by west.
-        game.dealer = [Seat::West, Seat::North, Seat::East, Seat::South][board % 4];
         let mut bid = true;
         while let Some(seat) = game.bidder() {
             match ai.play(&game) {
@@ -201,7 +201,7 @@ mod tests {
         let models: Vec<Model> = shapes.iter().zip(10..).map(|(&shape, seed)| super::super::random_model_of(shape, seed)).collect();
         let mut rng = StdRng::seed_from_u64(4);
         for mut game in deals(6, 12) {
-            let convention = game.system.table();
+            let convention = game.table();
             while !game.hand_done {
                 let legal: Vec<Card> = game.could_be_played().collect();
                 if legal.len() > 1 {

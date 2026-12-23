@@ -350,6 +350,8 @@ fn record(seed: u64, system: BiddingSystem, player: &mut Player, declarers: &[Se
     // The same seed gives the same record, whichever thread makes it.
     player.rng = rand::rngs::StdRng::seed_from_u64(seed);
     let (hands, dealer) = deal(seed);
+    // The data are bid with nobody vulnerable, whatever the deal's board,
+    // so that they stay comparable with the data already kept.
     let bids = table_auction(&system.convention(), hands, dealer);
     let mut tricks = serde_json::Map::new();
     if player.double_dummy {
@@ -456,6 +458,17 @@ impl Record {
     /// [`Record::solved`], for the code that reads data of all four seats.
     pub fn tricks(&self, seat: Seat) -> &[u8; 5] {
         self.solved(seat).expect("this deal has only some seats' tricks")
+    }
+
+    /// Who is vulnerable on the deal's board ([`board_of_deal`]).
+    pub fn vulnerability(&self) -> crate::Vulnerability {
+        crate::Vulnerability::of_board(board_of_deal(self.seed))
+    }
+
+    /// The table that the deal's system bids by at its board's
+    /// vulnerability.
+    pub fn table(&self) -> &'static std::sync::Arc<Convention> {
+        self.system.table_at(crate::Vulnerable::on(self.vulnerability(), self.dealer))
     }
 
     /// Whether the deal is one of the test deals, those that nothing is

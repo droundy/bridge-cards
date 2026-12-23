@@ -3131,7 +3131,7 @@ impl super::PlayAI for ModelPlay {
         let Some(model) = model() else {
             return super::RandomPlay.play(game);
         };
-        model_card(model, game, &game.system.convention())
+        model_card(model, game, game.table())
     }
 }
 
@@ -3163,8 +3163,8 @@ impl super::PlayAI for LoosePlay {
         if legal.len() == 1 {
             return legal.min().unwrap();
         }
-        let convention = game.system.convention();
-        let choices: Vec<(Card, f64)> = match (View::new(game, &convention), Auction::new(game), game.lead) {
+        let convention = game.table();
+        let choices: Vec<(Card, f64)> = match (View::new(game, convention), Auction::new(game), game.lead) {
             (Some(view), _, _) => chances(&view, model, self.temperature),
             (None, Some(auction), Some(leader)) => {
                 let (scores, leads): (Vec<f64>, Vec<Card>) = scored_opening_leads(&auction, game.hands[leader]).into_iter().unzip();
@@ -3328,8 +3328,8 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(5);
         let (mut checked, mut changed) = (0, 0);
         for game in some_games() {
-            let convention = game.system.convention();
-            let Some(view) = View::new(&game, &convention).filter(|view| view.beliefs.is_some()) else {
+            let convention = game.table();
+            let Some(view) = View::new(&game, convention).filter(|view| view.beliefs.is_some()) else {
                 continue;
             };
             let seat = game.lead.unwrap() + game.played.len() % 4;
@@ -3350,7 +3350,7 @@ mod tests {
             if dealt.hands[hidden_seats[0]] != game.hands[hidden_seats[0]] {
                 changed += 1;
             }
-            let other = View::new(&dealt, &convention).unwrap();
+            let other = View::new(&dealt, convention).unwrap();
             for card in view.legal() {
                 assert_eq!(view.run_median(card), other.run_median(card), "{}", serde_json::to_string(&game).unwrap());
                 checked += 1;
@@ -3418,8 +3418,8 @@ mod tests {
         let started = std::time::Instant::now();
         let mut views = 0;
         for game in some_games() {
-            let convention = game.system.convention();
-            let Some(view) = View::new(&game, &convention) else { continue };
+            let convention = game.table();
+            let Some(view) = View::new(&game, convention) else { continue };
             views += 1;
             let legal: Vec<Card> = view.legal().collect();
             let discard = |c: &Card| view.lead.is_some_and(|led| led != c.suit());
@@ -3452,10 +3452,10 @@ mod tests {
             let hand = game.hands[game.turn().unwrap()];
             game.play(likely_opening_leads(&Auction::new(&game).unwrap(), hand)[0]);
             let Some(lead) = lead_facts(&game).filter(|lead| lead.shows == LeadShows::FourthBest) else { continue };
-            let convention = game.system.convention();
+            let convention = game.table();
             // The dummy is next: its hidden hands are the leader's partner,
             // then the leader.
-            let view = View::new(&game, &convention).unwrap();
+            let view = View::new(&game, convention).unwrap();
             assert!(view.shown[1].length[lead.card.suit() as usize].0 >= 3, "{:?}", view.shown[1].length);
             seen += 1;
         }
@@ -3466,7 +3466,7 @@ mod tests {
     fn later2_is_what_a_search_of_the_cards_finds() {
         let (mut checked, mut winners) = (0, 0);
         for game in some_games() {
-            let Some(view) = View::new(&game, &game.system.convention()) else {
+            let Some(view) = View::new(&game, game.table()) else {
                 continue;
             };
             let seat = game.lead.unwrap() + game.played.len() % 4;
@@ -3534,7 +3534,7 @@ mod tests {
                     continue;
                 };
                 let game: GameState<()> = serde_json::from_str(&json).unwrap();
-                let view = View::new(&game, &game.system.convention()).unwrap();
+                let view = View::new(&game, game.table()).unwrap();
                 // The robot bid the auction, so the hidden hands are as it
                 // showed them, less what they have played.
                 let seat = game.lead.unwrap() + game.played.len() % 4;
@@ -3625,14 +3625,14 @@ mod tests {
     #[test]
     fn a_view_earlier_in_the_trick_could_play_the_card_that_was_played() {
         for game in some_games() {
-            let convention = game.system.convention();
-            let hidden = Hidden::new(&game, &convention).unwrap();
+            let convention = game.table();
+            let hidden = Hidden::new(&game, convention).unwrap();
             let seats = hidden.seats();
             let real = seats.map(|seat| game.hands[seat]);
             let current = game.current_trick();
             for (i, &card) in current.iter().enumerate() {
                 let hands = hands_at(&game, seats, real, &current[..i]);
-                let view = View::at(&game, &convention, hands, &current[..i]).unwrap();
+                let view = View::at(&game, convention, hands, &current[..i]).unwrap();
                 assert!(view.legal().contains(card), "{card} at {i}");
             }
         }
@@ -3648,13 +3648,13 @@ mod tests {
     fn playouts_deal_only_the_hands_that_the_player_cannot_see() {
         let mut rng = StdRng::seed_from_u64(5);
         for game in some_games() {
-            let convention = game.system.convention();
+            let convention = game.table();
             let game = game.without_connections();
-            let seats = Hidden::new(&game, &convention).unwrap().seats();
-            let as_dealt = deals_of(&game, &convention, 0, &mut rng);
+            let seats = Hidden::new(&game, convention).unwrap().seats();
+            let as_dealt = deals_of(&game, convention, 0, &mut rng);
             assert_eq!((as_dealt[0].0.hands, as_dealt[0].1), (game.hands, 1.0));
             {
-                let deals = deals_of(&game, &convention, 5, &mut rng);
+                let deals = deals_of(&game, convention, 5, &mut rng);
                 assert_eq!(5.0, deals.iter().map(|d| d.1).sum::<f64>());
                 for (deal, _) in deals {
                     for seat in (0..4).map(Seat::from) {
@@ -3724,8 +3724,8 @@ mod tests {
         let more = grown.last().unwrap();
         let mut gradient = vec![0.0; more.network.params.len()];
         for game in some_games() {
-            let convention = game.system.convention();
-            let view = View::new(&game, &convention).unwrap();
+            let convention = game.table();
+            let view = View::new(&game, convention).unwrap();
             for card in view.legal() {
                 let a = old.score(&view, card);
                 for model in &grown {
@@ -3989,12 +3989,12 @@ mod tests {
         let _ = LOCATIONS.set((crate::ai::locations::Prior::walls(10.0), crate::ai::locations::Evidence::none()));
         let mut rng = StdRng::seed_from_u64(4);
         for mut game in some_games().into_iter().step_by(7) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let start = game.tricks.len();
             // The cards of the trick under way that were played before.
             let before = game.current_trick().len();
             let mut seen = Vec::new();
-            while let Some(view) = View::new(&game, &convention) {
+            while let Some(view) = View::new(&game, convention) {
                 let legal: Vec<Card> = view.legal().collect();
                 if legal.is_empty() {
                     break;
@@ -4021,7 +4021,7 @@ mod tests {
                         continue;
                     }
                     let then = seen.next().unwrap();
-                    let view = View::at_moment(&game, &convention, hands, played, lead, &cards[..i]).unwrap();
+                    let view = View::at_moment(&game, convention, hands, played, lead, &cards[..i]).unwrap();
                     let now: Vec<_> = view
                         .legal()
                         .map(|card| SHAPES.iter().map(|shape| view.entries(card, shape)).collect::<Vec<_>>())
@@ -4043,14 +4043,14 @@ mod tests {
             *p = rng.gen_range(-1.0..1.0);
         }
         for game in some_games() {
-            let convention = game.system.convention();
-            let view = View::new(&game, &convention).unwrap();
+            let convention = game.table();
+            let view = View::new(&game, convention).unwrap();
             let sum: f64 = chances(&view, &weights, 1.0).iter().map(|c| c.1).sum();
             assert!((sum - 1.0).abs() < 1e-9);
-            let hidden = Hidden::new(&game, &convention).unwrap();
+            let hidden = Hidden::new(&game, convention).unwrap();
             let seats = hidden.seats();
             let real = seats.map(|seat| game.hands[seat]);
-            assert!(play_likelihood(&game, &convention, seats, real, &weights, 1.0) > 0.0);
+            assert!(play_likelihood(&game, convention, seats, real, &weights, 1.0) > 0.0);
             // After the first card we could play, what would the next
             // player play, if we cannot see their hand?
             let trick: Vec<Card> = game.current_trick()
@@ -4069,7 +4069,7 @@ mod tests {
                 .into_iter()
                 .map(|deal| (deal, 1.0))
                 .collect();
-            let predicted = predicted_plays(&game, &convention, seats, &deals, &trick, &weights, 1.0);
+            let predicted = predicted_plays(&game, convention, seats, &deals, &trick, &weights, 1.0);
             let sum: f64 = predicted.iter().map(|p| p.1).sum();
             assert!((sum - 1.0).abs() < 1e-9, "{sum}");
             let could_hold = if seats.contains(&next) {
@@ -4159,7 +4159,7 @@ mod tests {
                             break;
                         };
                         let game: GameState<()> = serde_json::from_str(json).unwrap();
-                        let convention = game.system.table();
+                        let convention = game.table();
                         let mut rng = StdRng::seed_from_u64(seed * 1_000_000 + i as u64);
                         let Some(values) = ensemble_values(&game, convention, deals, &mut rng) else {
                             continue;
@@ -4215,16 +4215,13 @@ mod tests {
         std::thread::scope(|scope| {
             for _ in 0..number("PLAY_THREADS", 2) {
                 scope.spawn(|| {
-                    let mut conventions = std::collections::HashMap::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(json) = deals.get(i) else {
                             break;
                         };
                         let mut game: GameState<()> = serde_json::from_str(json).unwrap();
-                        let convention = conventions
-                            .entry(format!("{:?}", game.system))
-                            .or_insert_with(|| game.system.convention());
+                        let convention = game.table();
                         let mut rng = StdRng::seed_from_u64(seed * 1_000_003 + i as u64);
                         let mut kept = Vec::new();
                         while !game.hand_done {
@@ -4317,7 +4314,7 @@ mod tests {
                 let json: serde_json::Value = serde_json::from_str(line).unwrap();
                 let game: GameState<()> =
                     serde_json::from_str(json["situation"].as_str().unwrap()).unwrap();
-                let convention = game.system.table();
+                let convention = game.table();
                 let view = View::new(&game, convention).unwrap();
                 let leaders = json["leaders"].as_bool().unwrap();
                 let choice = json["values"]
@@ -4568,7 +4565,7 @@ mod tests {
     fn a_draw_of_quality_picks_the_runs_in_order_of_their_chances() {
         let model = random_model(5);
         for game in some_games().iter().take(20) {
-            let Some(view) = View::new(game, &game.system.convention()) else {
+            let Some(view) = View::new(game, game.table()) else {
                 continue;
             };
             let legal: Vec<Card> = view.legal().collect();
@@ -4578,7 +4575,7 @@ mod tests {
             let chances = run_chances(&scores, 0.3);
             // Cold, the likeliest run is that of the card that the model plays.
             let cold = run_chances(&run_scores(&run, &all, count, 1e-6).0, 1e-6);
-            let played = model_card(&model, game, &game.system.convention());
+            let played = model_card(&model, game, game.table());
             let coldest = (0..count).max_by(|&a, &b| cold[a].total_cmp(&cold[b])).unwrap();
             assert_eq!(run[legal.iter().position(|&c| c == played).unwrap()], coldest);
             assert!((chances.iter().sum::<f64>() - 1.0).abs() < 1e-9);
@@ -4728,7 +4725,7 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(5);
         let mut twins = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(23, 40) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
                 if let Some(twin) = mirrored(&game) {
@@ -4761,7 +4758,7 @@ mod tests {
                     }
                     // Each hand that cannot be seen shows the same in both,
                     // and so do the cards in sight.
-                    if let (Some(view), Some(twin_view)) = (View::new(&game, &convention), View::new(&twin, &convention)) {
+                    if let (Some(view), Some(twin_view)) = (View::new(&game, convention), View::new(&twin, convention)) {
                         assert_eq!(view.mine, twin_view.mine);
                         assert_eq!(view.other, twin_view.other);
                         assert_eq!(view.hidden, twin_view.hidden);
@@ -5880,7 +5877,7 @@ mod tests {
                             for (d, &deal) in deals.iter().enumerate() {
                                 let json = &pool_now[deal];
                                 let system: GameState<()> = serde_json::from_str(json).unwrap();
-                                let convention = system.system.table();
+                                let convention = system.table();
                                 // Who plays each seat (by its index: south,
                                 // west, north, east) in each play of the deal.
                                 let population = learners_now.len();
@@ -6455,7 +6452,7 @@ mod tests {
         let mut standings = vec![0.0; learners.len()];
         for json in deals {
             let game: GameState<()> = serde_json::from_str(json).unwrap();
-            let convention = game.system.table();
+            let convention = game.table();
             for a in 0..learners.len() {
                 for b in a + 1..learners.len() {
                     let gain = play_at_a_table(json, convention, &learners[a], 0, Some(&learners[b])) as f64
@@ -6478,9 +6475,9 @@ mod tests {
             .par_iter()
             .map(|json| {
                 let game: GameState<()> = serde_json::from_str(json).unwrap();
-                let convention = game.system.convention();
-                play_at_a_table(json, &convention, model, 0, other) as f64
-                    - play_at_a_table(json, &convention, model, 1, other) as f64
+                let convention = game.table();
+                play_at_a_table(json, convention, model, 0, other) as f64
+                    - play_at_a_table(json, convention, model, 1, other) as f64
             })
             .collect();
         mean_and_error(&gains)
@@ -6733,21 +6730,21 @@ mod tests {
             .par_iter()
             .enumerate()
             .map(|(i, game)| {
-                let convention = game.system.convention();
+                let convention = game.table();
                 let mut game = game.without_connections();
                 let mut lead_in = match lead_in {
                     Some(model) => Endgamer::Model(model),
                     None => Endgamer::Robot,
                 };
                 while !game.hand_done && !(game.current_trick().is_empty() && game.tricks_left() == tricks) {
-                    let card = lead_in.play(&game, &convention);
+                    let card = lead_in.play(&game, convention);
                     game.play(card);
                 }
                 let at = || game.without_connections();
                 let ensemble =
                     |seed: u64| Endgamer::Ensemble(Box::new(crate::EnsemblePlay::seeded(seed).solving_up_to(solved)));
                 let seed = i as u64;
-                let both = play_endgame(at(), &convention, &mut ensemble(seed), &mut ensemble(seed)) as f64;
+                let both = play_endgame(at(), convention, &mut ensemble(seed), &mut ensemble(seed)) as f64;
                 let ns_declares = game.dummy().is_some_and(|dummy| (dummy as usize).is_multiple_of(2));
                 contestants
                     .iter()
@@ -6760,8 +6757,8 @@ mod tests {
                                 crate::PlayoutPlay::seeded(seed + 2_000_000).with_model(model.clone()).with_deals(deals),
                             )),
                         };
-                        let as_ns = play_endgame(at(), &convention, &mut player(), &mut ensemble(seed)) as f64;
-                        let as_ew = play_endgame(at(), &convention, &mut ensemble(seed), &mut player()) as f64;
+                        let as_ns = play_endgame(at(), convention, &mut player(), &mut ensemble(seed)) as f64;
+                        let as_ew = play_endgame(at(), convention, &mut ensemble(seed), &mut player()) as f64;
                         // North and south's tricks with the player in place
                         // of the ensemble, as north and south, and as east
                         // and west.
@@ -6858,12 +6855,12 @@ mod tests {
         let positions: Vec<GameState<()>> = deals
             .iter()
             .filter_map(|game| {
-                let convention = game.system.convention();
+                let convention = game.table();
                 let mut game = game.without_connections();
                 while !game.hand_done
                     && !(game.current_trick().is_empty() && game.tricks_left() == tricks)
                 {
-                    let card = model_card(&model, &game, &convention);
+                    let card = model_card(&model, &game, convention);
                     game.play(card);
                 }
                 (!game.hand_done).then_some(game)
@@ -6904,7 +6901,7 @@ mod tests {
         let games: Vec<(GameState<()>, std::sync::Arc<Convention>)> = crate::ai::opening_lead::candidates::opening_leads(45, 30)
             .iter()
             .map(|game| {
-                let convention = game.system.convention();
+                let convention = game.table().clone();
                 let mut game = game.without_connections();
                 let leader = game.turn().unwrap();
                 let legal: Vec<Card> = game.hands[leader].collect();
@@ -6965,10 +6962,10 @@ mod tests {
             assert!(new.grown_to(shape).is_some() && new.grown_to(&V2_TRUMPS_HISTORY_LATER2).is_none());
             let mut used = vec![0; shape.heads.count()];
             for game in crate::ai::opening_lead::candidates::opening_leads(43, 12) {
-                let convention = game.system.convention();
+                let convention = game.table();
                 let mut game = game.without_connections();
                 while !game.hand_done {
-                    if let Some(view) = View::new(&game, &convention) {
+                    if let Some(view) = View::new(&game, convention) {
                         for card in view.legal() {
                             used[new.entries(&view, card).head] += 1;
                             let (a, b) = (old.score(&view, card), new.score(&view, card));
@@ -6991,10 +6988,10 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(12);
         let mut weighted = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(41, 20) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
-                if let Some(view) = View::new(&game, &convention) {
+                if let Some(view) = View::new(&game, convention) {
                     for card in view.legal() {
                         let entries = new.entries(&view, card);
                         let total: f64 = entries.weighted.iter().map(|w| w.1).sum();
@@ -7044,14 +7041,14 @@ mod tests {
             Some(chances)
         };
         for game in crate::ai::opening_lead::candidates::opening_leads(47, 12) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
                 for model in &models {
                     let (Some(believed), Some(truth), Some(half)) = (
-                        chances(model, &game, &convention, 0.0),
-                        chances(model, &game, &convention, 1.0),
-                        chances(model, &game, &convention, 0.5),
+                        chances(model, &game, convention, 0.0),
+                        chances(model, &game, convention, 1.0),
+                        chances(model, &game, convention, 0.5),
                     ) else {
                         continue;
                     };
@@ -7134,10 +7131,10 @@ mod tests {
         let mut checked = 0;
         let mut runs = [0usize; RUN_MOST + 1];
         for game in crate::ai::opening_lead::candidates::opening_leads(53, 16) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
-                if let Some(view) = View::new(&game, &convention).filter(|v| v.beliefs.is_some()) {
+                if let Some(view) = View::new(&game, convention).filter(|v| v.beliefs.is_some()) {
                     for card in view.legal() {
                         let (odds, sure) = view.run_odds(card);
                         let total: f64 = odds.iter().sum();
@@ -7183,11 +7180,11 @@ mod tests {
         };
         let mut table = [[0usize; RUN_MOST + 1]; RUN_MOST + 1];
         for game in crate::ai::opening_lead::candidates::opening_leads(61, number("PLAY_GAMES", 40)) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
                 // Two views of each moment, so that each table works its own out.
-                if let (Some(a), Some(b)) = (View::new(&game, &convention), View::new(&game, &convention)) {
+                if let (Some(a), Some(b)) = (View::new(&game, convention), View::new(&game, convention)) {
                     if a.beliefs.is_some() {
                         let started = std::time::Instant::now();
                         let medians: Vec<usize> = a
@@ -7251,10 +7248,10 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(24);
         let (mut worst_splits, mut worst_deals, mut views) = (0.0f64, 0.0f64, 0);
         for game in crate::ai::opening_lead::candidates::opening_leads(61, 10) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
-                if let Some(view) = View::new(&game, &convention).filter(|v| v.beliefs.is_some()) {
+                if let Some(view) = View::new(&game, convention).filter(|v| v.beliefs.is_some()) {
                     let seen = view.beliefs.as_ref().unwrap();
                     let beliefs = seen.beliefs.as_ref().unwrap();
                     let chances = beliefs.chances();
@@ -7314,11 +7311,11 @@ mod tests {
         };
         let odds_text = |odds: &[f64; RUN_MOST + 1]| odds.iter().map(|p| format!("{p:.2}")).collect::<Vec<_>>().join(" ");
         for game in crate::ai::opening_lead::candidates::opening_leads(61, number("PLAY_GAMES", 40)) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             let mut shown_this_game = false;
             while !game.hand_done {
-                if let (Some(a), Some(b)) = (View::new(&game, &convention), View::new(&game, &convention)) {
+                if let (Some(a), Some(b)) = (View::new(&game, convention), View::new(&game, convention)) {
                     if a.beliefs.is_some() {
                         for card in a.legal() {
                             let plan = a.run_plan(card);
@@ -7425,10 +7422,10 @@ mod tests {
         let knots = [later2.grown_to(&V2_TRUMPS_HISTORY_LATER3_KNOTS).unwrap(), later3.grown_to(&V2_TRUMPS_HISTORY_LATER3_KNOTS).unwrap()];
         let mut compared = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(49, 10) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
-                if let Some(view) = View::new(&game, &convention) {
+                if let Some(view) = View::new(&game, convention) {
                     for card in view.legal() {
                         let a = later3.score(&view, card);
                         for model in &knots {
@@ -7455,10 +7452,10 @@ mod tests {
         let dropped = [Table::Below, Table::FirstPoints, Table::SecondPoints];
         let mut compared = 0;
         for game in crate::ai::opening_lead::candidates::opening_leads(55, 6) {
-            let convention = game.system.convention();
+            let convention = game.table();
             let mut game = game.without_connections();
             while !game.hand_done {
-                if let Some(view) = View::new(&game, &convention) {
+                if let Some(view) = View::new(&game, convention) {
                     for card in view.legal() {
                         // The full model's score with the dropped tables' entries left out.
                         let entries = full.entries(&view, card);
@@ -7611,7 +7608,7 @@ mod tests {
                 .collect()
         };
         let held = deals(77, number("PLAY_LOC_HELD", 200));
-        let convention_of = |json: &str| serde_json::from_str::<GameState<()>>(json).unwrap().system.convention();
+        let convention_of = |json: &str| serde_json::from_str::<GameState<()>>(json).unwrap().table().clone();
         // Before the opening lead, then by the tricks done.
         let stage = |done: usize| match done {
             0 => 1,
@@ -7966,11 +7963,11 @@ mod tests {
                         .zip(&kinds)
                         .map(|(json, &(_, declarer))| {
                             let game: GameState<()> = serde_json::from_str(json).unwrap();
-                            let convention = game.system.convention();
+                            let convention = game.table();
                             let mut sum = [0.0; 2];
                             for model in models {
                                 for (part, side) in [declarer, 1 - declarer].into_iter().enumerate() {
-                                    let ns = play_at_a_table(json, &convention, model, side, Some(&reference)) as f64;
+                                    let ns = play_at_a_table(json, convention, model, side, Some(&reference)) as f64;
                                     sum[part] += if side == 0 { ns } else { 13.0 - ns };
                                 }
                             }
@@ -8046,9 +8043,9 @@ mod tests {
                     .par_iter()
                     .map(|json| {
                         let game: GameState<()> = serde_json::from_str(json).unwrap();
-                        let convention = game.system.convention();
-                        play_at_a_table(json, &convention, model, 0, Some(&reference)) as f64
-                            - play_at_a_table(json, &convention, model, 1, Some(&reference)) as f64
+                        let convention = game.table();
+                        play_at_a_table(json, convention, model, 0, Some(&reference)) as f64
+                            - play_at_a_table(json, convention, model, 1, Some(&reference)) as f64
                     })
                     .collect()
             })
@@ -8109,7 +8106,7 @@ mod tests {
                             .iter()
                             .map(|json| {
                                 let game: GameState<()> = serde_json::from_str(json).unwrap();
-                                let convention = game.system.table();
+                                let convention = game.table();
                                 // North and south's tricks with the model
                                 // playing them, less with the other player.
                                 let model_ns = play_at_a_table(json, convention, model, 0, other);

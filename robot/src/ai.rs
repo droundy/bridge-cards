@@ -1,4 +1,4 @@
-use crate::{bid_follows, Action, Bid, GameState};
+use crate::{bid_follows, Action, Bid, GameState, Vulnerable};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
@@ -48,10 +48,20 @@ impl BiddingSystem {
     /// and remembers the meanings it has found, so each system's is built
     /// once and shared by every game and robot.
     pub(crate) fn table(self) -> &'static Arc<Convention> {
-        static TABLES: [OnceLock<Arc<Convention>>; BiddingSystem::ALL.len()] =
-            [const { OnceLock::new() }; BiddingSystem::ALL.len()];
+        self.table_at(Vulnerable::default())
+    }
+    /// The conventions this system bids by on a board where `vulnerable` says
+    /// who is vulnerable, which its judgement scores contracts by.  Each is
+    /// built once, and those where anyone is vulnerable from the one where
+    /// nobody is ([`Convention::at`]).
+    pub(crate) fn table_at(self, vulnerable: Vulnerable) -> &'static Arc<Convention> {
+        static TABLES: [[OnceLock<Arc<Convention>>; 4]; BiddingSystem::ALL.len()] =
+            [const { [const { OnceLock::new() }; 4] }; BiddingSystem::ALL.len()];
         let index = BiddingSystem::ALL.iter().position(|&s| s == self).unwrap();
-        TABLES[index].get_or_init(|| {
+        TABLES[index][vulnerable.index()].get_or_init(|| {
+            if vulnerable != Vulnerable::default() {
+                return Arc::new(self.table().at(vulnerable));
+            }
             Arc::new(match self {
                 BiddingSystem::Sheets => Convention::sheets(),
                 BiddingSystem::Sayc => Convention::sayc(),
@@ -66,7 +76,8 @@ impl BiddingSystem {
 /// without searching.
 #[derive(Debug)]
 pub struct BridgeAi {
-    bidder: ConventionalBid,
+    /// The system that it bids by, at each board's vulnerability.
+    system: BiddingSystem,
     player: fitted_play::ModelPlay,
 }
 
@@ -82,14 +93,13 @@ impl BridgeAi {
     }
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
-        let bidder = ConventionalBid(system.convention());
-        let player = fitted_play::ModelPlay;
-        BridgeAi { bidder, player }
+        BridgeAi { system, player: fitted_play::ModelPlay }
     }
     /// Decide which play to make.
     pub fn play<C>(&mut self, game: &GameState<C>) -> Action {
         if let Some(seat) = game.bidder() {
-            Action::Bid(seat, self.bidder.bid(&game.bids, game.hands[seat]))
+            let mut bidder = ConventionalBid(self.system.table_at(game.vulnerable()).clone());
+            Action::Bid(seat, bidder.bid(&game.bids, game.hands[seat]))
         } else {
             Action::Play(game.hand_playing().unwrap(), self.player.play(game))
         }
@@ -855,6 +865,10 @@ pub enum Convention {
         /// How the bidder counts its hand, if not for what it is worth, and
         /// the system's own table: see `Convention::with_aggression`.
         counting: Option<(Aggression, Arc<Convention>)>,
+        /// Who is vulnerable on the board that the table bids, which the
+        /// judgement scores contracts by, if anyone is, and the table with
+        /// nobody vulnerable: see `Convention::at`.
+        vulnerable: Option<(Vulnerable, Arc<Convention>)>,
     },
     /// Several entries that describe the same bid, of which the bidder may
     /// have used any.
@@ -1645,6 +1659,7 @@ impl Convention {
             meanings: Meanings::default(),
             explanations: Vec::new(),
             counting: None,
+            vulnerable: None,
         }
     }
     /// Have this table say `explanation` of how it bids, after what it
