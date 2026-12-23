@@ -24,7 +24,7 @@ Every run plays with no advice (`--advice none`).
 
 | Family | Runs started by | Configurations |
 |---|---|---|
-| Claude | the laptop session ("Simplification", subagents) | Haiku 5.6; Sonnet 5.6 at low and at high effort; Opus 5.6 at medium (the 5.5 models played the first screens, below) |
+| Claude | the laptop session ("Simplification", subagents) | Haiku 5.5 (there is no 5.6 Haiku); Sonnet 5.6 at low and at high effort; Opus 5.6 at medium, high, `xhigh` and `max` (the 5.5 models played the first screens, below) |
 | OpenAI | Bridge desktop (Codex) | GPT-6.1 Terra at medium; GPT-6.2 Sol at low and at high; GPT-6.3 Astra at medium |
 
 API prices (secondary sources, per million tokens in / out): Terra $1 / $5, Sol $2 / $10, Astra $8 / $40. A Plus subscription is flat-rate, so they only say how fast each model should use the allowance. No Fable.
@@ -37,7 +37,7 @@ Stop after each stage, write what was learned into this file, and size the next 
 
 0. **Pilot** (about 16 player sessions for each configuration): boards 1 and 2, `--boards 2`, advice `none` and `full`, one cheap configuration for each family (Haiku and Terra), plus Sonnet at low effort. It checks the prompt and the harness, and measures what a session costs (below). Read every player's reply.
 1. **Screen**: boards 1 to 8 for every configuration above, with `none` (about 32 sessions a run, 8 runs in all; the `full` runs that were already done are kept as data). Eight boards give about ±3 IMPs a board, so only large gaps between models show. This is for goals 2 and 3. A model is useful as a reviewer of the robots' play (goal 2) if it scores near the robots or better, rarely makes a refused or confused move, and its replies make sense; then ask it to review the robots' play on the boards where it did much better.
-2. **Focus**: the full set of 16 boards (`--boards 16`, one run for each setting, so that each setting is one manifest and one report) for the best configuration of each family and one cheap one, with `none`. This is for goal 4; the boards are the first of the sets that people will play (PRs 115 and 116). A 16-board run costs twice a screening run (64 sessions), and its first 8 boards are the screening run's boards, so `tournament compare` still pairs a focus run with the screen's. (`--offset 8 --boards 8` would also give boards 9 to 16 with their own vulnerability, since the harness numbers boards from their place in the set; that is cheaper, but it leaves two runs to put together.)
+2. **Focus**: the best players over all 64 boards, in priority order (see "Stage 2 (decided 23 December)"). This is for goal 4 and for the question of whether any model outplays the robots.
 
 If a stage costs too much, use fewer boards, or play one side of each board (`--sides ns`, half the sessions).
 
@@ -95,14 +95,6 @@ Boards 1 to 8, commit `0ffd0d7`, 32 players a run, the numbers in IMPs a deal ag
 - **Reliability**: Opus without advice had 33 starts (one restart of a player that stopped after 2 tool calls, before its move), 3 timed-out waits and 1 failed command; Opus with advice 34 starts (2 restarts, one of a stuck seat), 12 timed-out waits and no failed commands. No player opened a table file in the transcripts that were read.
 - **Cost**: the 5-hour allowance limits the pace, not the weekly one (stage 1 used 23 points of the weekly allowance, 35% to 58%, over seven runs). About 14 points of the 5-hour allowance for Haiku, 15 for Sonnet low, 34 for Sonnet high and 18 for Opus medium (36 for Opus with advice, which includes this session's own work while it waited). I started 32 players of a run at once and overlapped two runs at first, and that took the meter from 2% to 99%; one run at a time, with the meter read between runs, kept it under 75%. `tournament/results/usage.md` has the figures.
 
-### Sizing stage 2
-
-Eight deals give errors of 2 to 3 IMPs a deal; 16 deals give about 1.7 to 2.2, which will tell Sonnet from Opus only if they are 4 apart. With the advice out the money goes further:
-
-- **Claude**: Opus at medium effort and Sonnet at low effort, boards 1 to 16, `none` (64 sessions each, about 36 and 30 points of the 5-hour allowance, one run in each of two windows, about 12% of the week together). Haiku is only needed again as a floor, and Sonnet at high effort is not worth its cost.
-- **OpenAI**: stage 1 for the OpenAI configurations, boards 1 to 8, `none`, by Bridge desktop with `codex exec` (see the skill), after its pilot. Build from the commit that this branch's new runs share (see "Robots changed: PR 117"), not the stage 0 build `5d49563`.
-- Stop after stage 2 and write what it shows. If the Claude and OpenAI results fit together, put the best of each family in front of people (goal 4).
-
 ## Personas as entries (decided 23 December)
 
 The twelve personas of PR 121 (`robot/src/compare/people.rs`: robots with names, each counting their hand for a few points more or less than it is worth, and playing the cards a little loosely) enter the tournament as players, against the same standard robots as the AI models, on the same boards. They cost no tokens, and they give the models' scores a scale and an estimate of how much of a score is luck.
@@ -126,12 +118,6 @@ The twelve personas of PR 121 (`robot/src/compare/people.rs`: robots with names,
 - **The luck of loose card play alone** is a standard deviation of 3 to 4.7 IMPs for a deal played once: 1.1 to 1.6 IMPs a deal over 8 boards, 0.4 to 0.6 over 64. This is the least that a score over 8 boards can be off by luck, and it fits the standard errors of 1.7 to 3.2 that the models had.
 - **Against the personas' −0.70 to +0.92 on the same 8 boards**, the models are at −1.75 to −9.88. Haiku (both advice levels), Sonnet low with advice and Sonnet high are more than 2 standard errors below Stella; Sonnet low without advice and Opus (both) are not. So the screen separates Haiku and Sonnet high from the robots, and does not separate Opus or Sonnet low.
 
-### Stage 2, sized again
-
-- The 16 boards that the plan has would give errors of about 1.7 to 2.2, which tells the models from Stella only if they are 4 IMPs apart. The Claude runs show it does not tell Sonnet from Opus. To see a gap of 1.5 to 2 IMPs a deal, a model needs the 64 boards (error about 0.6 to 0.7 for the robots' luck alone, a little more for the model's).
-- 64 boards is 8 times a screen: 256 players a run, about 140 points of the 5-hour allowance for Opus at medium effort (two windows), and from this stage's figures about 25 points of the weekly one. So it can be done for one or two configurations, not all. Suggested: Opus at medium effort for 64 boards with `none`, and Sonnet at low effort only if the weekly allowance is left; the other configurations stay at 8 boards. The Claude promotion ends on Christmas, so Opus has to start first.
-- The OpenAI configurations have the same choice: the screen of 8 boards first (with `codex exec`, after the pilot), and 64 boards for the best of them.
-
 ## Robots changed: PR 117 (23 December)
 
 PR 117 (the judgement in place of the contract rules) is in `main`, and this branch has merged it (`e1d3a2e`). The robots now bid differently from the build of the finished runs (`0ffd0d7`, and `1cc9b41` for the personas): Stella at temperature 0 still scores exactly 0 on all 64 boards and the aggression test passes, but the robots' own result on the same board and side differs at 14 of 128 tables (7 of the 64 deals; boards 3 and 4 are among the first 8) from the committed persona runs' baselines.
@@ -139,4 +125,13 @@ PR 117 (the judgement in place of the contract rules) is in `main`, and this bra
 - **Every run that is compared must be built from one commit of `main`**, with the play model fetched. `tournament compare` says when the robots' own scores differ between runs ("the robots' own scores differ"); do not compare such runs.
 - **The finished model runs (stage 0 and 1, at `0ffd0d7`) are against the old robots**, as opponents and as the baseline, so they are not comparable with a run from this commit. Re-scoring them against a new baseline would not help, since their opponents' calls were the old robots'. They stay as the record of the first screen; the stage 1 figures above show the old robots' scale only.
 - **The persona runs cost no tokens**, so they are played again from this commit (`tournament persona RUN --persona NAME --boards 64`), and the model runs that the plan wants (stage 1 for the OpenAI configurations, the Claude stage 2) start from this commit as well. The Claude configurations whose 8-board screen is to stay a point of comparison have to be played again (about 14 to 34 points of the 5-hour allowance each, see `usage.md`), which David decides.
-- **The Claude models are the 5.6 ones** (changed 23 December): Haiku, Sonnet and Opus 5.6, at the efforts of the table above. The stage 0 and 1 figures are for 5.5, so with the new robots and the new models nothing from them carries over, and they are a record only. Name each run with the model's version in its label (such as `opus-5.6-medium`), and check which model the harness gives for an alias such as `opus` before the first player starts, since a run of the wrong version cannot be told from the right one afterwards.
+- **The Claude models are the 5.6 ones** (changed 23 December): Sonnet and Opus 5.6 (`claude-sonnet-5-6`, `claude-opus-5-6`), and Haiku 5.5, at the efforts of the table above. The stage 0 and 1 figures are for 5.5, so with the new robots and the new models nothing from them carries over, and they are a record only. Name each run with the model's version in its label (such as `opus-5.6-medium`), and give players the full model ID: on 23 December the subagent alias `opus` gave `claude-opus-5-5`, and a run of the wrong version cannot be told from the right one afterwards.
+
+## Stage 2 (decided 23 December)
+
+The question is whether any available model can outplay the robots, so high efforts come first.
+
+- **Each run is set up over all 64 boards** (`--boards 64`) and played in batches of 8, in board order, so the first batch is its screen and a later batch adds to the same run. `tournament score` counts the deals whose tables are all finished.
+- **Priority order (Claude):** Opus 5.6 at high effort, then at `xhigh`, then at `max`, each on boards 1 to 8. After that, the runs that look as if they could beat the robots go on over more of the 64 boards, the best first. Lower efforts and the cheaper models follow if the allowance is left.
+- **Pacing:** one run at a time, a few tables at a time, and read the usage meter between them. On 23 December the weekly Claude allowance stood at 71% (reset 28 December), so 64 boards at high effort do not fit before the reset.
+- Eight deals give errors of 2 to 3 IMPs a deal, so the first batch only shows whether a model is far from the robots. It takes 64 boards to see a gap of 1.5 to 2 IMPs.
