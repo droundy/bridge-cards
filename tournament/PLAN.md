@@ -2,6 +2,8 @@
 
 Results of the runs go into the same pull request as this plan, under `tournament/results/`.
 
+Who drives which family: a Codex session on the desktop starts the OpenAI players (Bridge desktop only prepared the build and the play model); the laptop session starts the Claude players as subagents.
+
 ## Goals
 
 1. Check that the bidding advice reads well and helps, and list what to improve.
@@ -56,3 +58,15 @@ After `tournament score RUN`, copy `report.md`, `results.jsonl`, `manifest.json`
 
 - The robots' judgement still counts every deal as not vulnerable (PR 114), so on vulnerable boards the robots are weaker than they will be; the baseline moves when they change, and the runs have to be scored again then.
 - Add any new problem with the advice to `ADVICE-BUGS.md` as the skill says.
+
+## Stage 0 findings (Claude, 22 December)
+
+Haiku and Sonnet at low effort, boards 1 and 2, `none` and `full` advice (`tournament/results/`). The scores are 2 boards each, so they say nothing: per deal against the robots, Haiku −1.0 (`none`) and −6.0 (`full`), Sonnet low −5.5 and −6.0.
+
+- **The harness works.** 33 player sessions (one restart), no timeouts or failed commands, nobody opened a table file. A table takes 2 to 5 minutes. Players run in the background as subagents of the laptop session; I gave each only "read the prompt file and follow it" (one Read call before the first move), since writing the 32 prompts into the calls would be costly and could be mistyped. The effect is the same for every run.
+- **Cost is small.** About 80k tokens and 30 tool calls for a player of a whole hand, 60k for a dummy or a passed-out side; 600–700k tokens for a 2-board run, whatever the model. Four runs took about 2 points of the weekly Claude Pro allowance and 16 of the 5-hour one (the 5-hour allowance limits the speed: about 4 points for each 2-board run). An 8-board run is about 4 times as much. Sonnet at low effort was no more expensive than Haiku.
+- **A player stopped early** (Sonnet, West, board 2 with `full`), saying "done" with one card left. `tournament status` showed it, and a restart from the same prompt finished the hand. Always check `status` after the players report, never take their "done" for it.
+- **What the players say about the advice is almost nothing**: 28 of 33 said only "done". The prompt asks for 3 lines only about errors. For goal 1 the `full` runs should ask for more, such as one line on whether the advice helped on each hand, and one on the advice that was wrong or hard to read. (A change to `tournament/prompt.md`; it must be the same for every run that is compared.)
+- **Output notes from players:** after the hand ends, `show` and `act` print all four hands and the seed, which several noted because the prompt says never to reveal them (it is fine once the hand is over; the prompt could say so); every `show` prints the whole auction and play history again; one found that card counts looked inconsistent in mid-trick, and one that dummy's 3♣ was played while dummy's clubs were listed as "98" (probably the played card leaving the list); one that a `Waiting for` line came in a confusing order.
+- **Tooling:** two runs of one label with different advice are both headed by the label in `tournament compare`, so give each run a label that includes the advice (such as `haiku-none`); `setup` records the commit of the directory that it is run from, not of the binary, so run it from a checkout at the commit of the binaries.
+- **The OpenAI side has not started.**
