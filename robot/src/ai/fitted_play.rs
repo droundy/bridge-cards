@@ -5877,7 +5877,7 @@ mod tests {
                             for (d, &deal) in deals.iter().enumerate() {
                                 let json = &pool_now[deal];
                                 let system: GameState<()> = serde_json::from_str(json).unwrap();
-                                let convention = system.system.table();
+                                let convention = system.table();
                                 // Who plays each seat (by its index: south,
                                 // west, north, east) in each play of the deal.
                                 let population = learners_now.len();
