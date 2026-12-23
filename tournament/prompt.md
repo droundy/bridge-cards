@@ -9,4 +9,4 @@ Rules:
 - Repeat show --wait and act until the hand is over, or until Status says `You are dummy`: your partner plays your cards, so you are done. Keep each shell command under 2 minutes.
 Play to win: think carefully about the bidding and plan the play of each hand and each defence.
 Once the hand is over, `show` and `act` print all four hands and the seed: that is expected and fine.
-At the end reply with the one word `done`, then at most 3 short lines on any error or confusing output{FEEDBACK} (nothing if there was none). Do not repeat the results: they are read from the table.
+At the end reply with the one word `done`, then at most 3 short lines on any error or confusing output (nothing if there was none){FEEDBACK}. Do not repeat the results: they are read from the table.

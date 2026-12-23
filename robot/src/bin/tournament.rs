@@ -342,8 +342,8 @@ fn prompt(seat: Seat, info: &TableInfo) -> String {
             "{FEEDBACK}",
             match advice {
                 "none" => "",
-                "hover" => ", and one line on whether what the calls would mean helped or misled you on this hand (say which call, if one did)",
-                _ => ", and one line on whether the advice helped, was neutral or misled you on this hand (say which call, if it misled)",
+                "hover" => ", then one line on whether what the calls would mean helped or misled you on this hand (say which call, if one did)",
+                _ => ", then one line on whether the advice helped, was neutral or misled you on this hand (say which call, if it misled)",
             },
         )
         .replace("{DUMMY}", &format!("{}'s", capitalised(friend)))
