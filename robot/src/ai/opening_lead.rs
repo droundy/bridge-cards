@@ -552,7 +552,8 @@ mod tests {
     fn a_synthetic_contract_sets_the_trump_but_shows_no_cards() {
         use Bid::{Pass, Suit};
         use bridge_deck::Suit::{Hearts, Spades};
-        let mut game = GameState::<()>::new();
+        // On board 1, where nobody is vulnerable.
+        let mut game = GameState::<()>::on_board(1);
         game.dealer = Seat::South;
         game.bids = vec![Suit(1, Hearts), Pass, Suit(4, Spades), Pass, Pass, Pass];
         game.lead = Some(Seat::East);

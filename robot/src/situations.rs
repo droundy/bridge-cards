@@ -7,7 +7,7 @@
 //! same seed, on every platform, so that what is measured is the robot and not
 //! the deals.
 
-use crate::{Action, BiddingSystem, BridgeAi, GameState, Seat, Seated};
+use crate::{dealer_of_board, Action, BiddingSystem, BridgeAi, GameState, Seated};
 use bridge_deck::{Card, Cards};
 use rand::rngs::StdRng;
 use rand::Rng;
@@ -55,7 +55,10 @@ impl Generator {
         game.redeal();
         game.hands = hands;
         game.original_hands = hands;
-        game.dealer = Seat::from(rng.gen_range(0..4usize));
+        // The board, and so the dealer and who is vulnerable, which the
+        // robot bids by, comes from the seed too.
+        game.board = rng.gen_range(1..=16);
+        game.dealer = dealer_of_board(game.board);
         while let Some(seat) = game.bidder() {
             let Action::Bid(bidder, bid) = ai.play(game) else {
                 return None;

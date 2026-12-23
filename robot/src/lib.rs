@@ -1276,6 +1276,8 @@ fn declarer_tricks(
     defenders_remember: bool,
 ) -> Option<usize> {
     game.redeal();
+    // On board 1, where nobody is vulnerable, whatever board came before.
+    game.board = 1;
     game.dealer = Seat::South;
     game.hands = hands;
     game.original_hands = hands;

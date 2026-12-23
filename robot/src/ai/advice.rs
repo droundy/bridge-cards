@@ -184,14 +184,6 @@ impl Convention {
         // The bid the robot would make, so that the advice never disagrees
         // with it.
         let robot = self.choose(history, &hand).map(|(bid, _)| bid);
-        // Who is vulnerable is said only where it changes the robot's call.
-        let vulnerable = self.vulnerable();
-        if vulnerable != crate::Vulnerable::default() {
-            let without = self.nobody_vulnerable().choose(history, &hand).map_or(Bid::Pass, |(bid, _)| bid);
-            if without != robot.unwrap_or(Bid::Pass) {
-                situation.extend(vulnerability_text(vulnerable.ours(n), vulnerable.theirs(n), without));
-            }
-        }
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let candidates: Vec<Candidate> = legal_bids(history)
@@ -229,6 +221,19 @@ impl Convention {
                     chosen = Some(best);
                     not_by_the_robot = true;
                 }
+            }
+        }
+
+        // Who is vulnerable is said only where it changes the robot's call.
+        let vulnerable = self.vulnerable();
+        if vulnerable != crate::Vulnerable::default() {
+            let without = self.nobody_vulnerable().choose(history, &hand).map_or(Bid::Pass, |(bid, _)| bid);
+            let robot = robot.unwrap_or(Bid::Pass);
+            if without != robot {
+                // Where the suggestion is not the robot's call, the robot's
+                // call is named too.
+                let robots = not_by_the_robot.then_some(robot);
+                situation.extend(vulnerability_text(vulnerable.ours(n), vulnerable.theirs(n), robots, without));
             }
         }
 
@@ -1141,19 +1146,25 @@ fn passing_out(history: &[Bid]) -> Option<Text> {
 
 /// Who is vulnerable, by whether our side is and whether theirs is, where it
 /// changes the robot's call: `without` is the call it would make with nobody
-/// vulnerable.
-fn vulnerability_text(us: bool, them: bool, without: Bid) -> Option<Text> {
+/// vulnerable, and `robots` its call here, where the suggestion is not.
+fn vulnerability_text(us: bool, them: bool, robots: Option<Bid>, without: Bid) -> Option<Text> {
     let who = match (us, them) {
         (false, false) => return None,
         (true, false) => "You are vulnerable and they are not",
         (false, true) => "They are vulnerable and you are not",
         (true, true) => "Both sides are vulnerable",
     };
-    let call = match without {
+    // A call as the verb that makes it.
+    let make = |call: Bid| match call {
         Bid::Pass => Text::from("pass"),
+        Bid::Double => Text::from("double"),
+        Bid::Redouble => Text::from("redouble"),
         bid => Text::from("bid") + bid,
     };
-    Some(Text::from(who) + ": with nobody vulnerable, the robot would" + call + "instead.")
+    Some(match robots {
+        None => Text::from(who) + ": with nobody vulnerable, the robot would" + make(without) + "instead.",
+        Some(robot) => Text::from(who) + ": the robot would" + make(robot) + "here, where with nobody vulnerable it would" + make(without) + ".",
+    })
 }
 
 /// A chance, as a whole percentage.
@@ -2123,6 +2134,19 @@ fn advice_names_the_vulnerability_where_it_changes_the_call() {
     assert!(!unfavourable.contains("vulnerable"), "{unfavourable}");
     let nobody = advice(Vulnerable::default());
     assert!(!nobody.contains("vulnerable"), "{nobody}");
+}
+
+#[test]
+fn the_vulnerability_line_words_each_call() {
+    use crate::Bid::*;
+    let text = |robots, without| vulnerability_text(false, true, robots, without).map(|t| format_as!(UTF8, t).into_string());
+    assert_eq!(text(None, Double).as_deref(), Some("They are vulnerable and you are not: with nobody vulnerable, the robot would double instead."));
+    // Where the suggestion is not the robot's call, the robot's is named.
+    assert_eq!(
+        text(Some(Pass), Suit(4, bridge_deck::Suit::Hearts)).as_deref(),
+        Some("They are vulnerable and you are not: the robot would pass here, where with nobody vulnerable it would bid 4♥.")
+    );
+    assert!(vulnerability_text(false, false, None, Pass).is_none());
 }
 
 #[test]

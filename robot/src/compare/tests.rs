@@ -4,12 +4,12 @@ use crate::datagen::deal;
 /// The deal of `seed`, bid by `bids` and played to the end with the lowest
 /// legal card each time.
 fn finished(seed: u64, bids: &[Bid]) -> GameState<()> {
-    let (hands, dealer) = deal(seed);
+    // The board of the deal, whose dealer is the deal's.
+    let (hands, _) = deal(seed);
     let mut game = GameState {
-        dealer,
         hands,
         original_hands: hands,
-        ..GameState::new()
+        ..GameState::on_board(crate::datagen::board_of_deal(seed))
     };
     game = deal_of(&game, game.system, bids);
     while !game.hand_done {

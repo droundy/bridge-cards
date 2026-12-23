@@ -1015,7 +1015,8 @@ mod tests {
     /// West opens 1NT with 15 points in SAYC, and everyone else passes, with
     /// North on lead.  The hands that North cannot see are South's and West's.
     fn one_notrump_by_west() -> GameState<()> {
-        let mut game = GameState::<()>::new();
+        // On board 1, where nobody is vulnerable.
+        let mut game = GameState::<()>::on_board(1);
         game.set_system(BiddingSystem::Sayc);
         let mut hands: Seated<Cards> = [
             Cards::from_str("S T98 H T98 D T98 C T987").unwrap(),
