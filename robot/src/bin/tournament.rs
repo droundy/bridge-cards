@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! tournament setup  RUN --label LABEL [--boards N] [--offset N] [--sides ns,ew]
-//!                       [--system SYSTEM] [--advice full|short|none] [--binary PATH]
+//!                       [--system SYSTEM] [--advice full|html|short|hover|none] [--binary PATH]
 //!                       [--boards-file FILE] [--harness NAME] [--force]
 //! tournament status RUN
 //! tournament score  RUN
@@ -317,8 +317,10 @@ fn prompt(seat: Seat, info: &TableInfo) -> String {
         .replace(
             "{ADVICE}",
             match advice {
-                "full" => " then advice as HTML (the robot's suggestion; just a hint),",
+                "full" => " then advice (the robot's suggestion, with a table of the other bids; just a hint),",
+                "html" => " then advice as HTML (the robot's suggestion; just a hint),",
                 "short" => " then a line of advice (the robot's suggestion; just a hint),",
+                "hover" => " then what each legal call would mean,",
                 _ => "",
             },
         )

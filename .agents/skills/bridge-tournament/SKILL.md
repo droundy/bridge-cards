@@ -20,10 +20,10 @@ Keep runs outside the repository, in `~/bridge-tournaments/`, one directory for 
 ## 2. Set up
 
 ```sh
-target/release/tournament setup ~/bridge-tournaments/20261221-haiku-high --label haiku-high --harness claude-code --boards 16 [--advice full|short|none] [--system sayc|sheets|two-over-one]
+target/release/tournament setup ~/bridge-tournaments/20261221-haiku-high --label haiku-high --harness claude-code --boards 16 [--advice full|html|short|hover|none] [--system sayc|sheets|two-over-one]
 ```
 
-A tournament has a pair of players of one model and setting play against the robots, not against other players, since players cost tokens. On each board the pair plays both sides, North-South at one table and East-West at another (`--sides ns` or `ew` for one), so each board needs four players. `--label` names the players (a model and its settings) and `--harness` the tool that runs them (`claude-code` or `codex`); both are kept in the table files and the results. `--advice` is an experimental setting: `none` measures the player and not the advice. To compare two labels, give both the same boards (`--offset N` takes later ones) and the same advice. It writes `RUN/prompts/bNNN-side-seat.txt`, one for each player.
+A tournament has a pair of players of one model and setting play against the robots, not against other players, since players cost tokens. On each board the pair plays both sides, North-South at one table and East-West at another (`--sides ns` or `ew` for one), so each board needs four players. `--label` names the players (a model and its settings) and `--harness` the tool that runs them (`claude-code` or `codex`); both are kept in the table files and the results. `--advice` is an experimental setting: `none` measures the player and not the advice (the bare auction), `hover` adds only what each call made and each legal call means (the page's tooltips), `short` a line of advice and the suggested call, `full` (the default) all the advice as plain text, and `html` the page's HTML snippet. To compare two labels, give both the same boards (`--offset N` takes later ones) and the same advice. It writes `RUN/prompts/bNNN-side-seat.txt`, one for each player.
 
 ## 3. Run the players
 
