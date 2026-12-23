@@ -689,6 +689,9 @@ impl Candidate {
             }
             (None, _) if self.fits() => lead + "fits.",
             (_, Some(judged)) => lead + judged.clone() + ".",
+            // The hand misses no bound, yet the robot would not make the bid,
+            // as with a call that only the judgement weighs and it does not.
+            _ if self.misses.is_empty() => (lead + "not a bid the system makes with this hand.").capitalized(),
             _ => lead + "needs" + self.misses.clone() + ".",
         };
         Line {
@@ -2258,4 +2261,27 @@ fn advice_says_when_a_hand_does_not_fit_what_it_has_shown() {
     assert!(text.contains("Suggested: 4♥."), "{text}");
     assert!(!text.contains("does not fit"), "{text}");
     assert!(!text.contains("The robot would not bid it"), "{text}");
+}
+
+#[test]
+fn advice_does_not_splinter_with_three_spades() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::Diamonds;
+    // Three spades and no singleton: 3♠ is no splinter, and the system raises.
+    check(
+        &[Pass, Pass, Suit(1, Diamonds), Pass],
+        "S 964 H Q93 D KQJ5 C K86",
+        expect![[r#"
+            Partner opened 1♦, showing at most 4 spades, at most 4 hearts, 3+ diamonds and 13–21 long high card points.
+            Your hand: 11 HCP, 11 LHCP and 11 SHCP in diamonds, with 3♠ 3♥ 4♦ 3♣.
+            Together you have 24–32 high card points.
+            You should bid, since a pass would show at most 5 high card points (you have 11).
+            Suggested: 3♦ Limit raise (4+ card support). It shows 4+ diamonds and 10–12 suit high card points in diamonds.
+            ♥ 1♥ Response (4+ hearts): needs 4+ hearts (you have 3).
+            ♦ 2♦ Single raise (4+ card support): needs 6–9 suit high card points in diamonds (you have 11).
+            NT 3NT game: needs 25+ high card points between you; that works if partner has 14+ high card points (they have shown 13–21). After 3♦, partner knows you have 10+ high card points, so they can bid it with 15+ high card points.
+            NT 1NT Response (No fit and no suit to bid): needs 6–10 high card points (you have 11).
+            NT 2NT Response (Balanced, no 4 card major): needs 13–15 high card points (you have 11).
+            Other 2♣ Two-level response: also fits, but the system prefers 3♦."#]],
+    );
 }

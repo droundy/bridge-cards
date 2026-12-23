@@ -6,7 +6,7 @@
 <tr class="pick[% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
     <th>[% row.who.label() %]</th>
     [% if let Some(contract) = row.contract() { %]
-    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %]</td>
+    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %][% if contract.vulnerable { %] <span class="vulnerable">vulnerable</span>[% } %]</td>
     <td>[% contract.tricks %]</td>
     [% } else { %]
     <td>Passed out</td>

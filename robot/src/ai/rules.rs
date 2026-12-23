@@ -320,7 +320,7 @@ impl Reason {
                     + Text::from(format!("{lo}–{hi}"))
                     + "they promised, and there is no room to invite."
             }
-            Rule::Forced => Text::from("which you have, since you have forced to game."),
+            Rule::Forced => Text::from("which you have, since your side has forced to game."),
         };
         let mut text = needs + opposite;
         if self.shows_nothing() {

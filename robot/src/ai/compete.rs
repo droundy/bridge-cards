@@ -80,6 +80,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// against opponents who double what goes two down.
 pub(crate) const CAUTION: f64 = 3.0;
 
+/// Whether the judgement scores its contracts as vulnerable.  It does not:
+/// it counts every deal as played with nobody vulnerable, whatever the
+/// board, until it weighs vulnerability, so that its decisions are no worse
+/// than before while the table's scores are right.
+const VULNERABLE: bool = false;
+
 /// The judgement weighs a slam only when it expects it to make at least this
 /// often.  A slam takes more than half the time to be worth bidding over its
 /// game, so this changes none of those choices; it keeps slams from being bid
@@ -1322,7 +1328,7 @@ impl Situation {
         match (self.ours, times) {
             (false, _) => passed_outcomes(standing, times, at_least),
             (true, 1) => competing_outcomes(standing, doubling, at_least),
-            (true, _) => outcomes(at_least, |tricks| score_times(level, strain, times, tricks)),
+            (true, _) => outcomes(at_least, |tricks| score_times(VULNERABLE, level, strain, times, tricks)),
         }
     }
 
@@ -2193,7 +2199,7 @@ fn outcomes(at_least: &[f64], score: impl Fn(usize) -> i32) -> Outcomes {
 /// redoubled.
 fn passed_outcomes(contract: Bid, times: i32, at_least: &[f64]) -> Outcomes {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
-    outcomes(at_least, |tricks| -score_times(level, strain, times, tricks.min(level + 6)))
+    outcomes(at_least, |tricks| -score_times(VULNERABLE, level, strain, times, tricks.min(level + 6)))
 }
 
 /// Our side's scores of our `contract`, with their chances, from the
@@ -2204,7 +2210,7 @@ fn passed_outcomes(contract: Bid, times: i32, at_least: &[f64]) -> Outcomes {
 fn competing_outcomes(contract: Bid, doubling: bool, at_least: &[f64]) -> Outcomes {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
     let doubled = doubling && level + 6 >= game_tricks(strain);
-    outcomes(at_least, |tricks| score(level, strain, doubled && tricks < level + 6, tricks))
+    outcomes(at_least, |tricks| score(VULNERABLE, level, strain, doubled && tricks < level + 6, tricks))
 }
 
 /// The chance that `contract` makes, of `outcomes`.
