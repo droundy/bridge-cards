@@ -1,0 +1,17 @@
+{
+  "label": "sonnet-low",
+  "system": "sayc",
+  "advice": "none",
+  "format": 2,
+  "sides": [
+    "ns",
+    "ew"
+  ],
+  "binary": "/home/droundy/src/bridge-cards/target/claude-tournament-run/release/text-game",
+  "commit": "5d49563",
+  "harness": "claude-code",
+  "boards": [
+    285321507,
+    4047254039
+  ]
+}

@@ -197,6 +197,7 @@ impl<'a> DisplayAs<HTML> for ReplayHand<'a> {}
 impl<'a> DisplayAs<HTML> for Panel<'a> {}
 
 mod people;
+pub use people::Persona;
 
 #[cfg(test)]
 mod tests;

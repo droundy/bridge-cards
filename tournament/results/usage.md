@@ -1,0 +1,49 @@
+# Cost of the runs
+
+One line for each run: label, boards, advice, sessions, tokens and tool calls (from the Agent tool's report of each subagent: its context, so cached reads are counted), and the laptop's Claude Pro meters (5-hour / weekly) around the group of runs. Players are subagents started by the laptop session; commit 5d49563.
+
+| run | boards | advice | sessions | subagent tokens | tool calls | notes |
+|---|---|---|---|---|---|---|
+| 20261222-haiku-none | 2 | none | 8 | 724k | 238 | |
+| 20261222-haiku-full | 2 | full | 8 | 696k | 204 | |
+| 20261222-sonnet-low-none | 2 | none | 8 | 590k | 141 | Sonnet, low effort |
+| 20261222-sonnet-low-full | 2 | full | 9 | 664k | 142 | one West player stopped one card early and was restarted |
+
+A session is 60k tokens at the least (a player who is dummy or whose side passes out: 4 to 9 tool calls) and 125k at the most, 80k on average for a player who plays a hand, 30 or so tool calls. Almost all of it is the instructions and tools that the subagent starts with, and the history that it reads again with every call.
+
+The four runs together moved the laptop's Claude Pro meters from 39% to 55% of the 5-hour allowance and from 32% to 34% of the weekly one (the rest of that session's own work is in the same figures, and they are whole percents). So the 5-hour allowance, not the weekly one, limits how fast runs can go: about one 2-board run for each 4 points of it.
+
+## Stage 1 (8 boards each, 32 players a run, commit 0ffd0d7)
+
+Meters are the laptop's Claude Pro 5-hour / weekly percentages, read between runs (whole percents, and they include this session's own work).
+
+| run | advice | meters before → after | notes |
+|---|---|---|---|
+| 20261222-screen-haiku-none | none | 2% / 35% → 16% / 37% | Haiku |
+| 20261222-screen-haiku-full | full | 16% / 37% → about 34% / 40% | overlapped with the start of Sonnet low |
+| 20261222-screen-sonnet-low-none, -full | none, full | → 65% / 44% | the two runs together, with Haiku `full` finishing |
+| 20261222-screen-sonnet-high-none | none | 65% / 44% → 99% / 48% | one run at high effort took about 34 points of the 5-hour allowance |
+
+The weekly allowance is not the limit: stage 1 so far is 13 points of it. The 5-hour allowance is, and Sonnet at high effort costs about twice what Sonnet at low effort does. Sonnet (high) with advice and both Opus runs wait for the reset at 07:50Z on 2026-12-23.
+
+| 20261222-screen-opus-medium-none | none | 2% / 49% → 38% / 53% | Opus at medium effort; 1 restart |
+| 20261222-screen-opus-medium-full | full | 38% / 53% → 74% / 58% | 2 restarts (a player that stopped before moving, and a stuck one) |
+
+Opus at medium effort cost about the same 5-hour allowance as Sonnet at high effort (about 18 to 36 points a run; the second figure includes this session's own work while it waited). Sonnet (high) with advice was not run: it would not fit in the 5-hour window that is left.
+
+## Stage 0 (Terra medium, commit 5d49563)
+
+**These two runs cannot be compared with any others.** Their binaries were built without the play model (`"play_model": false` in `results.jsonl`), so Terra's opponents and the baseline were robots that play the cards by searching. They say only that the prompt and the harness work. Terra's pilot has to be played again.
+
+| run | boards | advice | sessions | subagent tokens | tool calls | notes |
+|---|---|---|---|---|---|---|
+| 20261222-terra-medium-none | 2 | none | 8 | unavailable | unavailable | Plus allowance not exposed by harness |
+| 20261222-terra-medium-full | 2 | full | 8 | unavailable | unavailable | Plus allowance not exposed by harness |
+
+## Stage 2 (Claude, 64-board runs in batches of 8, commit 1be5611)
+
+Opus 5.6 players are subagents of an Opus 5.6 session, 8 at a time (2 boards). Meters are the Claude Pro 5-hour / weekly percentages around the batch, and include the orchestrating session's own work.
+
+| run | boards | advice | sessions | subagent tokens | tool calls | meters before → after | notes |
+|---|---|---|---|---|---|---|---|
+| 20261223-opus-5.6-high | 1–8 | none | 32 | 2,395k | 538 | 6% / 72% → 44% / 77% | no restarts or timeouts, 1 failed command (a wrong `--after`) |

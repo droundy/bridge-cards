@@ -1,0 +1,17 @@
+{
+  "label": "terra-medium",
+  "system": "sayc",
+  "advice": "full",
+  "format": 2,
+  "sides": [
+    "ns",
+    "ew"
+  ],
+  "binary": "/home/droundy/src/bridge-cards/target/release/text-game",
+  "commit": "5d49563",
+  "harness": "codex",
+  "boards": [
+    285321507,
+    4047254039
+  ]
+}

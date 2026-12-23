@@ -63,11 +63,13 @@ impl BiddingSystem {
 
 /// The robot: it bids by its convention, and plays the cards by the play
 /// model that self-play learned ([`fitted_play::ModelPlay`]), which chooses
-/// without searching.
+/// without searching.  The personas ([`crate::Persona`]) are robots that bid
+/// and play a little otherwise.
 #[derive(Debug)]
 pub struct BridgeAi {
     bidder: ConventionalBid,
-    player: fitted_play::ModelPlay,
+    /// At temperature 0 the play model's own player.
+    player: fitted_play::LoosePlay,
 }
 
 impl Default for BridgeAi {
@@ -82,9 +84,13 @@ impl BridgeAi {
     }
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
-        let bidder = ConventionalBid(system.convention());
-        let player = fitted_play::ModelPlay;
-        BridgeAi { bidder, player }
+        Self::loose(system.convention(), 0.0, 0)
+    }
+    /// A robot that bids by `convention` and plays the cards at
+    /// `temperature`, by the luck of `seed`: the same seed plays the same way.
+    pub(crate) fn loose(convention: Arc<Convention>, temperature: f64, seed: u64) -> Self {
+        let rng = rand::SeedableRng::seed_from_u64(seed);
+        BridgeAi { bidder: ConventionalBid(convention), player: fitted_play::LoosePlay { temperature, rng } }
     }
     /// Decide which play to make.
     pub fn play<C>(&mut self, game: &GameState<C>) -> Action {
