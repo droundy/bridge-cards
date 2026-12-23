@@ -338,6 +338,14 @@ fn prompt(seat: Seat, info: &TableInfo) -> String {
                 _ => "",
             },
         )
+        .replace(
+            "{FEEDBACK}",
+            match advice {
+                "none" => "",
+                "hover" => ", and one line on whether what the calls would mean helped or misled you on this hand (say which call, if one did)",
+                _ => ", and one line on whether the advice helped, was neutral or misled you on this hand (say which call, if it misled)",
+            },
+        )
         .replace("{DUMMY}", &format!("{}'s", capitalised(friend)))
         .replace("{BIN}", binary)
         .replace("{TOURNAMENT}", tournament)
