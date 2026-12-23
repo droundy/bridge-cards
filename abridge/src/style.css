@@ -357,12 +357,6 @@ button:disabled {
     font-weight: bold;
 }
 
-/* A declarer who was vulnerable, in the table of results. */
-.results .vulnerable {
-    color: #ff6b6b;
-    font-size: small;
-}
-
 .advice th {
     vertical-align: top;
     padding-right: 0.5em;
@@ -941,11 +935,29 @@ body:has(#video-bar button) {
 
 .results th,
 .results td {
-    padding: 0.2em 0.6em;
+    padding: 0.2em 0.35em;
 }
 
 .results th {
     font-weight: normal;
+}
+
+.results td {
+    white-space: nowrap;
+}
+
+.results .who {
+    text-align: left;
+}
+
+.results .number {
+    text-align: right;
+}
+
+.results .mine,
+.results .mine th,
+.standing {
+    font-weight: bold;
 }
 
 .results tr.pick {
