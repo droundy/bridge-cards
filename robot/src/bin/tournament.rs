@@ -10,6 +10,7 @@
 //! tournament event  RUN --board BNNN --side ns|ew --seat SEAT --kind start|timeout|command-error [--detail TEXT]
 //! tournament compare RUN RUN... [--out FILE]
 //! tournament list   [ROOT]
+//! tournament persona RUN --persona NAME [--replays N] [--temperature T] [setup's flags]
 //! ```
 //!
 //! A tournament has each player pair (two players of one model and setting)
@@ -41,6 +42,13 @@
 //! `RUN/results.jsonl` and `RUN/report.md`, which it also prints, always in
 //! the same form.  The robots with the play model are deterministic, so one
 //! baseline serves every tournament on the board set.
+//!
+//! **`persona`** sets up a run, plays it and scores it with one of the robots
+//! with names (`robot::Persona`) as both players of the pair, each bidding
+//! the run's system and playing the cards a little loosely.  It plays every
+//! table `--replays` times (8 by default) with other luck in the cards, and a
+//! table's IMPs are the average of its replays; the report also says how much
+//! the replays differ.
 //!
 //! **`compare`** puts scored runs on the same boards side by side, with the
 //! difference of each pair of players on the tables that they all finished,
@@ -79,6 +87,19 @@ struct Manifest {
     harness: Option<String>,
     /// The seed of each board, from the first.
     boards: Vec<u64>,
+    /// The robot that played the pair's seats, if a persona did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    persona: Option<PersonaRun>,
+}
+
+/// How a persona played a run.
+#[derive(Serialize, Deserialize)]
+struct PersonaRun {
+    name: String,
+    /// How many times each table was played.
+    replays: usize,
+    /// How loosely it played the cards (`robot::Persona::TEMPERATURE`).
+    temperature: f64,
 }
 
 /// The `format` that `setup` writes.
@@ -88,6 +109,11 @@ impl Manifest {
     /// The advice that the players saw, as `--advice` names it today.
     fn advice_shown(&self) -> &str {
         if self.format < 2 && self.advice == "full" { "html" } else { &self.advice }
+    }
+
+    /// How many times each table was played: once by people.
+    fn replays(&self) -> usize {
+        self.persona.as_ref().map_or(1, |persona| persona.replays)
     }
 }
 
@@ -154,6 +180,9 @@ struct Options {
     seat: Option<String>,
     kind: Option<String>,
     detail: Option<String>,
+    persona: Option<String>,
+    replays: Option<usize>,
+    temperature: Option<f64>,
     force: bool,
 }
 
@@ -180,6 +209,12 @@ impl Options {
                 "--seat" => options.seat = Some(value()),
                 "--kind" => options.kind = Some(value()),
                 "--detail" => options.detail = Some(value()),
+                "--persona" => options.persona = Some(value()),
+                "--replays" => options.replays = Some(number(value()).max(1)),
+                "--temperature" => {
+                    let text = value();
+                    options.temperature = Some(text.parse().unwrap_or_else(|_| die(format!("{arg} is a number, not {text}"))));
+                }
                 "--force" => options.force = true,
                 flag if flag.starts_with("--") => die(format!("unknown flag {flag}")),
                 _ => options.words.push(arg),
@@ -199,9 +234,11 @@ fn board_name(index: usize) -> String {
     format!("b{index:03}")
 }
 
-/// The file of the table of board number `index` played by `side`.
-fn table_file(index: usize, side: &str) -> String {
-    format!("{}-{side}.json", board_name(index))
+/// The file of the table of board number `index` played by `side`, the
+/// first time or, as personas do, the `replay`th from 1.
+fn table_file(index: usize, side: &str, replay: usize) -> String {
+    let again = if replay > 1 { format!("-r{replay}") } else { String::new() };
+    format!("{}-{side}{again}.json", board_name(index))
 }
 
 /// A flag's value, which the command needs.
@@ -220,7 +257,28 @@ fn try_read_manifest(dir: &Path) -> Result<Manifest, String> {
     serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// `tournament persona`: a run that a persona plays, set up and scored.
+fn persona(options: &Options) {
+    let wanted = need(&options.persona, "--persona");
+    let name = robot::Persona::named(wanted)
+        .unwrap_or_else(|| die(format!("no persona {wanted}: {}", robot::Persona::all().iter().map(|p| p.name()).collect::<Vec<_>>().join(", "))))
+        .name()
+        .to_lowercase();
+    let label = options.label.clone().unwrap_or_else(|| format!("persona-{name}"));
+    let played = PersonaRun { name, replays: options.replays.unwrap_or(8), temperature: options.temperature.unwrap_or(robot::Persona::TEMPERATURE) };
+    make(options, label, "none".to_string(), Some(options.harness.clone().unwrap_or_else(|| "robot".to_string())), Some(played));
+    score(options);
+}
+
 fn setup(options: &Options) {
+    let label = need(&options.label, "--label, who the players are (such as haiku-high)").to_string();
+    let advice = options.advice.clone().unwrap_or_else(|| "full".to_string());
+    make(options, label, advice, options.harness.clone(), None);
+}
+
+/// Makes the tables of a run, which a persona plays to their ends if there is
+/// one, and otherwise the prompts of those who are to play them.
+fn make(options: &Options, label: String, advice: String, harness: Option<String>, persona: Option<PersonaRun>) {
     let dir = options.run_dir();
     if dir.join("manifest.json").exists() && !options.force {
         die(format!("{} has a tournament already (--force replaces it)", dir.display()));
@@ -229,8 +287,6 @@ fn setup(options: &Options) {
     for side in &sides {
         side_seats(side);
     }
-    let label = need(&options.label, "--label, who the players are (such as haiku-high)").to_string();
-    let advice = options.advice.clone().unwrap_or_else(|| "full".to_string());
     let system = options.system.clone().unwrap_or_else(|| "sayc".to_string());
     let binary = options.binary.clone().map(PathBuf::from).unwrap_or_else(|| {
         std::env::current_exe().unwrap().with_file_name("text-game")
@@ -275,11 +331,14 @@ fn setup(options: &Options) {
         // and a run that starts later in the set agrees with a longer one.
         let number = (offset + i + 1).to_string();
         made.push(["new", &baseline, "--seed", &seed.to_string(), "--board", &number, "--system", &system, "--humans", "none", "--force"].map(String::from).to_vec());
-        for side in &sides {
-            let table = dir.join("tables").join(table_file(i + 1, side)).display().to_string();
+        for (side, replay) in sides.iter().flat_map(|side| (1..=persona.as_ref().map_or(1, |p| p.replays)).map(move |replay| (side, replay))) {
+            let table = dir.join("tables").join(table_file(i + 1, side, replay)).display().to_string();
             let mut args = ["new", &table, "--seed", &seed.to_string(), "--board", &number, "--system", &system, "--humans", side, "--advice", &advice].map(String::from).to_vec();
             for seat in side_seats(side) {
                 args.extend(["--player".to_string(), format!("{}={label}", seat.long_name())]);
+            }
+            if let Some(PersonaRun { name, temperature, .. }) = &persona {
+                args.extend(["--persona", name, "--replay", &replay.to_string(), "--temperature", &temperature.to_string()].map(String::from));
             }
             args.push("--force".to_string());
             made.push(args);
@@ -290,10 +349,10 @@ fn setup(options: &Options) {
             die(format!("text-game new failed: {out}"));
         }
     }
-    for i in 1..=seeds.len() {
+    for i in (1..=seeds.len()).filter(|_| persona.is_none()) {
         let name = board_name(i);
         for side in &sides {
-            let table = dir.join("tables").join(table_file(i, side)).display().to_string();
+            let table = dir.join("tables").join(table_file(i, side, 1)).display().to_string();
             let info = TableInfo { side, board: &name, run: &dir, tournament: &tournament, binary: &binary, table: &table, advice: &advice };
             for seat in side_seats(side) {
                 let file = dir.join("prompts").join(format!("{name}-{side}-{}.txt", seat.long_name()));
@@ -302,15 +361,13 @@ fn setup(options: &Options) {
         }
     }
     let commit = Command::new("git").args(["rev-parse", "--short", "HEAD"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let manifest = Manifest { label, system, advice, format: FORMAT, sides, binary, commit, harness: options.harness.clone(), boards: seeds };
+    let manifest = Manifest { label, system, advice, format: FORMAT, sides, binary, commit, harness, boards: seeds, persona };
     std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap_or_else(|e| die(e));
-    println!(
-        "{} boards, {} tables and {} prompts in {}",
-        manifest.boards.len(),
-        manifest.boards.len() * manifest.sides.len(),
-        manifest.boards.len() * manifest.sides.len() * 2,
-        dir.display()
-    );
+    let tables = manifest.boards.len() * manifest.sides.len();
+    match &manifest.persona {
+        Some(persona) => println!("{} boards, {tables} tables played {} times by {} in {}", manifest.boards.len(), persona.replays, persona.name, dir.display()),
+        None => println!("{} boards, {tables} tables and {} prompts in {}", manifest.boards.len(), tables * 2, dir.display()),
+    }
 }
 
 /// What a prompt says about the table it is for.
@@ -369,7 +426,7 @@ fn status(options: &Options) {
     let dir = options.run_dir();
     let manifest = read_manifest(&dir);
     let tables = tables(&manifest);
-    let results = in_parallel(&tables, |(board, side)| result(&manifest.binary, &dir.join("tables").join(table_file(*board, side))));
+    let results = in_parallel(&tables, |(board, side)| result(&manifest.binary, &dir.join("tables").join(table_file(*board, side, 1))));
     let mut waiting = Vec::new();
     for ((board, side), result) in tables.iter().zip(results) {
         let name = board_name(*board);
@@ -421,7 +478,8 @@ fn seen(result: &Value, north_south: bool) -> Seen {
 struct Scored {
     board: usize,
     side: String,
-    table: Value,
+    /// The table each time that it was played.
+    tables: Vec<Value>,
     baseline: Value,
 }
 
@@ -478,16 +536,16 @@ fn score(options: &Options) {
     // share, read in parallel.
     let files: Vec<PathBuf> = tables
         .iter()
-        .map(|(board, side)| dir.join("tables").join(table_file(*board, side)))
+        .flat_map(|(board, side)| (1..=manifest.replays()).map(|replay| dir.join("tables").join(table_file(*board, side, replay))))
         .chain((1..=manifest.boards.len()).map(|board| dir.join("baseline").join(format!("{}.json", board_name(board)))))
         .collect();
     let mut results: Vec<Option<Value>> = in_parallel(&files, |file| result(&manifest.binary, file).filter(|r| r["over"] == true));
-    let baselines = results.split_off(tables.len());
+    let baselines = results.split_off(tables.len() * manifest.replays());
     let found: Vec<Scored> = tables
         .iter()
-        .zip(results)
-        .filter_map(|((board, side), table)| {
-            Some(Scored { board: *board, side: side.clone(), table: table?, baseline: baselines[board - 1].clone()? })
+        .zip(results.chunks(manifest.replays()))
+        .filter_map(|((board, side), played)| {
+            Some(Scored { board: *board, side: side.clone(), tables: played.iter().cloned().collect::<Option<_>>()?, baseline: baselines[board - 1].clone()? })
         })
         .collect();
     if found.is_empty() {
@@ -495,7 +553,9 @@ fn score(options: &Options) {
     }
     let mut lines = String::new();
     let mut by_board = std::collections::BTreeMap::<usize, (f64, usize)>::new();
-    let mut by_side = [(0, 0), (0, 0)];
+    let mut by_side = [(0.0, 0), (0.0, 0)];
+    // Each deal's IMPs in each replay, summed over the sides as `by_board` is.
+    let mut by_replay = std::collections::BTreeMap::<usize, Vec<f64>>::new();
     let mut report = format!("# {}\n\n", manifest.label);
     report += &format!(
         "{} of {} tables finished. System {}, advice {}{}{}.\n\n",
@@ -509,20 +569,28 @@ fn score(options: &Options) {
     report += "| board | side | players | robots | IMPs |\n|---|---|---|---|---|\n";
     for scored in &found {
         let north_south = scored.side == "ns";
-        let (a, b) = (seen(&scored.table, north_south), seen(&scored.baseline, north_south));
-        let imps = robot::knowledge::imps(a.score - b.score);
+        let b = seen(&scored.baseline, north_south);
+        let played: Vec<Seen> = scored.tables.iter().map(|table| seen(table, north_south)).collect();
+        let each: Vec<i32> = played.iter().map(|a| robot::knowledge::imps(a.score - b.score)).collect();
+        let imps = f64::from(each.iter().sum::<i32>()) / each.len() as f64;
+        let replays = by_replay.entry(scored.board).or_insert_with(|| vec![0.0; each.len()]);
+        replays.iter_mut().zip(&each).for_each(|(sum, &imps)| *sum += f64::from(imps));
         let deal = by_board.entry(scored.board).or_default();
-        deal.0 += f64::from(imps);
+        deal.0 += imps;
         deal.1 += 1;
         let slot = &mut by_side[usize::from(!north_south)];
         slot.0 += imps;
         slot.1 += 1;
-        report += &format!("| {} | {} | {} | {} | {:+} |\n", board_name(scored.board), scored.side, a.contract, b.contract, imps);
-        lines += &json!({
+        report += &format!("| {} | {} | {} | {} | {} |\n", board_name(scored.board), scored.side, contracts(&played), b.contract, imps_text(imps));
+        let mut line = json!({
             "board": board_name(scored.board), "seed": manifest.boards[scored.board - 1], "label": manifest.label,
-            "side": scored.side, "imps": imps, "players": scored.table, "robots": scored.baseline,
-        })
-        .to_string();
+            "side": scored.side, "imps": each[0], "players": scored.tables[0], "robots": scored.baseline,
+        });
+        if each.len() > 1 {
+            line["imps"] = json!(imps);
+            line["replays"] = json!(each);
+        }
+        lines += &line.to_string();
         lines.push('\n');
     }
     // A deal counts for the team only when every side has finished it.
@@ -533,8 +601,8 @@ fn score(options: &Options) {
     }
     let (mean, error) = mean_and_error(&deal_scores);
     report += &format!(
-        "\n**Total {:+} IMPs** for the team over {} deals ({} tables): {mean:+.2} a deal, standard error {}.\n\n",
-        deal_scores.iter().sum::<f64>() as i32,
+        "\n**Total {} IMPs** for the team over {} deals ({} tables): {mean:+.2} a deal, standard error {}.\n\n",
+        imps_text(deal_scores.iter().sum::<f64>()),
         deal_scores.len(),
         deal_scores.len() * manifest.sides.len(),
         error_text(error)
@@ -544,8 +612,12 @@ fn score(options: &Options) {
     }
     for (name, (imps, tables)) in ["North-South", "East-West"].iter().zip(by_side) {
         if tables > 0 {
-            report += &format!("- {name}: {imps:+} IMPs over {tables} tables\n");
+            report += &format!("- {name}: {} IMPs over {tables} tables\n", imps_text(imps));
         }
+    }
+    if let Some(persona) = &manifest.persona {
+        by_replay.retain(|board, _| by_board[board].1 == manifest.sides.len());
+        report += &spread(persona, &by_replay.into_values().collect::<Vec<_>>());
     }
     let technical = dir.join("technical.jsonl");
     if technical.exists() {
@@ -577,6 +649,47 @@ fn score(options: &Options) {
     std::fs::write(dir.join("results.jsonl"), lines).unwrap_or_else(|e| die(e));
     std::fs::write(dir.join("report.md"), &report).unwrap_or_else(|e| die(e));
     print!("{report}");
+}
+
+/// IMPs as a report writes them: whole, or for an average to a hundredth.
+fn imps_text(imps: f64) -> String {
+    if imps.fract() == 0.0 { format!("{imps:+.0}") } else { format!("{imps:+.2}") }
+}
+
+/// The contracts of a table each time that it was `played`, the commonest
+/// first, with how often each came if they differ.
+fn contracts(played: &[Seen]) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for seen in played {
+        match counts.iter_mut().find(|(contract, _)| *contract == seen.contract) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((&seen.contract, 1)),
+        }
+    }
+    counts.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    match counts[..] {
+        [(contract, _)] => contract.to_string(),
+        _ => counts.iter().map(|(contract, n)| format!("{contract} ({n} of {})", played.len())).collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// What a report says of a persona's replays, given each deal's IMPs in each
+/// of them: how much of a score is the luck of the cards it chose, since
+/// it bids the same every time.
+fn spread(persona: &PersonaRun, deals: &[Vec<f64>]) -> String {
+    let mut text = format!("\nPlayed by the persona {}, {} times at each table, at a temperature of {}; a table's IMPs are the average.\n", persona.name, persona.replays, persona.temperature);
+    if persona.replays > 1 {
+        let variance = |xs: &[f64]| mean_and_error(xs).1.powi(2) * xs.len() as f64;
+        let deal = (deals.iter().map(|deal| variance(deal)).sum::<f64>() / deals.len() as f64).sqrt();
+        let runs: Vec<f64> = (0..persona.replays).map(|k| deals.iter().map(|deal| deal[k]).sum::<f64>() / deals.len() as f64).collect();
+        let (least, most) = runs.iter().fold((f64::MAX, f64::MIN), |(least, most), &run| (least.min(run), most.max(run)));
+        text += &format!(
+            "From one replay to another, a deal's IMPs have a standard deviation of {deal:.2}, so the IMPs a deal of these {} deals played once have one of {:.2} from the play of the cards alone. The replays' own came to {least:+.2} to {most:+.2} IMPs a deal.\n",
+            deals.len(),
+            deal / (deals.len() as f64).sqrt()
+        );
+    }
+    text
 }
 
 /// The board name and IMPs of each scored table, by seed and side.
@@ -660,7 +773,7 @@ fn compare(options: &Options) {
             let key = (seed, side.clone());
             report += &format!("| {seed} | {} | {side} |", runs[0].1[&key].0);
             for (_, results) in &runs {
-                report += &format!(" {:+} |", results[&key].1);
+                report += &format!(" {} |", imps_text(results[&key].1));
             }
             report += "\n";
         }
@@ -722,7 +835,7 @@ fn list(options: &Options) {
 }
 
 /// The commands, for a message that names them.
-const COMMANDS: &str = "setup, status, event, score, compare or list";
+const COMMANDS: &str = "setup, status, event, score, compare, list or persona";
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -730,6 +843,7 @@ fn main() {
     let options = Options::parse(args);
     match command.as_str() {
         "setup" => setup(&options),
+        "persona" => persona(&options),
         "status" => status(&options),
         "score" => score(&options),
         "event" => event(&options),

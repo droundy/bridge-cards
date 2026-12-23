@@ -2943,7 +2943,6 @@ pub(crate) fn hands_at<C>(game: &GameState<C>, seats: [Seat; 2], deal: [Cards; 2
     hands
 }
 
-#[cfg(test)]
 /// The chance that the player of `view` plays each card that they could,
 /// by the play model `model`: the softmax of its scores divided by
 /// `temperature`, which is fitted so that these are chances and not only an
@@ -3133,6 +3132,52 @@ impl super::PlayAI for ModelPlay {
             return super::RandomPlay.play(game);
         };
         model_card(model, game, &game.system.convention())
+    }
+}
+
+/// A player that does not always choose the card that the play model scores
+/// highest: it plays each card with a chance that falls off with how many
+/// tricks worse the model takes it to be, by the softmax of the scores over
+/// `temperature`.  So cards that are as good are played as often as each
+/// other, and at a low temperature a bad card hardly ever.  The same `rng`
+/// plays the same way.
+#[derive(Debug)]
+pub struct LoosePlay {
+    /// How many tricks worse a card has to be to be played e times less.  At
+    /// 0 it plays as [`ModelPlay`] does.
+    pub temperature: f64,
+    pub rng: rand::rngs::StdRng,
+}
+
+/// The temperature at which [`LoosePlay`] leads with the chances that the
+/// leads are best, since their scores are not in tricks.
+const LEADS_BY_CHANCE: f64 = 0.2;
+
+impl super::PlayAI for LoosePlay {
+    fn play<C>(&mut self, game: &GameState<C>) -> Card {
+        use super::opening_lead::{scored_opening_leads, Auction};
+        use rand::seq::SliceRandom;
+        if self.temperature == 0.0 {
+            return ModelPlay.play(game);
+        }
+        let Some(model) = model() else {
+            return super::RandomPlay.play(game);
+        };
+        let legal = game.could_be_played();
+        if legal.len() == 1 {
+            return legal.min().unwrap();
+        }
+        let convention = game.system.convention();
+        let choices: Vec<(Card, f64)> = match (View::new(game, &convention), Auction::new(game), game.lead) {
+            (Some(view), _, _) => chances(&view, model, self.temperature),
+            (None, Some(auction), Some(leader)) => {
+                let (scores, leads): (Vec<f64>, Vec<Card>) = scored_opening_leads(&auction, game.hands[leader]).into_iter().unzip();
+                let chances = super::fitting::softmax(scores.into_iter().map(|score| score * LEADS_BY_CHANCE / self.temperature));
+                leads.into_iter().zip(chances).collect()
+            }
+            _ => return legal.min().unwrap(),
+        };
+        choices.choose_weighted(&mut self.rng, |&(_, chance)| chance).expect("a hand to play has a card").0
     }
 }
 

@@ -38,9 +38,10 @@ impl Invitation {
         )
     }
 
-    /// Whether partner goes on to game with `hand`.
-    pub(super) fn accepts(&self, hand: &HandValuation) -> bool {
-        own_count(hand, self.strain) >= self.threshold
+    /// Whether partner goes on to game with `hand`, which it counts by
+    /// `aggression`.
+    pub(super) fn accepts(&self, hand: &HandValuation, aggression: crate::ai::Aggression) -> bool {
+        own_count(hand, self.strain) + aggression.points(self.strain) >= self.threshold
     }
 }
 
@@ -69,7 +70,7 @@ impl Situation {
         }
         let game = game_after(self.standing)?;
         let strain = trump(self.standing);
-        let mut own: Vec<f64> = self.public().partners.iter().map(|p| own_count(p, strain)).collect();
+        let mut own: Vec<f64> = self.as_read().public().partners.iter().map(|p| own_count(p, strain)).collect();
         own.sort_by(f64::total_cmp);
         let threshold = *own.get(own.len() / 2)?;
         Some(Invitation { strain, threshold, game })

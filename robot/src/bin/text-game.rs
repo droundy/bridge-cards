@@ -40,11 +40,14 @@
 //! For experiments, `--advice full|html|short|hover|none` sets how much of the
 //! bidding advice is shown, `--player SEAT=LABEL` names who plays a seat in the table
 //! file, and `result` prints a finished hand as JSON: the contract and the
-//! scores.
+//! scores.  `new --persona NAME [--replay N] [--temperature T]` has one of the
+//! robots with names ([`Persona`]) play the people's seats at once, with other
+//! luck in the cards for each replay.
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
-use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, PlayerName, Seat};
+use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PersonaPlayer, PlayerName, Seat};
 use serde::{Deserialize, Serialize};
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
@@ -312,21 +315,39 @@ impl Session {
         let system = self.table.system;
         let mut robot: Option<BridgeAi> = None;
         while let Some(seat) = self.actor().filter(|seat| !self.table.humans.contains(seat)) {
-            let robot = robot.get_or_insert_with(|| BridgeAi::with_system(system));
-            let legal = self.game.could_be_played();
-            let action = match robot.play(&self.game) {
-                Action::Bid(_, bid) if self.game.bid_is_legal(seat, bid) => Action::Bid(seat, bid),
-                Action::Play(playing, card) if legal.contains(card) => Action::Play(playing, card),
-                other => {
-                    println!("Error: {} chose the illegal {other:?}", seat.name());
-                    if self.game.bidder().is_some() {
-                        Action::Bid(seat, Bid::Pass)
-                    } else {
-                        Action::Play(self.game.hand_playing().unwrap(), legal.clone().next().unwrap())
-                    }
+            let action = robot.get_or_insert_with(|| BridgeAi::with_system(system)).play(&self.game);
+            self.record_legal(seat, action);
+        }
+    }
+
+    /// Records what the robot or persona in `seat` chose, or something legal
+    /// if that is not.
+    fn record_legal(&mut self, seat: Seat, action: Action) {
+        let legal = self.game.could_be_played();
+        let action = match action {
+            Action::Bid(_, bid) if self.game.bid_is_legal(seat, bid) => Action::Bid(seat, bid),
+            Action::Play(playing, card) if legal.contains(card) => Action::Play(playing, card),
+            other => {
+                println!("Error: {} chose the illegal {other:?}", seat.name());
+                if self.game.bidder().is_some() {
+                    Action::Bid(seat, Bid::Pass)
+                } else {
+                    Action::Play(self.game.hand_playing().unwrap(), legal.clone().next().unwrap())
                 }
-            };
-            self.record(&action);
+            }
+        };
+        self.record(&action);
+    }
+
+    /// Plays the hand to its end with `persona` in the seats of the people.
+    fn play_out(&mut self, persona: &mut PersonaPlayer) {
+        while let Some(seat) = self.actor() {
+            if self.table.humans.contains(&seat) {
+                let action = persona.play(&self.game);
+                self.record_legal(seat, action);
+            } else {
+                self.advance();
+            }
         }
     }
 
@@ -646,6 +667,9 @@ struct Options {
     force: bool,
     advice: Option<Advice>,
     players: Vec<(Seat, String)>,
+    persona: Option<&'static Persona>,
+    replay: u64,
+    temperature: Option<f64>,
     /// What is left once the command and the flags are taken out.
     words: Vec<String>,
 }
@@ -693,6 +717,16 @@ impl Options {
                     let seat = parse_seat(seat).unwrap_or_else(|| die(format!("no seat {seat}")));
                     options.players.push((seat, label.to_string()));
                 }
+                "--persona" => {
+                    let wanted = value();
+                    options.persona = Some(Persona::named(&wanted).unwrap_or_else(|| die(format!("no persona {wanted}"))));
+                }
+                "--replay" => options.replay = number(&arg, value()),
+                "--temperature" => {
+                    let wanted = value();
+                    let temperature = wanted.parse().ok().filter(|t: &f64| t.is_finite() && *t >= 0.0);
+                    options.temperature = Some(temperature.unwrap_or_else(|| die(format!("--temperature is a number from 0, not {wanted}"))));
+                }
                 "--wait" => options.wait = true,
                 "--force" => options.force = true,
                 flag if flag.starts_with("--") => die(format!("unknown flag {flag}")),
@@ -737,7 +771,8 @@ impl Options {
     }
 }
 
-/// `text-game new`: a table with the robots' first moves made.
+/// `text-game new`: a table with the robots' first moves made, or with
+/// `--persona`, the whole hand played, with the persona in the people's seats.
 fn new_table(options: &Options) {
     let file = options.file();
     let _lock = lock(file);
@@ -748,6 +783,15 @@ fn new_table(options: &Options) {
     let mut session = Session::new(options.table(options.seed(), humans));
     session.header(true);
     session.advance();
+    if let Some(persona) = options.persona {
+        // The luck of the deal, the side and the replay, the same for every
+        // persona, so that they differ by how they play and not by it.
+        let mut hasher = std::hash::DefaultHasher::new();
+        let north_south = session.table.humans.first().is_some_and(|seat| seat.is_north_south());
+        (session.table.seed, north_south, options.replay).hash(&mut hasher);
+        let temperature = options.temperature.unwrap_or(Persona::TEMPERATURE);
+        session.play_out(&mut PersonaPlayer::new(persona, session.table.system, temperature, hasher.finish()));
+    }
     save(file, &session.table);
     session.show_anyone();
 }

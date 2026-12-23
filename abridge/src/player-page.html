@@ -80,7 +80,7 @@
     }
     video.attach(send_message);
     connect();
-    // The last hand that was finished here, which the robots can be asked
+    // The last hand that was finished here, which other tables can be asked
     // about even after the table has redealt.  Their answer is shown outside
     // of #main, which the server replaces, and is worked out here in the
     // browser by a worker, so that the server does none of it.  The hand is
@@ -88,6 +88,9 @@
     const kept = 'finished ' + location.pathname;
     var finished = JSON.parse(sessionStorage.getItem(kept));
     var robots = null;
+    // Whether the results are on show, rather than closed or not asked for:
+    // the worker goes on to add tables to them after they are closed.
+    var comparing = false;
     function note_finished_hand() {
         const done = document.querySelector('#main template.finished-hand');
         if (!done) { return; }
@@ -101,25 +104,27 @@
         document.getElementById('compare').innerHTML = html;
     }
     function offer_robots(trouble) {
+        comparing = false;
         show_comparison((trouble ? '<p>' + trouble + '</p>' : '') +
-            '<p><button onclick="ask_robots()">How did the robots do?</button></p>');
+            '<p><button onclick="ask_robots()">How did other tables do?</button></p>');
     }
     function robots_failed(error) {
         console.log('the robots failed:', error);
         if (robots) { robots.terminate(); }
         robots = null;
-        offer_robots('The robots could not play that hand.');
+        offer_robots('The other tables could not play that hand.');
     }
     function ask_robots() {
-        show_comparison('<p>The robots are playing it&hellip;</p>');
+        comparing = true;
+        show_comparison('<p>The other tables are playing it&hellip;</p>');
         if (!robots) {
             robots = new Worker('/compare-worker.js', { type: 'module' });
             robots.onerror = robots_failed;
             robots.onmessage = function (event) {
                 // An answer about an older hand is of no interest now.
-                if (event.data.game !== finished.game) { return; }
+                if (!comparing || event.data.game !== finished.game) { return; }
                 if (event.data.error) { return robots_failed(event.data.error); }
-                show_comparison('<p><strong>Last hand, as the robots had it</strong> ' +
+                show_comparison('<p><strong>Last hand, at other tables</strong> ' +
                     '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
             };
         }

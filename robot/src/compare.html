@@ -1,26 +1,34 @@
 [% let comparison = self.comparison;
-   let ns = comparison.seat.is_north_south(); %]
+   let game = &comparison.rows[0].end; %]
+[% if let Some(standing) = comparison.standing() { %]
+<p class="standing">[% standing %]</p>
+[% } else { %]
+<p class="standing">The other tables are playing it…</p>
+[% } %]
+<p>[% game.vulnerability().text() %]</p>
 <table class="results">
-<tr><th></th><th>Contract</th><th>Tricks</th><th>[% if ns { %]N–S[% } else { %]E–W[% } %]</th><th>You, IMPs</th></tr>
-[% for (i, row) in comparison.rows.iter().enumerate() { %]
-<tr class="pick[% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
-    <th>[% row.who.label() %]</th>
+<tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th></tr>
+[% for i in comparison.by_score() {
+    let row = &comparison.rows[i]; %]
+<tr class="pick[% if i == 0 { %] mine[% } %][% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
+    <td class="number">[% comparison.my_score(row) %]</td>
     [% if let Some(contract) = row.contract() { %]
-    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %][% if contract.vulnerable { %] <span class="vulnerable">vulnerable</span>[% } %]</td>
-    <td>[% contract.tricks %]</td>
+    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %] [% made(&contract) %]</td>
     [% } else { %]
     <td>Passed out</td>
-    <td></td>
     [% } %]
-    <td>[% comparison.my_score(row) %]</td>
-    <td>[% if i > 0 {
-        let won = comparison.my_imps(row);
-        if won > 0 { %]+[% }
-        won
-    } %]</td>
+    [% if let Some(players) = &row.players {
+        for pair in people::pairs(players) { %]
+    <th class="who">[% pair %]</th>
+    [% } } else { %]
+    <th class="who" colspan="2">Your table</th>
+    [% } %]
 </tr>
 [% } %]
 </table>
+[% if let Some(players) = self.players() { %]
+<p>[% players %]</p>
+[% } %]
 [% let row = self.row();
    let cards = row.plays().len(); %]
 [% AuctionTable(&row.end) %]
