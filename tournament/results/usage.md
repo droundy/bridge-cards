@@ -39,3 +39,11 @@ Opus at medium effort cost about the same 5-hour allowance as Sonnet at high eff
 |---|---|---|---|---|---|---|
 | 20261222-terra-medium-none | 2 | none | 8 | unavailable | unavailable | Plus allowance not exposed by harness |
 | 20261222-terra-medium-full | 2 | full | 8 | unavailable | unavailable | Plus allowance not exposed by harness |
+
+## Stage 2 (Claude, 64-board runs in batches of 8, commit 1be5611)
+
+Opus 5.6 players are subagents of an Opus 5.6 session, 8 at a time (2 boards). Meters are the Claude Pro 5-hour / weekly percentages around the batch, and include the orchestrating session's own work.
+
+| run | boards | advice | sessions | subagent tokens | tool calls | meters before → after | notes |
+|---|---|---|---|---|---|---|---|
+| 20261223-opus-5.6-high | 1–8 | none | 32 | 2,395k | 538 | 6% / 72% → 44% / 77% | no restarts or timeouts, 1 failed command (a wrong `--after`) |
