@@ -4,7 +4,6 @@
 use crate::ai::advice::{describe, Feature};
 use crate::ai::cue;
 use crate::ai::sayc::is_major;
-use crate::ai::rules::Rule;
 use crate::ai::{bids_string, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
@@ -64,38 +63,14 @@ impl Meaning {
             fits,
         }
     }
-    /// An invitation that the contract rules make of a bid, which says of
-    /// itself what it invites, or nothing for any other `meaning`.
-    pub(super) fn of_invitation(meaning: &Convention) -> Option<Self> {
-        match meaning {
-            Convention::Contracted {
-                the_name,
-                min,
-                max,
-                reason,
-                ..
-            } if reason.rule == Rule::Invite => Some(Meaning {
-                name: the_name,
-                said: format_as!(HTML, reason.aim()).into_string(),
-                forcing: Forcing::Passable,
-                fits: vec![Fit::new(*min, *max)],
-            }),
-            _ => None,
-        }
-    }
     /// Whether no hand fits, which is how a table says never to make a bid.
     pub(super) fn is_never_bid(&self) -> bool {
         !self.fits.is_empty() && self.fits.iter().all(|fit| fits_no_hand(&fit.min))
     }
-    /// What this asks of a hand that makes the last of `bids` by `table`,
-    /// for each way of fitting, or nothing when any hand fits.  A limit bid
-    /// has at most the points that the rest of the table leaves it.
-    pub(super) fn features(&self, table: &Convention, bids: &[Bid]) -> Vec<Vec<Feature>> {
-        let features = |fit: &Fit| match fit.limit {
-            true => fit_features(&table.limit(bids, fit)),
-            false => fit_features(fit),
-        };
-        let fits: Vec<Vec<Feature>> = self.fits.iter().map(features).collect();
+    /// What this asks of a hand that makes it, for each way of fitting, or
+    /// nothing when any hand fits.
+    pub(super) fn features(&self) -> Vec<Vec<Feature>> {
+        let fits: Vec<Vec<Feature>> = self.fits.iter().map(fit_features).collect();
         match fits.iter().any(|features| features.is_empty()) {
             true => Vec::new(),
             false => fits,
@@ -105,12 +80,10 @@ impl Meaning {
 
 /// What says outright what a call after `history` shows, each with its
 /// call: the entries of `table` by their place in it, in its order, and then
-/// the contract rules' opening responses that invite game and the judgement's
-/// direct major raises. Each goes on the end of `invitations` and
-/// is numbered from the end of the table.  That leaves out the `Forced`,
-/// `Contract` and `Judged` entries, which are defaults for any auction, the contracts that
-/// the rules place, and their invitations later in the auction, which would
-/// fill the later pages with what the rules say once.
+/// the judgement's direct major raises that invite game.  Each of those goes
+/// on the end of `invitations` and is numbered from the end of the table.
+/// That leaves out the `Forced`, `Explore` and `Judged` entries, which are
+/// defaults for any auction.
 pub(super) fn described(
     table: &Convention,
     history: &[Bid],
@@ -146,24 +119,19 @@ pub(super) fn described(
         if found.len() > before || from_opening(history).len() != 2 {
             continue;
         }
-        let meaning = table.refine(&bids);
-        let invitation = meaning
-            .as_ref()
-            .and_then(Meaning::of_invitation)
-            .or_else(|| {
-                let trumps = cue::natural_raise(&bids)?;
-                let Some(Convention::Judging { situation, .. }) = meaning else {
-                    return None;
-                };
-                // SAYC calls only the raise to three a limit raise.
-                let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
-                situation.invites(bid).then(|| Meaning {
-                    name,
-                    said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
-                    forcing: Forcing::Passable,
-                    fits: Vec::new(),
-                })
-            });
+        let invitation = cue::natural_raise(&bids).and_then(|trumps| {
+            let Some(Convention::Judging { situation, .. }) = table.refine(&bids) else {
+                return None;
+            };
+            // SAYC calls only the raise to three a limit raise.
+            let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
+            situation.invites(bid).then(|| Meaning {
+                name,
+                said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
+                forcing: Forcing::Passable,
+                fits: Vec::new(),
+            })
+        });
         if let Some(invitation) = invitation {
             found.push((entries.len() + invitations.len(), bid));
             invitations.push(invitation);
@@ -181,8 +149,8 @@ pub(super) struct Node {
     pub(super) described: Vec<(usize, Bid)>,
 }
 
-/// Every such auction, and the invitations in them that the contract rules
-/// make of bids no entry describes.
+/// Every such auction, and the invitations in them that the judgement makes
+/// of bids no entry describes.
 pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
     let mut nodes = Vec::new();
     let mut invitations = Vec::new();
@@ -327,9 +295,8 @@ impl Stage {
 
 /// What the calls of a table's auctions mean: for each call that something
 /// describes, the first entry that does.  The entries are the table's own,
-/// and after them the invitations of its contract rules (see [`described`]).
-pub(super) struct Meanings<'a> {
-    pub(super) table: &'a Convention,
+/// and after them the judgement's invitations (see [`described`]).
+pub(super) struct Meanings {
     /// What each entry means, and then each invitation.
     pub(super) entries: Vec<Meaning>,
     /// Whether there are any invitations.
@@ -341,8 +308,8 @@ pub(super) struct Meanings<'a> {
     pub(super) alike: Vec<usize>,
 }
 
-impl<'a> Meanings<'a> {
-    pub(super) fn new(table: &'a Convention, invitations: Vec<Meaning>, nodes: &[Node]) -> Self {
+impl Meanings {
+    pub(super) fn new(table: &Convention, invitations: Vec<Meaning>, nodes: &[Node]) -> Self {
         let mut first = HashMap::new();
         for node in nodes {
             for &(i, bid) in &node.described {
@@ -360,7 +327,6 @@ impl<'a> Meanings<'a> {
             .map(|(i, entry)| *named.entry((entry.name, &entry.said)).or_insert(i))
             .collect();
         Meanings {
-            table,
             entries,
             invites,
             first,
