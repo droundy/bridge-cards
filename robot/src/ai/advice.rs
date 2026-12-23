@@ -7,15 +7,14 @@
 //! or break a tie with another bid, such as the "at most 5 hearts" of a 1S
 //! opening.  The bid the robot would make is the fitting one whose table entry
 //! comes first (`first_fit`), and the other bids are explained by the bounds
-//! the hand misses.  The contracts that the rules place state what the partnership
-//! needs between them, so for those the advice weighs the hand against what
-//! partner has shown, and turns them into the contracts worth aiming for
-//! (see `contracts`).  The
+//! the hand misses.  A game or slam needs about so many points between the
+//! partnership, so the advice weighs the hand against what partner has
+//! shown, and turns them into the contracts worth aiming for (see
+//! `contracts`).  The
 //! advice is arranged by strain: for each, the contracts to aim for and then
 //! the closest bids about it.  The sentences are built with `wording`, so
 //! counts, lists and verbs agree wherever a phrase ends up, and the advice
 //! reads the same as HTML or plain text.
-use super::rules::Rule;
 use super::{compete, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
 use bridge_deck::{Cards, HandValuation, Suit};
@@ -39,18 +38,9 @@ const ACE: Word = Word::noun("ace", "aces");
 const KING: Word = Word::noun("king", "kings");
 const KEY_CARD: Word = Word::noun("key card", "key cards");
 const CARD: Word = Word::noun("card", "cards");
-const KNOW: Word = Word::verb("knows", "know");
-
-fn partner_text() -> Text {
-    numbered("partner", Number::Singular)
-}
 
 fn you() -> Text {
     numbered("you", Number::Plural)
-}
-
-fn they() -> Text {
-    numbered("they", Number::Plural)
 }
 
 /// HTML that a table entry wrote out, which plain text and LaTeX show as the
@@ -208,7 +198,7 @@ impl Convention {
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
                 Some(Candidate::new(bid, meaning, &hand, rank, || {
                     super::cue::starting_fit(self, history)?;
-                    Some(self.situation(history).map_or(compete::cueing_needs(false), |s| s.what_cueing_needs()))
+                    Some(compete::cueing_needs(self.situation(history).is_some_and(|s| s.is_forced())))
                 }))
             })
             .collect();
@@ -246,9 +236,13 @@ impl Convention {
                 "Partner's bid is game forcing, so keep bidding until you reach game.",
             )),
             (Forcing::Forcing, _) => Some(Text::from("Partner's bid is forcing, so you must bid.")),
-            (_, Some(pass)) if !pass.fits() => Some(match &pass.judged {
-                Some(_) => Text::from("You should bid, since passing would do worse."),
-                None => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
+            (_, Some(pass)) if !pass.fits() => Some(match (&pass.judged, &pass.meaning, chosen) {
+                // What passing leaves, against the bid that does better.
+                (Some(_), Convention::Judging { situation, .. }, Some(chosen)) if chosen.bid != Bid::Pass => {
+                    Text::from("You should bid, since") + chosen.bid + "does better than leaving" + whose(situation) + situation.standing() + "."
+                }
+                (Some(_), _, _) => Text::from("You should bid, since passing would do worse."),
+                (None, _, _) => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
             }),
             _ => None,
         });
@@ -267,18 +261,18 @@ impl Convention {
                 false => (c.bid, ".", reason),
             }
         });
+        // With nothing that fits, the robot passes; where that ends the
+        // auction, the advice says so and names the contract it leaves.
+        let suggestion = suggestion.or_else(|| Some((Bid::Pass, ".", passing_out(history)?)));
 
         let chosen_bid = chosen.map(|c| c.bid);
         let others = candidates.iter().filter(|c| Some(c.bid) != chosen_bid);
         let listable = others
             .clone()
-            // The contracts the rules place are said as contracts, and why
-            // not to pass above.  An ask for aces shows
-            // nothing, so it is mentioned only when it fits.
-            .filter(|c| !c.places() && c.bid != Bid::Pass)
+            // Why not to pass is said above.
+            .filter(|c| c.bid != Bid::Pass)
             // A call that the competitive judgement does not weigh is not one.
-            .filter(|c| c.judged.is_some() || !matches!(c.meaning, Convention::Judging { .. }))
-            .filter(|c| c.fits() || !matches!(c.meaning, Convention::SlamAsk { .. }));
+            .filter(|c| c.judged.is_some() || !matches!(c.meaning, Convention::Judging { .. }));
         let (mut judged, mut closest): (Vec<&Candidate>, Vec<&Candidate>) = listable.partition(|c| c.judged.is_some());
         // The judgement's calls worth a look are those that it expects to do
         // better than passing, the best first, and any that fit.
@@ -294,20 +288,14 @@ impl Convention {
         closest.extend(others.clone().filter(|c| c.bid == Bid::Pass && (c.fits() || c.judged.is_some())));
         closest.sort_by_key(|c| c.bid.level());
 
-        let contracts = self.contracts(
-            history,
-            &hand,
-            &partner,
-            &self.shown(history, 0),
-            &candidates,
-        );
+        let contracts = self.contracts(history, &hand, &partner, chosen_bid, &candidates);
         let strains = Strain::all()
             .filter_map(|strain| {
                 let lines: Vec<Line> = contracts
                     .iter()
                     // The suggestion already says why to bid it.  A bid that
                     // the judgement weighs says how often it makes, so what
-                    // the contract rules say it needs would be a second
+                    // the yardstick says it needs would be a second
                     // verdict on it.
                     .filter(|(s, line)| {
                         *s == strain
@@ -355,16 +343,14 @@ impl Convention {
             Convention::Simple { .. }
             | Convention::Rule { .. }
             | Convention::Forced { .. }
-            | Convention::Contracted { .. }
             | Convention::Explored { .. }
             | Convention::Judging { .. } => Some(self.bounds()),
             Convention::Either(options) if options.iter().all(|c| c.stated().is_some()) => {
                 Some(self.bounds())
             }
             Convention::Either(_)
-            | Convention::SlamAsk { .. }
             | Convention::Ordered { .. }
-            | Convention::Contract { .. }
+            | Convention::Explore { .. }
             | Convention::Judged { .. } => None,
         }
     }
@@ -529,28 +515,12 @@ struct Shown {
 
 impl Shown {
     /// The range partner has shown on `m`.  Points count whichever kind they
-    /// promised, long or suit high card points too, as the contract rules do.
+    /// promised, long or suit high card points too.
     fn range(&self, m: Measure) -> (u8, u8) {
         match m {
             Measure::Hcp => (most_points(&self.min).0, Measure::POINTS.iter().map(|m| m.of(&self.max)).min().expect("seven counts")),
             _ => (m.of(&self.min), m.of(&self.max)),
         }
-    }
-    /// The least they have shown, counting long points as `range` does.
-    fn least(&self) -> HandValuation {
-        HandValuation {
-            hcp: self.range(Measure::Hcp).0,
-            ..self.min
-        }
-    }
-    /// What they will have shown after also making a bid that means `meaning`.
-    fn and(&self, meaning: &Convention) -> Shown {
-        let mut shown = self.clone();
-        if let Some((min, max)) = meaning.stated_probably() {
-            shown.min = shown.min.max(min);
-            shown.max = shown.max.min(max);
-        }
-        shown
     }
 }
 
@@ -607,12 +577,6 @@ impl Candidate {
         }
     }
 
-    /// Does the contract rules' meaning of this bid place a contract, which
-    /// the advice says as a contract rather than as a bid?
-    fn places(&self) -> bool {
-        matches!(&self.meaning, Convention::Contracted { reason, .. } if reason.rule != Rule::Invite)
-    }
-
     /// Does the hand fit this bid?
     fn fits(&self) -> bool {
         self.rank.is_some()
@@ -645,11 +609,6 @@ impl Candidate {
                     name + " (" + Raw(the_description.clone()) + ")"
                 }
             }
-            Convention::Contracted {
-                the_name, reason, ..
-            } if reason.rule == Rule::Invite => {
-                Text::from(*the_name) + " (invites" + reason.contract + ")"
-            }
             c => Text::from(c.the_name()),
         }
     }
@@ -658,9 +617,6 @@ impl Candidate {
     fn reason(&self, hand: &super::Hand) -> Text {
         if let Some(judged) = &self.judged {
             return judged.clone().capitalized() + ".";
-        }
-        if let Convention::Contracted { reason, .. } = &self.meaning {
-            return reason.text();
         }
         let (min, max) = self.meaning.bounds();
         let mut features = describe(&min, &max);
@@ -963,21 +919,6 @@ impl Bound {
             between(m.quantity(min), m.quantity(max), noun())
         }
     }
-    /// Just the amounts, as in "6–9" or "5+".
-    fn amounts(self) -> String {
-        let Bound { m, min, max } = self;
-        if max == 0 {
-            "no".to_string()
-        } else if min == max {
-            format!("exactly {}", m.amount(min))
-        } else if max >= m.limit() {
-            format!("{}+", m.amount(min))
-        } else if min == 0 {
-            format!("at most {}", m.amount(max))
-        } else {
-            format!("{}–{}", m.amount(min), m.amount(max))
-        }
-    }
 }
 
 /// Something a bid's bounds ask for.
@@ -1147,8 +1088,6 @@ fn closest_misses(meaning: &Convention, hand: &HandValuation) -> (Vec<Miss>, u32
             .map(|c| closest_misses(c, hand))
             .min_by_key(|&(_, distance)| distance)
             .unwrap_or_default(),
-        // What the robot bids it with, even when it shows nothing.
-        Convention::Contracted { min, max, .. } => misses(min, max, hand),
         c => {
             let (min, max) = c.bounds();
             misses(&min, &max, hand)
@@ -1171,6 +1110,38 @@ fn versus_passing(score: f64) -> Text {
     versus(score, Text::from("passing"))
 }
 
+/// What passing after `history` does, where it ends the auction: after two
+/// passes, the contract it leaves, with whose it is.
+fn passing_out(history: &[Bid]) -> Option<Text> {
+    let n = history.len();
+    if n < 3 || !history.ends_with(&[Bid::Pass, Bid::Pass]) || history[n - 3] == Bid::Pass {
+        return None;
+    }
+    let last = history.iter().rposition(|b| b.is_contract())?;
+    let whose = match (n - last) % 4 {
+        0 => "your",
+        2 => "partner's",
+        _ => "their",
+    };
+    let doubled = match history[last + 1..].iter().rfind(|b| matches!(b, Bid::Double | Bid::Redouble)) {
+        Some(Bid::Redouble) => " redoubled",
+        Some(_) => " doubled",
+        None => "",
+    };
+    Some(Text::from("No bid fits your hand, and passing ends the auction in") + whose + history[last] + doubled + ".")
+}
+
+/// A chance, as a whole percentage.
+fn percent(chance: f64) -> String {
+    format!("{:.0}%", 100.0 * chance)
+}
+
+/// Whose is the contract that stands, which passing leaves: partner's or
+/// the opponents'.
+fn whose(situation: &compete::Situation) -> &'static str {
+    if situation.standing_is_ours() { "partner's" } else { "their" }
+}
+
 /// What the competitive judgement weighs for `call` in its `situation` with
 /// `hand`, or nothing for a call that it does not weigh.  For a bid: the
 /// chance that its contract makes and whether it beats passing; with `full`,
@@ -1178,14 +1149,17 @@ fn versus_passing(score: f64) -> Text {
 /// comes from (in response to partner's judged bid, the count alone, over
 /// the hands that partner bids it with), the contract that passing leaves, and the
 /// parts of the count without which the hand would call otherwise.  For the
-/// ask for aces or key cards, how often the contract placed after the answer
+/// judgement's ask, how often the contract placed after the answer
 /// makes, and what it gains.  For a pass, how often the contract that
 /// passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool, weighed: &[compete::Weighed]) -> Option<Text> {
     let pass = &weighed[0];
-    let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
-    let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
-    let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
+    let theirs = if situation.forces_them() {
+        // Their forcing bid is not where passing leaves them.
+        Text::from("their") + pass.contract + "forces their partner to bid again"
+    } else {
+        Text::from(whose(situation)) + pass.contract + "would make about" + percent(pass.chance)
+    };
     // A penalty double leaves their contract in, doubled, and is weighed by
     // our defence, counted with partner at the least that the calls show.
     if call == Bid::Double {
@@ -1195,14 +1169,16 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         let Some((own, partner, quick, defence)) = situation.double_defence(hand) else {
             return Some(Text::from("Their") + w.contract + "would make about" + percent(w.chance) + "," + gain);
         };
-        let own = match super::rules::trump(w.contract) {
+        let own = match compete::trump(w.contract) {
             Some(suit) => Text::from(own) + "SHCP in" + suit,
             None => Text::from(own) + "high card points",
         };
         let partner = format!("at least {partner:.0} high card points from partner");
         let quick = format!("{quick} quick trick{}", if quick == 1 { "" } else { "s" });
         let counted = Text::from("You count") + format!("{defence:.0}") + "defence points (" + own + "," + partner + "and" + quick + ")";
-        return Some(counted + ", against which their" + w.contract + "would make about" + percent(w.chance) + "," + gain);
+        // Counted with partner at the least, their contract makes more
+        // often than over all of partner's hands, as the pass line has it.
+        return Some(counted + ", against which, if partner has no more, their" + w.contract + "would make about" + percent(w.chance) + "," + gain);
     }
     // An invitation of partner's is answered by its rule, not by the IMPs.
     if let Some(invitation) = situation.invited() {
@@ -1230,30 +1206,50 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let w = weighed.iter().find(|w| w.call == call)?;
     // A slam or an ask after a cue bid is weighed against signing off in
     // game, and anything else against passing, which the pass line tells.
+    let ask = situation.ask_by(call);
     let signoff = situation.cue_signoff()
-        .filter(|_| call == compete::asking::ASK || compete::is_slam(call))
+        .filter(|_| ask.is_some() || compete::is_slam(call))
         .and_then(|game| weighed.iter().find(|w| w.call == game));
-    let verdict = match signoff {
-        Some(game) => versus(w.score - game.score, Text::from("signing off in") + game.contract),
-        None => versus_passing(w.score),
+    // A slam is weighed against the contract below it in its strain, as the
+    // judgement weighs it: a small slam against the game, a grand slam
+    // against the small slam.
+    let below = compete::is_slam(call)
+        .then(|| weighed.iter().find(|b| b.call == below_slam(call)))
+        .flatten();
+    let verdict = match (signoff, below) {
+        (Some(game), _) => versus(w.score - game.score, Text::from("signing off in") + game.contract),
+        (None, Some(below)) => versus(w.score - below.score, Text::from(below.call)),
+        (None, None) => versus_passing(w.score),
     };
+    // Where partner's bid forces the seat to bid, passing is no choice, and
+    // a bid is not said to be better or worse than it.
+    let compared = signoff.is_some() || below.is_some() || !situation.is_forced();
     let invitation = situation.invitation_by(call);
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
-    if let (true, Some((scheme, trumps))) = (call == compete::asking::ASK, situation.asking()) {
-        let asks = Text::from(format!("asks for {} in {} ({}); placed after the answer, the contract makes about", compete::asking::scheme_cards(scheme), trumps.name(), scheme.name())) + percent(w.chance) + "," + verdict;
+    if let Some(ask) = ask {
+        let what = match ask.trumps {
+            Some(trumps) if ask.counts_key_cards() => format!("asks for {} in {} ({})", ask.what(), trumps.name(), ask.name()),
+            _ => format!("asks for {} ({})", ask.what(), ask.name()),
+        };
+        let asks = Text::from(what) + "; placed after the answer, the contract makes about" + percent(w.chance) + "," + verdict;
         if !full {
             return Some(asks);
         }
-        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with: in five of")
-            + trumps
-            + ", or six or seven of it or of notrump";
+        let placed = Text::from("After each answer you would place the contract against the hands that partner gives that answer with:");
+        // The contracts that the ask may place, as the robot places them;
+        // with no suit agreed, in any suit, which is too long to list.
+        let placed = match (ask.trumps, ask.is_gerber()) {
+            (Some(_), _) => placed + "in" + or(ask.continuations(0)),
+            (None, true) => placed + "in" + Bid::NT(4) + ", or six or seven of a suit or notrump",
+            (None, false) => placed + "in five of a suit, or six or seven of a suit or notrump",
+        };
         let comparison = signoff.map_or(theirs, |game| {
             Text::from(game.contract) + "would make about" + percent(game.chance)
         });
         return Some(
             partner_holds(situation, hand, call)
-                + compete::asking::ASK
+                + ask.bid
                 + asks
                 + ", where"
                 + comparison
@@ -1294,12 +1290,19 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     });
     if !full {
         let made = match &invitation {
-            Some(invitation) => Text::from("invites") + invitation.game + "and makes about" + percent(w.chance),
+            // What partner needs to go on, as the invitation's own rule says.
+            Some(invitation) => {
+                Text::from("invites")
+                    + invitation.game
+                    + ", which partner bids with"
+                    + at_least(halves(invitation.threshold), own_count_noun(invitation.strain))
+            }
             None => Text::from("makes about") + percent(w.chance),
         };
         return Some(match told {
             Some(told) => made + "." + told,
-            None => made + "," + verdict,
+            None if compared => made + "," + verdict,
+            None => made,
         });
     }
     if let Some(game) = signoff {
@@ -1378,7 +1381,7 @@ fn own_count_noun(strain: Option<Suit>) -> Text {
 /// call's threshold and its chance by that count
 /// (`compete::Situation::counted_as_told`).
 fn people_text(situation: &compete::Situation, hand: &super::Hand, call: Bid) -> Option<Text> {
-    use super::rules::trump;
+    use compete::trump;
     let (parts, threshold, chance) = situation.counted_as_told(hand, call)?;
     let strain = trump(call);
     let noun = own_count_noun(strain);
@@ -1411,6 +1414,16 @@ fn invites_text(invitation: &compete::Invitation) -> Text {
     Text::from("It invites") + invitation.game + "." + Text::from(invitation.asks())
 }
 
+/// The contract that the judgement weighs `slam` against: the game in its
+/// strain for a small slam, the small slam for a grand slam.
+fn below_slam(slam: Bid) -> Bid {
+    match slam {
+        Bid::Suit(7, suit) => Bid::Suit(6, suit),
+        Bid::NT(7) => Bid::NT(6),
+        _ => super::datagen::game_in(compete::trump(slam)),
+    }
+}
+
 /// How many IMPs a call must lose to another, with partner held to what was
 /// promised, for the advice to say that it relies on more.
 const CLEAR_LOSS: f64 = 8.0;
@@ -1420,7 +1433,7 @@ const CLEAR_LOSS: f64 = 8.0;
 /// partner held to the promise, it would be clearly worse than what the
 /// judgement would do instead ([`CLEAR_LOSS`]).
 fn partner_holds(situation: &compete::Situation, hand: &super::Hand, call: Bid) -> Text {
-    use super::rules::trump;
+    use compete::trump;
     use compete::Held;
     let likely_hcp = situation.partner_hcp(hand);
     let (promised_hcp, points) = most_points(situation.promised());
@@ -1540,92 +1553,6 @@ fn fitting_shape(meaning: &Convention, hand: &super::Hand) -> Vec<Feature> {
         .collect()
 }
 
-/// How what a partnership needs compares with a hand plus what partner has
-/// shown.
-enum Reach {
-    /// The hand and the least partner has shown are enough.
-    Sure,
-    /// Enough if partner has these.
-    IfPartnerHas(Vec<Need>),
-    /// More than partner can have, given the most they have shown.
-    Beyond(Vec<Bound>),
-}
-
-impl Reach {
-    /// How `together`, what the partnership needs, compares with `hand` plus
-    /// what `partner` has shown.
-    fn of(together: &HandValuation, hand: &HandValuation, partner: &Shown) -> Self {
-        let mut out_of_reach = Vec::new();
-        let mut partner_needs = Vec::new();
-        for m in Measure::all() {
-            let need = m.of(together).saturating_sub(m.of(hand));
-            let (lo, hi) = partner.range(m);
-            if need > hi {
-                out_of_reach.extend(Bound::new(m, 0, hi));
-            } else if need > lo {
-                partner_needs.push(Need {
-                    m,
-                    amount: need,
-                    shown: (lo, hi),
-                });
-            }
-        }
-        if !out_of_reach.is_empty() {
-            Reach::Beyond(out_of_reach)
-        } else if !partner_needs.is_empty() {
-            Reach::IfPartnerHas(partner_needs)
-        } else {
-            Reach::Sure
-        }
-    }
-    fn verdict(&self) -> Text {
-        match self {
-            Reach::Sure => you() + Word::HAS + "that between you",
-            Reach::IfPartnerHas(needs) => {
-                let needs = needs.iter().map(|&n| match n.shown() {
-                    Some(shown) => n.text() + " (" + (they() + Word::HAS + "shown" + shown) + ")",
-                    None => n.text(),
-                });
-                Text::from("that works if") + (partner_text() + Word::HAS + and(needs))
-            }
-            Reach::Beyond(bounds) => {
-                partner_text()
-                    + Word::HAS
-                    + "shown"
-                    + and(bounds.iter().map(|b| b.text()))
-                    + ", so that is out of reach"
-            }
-        }
-    }
-}
-
-/// Something partner needs to hold for a contract, as in "8+ high card
-/// points".
-#[derive(Clone, Copy)]
-struct Need {
-    m: Measure,
-    /// How much of `m` partner needs.
-    amount: u8,
-    /// The range of `m` that partner has shown.
-    shown: (u8, u8),
-}
-
-impl Need {
-    /// The range partner has shown, if they have shown any, as amounts.
-    fn shown(self) -> Option<String> {
-        Bound::new(self.m, self.shown.0, self.shown.1).map(Bound::amounts)
-    }
-    /// How far this asks beyond the least partner has shown, to compare the
-    /// bids that might lead to a contract.
-    fn stretch(&self) -> u32 {
-        self.m.weight() * (self.amount - self.shown.0) as u32
-    }
-    /// What partner needs, as in "8+ high card points".
-    fn text(self) -> Text {
-        Bound::at_least(self.m, self.amount).map_or_else(Text::new, Bound::text)
-    }
-}
-
 /// Where the hand sits in the range of the first point count the bounds
 /// limit on both sides, when it is near one end.
 fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation) -> Option<Text> {
@@ -1704,12 +1631,12 @@ fn advice_after_a_one_spade_opening() {
             Your hand: 7 HCP, 7 LHCP and 7 SHCP in spades, with 3♠ 3♥ 4♦ 3♣.
             Together you have 20–28 high card points and 8+ spades.
             You should bid, since a pass would show at most 5 high card points (you have 7).
-            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–9 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
-            ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 3+ spades and 6+ high card points, so they can bid it with 19+ high card points.
+            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–10 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
+            ♠ 4♠ game: makes about 26%, worse than passing. After 2♠, partner bids it with 15+ high card points.
             ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ suit high card points in spades (you have 7).
-            ♠ 3♠ Limit raise (invites 4♠): needs 10–11 suit high card points in spades (you have 7).
+            ♠ 3♠ Limit raise (3+ card support): needs 10–11 suit high card points in spades (you have 7).
             ♦ 2♦ Two-level response (New suit): needs 10+ high card points (you have 7).
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 18+ high card points (they have shown 13–21). After 2♠, partner knows you have 6+ high card points, so they can bid it with 19+ high card points.
+            NT 3NT game: makes about 21%, worse than passing. After 2♠, partner bids it with 19+ high card points.
             NT 1NT Response (No fit and no suit to bid): also fits, but the system prefers 2♠.
             Other 2♣ Two-level response: needs 10+ high card points (you have 7)."#]],
     );
@@ -1721,8 +1648,8 @@ fn advice_after_a_one_spade_opening() {
             Your hand: 0 HCP, 0 LHCP and 0 SHCP in spades, with 2♠ 4♥ 3♦ 4♣.
             Together you have 13–21 high card points.
             Suggested: Pass Response pass. It shows at most 5 high card points.
-            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–9 suit high card points in spades (you have 0).
-            ♠ 3♠ Limit raise (invites 4♠): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
+            ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–10 suit high card points in spades (you have 0).
+            ♠ 3♠ Limit raise (3+ card support): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
             ♥ 2♥ Two-level response (New suit): needs 5+ hearts (you have 4) and 10+ high card points (you have 0).
             NT 1NT Response (No fit and no suit to bid): needs 6–9 high card points (you have 0).
             Other 2♣ Two-level response: needs 10+ high card points (you have 0)."#]],
@@ -1743,7 +1670,7 @@ fn advice_after_one_notrump() {
             Suggested: Pass Response pass (Too weak to invite). It shows at most 7 high card points.
             ♠ 2♥ Jacoby transfer (5+ spades): needs 5+ spades (you have 4).
             ♥ 2♦ Jacoby transfer (5+ hearts): needs 5+ hearts (you have 4).
-            NT 2NT Game invite (invites 3NT): needs 8–9 high card points (you have 6).
+            ♣ 3♣ Response (6+ cards, invitational): needs 6+ clubs (you have 3) and 8–9 high card points (you have 6).
             Other 2♣ Stayman (Asks for a 4 card major): needs 8+ high card points (you have 6).
             Other 2♠ Minor relay (Weak, with a 6+ card minor): needs 6+ clubs (you have 3)."#]],
     );
@@ -1872,15 +1799,15 @@ fn advice_on_a_rebid_after_one_notrump() {
             You opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your hand: 19 HCP, 20 LHCP and 20 SHCP in hearts, with 2♠ 5♥ 3♦ 3♣.
             Together you have 25–28 high card points.
+            You should bid, since 2NT does better than leaving partner's 1NT.
             Suggested: 2NT Rebid (Balanced, 18-19 high card points). It shows a balanced hand and 18–19 high card points. Your 19 high card points are near the top of that range.
             ♠ 2♠ New suit (Reverse): needs 4+ spades (you have 2).
-            ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; that works if partner has 3+ hearts. Bidding 2NT shows more than you have so far: partner then knows you have 5+ hearts and 18+ high card points, so they can bid it with 3+ hearts and 7+ high card points.
+            ♥ 2♥ Rebid (6+ card suit): needs 6+ hearts (you have 5) and 13–15 long high card points (you have 20).
             ♥ 3♥ Jump rebid (6+ card suit, invitational): needs 6+ hearts (you have 5) and 16–18 long high card points (you have 20).
             ♦ 2♦ New suit: needs 4+ diamonds (you have 3).
             ♣ 2♣ New suit: needs 4+ clubs (you have 3).
-            NT 3NT game: needs 25+ high card points between you; you have that between you.
-            NT 4NT Slam invite (invites 6NT): needs 25–26 high card points (you have 19).
-            Pass: also fits, but the system prefers 2NT."#]],
+            NT 3NT also fits, but the system prefers 2NT.
+            Pass: partner's 1NT would make about 96%."#]],
     );
 }
 
@@ -1899,7 +1826,7 @@ fn advice_in_competition() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 7 HCP, 7 LHCP and 8 SHCP in hearts, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
-            You should bid, since passing would do worse.
+            You should bid, since 2♥ does better than leaving their 1♠.
             Suggested: 2♥. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, where their 1♠ would make about 90%. Counting as a player can at the table, partner as the middle of what partner has shown: your 8½ suit high card points in hearts, partner's about 14 high card points, +3 for partner's 5 hearts, 1 for each beyond two: 25½ against 20½ for 2♥, where it makes about 90%.
             ♥ 3♥ makes about 76%, better than passing.
             ♥ 4♥ makes about 41%, better than passing.
@@ -1964,13 +1891,12 @@ fn advice_names_four_of_a_major_as_the_game() {
             You should bid, since a pass would show at most 5 high card points (you have 18).
             Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ suit high card points in hearts. It commits you both to game.
             ♠ 1♠ Response (4+ spades): needs 4+ spades (you have 3).
-            ♥ 4♥ game: needs 8+ hearts and 25+ high card points between you; you have that between you.
-            ♥ 6♥ small slam: needs 8+ hearts and 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 4+ hearts and 13+ high card points, so they can bid it with 20+ high card points.
-            ♥ 3♥ Limit raise (invites 4♥): needs 10–11 suit high card points in hearts (you have 18).
+            ♥ 3♥ Limit raise (3+ card support): needs 10–11 suit high card points in hearts (you have 18).
+            ♥ 6♥ also fits, but the system prefers 2NT.
             ♦ 2♦ Two-level response (New suit): needs 4+ diamonds (you have 3).
-            NT 3NT game: needs 25+ high card points between you; you have that between you.
-            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 15+ high card points (they have shown 13–21). After 2NT, partner knows you have 13+ high card points, so they can bid it with 20+ high card points.
+            NT 3NT game: makes about 98%, better than passing.
             NT 3NT Response (Balanced, two card support): needs at most 2 hearts (you have 4) and 15–17 high card points (you have 18).
+            NT 6NT makes about 49%, worse than 3NT.
             Other 2♣ Two-level response: also fits, but the system prefers 2NT."#]],
     );
 }
@@ -2000,7 +1926,6 @@ fn hands_lie_within_the_bounds_of_their_calls() {
                     Convention::Simple { .. } | Convention::Rule { .. } => "simple or rule",
                     Convention::Either(_) => "either",
                     Convention::Forced { .. } => "forced",
-                    Convention::Contracted { .. } => "contracted",
                     Convention::Explored { .. } => "explored",
                     _ => "other",
                 };
@@ -2058,10 +1983,9 @@ fn advice_on_a_judged_raise() {
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
             Together you have 22–26 high card points and 10+ hearts.
-            You should bid, since passing would do worse.
-            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28 for 4♥: it makes about 82%, where partner's 3♥ would make about 98%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 11+ high card points (they have shown 8–12).
-            Pass: partner's 3♥ would make about 98%."#]],
+            You should bid, since 4♥ does better than leaving partner's 3♥.
+            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28½ for 4♥: it makes about 84%, where partner's 3♥ would make about 99%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
+            Pass: partner's 3♥ would make about 99%."#]],
     );
 }
 
@@ -2130,12 +2054,28 @@ fn advice_on_a_judged_notrump() {
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 13 HCP, 14 LHCP and 13 SHCP in diamonds, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
-            You should bid, since passing would do worse.
+            You should bid, since 3NT does better than leaving their 1♠.
             Suggested: 3NT. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
-            ♠ 4♠ game: needs 8+ spades and 25+ high card points between you; that works if partner has 3+ spades (they have shown at most 4).
-            NT 6NT small slam: needs 33+ high card points between you; that works if partner has 20+ high card points (they have shown 13–21). After 3NT, partner knows you have 12+ high card points, so they can bid it with 21+ high card points.
             Pass: their 1♠ would make about 5%."#]],
     );
+}
+
+#[test]
+fn advice_on_their_forcing_bid_and_on_passing_out() {
+    use crate::Bid::*;
+    use bridge_deck::Suit::*;
+    let hand = "S J974 H 63 D KJT C JT76";
+    let suggested = |bids: &[Bid]| {
+        let text = advice_text(Convention::sayc(), bids, hand);
+        text.lines().find(|line| line.starts_with("Suggested:")).unwrap_or_default().to_string()
+    };
+    // Over their Michaels cue bid, which forces their partner, passing does
+    // not leave them in 2♦.
+    let michaels = [Pass, Suit(1, Diamonds), Suit(2, Diamonds)];
+    assert_eq!(suggested(&michaels), "Suggested: Pass. Their 2♦ forces their partner to bid again.");
+    // With nothing that fits, the pass that ends the auction is named.
+    let out = [Pass, Suit(1, Diamonds), Suit(2, Diamonds), Pass, Suit(2, Spades), Pass, Pass];
+    assert_eq!(suggested(&out), "Suggested: Pass. No bid fits your hand, and passing ends the auction in their 2♠.");
 }
 
 #[test]
@@ -2151,7 +2091,7 @@ fn advice_on_a_penalty_double() {
         let suggested = text.lines().find(|line| line.starts_with("Suggested:")).unwrap_or_default();
         assert!(
             suggested.starts_with(
-                "Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which their 4♠ would make about"
+                "Suggested: X Penalty double. You count 29 defence points (13 SHCP in spades, at least 15 high card points from partner and 1 quick trick), against which, if partner has no more, their 4♠ would make about"
             ),
             "{text}"
         );
@@ -2171,7 +2111,7 @@ fn advice_on_bidding_over_their_game() {
         Your left-hand opponent opened 1♥, showing 5+ hearts and 13–21 long high card points.
         Your hand: 7 HCP, 9 LHCP and 11 SHCP in spades, with 5♠ 1♥ 5♦ 2♣.
         Together you have 15–23 high card points and 10+ spades.
-        You should bid, since passing would do worse.
+        You should bid, since 4♠ does better than leaving their 4♥.
         Suggested: 4♠. Partner probably holds about 10 high card points. With your hand that counts 24 for 4♠, whose threshold is 25: it makes about 39%, where their 4♥ would make about 78%. If partner has about 12 high card points, your 4♠ should make, and so would their 4♥: better than passing. If partner has about 9, your 4♠ would likely go down one, but their 4♥ would make: still better than passing. Over their game a bid has to be good either way, and counts the lesser. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting as a player can at the table, partner as the middle of what partner has shown: your 11½ suit high card points in spades, partner's about 9½ high card points, +3 for partner's 5 spades, 1 for each beyond two: 24 against 25 for 4♠, where it makes about 39%.
         Pass: their 4♥ would make about 78%."#]]);
     // With Q8642, 4♠ most likely goes down and their 4♥ makes
@@ -2182,7 +2122,7 @@ fn advice_on_bidding_over_their_game() {
         Your left-hand opponent opened 1♥, showing 5+ hearts and 13–21 long high card points.
         Your hand: 5 HCP, 7 LHCP and 9 SHCP in spades, with 5♠ 1♥ 5♦ 2♣.
         Together you have 13–21 high card points and 10+ spades.
-        You should bid, since passing would do worse.
+        You should bid, since 4♠ does better than leaving their 4♥.
         Suggested: 4♠. Partner probably holds about 11 high card points. With your hand that counts 23 for 4♠, whose threshold is 25: it makes about 30%, where their 4♥ would make about 82%. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting as a player can at the table, partner as the middle of what partner has shown: your 9½ suit high card points in spades, partner's about 10 high card points, +3 for partner's 5 spades, 1 for each beyond two: 22½ against 25 for 4♠, where it makes about 26%.
         Pass: their 4♥ would make about 82%."#]]);
 }
@@ -2219,7 +2159,7 @@ fn advice_names_an_invitation_and_what_it_asks() {
     // that the bid invites, and the one who is invited, what to answer by.
     let table = Convention::sheets();
     let inviting = advice_text(table.clone(), &[NT(1), Pass], "S AK2 H K432 D QJ4 C K54");
-    assert!(inviting.contains("2NT invites 3NT and makes about"), "{inviting}");
+    assert!(inviting.contains("2NT invites 3NT, which partner bids with 16+ high card points"), "{inviting}");
     let invited = advice_text(table.clone(), &[NT(1), Pass, NT(2), Pass], "S AQ2 H KJ3 D KJ32 C Q32");
     assert!(invited.contains("Partner bid 2NT to invite 3NT."), "{invited}");
     assert!(invited.contains("bid it with 16+ high card points"), "{invited}");
@@ -2264,7 +2204,7 @@ fn advice_does_not_splinter_with_three_spades() {
             Suggested: 3♦ Limit raise (4+ card support). It shows 4+ diamonds and 10–12 suit high card points in diamonds.
             ♥ 1♥ Response (4+ hearts): needs 4+ hearts (you have 3).
             ♦ 2♦ Single raise (4+ card support): needs 6–9 suit high card points in diamonds (you have 11).
-            NT 3NT game: needs 25+ high card points between you; that works if partner has 14+ high card points (they have shown 13–21). After 3♦, partner knows you have 10+ high card points, so they can bid it with 15+ high card points.
+            NT 3NT game: makes about 65%, better than passing. After 3♦, partner bids it with 14+ high card points.
             NT 1NT Response (No fit and no suit to bid): needs 6–10 high card points (you have 11).
             NT 2NT Response (Balanced, no 4 card major): needs 13–15 high card points (you have 11).
             Other 2♣ Two-level response: also fits, but the system prefers 3♦."#]],

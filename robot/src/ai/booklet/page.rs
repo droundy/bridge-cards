@@ -72,14 +72,6 @@ pub(super) struct Call {
     pub(super) filling: Filling,
 }
 
-impl Call {
-    /// The whole auction, with the passes before the opening bid, which
-    /// matter to what a call means.
-    pub(super) fn bids(&self) -> Vec<Bid> {
-        [&vec![Bid::Pass; self.filling[SEAT]][..], &self.calls].concat()
-    }
-}
-
 /// `slots` with a pass for each double and redouble by the opponents of the
 /// player who makes the last call.
 pub(super) fn undoubled(slots: &[Slot]) -> Vec<Slot> {
@@ -196,7 +188,7 @@ impl Row {
         };
         let description = (!said.is_empty() && said != meaning.name && all_say(said))
             .then(|| super::with_suit_symbols(said.clone()));
-        let features = meaning.features(meanings.table, &calls[0].bids());
+        let features = meaning.features();
         Row {
             auctions,
             name: meaning.name,
@@ -273,7 +265,7 @@ impl Page {
         for call in &calls {
             let entry = meanings.entry(call.entry);
             let roles = roles(&call.calls);
-            let features = entry.features(meanings.table, &call.bids());
+            let features = entry.features();
             let hands = hands(&features, &|suit| roles.get(&suit).copied());
             let hands: Vec<String> = hands
                 .iter()
