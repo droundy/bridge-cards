@@ -1049,7 +1049,8 @@ impl Situation {
         };
         match self.ask {
             None => false,
-            Some(ask) if ask.agreed || ask.is_gerber() => true,
+            // The ask for a feature places 3NT as much as the suit.
+            Some(ask) if ask.agreed || ask.is_gerber() || ask.is_feature() => true,
             Some(Ask { trumps: Some(trumps), .. }) => fits(trumps),
             Some(Ask { trumps: None, .. }) => Suit::ALL.into_iter().any(fits),
         }

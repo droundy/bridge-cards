@@ -1,12 +1,18 @@
-//! Asking for aces or key cards before a slam: the schemes that partner
-//! answers by, the answers, and the suit that an ask counts key cards in.
+//! The judgement's asks: for aces or key cards before a slam, and for a
+//! feature over partner's weak two.  The schemes that partner answers by,
+//! the answers, and the suit that an ask counts key cards in.
 //!
-//! An ask is 4NT, or where the table plays it, Gerber's 4C over partner's
-//! natural 1NT or 2NT ([`ask_after`]).  Its answers are the four calls above
-//! it, each a step that shows a count of the scheme's cards (and for key
-//! cards, in two steps, whether partner holds the queen of trumps). A step
-//! shows more than one count, which the asker's own cards tell apart: a hand
-//! that holds an ace knows partner cannot hold all four.
+//! An ask for aces is 4NT, or where the table plays it, Gerber's 4C over
+//! partner's natural 1NT or 2NT ([`ask_after`]).  Its answers are the four
+//! calls above it, each a step that shows a count of the scheme's cards (and
+//! for key cards, in two steps, whether partner holds the queen of trumps).
+//! A step shows more than one count, which the asker's own cards tell apart:
+//! a hand that holds an ace knows partner cannot hold all four.
+//!
+//! The ask for a feature is 2NT directly over partner's weak two, where the
+//! table plays it, as the SAYC booklet has it: opener rebids the suit with a
+//! minimum, and with a maximum bids another suit in which it holds the ace
+//! or king, or with none, 3NT.
 
 use super::super::{Convention, Explanation, Fit};
 use crate::Bid;
@@ -26,6 +32,35 @@ pub enum Scheme {
     /// Roman key-card Blackwood, 0314: as 1430, with the first two steps
     /// the other way round.
     KeyCards0314,
+    /// The ask for a feature over a weak two: with a minimum
+    /// ([`MINIMUM_WEAK_TWO`]), three of the suit; with a maximum, three of
+    /// the cheapest other suit in which the hand holds the ace or king, or
+    /// with none, 3NT.  It counts no cards.
+    Feature,
+}
+
+/// The most high card points of a minimum weak two, which the SAYC booklet
+/// gives as 5–8.
+pub(crate) const MINIMUM_WEAK_TWO: u8 = 8;
+
+/// The answers to the ask for a feature, by step: three of each suit, from
+/// clubs up, and 3NT.
+const FEATURE_ANSWERS: [Bid; 5] = [
+    Bid::Suit(3, Suit::Clubs),
+    Bid::Suit(3, Suit::Diamonds),
+    Bid::Suit(3, Suit::Hearts),
+    Bid::Suit(3, Suit::Spades),
+    Bid::NT(3),
+];
+
+/// Whether `hand` holds the ace or king of `suit`.
+fn feature(hand: &HandValuation, suit: Suit) -> bool {
+    hand.ace_in_suit[suit] + hand.king_in_suit[suit] > 0
+}
+
+/// The suit of a weak two that the ask for a feature is made over.
+fn weak_suit(trumps: Option<Suit>) -> Suit {
+    trumps.expect("the ask for a feature is made over a weak two")
 }
 
 impl Scheme {
@@ -35,6 +70,7 @@ impl Scheme {
         match self {
             Scheme::Aces => 4,
             Scheme::KeyCards1430 | Scheme::KeyCards0314 => 5,
+            Scheme::Feature => 0,
         }
     }
 
@@ -44,6 +80,7 @@ impl Scheme {
         match self {
             Scheme::Aces => hand.aces,
             Scheme::KeyCards1430 | Scheme::KeyCards0314 => hand.keycards[key_suit(trumps)],
+            Scheme::Feature => 0,
         }
     }
 
@@ -52,6 +89,13 @@ impl Scheme {
     /// or four and none or three, and for two (or all five) a step without
     /// the queen of trumps and one with it.
     pub(crate) fn step(self, hand: &HandValuation, trumps: Option<Suit>) -> usize {
+        if self == Scheme::Feature {
+            let suit = weak_suit(trumps);
+            if hand.hcp <= MINIMUM_WEAK_TWO {
+                return suit as usize;
+            }
+            return Suit::ALL.into_iter().find(|&s| s != suit && feature(hand, s)).map_or(4, |s| s as usize);
+        }
         let held = self.held(hand, trumps);
         match (self, held % 3) {
             (Scheme::Aces, _) => usize::from(held % 4),
@@ -67,11 +111,20 @@ impl Scheme {
             Scheme::Aces => "Blackwood",
             Scheme::KeyCards1430 => "Key-card Blackwood 1430",
             Scheme::KeyCards0314 => "Key-card Blackwood 0314",
+            Scheme::Feature => "Feature ask",
         }
     }
 
     /// What answering with `step` shows, in words, with `trumps` agreed.
     pub(crate) fn describe(self, step: usize, trumps: Option<Suit>) -> String {
+        if self == Scheme::Feature {
+            let suit = weak_suit(trumps);
+            return match FEATURE_ANSWERS[step] {
+                Bid::Suit(_, s) if s == suit => format!("Answers partner's ask for a feature: a minimum, at most {MINIMUM_WEAK_TWO} high card points."),
+                Bid::Suit(_, s) => format!("Answers partner's ask for a feature: a maximum, with the ace or king of {}.", s.name()),
+                _ => format!("Answers partner's ask for a feature: a maximum, with no ace or king outside {}.", suit.name()),
+            };
+        }
         let counts: Vec<String> = self.shown(step).iter().filter(|&&(n, _)| n <= self.cards()).map(|(n, _)| n.to_string()).collect();
         let what = match self {
             Scheme::Aces => "aces".to_string(),
@@ -101,13 +154,16 @@ impl Scheme {
     /// The hands that answer with `step`, with `trumps` as trumps, as fits
     /// for a table's entry: one for each count that it may mean.
     pub(crate) fn fits(self, step: usize, trumps: Option<Suit>) -> Vec<Fit> {
+        if self == Scheme::Feature {
+            return feature_fits(step, weak_suit(trumps));
+        }
         self.shown(step)
             .into_iter()
             .filter(|&(n, _)| n <= self.cards())
             .map(|(n, queen)| {
                 let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
                 match self {
-                    Scheme::Aces => (min.aces, max.aces) = (n, n),
+                    Scheme::Aces | Scheme::Feature => (min.aces, max.aces) = (n, n),
                     Scheme::KeyCards1430 | Scheme::KeyCards0314 => {
                         let trumps = key_suit(trumps);
                         (min.keycards[trumps], max.keycards[trumps]) = (n, n);
@@ -120,6 +176,31 @@ impl Scheme {
                 Fit::new(min, max)
             })
             .collect()
+    }
+}
+
+/// The hands that answer the ask for a feature over a weak two in `suit`
+/// with `step`, as fits for a table's entry.
+fn feature_fits(step: usize, suit: Suit) -> Vec<Fit> {
+    let maximum = HandValuation::MIN.with_hcp(MINIMUM_WEAK_TWO + 1);
+    // No ace or king in the other suits below `below`.
+    let none_below = |below: Option<Suit>| {
+        let mut max = HandValuation::MAX;
+        for s in Suit::ALL.into_iter().filter(|&s| s != suit && below.is_none_or(|b| s < b)) {
+            (max.ace_in_suit[s], max.king_in_suit[s]) = (0, 0);
+        }
+        max
+    };
+    match FEATURE_ANSWERS[step] {
+        Bid::Suit(_, s) if s == suit => vec![Fit::new(HandValuation::MIN, HandValuation::MAX.with_hcp(MINIMUM_WEAK_TWO))],
+        Bid::Suit(_, s) => {
+            let max = none_below(Some(s));
+            let (mut ace, mut king) = (maximum, maximum);
+            ace.ace_in_suit[s] = 1;
+            king.king_in_suit[s] = 1;
+            vec![Fit::new(ace, max), Fit::new(king, max)]
+        }
+        _ => vec![Fit::new(maximum, none_below(None))],
     }
 }
 
@@ -146,9 +227,18 @@ impl Ask {
         self.bid == GERBER
     }
 
-    /// The answers to the ask, by step: the four calls above it.
-    pub(crate) fn answers(self) -> [Bid; 4] {
-        std::array::from_fn(|step| Bid::from_index(self.bid.index() + 1 + step))
+    /// The answers to the ask, by step: for aces, the four calls above it,
+    /// and for a feature, [`FEATURE_ANSWERS`].
+    pub(crate) fn answers(self) -> Vec<Bid> {
+        if self.scheme == Scheme::Feature {
+            return FEATURE_ANSWERS.to_vec();
+        }
+        (0..4).map(|step| Bid::from_index(self.bid.index() + 1 + step)).collect()
+    }
+
+    /// Whether this is the ask for a feature over a weak two.
+    pub(crate) fn is_feature(self) -> bool {
+        self.scheme == Scheme::Feature
     }
 
     /// The step with which `hand` answers.
@@ -168,6 +258,12 @@ impl Ask {
     /// where its own hand is long enough to bid it
     /// ([`super::Situation::weigh_continuations`]).
     fn placements(self) -> Vec<Bid> {
+        if self.is_feature() {
+            // Three of the suit, 3NT, the game in the suit, and the slams.
+            let suit = weak_suit(self.trumps);
+            let game = if suit >= Suit::Hearts { 4 } else { 5 };
+            return vec![Bid::Suit(3, suit), Bid::NT(3), Bid::Suit(game, suit), Bid::Suit(6, suit), Bid::NT(6)];
+        }
         let suits: Vec<Suit> = self.trumps.map_or(Suit::ALL.to_vec(), |trumps| vec![trumps]);
         let below = if self.is_gerber() { vec![Bid::NT(4)] } else { suits.iter().map(|&suit| Bid::Suit(5, suit)).collect() };
         let slams = [6, 7].into_iter().flat_map(|level| suits.iter().map(move |&suit| Bid::Suit(level, suit)).chain([Bid::NT(level)]));
@@ -206,6 +302,9 @@ impl Ask {
 /// asks all the same, in no suit, and key cards are asked for in partner's
 /// last suit, if partner's last call was one.
 pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
+    if let Some(ask) = feature_ask(table, history) {
+        return Some(ask);
+    }
     let scheme = table.slam_ask()?;
     let n = history.len();
     let agreed = agreed_suit(history);
@@ -230,12 +329,42 @@ pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
     Some(Ask { bid: ASK, scheme, trumps, agreed: false })
 }
 
+/// The ask for a feature, 2NT, directly over partner's weak two, after a
+/// pass or a double, where the table plays it
+/// ([`Convention::plays_feature_ask`]).
+fn feature_ask(table: &Convention, history: &[Bid]) -> Option<Ask> {
+    let n = history.len();
+    let (Bid::Suit(2, suit), Bid::Pass | Bid::Double) = (*history.get(n.checked_sub(2)?)?, history[n - 1]) else {
+        return None;
+    };
+    (table.plays_feature_ask() && table.refine(&history[..n - 1]).is_some_and(|m| m.is_preempt()))
+        .then_some(Ask { bid: FEATURE, scheme: Scheme::Feature, trumps: Some(suit), agreed: false })
+}
+
+/// What a table says of the ask for a feature over a weak two.
+pub(crate) fn feature_explanation() -> Explanation {
+    Explanation::new(
+        "Asking for a feature over a weak two",
+        [format!(
+            "Directly over partner's weak two, 2NT asks for a feature, and forces. Partner rebids \
+             the suit with a minimum, at most {MINIMUM_WEAK_TWO} high card points. With more, \
+             partner bids the cheapest other suit in which they hold the ace or king, or with none, \
+             3NT. The asker then places the contract, against the hands it dealt partner that give \
+             that answer: in three of partner's suit if that is no lower than the answer, in 3NT, \
+             in game in the suit, or in a slam, whichever gains most. Partner passes it. It is the \
+             judgement's: the hand asks when it expects asking, and then placing the contract, to \
+             gain more IMPs than any other call it weighs, against the hands that it deals partner. \
+             A raise of the weak two is to play."
+        )],
+    )
+}
+
 /// What a table whose judgement asks by `scheme`, and if `gerber` by
 /// Gerber over partner's notrump, says of the ask, its answers and the
 /// placement after them, worded from the scheme itself.
 pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
     let what = match scheme {
-        Scheme::Aces => "aces",
+        Scheme::Aces | Scheme::Feature => "aces",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards, the four aces and the king of the agreed suit,",
     };
     let steps = |ask: Bid, scheme: Scheme| {
@@ -252,7 +381,7 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
         }))
     };
     let unagreed = match scheme {
-        Scheme::Aces => " With no suit agreed, 4NT asks for aces all the same, unless either of you has bid notrump, when it is natural.",
+        Scheme::Aces | Scheme::Feature => " With no suit agreed, 4NT asks for aces all the same, unless either of you has bid notrump, when it is natural.",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => " With no suit agreed, unless either of you has bid notrump, when it is natural, 4NT asks for key cards in partner's last suit.",
     };
     let mut paragraphs = vec![Text::from(format!(
@@ -278,7 +407,7 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
             + format!(". Where a step may mean either of two counts, the asker's own {} tell which.", scheme_cards(scheme)),
     );
     let unagreed = match scheme {
-        Scheme::Aces => "of a suit that the asker could bid",
+        Scheme::Aces | Scheme::Feature => "of a suit that the asker could bid",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "of partner's suit",
     };
     let after_gerber = if gerber { ", or after Gerber in 4NT," } else { "" };
@@ -298,6 +427,7 @@ pub(crate) fn scheme_cards(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::Aces => "aces",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards",
+        Scheme::Feature => "a feature",
     }
 }
 
@@ -307,10 +437,13 @@ pub(crate) const ASK: Bid = Bid::NT(4);
 /// Gerber's ask for aces over partner's notrump.
 pub(crate) const GERBER: Bid = Bid::Suit(4, Suit::Clubs);
 
+/// The ask for a feature over partner's weak two.
+pub(crate) const FEATURE: Bid = Bid::NT(2);
+
 /// Whether `call` may be an ask ([`ask_after`]), as a cheap test before
 /// asking the table.
 pub(crate) fn may_ask(call: Bid) -> bool {
-    call == ASK || call == GERBER
+    call == ASK || call == GERBER || call == FEATURE
 }
 
 /// The suit that an ask after `history` counts key cards in: the last suit

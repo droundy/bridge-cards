@@ -43,10 +43,10 @@
 //! a four card major and shows nothing, though the robot asks only with a
 //! four card major of its own, or 5-5 in the majors over 3NT.  The strong
 //! 2C, the weak twos and threes, and the judgement are shared with
-//! Sheets, though over a weak two's 2NT response opener rebids the suit
-//! with a minimum.
+//! Sheets.
 //!
-//! Blackwood and Gerber are the judgement's asks (see `compete::asking`).
+//! Blackwood, Gerber and 2NT's ask for a feature over a weak two are the
+//! judgement's asks (see `compete::asking`).
 //!
 //! As the booklet has it, a double by the opponents turns off the
 //! conventions that answer the doubled bid, except over 1NT (see
@@ -60,9 +60,8 @@
 //! `Convention::add_splinters`), and leave opener's answer to the
 //! judgement.
 //!
-//! Not covered, though the booklet has them: negative doubles, the feature
-//! that opener shows over a weak two's 2NT with a maximum, and Michaels over
-//! a major.  Auctions the tables do not mention fall back on the judgement
+//! Not covered, though the booklet has them: negative doubles and Michaels
+//! over a major.  Auctions the tables do not mention fall back on the judgement
 //! shared with the other conventions.
 use super::{Auctions, Convention, Fit, Forcing, ShapeRule, StrongTwo};
 use crate::Bid;
@@ -241,7 +240,6 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
         })
     });
     s.add_block(|t| t.add_preempts());
-    weak_two_rebids(&mut s);
     openings(&mut s);
     // Splinters come before the other raises, such as Jacoby 2NT, which
     // would take their hands too.  Five trumps raise 1C, as in `responses`.
@@ -260,6 +258,7 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     if ask.is_some() {
         s.0.add_judged_ask(ask, true);
     }
+    s.0.add_feature_ask();
     s.0.add_judged_cue_slams(ask, raises);
     s.0.add_cue_replies(raises);
     s.0.explain(super::explore::explanation());
@@ -659,22 +658,6 @@ fn notrump(s: &mut Sheet) {
                 );
             }
         }
-    }
-}
-
-/// Opener's rebid of a weak two's suit over 2NT, which the booklet makes
-/// forcing, with a minimum of 5-8 points.  With more, the judgement
-/// answers 2NT.
-fn weak_two_rebids(s: &mut Sheet) {
-    for suit in [Suit::Diamonds, Suit::Hearts, Suit::Spades] {
-        let two = format!("2{}", suit.latin());
-        s.add(
-            "Weak two rebid",
-            &auction(&[&two, "2N", &format!("3{}", suit.latin())]),
-            "A minimum",
-            Forcing::Passable,
-            [fit(MIN, MAX.with_hcp(8))],
-        );
     }
 }
 

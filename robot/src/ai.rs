@@ -665,6 +665,8 @@ const JUDGEMENT: &str = "Judgement";
 /// The name of the judgement's entry for its ask alone
 /// (`Convention::add_judged_ask`).
 const JUDGED_ASK: &str = "Slam ask";
+/// The judgement's ask for a feature over a weak two.
+const FEATURE_ASK: &str = "Feature ask";
 /// The names of the preempts ([`Convention::add_preempts`]).
 const WEAK_TWO: &str = "Weak two";
 const WEAK_THREE: &str = "Weak three";
@@ -1308,6 +1310,12 @@ impl Convention {
     /// partner's notrump (`Convention::add_judged_ask`).
     pub(crate) fn plays_gerber(&self) -> bool {
         self.entries().iter().any(|e| e.is_judged_ask() && e.bids_described().iter().any(|b| b == "4C"))
+    }
+
+    /// Whether this table's judgement asks for a feature with 2NT over
+    /// partner's weak two (`Convention::add_feature_ask`).
+    pub(crate) fn plays_feature_ask(&self) -> bool {
+        self.entries().iter().any(|e| matches!(e, Convention::Judged { the_name: FEATURE_ASK, .. }))
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -2285,6 +2293,21 @@ impl Convention {
         });
     }
 
+    /// The judgement's ask for a feature, 2NT directly over partner's weak
+    /// two, as the SAYC booklet has it (`compete::asking::ask_after`): it
+    /// asks where it would rather ask than make any natural call, and
+    /// describes only the ask.
+    fn add_feature_ask(&mut self) {
+        self.explain(compete::asking::feature_explanation());
+        self.add(Convention::Judged {
+            the_name: FEATURE_ASK,
+            auctions: Auctions::new([r"^(P )?(P )?2[DHS] [PX] 2N$"]).unwrap(),
+            caution: compete::CAUTION,
+            told: false,
+            ask: None,
+        });
+    }
+
     /// Whether this is the judgement's main `Judged` entry, rather than its
     /// ask or its slam after a cue bid.
     #[cfg(test)]
@@ -2292,6 +2315,7 @@ impl Convention {
         matches!(self, Convention::Judged { .. })
             && !self.is_judged_cue_slam()
             && !self.is_judged_ask()
+            && !matches!(self, Convention::Judged { the_name: FEATURE_ASK, .. })
     }
 
     /// Whether this is an opening preempt, a weak two or three, whose raise
