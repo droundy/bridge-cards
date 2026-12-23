@@ -113,7 +113,7 @@ pub trait PlayAI: std::fmt::Debug {
 
 /// The bids that may follow `history`, lowest priority first: Pass, then
 /// Double, then contract bids from lowest to highest.
-fn legal_bids(history: &[Bid]) -> Vec<Bid> {
+pub fn legal_bids(history: &[Bid]) -> Vec<Bid> {
     let mut candidates = all_bids();
     candidates.retain(|&b| bid_follows(history, b));
     candidates
@@ -289,9 +289,13 @@ impl Convention {
             entries.extend(found.into_iter().map(|(i, c)| (i, b, c)));
         }
         entries.sort_by_key(|&(i, _, _)| i);
+        let cue = cue::starting_fit(self, history)
+            .filter(|_| entries.iter().any(|(_, _, meaning)| meaning.is_cue()))
+            .map(|trumps| (trumps, self.situation(history)));
         CallMatcher {
             entries: entries.into_iter().map(|(_, b, c)| (b, c)).collect(),
             known,
+            cue,
         }
     }
 
@@ -344,7 +348,13 @@ impl Convention {
                 continue;
             }
             if let Some(c) = self.resolve(i, bids, default) {
-                if c.fits(hand) {
+                if c.fits(hand)
+                    && (!c.is_cue()
+                        || cue::starting_fit(self, &bids[..bids.len() - 1]).is_none_or(|trumps| {
+                            self.situation(&bids[..bids.len() - 1])
+                                .is_some_and(|s| s.worth_cueing(hand, trumps))
+                        }))
+                {
                     return Some((i, c));
                 }
             }
@@ -368,6 +378,8 @@ pub(crate) struct CallMatcher {
     entries: Vec<(Bid, Convention)>,
     /// What the contract rules make of each legal bid, highest bid first.
     known: Vec<(Bid, Convention)>,
+    /// After a natural raise, cue bidding needs game and a plausible slam.
+    cue: Option<(Suit, Option<Arc<compete::Situation>>)>,
 }
 
 #[cfg(any(test, feature = "benchmarks"))]
@@ -407,12 +419,19 @@ impl CallMatcher {
             if stop(i) {
                 return None;
             }
-            if matches!(c, Convention::Judging { call, .. } if *call != compete::asking::ASK) {
+            if matches!(c, Convention::Judging { call, situation, .. }
+                if *call != compete::asking::ASK && situation.cue_signoff().is_none())
+            {
                 if let Some(k) = *known.get_or_insert_with(|| self.known_for(hand)) {
                     return Some(k);
                 }
             }
-            if c.fits(hand) {
+            if c.fits(hand)
+                && (!c.is_cue()
+                    || self.cue.as_ref().is_none_or(|(trumps, situation)| {
+                        situation.as_ref().is_some_and(|s| s.worth_cueing(hand, *trumps))
+                    }))
+            {
                 return Some(*b);
             }
         }
@@ -622,6 +641,7 @@ use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF
 mod advice;
 mod auction;
 mod compete;
+mod cue;
 mod dealing;
 #[cfg(feature = "benchmarks")]
 mod benches;
@@ -631,6 +651,12 @@ pub(crate) mod ensemble;
 pub(crate) mod opening_lead;
 mod fitting;
 pub(crate) mod fitted_play;
+
+/// Whether this build has the play model that [`choose_play`] plays by, or
+/// plays as [`RandomPlay`] does (see `fetch-play-model.sh`).
+pub fn has_play_model() -> bool {
+    fitted_play::model().is_some()
+}
 #[cfg(test)]
 mod locations;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -2396,10 +2422,11 @@ impl Convention {
     }
 
     /// Whether this is a `Judged` entry that gives way to the contract
-    /// rules: any but the ask alone (`add_judged_ask`), which they give way
-    /// to.
+    /// rules. An ask or a slam after a cue bid comes before those rules.
     fn gives_way(&self) -> bool {
-        matches!(self, Convention::Judged { .. }) && self.bids_described() != ["4N"]
+        matches!(self, Convention::Judged { .. })
+            && !self.is_judged_cue_slam()
+            && self.bids_described() != ["4N"]
     }
 
     /// A notrump bid that partner forced and nothing else describes, which
@@ -3125,12 +3152,12 @@ impl Convention {
                 min: min_jacoby.with_shcp_in(opening, 13),
                 forcing: Forcing::GameForcing,
             });
-            // Likewise, opener bids game over Jacoby 2NT.
+            // The uncontested rebid is in add_cue_bids. After a double,
+            // opener goes straight to game.
             sheets.add(Convention::Simple {
                 the_name: "Game after Jacoby 2NT",
-                auctions: Auctions::new([&format!(
-                    "^(P )*1{:?} [PX] 2N [PX] 4{:?}$",
-                    opening, opening
+                auctions: Auctions::new([format!(
+                    "^(P )*1{opening:?} (X 2N [PX]|P 2N X) 4{opening:?}$"
                 )])
                 .unwrap(),
                 the_description: format_as!(HTML, ""),
@@ -3332,11 +3359,16 @@ impl Convention {
         }
 
         sheets.add_forced_notrump();
-        // The judgement comes after everything, as in the other systems, so
-        // that it bids only when nothing in the sorted table fits: sorted
-        // with the rest, its high bids would come before the table's lower
-        // ones.
+        // In a cue auction, asking and bidding slam come before the
+        // sign-off. The general judgement comes last.
         let mut sheets = sheets.most_forcing_then_highest();
+        let raises = cue::Raises { minors: cue::MinorRaises::Inverted, jacoby: cue::JacobyRebids::Cues };
+        sheets.add_cue_bids(ask.is_some(), raises);
+        if ask.is_some() {
+            sheets.add_judged_ask(ask);
+        }
+        sheets.add_judged_cue_slams(ask, raises);
+        sheets.add_cue_replies(raises);
         sheets.add_judged_bids(ask);
         sheets
     }
@@ -4794,9 +4826,9 @@ fn sheets_splinters_in_any_short_suit() {
     assert_eq!(Suit(4, Hearts), sheets(&spades, "S KJ32 H 2 D K32 C AJ432"));
 }
 
-/// A game force has to be answered.  Opener bids game over Jacoby 2NT and a
-/// splinter whatever the hand, where it used to pass: the natural bids asked
-/// for 26 points of its own.
+/// A game force has to be answered. Opener bids game over Jacoby 2NT or a
+/// splinter, with the option to cue after Jacoby even on a hand with few
+/// high card points and enough suit high card points.
 #[test]
 fn sheets_opener_bids_game_after_a_game_forcing_raise() {
     use bridge_deck::Suit::*;
@@ -4818,17 +4850,25 @@ fn sheets_opener_bids_game_after_a_game_forcing_raise() {
     for (major, hands) in [
         (
             Hearts,
-            ["S K3 H AJ872 D Q92 C 854", "S K3 H AKJ72 D Q92 C J54"],
+            [
+                ("S K3 H AJ872 D Q92 C 854", Suit(4, Hearts)),
+                ("S K3 H AKJ72 D Q92 C J54", Suit(4, Hearts)),
+            ],
         ),
         (
             Spades,
-            ["S AJ1073 H A5 D K542 C Q8", "S AKJ72 H K4 D Q92 C J54"],
+            [
+                // Sheets cues the heart ace at three over Jacoby.
+                ("S AJ1073 H A5 D K542 C Q8", Suit(3, Hearts)),
+                ("S AKJ72 H K4 D Q92 C J54", Suit(4, Spades)),
+            ],
         ),
     ] {
         for force in forcing_raises(major) {
-            for hand in hands {
+            for (hand, over_jacoby) in hands {
                 let auction = [Suit(1, major), Pass, force, Pass];
-                assert_eq!(Suit(4, major), sheets(&auction, hand), "{auction:?} {hand}");
+                let expected = if force == NT(2) { over_jacoby } else { Suit(4, major) };
+                assert_eq!(expected, sheets(&auction, hand), "{auction:?} {hand}");
             }
         }
     }

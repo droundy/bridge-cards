@@ -99,7 +99,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AJ52 H K73 D J6 C A962",
         auction: "1S P 2N P 3H P",
         answers: &["4S"],
-        solved_by: &[],
+        solved_by: &[BiddingSystem::Sheets, BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
     },
     Puzzle {
         // Inventing a reverse: partner bid a third time, so he has game interest and we bid 4S.
@@ -195,7 +195,7 @@ const PUZZLES: &[Puzzle] = &[
         hand: "S AQ H J7432 D AKJT C 65",
         auction: "1H P 2N P 3D P",
         answers: &["3S"],
-        solved_by: &[],
+        solved_by: &[BiddingSystem::Sayc, BiddingSystem::TwoOverOne],
     },
     Puzzle {
         // Negative double: four spades is enough to show, and 1S would promise five.

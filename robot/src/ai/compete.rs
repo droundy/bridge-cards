@@ -62,6 +62,7 @@ use super::datagen::{game_in, STRAINS};
 use super::points_formula::people::{people_chance, people_count, people_parts, people_threshold, PeopleParts, Told};
 use super::points_formula::{chance_at, count_by, fewest_quick_losers, game_tricks, own_count, parts_by, quick_losers, short_halves, slam_chance_at, slam_threshold, threshold, Counting, Play, SLAM_WEIGHTS, WEIGHTS};
 use super::rules::{trump, Kind as ContractKind};
+use super::sayc::is_major;
 use super::{Convention, Forcing, Hand};
 use asking::{answers, Scheme, ASK};
 use crate::{bid_follows, Bid};
@@ -78,6 +79,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// auction against opponents who do not double, and a gain of half that
 /// against opponents who double what goes two down.
 pub(crate) const CAUTION: f64 = 3.0;
+
+/// Whether the judgement scores its contracts as vulnerable.  It does not:
+/// it counts every deal as played with nobody vulnerable, whatever the
+/// board, until it weighs vulnerability, so that its decisions are no worse
+/// than before while the table's scores are right.
+const VULNERABLE: bool = false;
 
 /// The judgement weighs a slam only when it expects it to make at least this
 /// often.  A slam takes more than half the time to be worth bidding over its
@@ -226,6 +233,10 @@ pub struct Situation {
     /// Partner's hands dealt from the cards that each hand asked about so
     /// far does not hold ([`Situation::partners`]).
     dealt: Mutex<HashMap<Cards, Arc<Vec<HandValuation>>>>,
+    /// Whether each hand asked about so far would start a cue auction in
+    /// each agreed suit ([`Situation::worth_cueing`]), which deals partner's
+    /// hands again for the controls.
+    cueing: Mutex<HashMap<(Cards, Suit), bool>>,
     /// The invitation that a raise makes ([`Situation::invitation`]), found
     /// once, as it depends on the situation alone.
     invitation: OnceLock<Option<Invitation>>,
@@ -244,6 +255,8 @@ pub struct Situation {
     /// suit, where the judgement weighs asking with 4NT
     /// ([`Situation::weigh_ask`]).
     ask: Option<(Scheme, Suit)>,
+    /// The side controls already established in a cue auction.
+    cue: Option<super::cue::Exchange>,
     /// Where it may ask, the bids in a suit or notrump up to game or of a
     /// slam that are not among its calls, as other entries of the table
     /// describe them: it asks only if asking is better than these too, but
@@ -436,6 +449,10 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     if captained(table, history) {
         return call == Bid::Pass;
     }
+    if let Some(cue) = super::cue::active(table, history) {
+        return call == Bid::Suit(6, cue.trumps)
+            || (call == ASK && table.slam_ask().is_some() && !table.judgement().1);
+    }
     if call == ASK {
         return standing(history).is_some_and(|s| s.bid < ASK)
             && table.slam_ask().is_some()
@@ -525,6 +542,17 @@ pub(crate) fn in_ask(table: &Convention, history: &[Bid]) -> bool {
     shaped && (answering(table, history).is_some() || placing(table, history).is_some() || captained(table, history))
 }
 
+/// What a hand needs before a cue bid starts a cue auction
+/// ([`Situation::worth_cueing`]): where partner has forced to game, as over
+/// Jacoby 2NT, only that slam beat game.
+pub(crate) fn cueing_needs(forced: bool) -> &'static str {
+    if forced {
+        "slam to beat game if partner covers the missing controls"
+    } else {
+        "game to be worth bidding and slam to beat game if partner covers the missing controls"
+    }
+}
+
 impl Situation {
     /// The situation after `history`, as `table` reads it, if the judgement
     /// weighs it ([`standing`]), weighing passing and those of `calls` that
@@ -547,13 +575,17 @@ impl Situation {
         };
         // Where the judgement may ask: the table's scheme, an agreed suit,
         // and 4NT among its calls, against the opponents.
+        let cue = super::cue::active(table, history);
         let ask = match &kind {
-            Kind::Compete if calls.contains(&ASK) && !told => table.slam_ask().zip(asking::agreed_suit(history)),
+            Kind::Compete if calls.contains(&ASK) && !told => {
+                table.slam_ask().zip(cue.map(|cue| cue.trumps).or_else(|| asking::agreed_suit(history)))
+            }
             _ => None,
         };
-        let rivals: Vec<Bid> = match ask {
-            Some(_) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
-            None => Vec::new(),
+        let rivals: Vec<Bid> = match (ask, cue) {
+            (_, Some(cue)) => vec![game_in(Some(cue.trumps))],
+            (Some(_), None) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
+            (None, _) => Vec::new(),
         };
         let calls: Vec<Bid> = match &kind {
             // After partner's answer, the contracts that the asker may place.
@@ -577,7 +609,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), ask, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -608,6 +640,100 @@ impl Situation {
     /// aces or key cards with 4NT here, if it may.
     pub(crate) fn asking(&self) -> Option<(Scheme, Suit)> {
         self.ask
+    }
+
+    /// The game that either partner compares with asking or bidding slam.
+    pub(crate) fn cue_signoff(&self) -> Option<Bid> {
+        self.cue.map(|cue| game_in(Some(cue.trumps)))
+    }
+
+    /// A cue commits us to game. Start only if we would choose slam over
+    /// game after learning that partner covers every missing side control.
+    pub(super) fn worth_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
+        if let Some(&worth) = self.cueing.lock().unwrap().get(&(hand.cards, trumps)) {
+            return worth;
+        }
+        let worth = self.work_out_cueing(hand, trumps);
+        let mut remembered = self.cueing.lock().unwrap();
+        if remembered.len() >= REMEMBERED {
+            remembered.clear();
+        }
+        remembered.insert((hand.cards, trumps), worth);
+        worth
+    }
+
+    /// What [`Situation::worth_cueing`] asks of a hand, in words
+    /// ([`cueing_needs`]).
+    pub(crate) fn what_cueing_needs(&self) -> &'static str {
+        cueing_needs(self.forced)
+    }
+
+    /// [`Situation::worth_cueing`], worked out.
+    fn work_out_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
+        let game = game_in(Some(trumps));
+        let dealt = self.partners(hand.cards);
+        if !self.forced {
+            let partners: Vec<_> = dealt.iter().map(Opposite::Dealt).collect();
+            // Above 3NT there is no way to return to it. Explore a minor
+            // slam only when committing to the suit game is worthwhile.
+            let notrump = game_in(None);
+            let games: &[Bid] = if is_major(trumps) { &[game] } else { &[game, notrump] };
+            let weighed = self.weigh_calls(
+                games, Weighing::Placing { prune: true }, hand, &partners, None, &mut Worked::default(), false,
+            ).0;
+            let Some(suit_game) = weighed.iter().find(|w| w.call == game && w.score > 0.0) else {
+                return false;
+            };
+            if weighed.iter().any(|w| w.call == notrump && w.score > suit_game.score) {
+                return false;
+            }
+        }
+        self.slam_gain_with_controls(hand, trumps, &dealt)
+            .is_some_and(|gain| gain > 0.0)
+    }
+
+    /// The IMPs six of trumps gains over game when partner's hand fits the
+    /// auction and has every missing side control, as an ace or a void.
+    fn slam_gain_with_controls(&self, hand: &Hand, trumps: Suit, dealt: &[HandValuation]) -> Option<f64> {
+        let [left, (mut min, max), right, _] = self.shown;
+        for suit in Suit::ALL.into_iter().filter(|&suit| suit != trumps) {
+            if hand.first_round_control[suit] == 0 {
+                if max.first_round_control[suit] == 0 {
+                    return None;
+                }
+                min.first_round_control[suit] = 1;
+            }
+        }
+        let mut partners: Vec<_> = dealt.iter().copied().filter(|p| p.within(min, max)).collect();
+        // All the favorable controls together can be rare in the original
+        // sample. Deal for them explicitly, keeping the auction's bounds.
+        if partners.len() < ENOUGH {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (self.seed, hand.cards, trumps).hash(&mut hasher);
+            let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+            let mut cards: Vec<Card> = (Cards::ALL - hand.cards).into_iter().collect();
+            let conditioned = deal_three(&mut cards, [&(min, max), &right, &left], DEALT, DEALT * ATTEMPTS, &mut rng);
+            if conditioned.len() > partners.len() {
+                partners = conditioned;
+            }
+        }
+        if partners.is_empty() {
+            return None;
+        }
+        let game = game_in(Some(trumps));
+        let slam = Bid::Suit(6, trumps);
+        let partners: Vec<_> = partners.iter().map(Opposite::Dealt).collect();
+        let weighed = self.weigh_calls(
+            &[game, slam],
+            Weighing::Placing { prune: true },
+            hand,
+            &partners,
+            None,
+            &mut Worked::default(),
+            false,
+        ).0;
+        let score = |call| weighed.iter().find(|w| w.call == call).map(|w| w.score);
+        Some(score(slam)? - score(game)?)
     }
 
     /// The least that partner's calls have shown.
@@ -805,9 +931,11 @@ impl Situation {
     /// come round again and again, so it is worked out once for each and
     /// kept in `worked`.
     fn weigh_over(&self, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Vec<Weighed> {
-        let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied().collect();
+        let controls = self.cue.is_none_or(|cue| cue.covers_unshown(mine));
+        let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied()
+            .filter(|&call| controls || !is_slam(call)).collect();
         let mut weighed = self.weigh_halves(&calls, mine, partners, without, worked);
-        if let (Some((scheme, trumps)), true) = (self.ask, self.calls.contains(&ASK)) {
+        if let (Some((scheme, trumps)), true) = (self.ask, controls && self.calls.contains(&ASK)) {
             weighed.push(self.weigh_ask(scheme, trumps, mine, partners, without, worked));
         }
         weighed
@@ -1113,7 +1241,7 @@ impl Situation {
         match (self.ours, times) {
             (false, _) => passed_outcomes(standing, times, at_least),
             (true, 1) => competing_outcomes(standing, doubling, at_least),
-            (true, _) => outcomes(at_least, |tricks| score_times(level, strain, times, tricks)),
+            (true, _) => outcomes(at_least, |tricks| score_times(VULNERABLE, level, strain, times, tricks)),
         }
     }
 
@@ -1326,8 +1454,9 @@ impl Situation {
     /// ([`deal_three`]), so that partner's hands never hold the seat's cards.
     /// After [`DEALT`] × [`ATTEMPTS`] tries it keeps however many fit; if none
     /// do, the calls are as good as impossible with the seat's hand, and
-    /// partner's hands are dealt to fit partner's calls alone, or if that
-    /// cannot be done either, at random.
+    /// partner's hands are dealt to fit partner's calls alone, then in a cue
+    /// auction to fit only the side controls that partner has shown and
+    /// denied, and at last at random, so that there are always some.
     ///
     /// In response to partner's judged bid, only those of these hands with
     /// which the judgement makes that bid ([`Situation::choose`]) are kept,
@@ -1346,11 +1475,27 @@ impl Situation {
         let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
         let mut deal = |bounds| deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
-        let (mut bounds, mut partners) = ([partner, right, left], Vec::new());
-        for looser in [bounds, [partner, &any, &any], [&any; 3]] {
-            if partners.is_empty() {
-                (bounds, partners) = (looser, deal(looser));
-            }
+        let mut bounds = [partner, right, left];
+        let mut partners = deal(bounds);
+        if partners.is_empty() {
+            bounds = [partner, &any, &any];
+            partners = deal(bounds);
+        }
+        // In a cue auction the controls that partner has shown and denied
+        // matter most to the slam, so they are kept as long as they can be.
+        let controls = self.cue.map(|_| {
+            let (mut min, mut max) = any;
+            min.first_round_control = partner.0.first_round_control;
+            max.first_round_control = partner.1.first_round_control;
+            (min, max)
+        });
+        if let (true, Some(controls)) = (partners.is_empty(), &controls) {
+            bounds = [controls, &any, &any];
+            partners = deal(bounds);
+        }
+        if partners.is_empty() {
+            bounds = [&any; 3];
+            partners = deal(bounds);
         }
         if let Kind::Respond { bidder } = &self.kind {
             if bidder.band(self.standing, true).is_some() {
@@ -1489,7 +1634,7 @@ impl Situation {
     /// places the contract, only its length, as does any contract placed
     /// after an ask, so they are answered without working out the deals.
     fn band(&self, call: Bid, deal_again: bool) -> Option<(u8, u8)> {
-        if call == Bid::Pass || is_slam(call) || !self.calls.contains(&call) {
+        if call == Bid::Pass || is_slam(call) || (call == ASK && self.cue.is_some()) || !self.calls.contains(&call) {
             return None;
         }
         // The hands that go past a game to a slam in its strain would have
@@ -1603,6 +1748,14 @@ impl Situation {
     /// of all it weighs, its rivals too ([`Situation::rivals`]); otherwise it
     /// decides among its own calls.
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {
+        if let Some(game) = self.cue_signoff() {
+            return weighed.iter().find(|w| w.call == game).map_or(Bid::Pass, |signoff| {
+                weighed.iter()
+                    .filter(|w| (w.call == ASK || is_slam(w.call)) && w.score > signoff.score && allowed(w.call))
+                    .max_by(|a, b| a.score.total_cmp(&b.score))
+                    .map_or(Bid::Pass, |w| w.call)
+            });
+        }
         if self.ask.is_some() && self.decide_among(weighed, &allowed) == ASK {
             return ASK;
         }
@@ -1782,6 +1935,9 @@ impl Situation {
         if let Some((least, most)) = self.band(call, deal_again) {
             (min.hcp, max.hcp) = (least, most);
         }
+        if let Some(cue) = self.cue.filter(|_| call == ASK || is_slam(call)) {
+            cue.require_unshown(&mut min);
+        }
         (min, max)
     }
 
@@ -1941,7 +2097,7 @@ fn outcomes(at_least: &[f64], score: impl Fn(usize) -> i32) -> Outcomes {
 /// redoubled.
 fn passed_outcomes(contract: Bid, times: i32, at_least: &[f64]) -> Outcomes {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
-    outcomes(at_least, |tricks| -score_times(level, strain, times, tricks.min(level + 6)))
+    outcomes(at_least, |tricks| -score_times(VULNERABLE, level, strain, times, tricks.min(level + 6)))
 }
 
 /// Our side's scores of our `contract`, with their chances, from the
@@ -1952,7 +2108,7 @@ fn passed_outcomes(contract: Bid, times: i32, at_least: &[f64]) -> Outcomes {
 fn competing_outcomes(contract: Bid, doubling: bool, at_least: &[f64]) -> Outcomes {
     let (level, strain) = (contract.level().unwrap(), trump(contract));
     let doubled = doubling && level + 6 >= game_tricks(strain);
-    outcomes(at_least, |tricks| score(level, strain, doubled && tricks < level + 6, tricks))
+    outcomes(at_least, |tricks| score(VULNERABLE, level, strain, doubled && tricks < level + 6, tricks))
 }
 
 /// The chance that `contract` makes, of `outcomes`.

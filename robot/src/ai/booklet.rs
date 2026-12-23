@@ -332,6 +332,54 @@ mod tests {
         assert!(html(BiddingSystem::Sheets) == again);
     }
 
+    #[test]
+    fn every_system_explains_cue_bids() {
+        for system in BiddingSystem::ALL {
+            let booklet = html(system);
+            assert!(booklet.contains("<h3>Cue bids</h3>"), "{}", system.name());
+            assert!(booklet.contains("A cue with a minor fit promises at least eight trumps"), "{}", system.name());
+            let jacoby_cue = booklet
+                .split("<tr>")
+                .filter(|row| row.contains("<td class=\"meaning\">Cue bid"))
+                .map(words)
+                .find(|row| row.contains("2NT"))
+                .unwrap_or_else(|| panic!("{}: no cue after Jacoby 2NT", system.name()));
+            assert!(jacoby_cue.contains("first-round control"), "{}: {jacoby_cue}", system.name());
+            if system != BiddingSystem::Sheets {
+                let rebid = row(booklet, "Rebid after Jacoby 2NT");
+                assert!(rebid.contains("2NT"), "{}: {rebid}", system.name());
+                assert!(booklet.contains("Singleton or void"), "{}", system.name());
+            }
+            let signoff = booklet
+                .split("<tr>")
+                .filter(|row| row.contains("<td class=\"meaning\">Sign-off after a cue bid"))
+                .map(words)
+                .find(|row| row.contains("2NT"))
+                .unwrap_or_else(|| panic!("{}: no sign-off after Jacoby 2NT", system.name()));
+            assert!(signoff.contains("To play"), "{}: {signoff}", system.name());
+            let returned = row(booklet, "Return cue");
+            assert!(returned.contains("first-round control"), "{}: {returned}", system.name());
+            let cues = booklet
+                .split("<tr>")
+                .filter(|row| row.contains("<td class=\"meaning\">Cue bid"))
+                .map(words)
+                .collect::<Vec<_>>()
+                .join("\n");
+            let raises: Vec<_> = cues
+                .lines()
+                .filter_map(|line| line.split(" – ").nth(1))
+                .flat_map(|bids| bids.split('/'))
+                .collect();
+            for choices in [["2♠", "2M"], ["3♠", "3M"]] {
+                assert!(
+                    raises.iter().any(|bid| choices.contains(bid)),
+                    "{}: {cues}",
+                    system.name()
+                );
+            }
+        }
+    }
+
     /// The booklet is one small file, not a page for every auction.
     #[test]
     fn a_booklet_is_small() {
@@ -339,8 +387,10 @@ mod tests {
             let html = html(system);
             let pages = html.matches("<section class=\"page\"").count();
             assert!(pages < 30, "{}: {pages} pages", system.name());
+            // SAYC's is the biggest, with a stage for opener's rebid over
+            // Jacoby 2NT and responder's cues after it.
             assert!(
-                html.len() < 150_000,
+                html.len() < 170_000,
                 "{}: {} bytes",
                 system.name(),
                 html.len()
