@@ -665,6 +665,11 @@ const JUDGEMENT: &str = "Judgement";
 /// The name of the judgement's entry for its ask alone
 /// (`Convention::add_judged_ask`).
 const JUDGED_ASK: &str = "Slam ask";
+/// The names of the preempts ([`Convention::add_preempts`]).
+const WEAK_TWO: &str = "Weak two";
+const WEAK_THREE: &str = "Weak three";
+/// The pass of a raise of partner's preempt.
+const RAISE_TO_PLAY: &str = "Raise to play";
 
 const OR: &str = "<br/><em>or</em><br/>";
 
@@ -2116,10 +2121,27 @@ impl Convention {
         });
     }
 
-    /// Weak twos in the red suits and spades, and weak threes.
+    /// Weak twos in the red suits and spades, and weak threes, with the
+    /// pass of partner's raise below game, which the SAYC booklet makes "to
+    /// play and could be preemptive".
     fn add_preempts(&mut self) {
         let sheets = self;
         use bridge_deck::Suit::*;
+        let game_level = |suit: Suit| if suit >= Hearts { 4 } else { 5 };
+        let raises: Vec<String> = [(2, Diamonds), (2, Hearts), (2, Spades), (3, Clubs), (3, Diamonds)]
+            .into_iter()
+            .flat_map(|(level, suit)| {
+                (level + 1..game_level(suit)).map(move |raise| format!("^(P )?(P )?{level}{suit:?} P {raise}{suit:?} P P$"))
+            })
+            .collect();
+        sheets.add(Convention::Simple {
+            auctions: Auctions::new(&raises).unwrap(),
+            max: HandValuation::MAX,
+            min: HandValuation::MIN,
+            the_description: format_as!(HTML, "The raise is to play"),
+            the_name: RAISE_TO_PLAY,
+            forcing: Forcing::Passable,
+        });
         let max = HandValuation::MAX;
         let min = HandValuation::MIN;
         for opening in [Diamonds, Hearts, Spades].iter().cloned() {
@@ -2133,7 +2155,7 @@ impl Convention {
                 max,
                 min,
                 the_description: format_as!(HTML, ""),
-                the_name: "Weak two",
+                the_name: WEAK_TWO,
                 forcing: Forcing::Passable,
             });
         }
@@ -2148,7 +2170,7 @@ impl Convention {
                 max,
                 min,
                 the_description: format_as!(HTML, ""),
-                the_name: "Weak three",
+                the_name: WEAK_THREE,
                 forcing: Forcing::Passable,
             });
         }
@@ -2270,6 +2292,12 @@ impl Convention {
         matches!(self, Convention::Judged { .. })
             && !self.is_judged_cue_slam()
             && !self.is_judged_ask()
+    }
+
+    /// Whether this is an opening preempt, a weak two or three, whose raise
+    /// is to play.
+    pub(crate) fn is_preempt(&self) -> bool {
+        matches!(self, Convention::Simple { the_name: WEAK_TWO | WEAK_THREE, .. })
     }
 
     /// Whether this is the `Judged` entry of the judgement's ask alone
@@ -4964,6 +4992,23 @@ fn sayc_answers_2nt_after_2c_and_a_weak_two_as_the_booklet_says() {
                 "{system:?} {auction:?} {hand}"
             );
         }
+    }
+}
+
+#[test]
+fn a_raise_of_a_weak_two_is_to_play() {
+    use bridge_deck::Suit::*;
+    use Bid::*;
+    // "Any raise of opener's suit is to play and could be preemptive": the
+    // raise invites nothing, and opener passes it even with a maximum.
+    let raised = [Suit(2, Hearts), Pass, Suit(3, Hearts), Pass];
+    for system in BiddingSystem::ALL {
+        let table = system.convention();
+        let maximum = "S A2 H KQJ932 D 432 C 32";
+        assert_eq!(Pass, system_bid(system, &raised, maximum), "{system:?}");
+        let raise = table.refine(&raised[..3]).unwrap();
+        let said = raise.description().into_string();
+        assert!(!said.contains("Invites"), "{system:?}: {said}");
     }
 }
 

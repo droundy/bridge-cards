@@ -246,6 +246,9 @@ pub struct Situation {
     /// the judgement chooses only whether to bid a game or a slam, and makes
     /// the best of its bids as the table's last resort.
     forced: bool,
+    /// Whether partner's contract is a preempt, whose raise is to play and
+    /// invites nothing ([`Convention::is_preempt`]).
+    preempt: bool,
     /// How many IMPs a contract of ours that goes down counts against a
     /// call, as the table's `Judged` entry has it ([`CAUTION`]).
     caution: f64,
@@ -656,7 +659,9 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
+        // Partner's contract, if it is the bid that stands and partner's.
+        let preempt = ours && history.iter().rposition(|b| b.is_contract()).and_then(|i| table.refine(&history[..=i])).is_some_and(|m| m.is_preempt());
+        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the

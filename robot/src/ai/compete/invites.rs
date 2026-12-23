@@ -13,7 +13,8 @@
 //! hands that make the raise is needed, so a player can do the same at the
 //! table.  The judgement weighs such a raise, for each of partner's hands,
 //! as the contract that partner would leave.  No other bid invites: a jump
-//! into a new strain is as likely meant to keep the opponents out.
+//! into a new strain is as likely meant to keep the opponents out, and a
+//! raise of partner's preempt is to play.
 
 use super::*;
 use crate::ai::points_formula::own_count;
@@ -77,9 +78,11 @@ pub(super) fn may_raise_to(standing: Bid, call: Bid) -> bool {
 
 impl Situation {
     /// Whether a raise here can invite: the seat competes, the contract that
-    /// passing leaves is partner's and not doubled, and the seat may pass it.
+    /// passing leaves is partner's and not doubled, and the seat may pass
+    /// it, and it is not a preempt, whose raise is to play, as the SAYC
+    /// booklet has it.
     fn may_invite(&self) -> bool {
-        matches!(self.kind, Kind::Compete) && self.ours && self.passable && !self.doubled
+        matches!(self.kind, Kind::Compete) && self.ours && self.passable && !self.doubled && !self.preempt
     }
 
     /// What partner makes of a raise here, where the seat
