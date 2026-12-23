@@ -47,7 +47,7 @@ For every run: the number of sessions and tool calls, the time, and the allowanc
 
 ## How to run one
 
-Follow the `bridge-tournament` skill. Build the binaries from the commit that all runs share (until PR 119 is merged, from the `plain-advice` branch), with the play model fetched and checked (`./fetch-play-model.sh`: without it the robots play at random). Name a run `YYYYMMDD-model-effort-advice` in `~/bridge-tournaments` on the machine that runs it, and use `--label model-effort --harness claude-code|codex`.
+Follow the `bridge-tournament` skill. Build the binaries from the commit that all runs share (the tip of `main`, which has the advice levels, the personas and the judgement in place of the contract rules; the commit goes in each run's `manifest.json`), with the play model fetched and checked (`./fetch-play-model.sh`: without it the robots play at random). Name a run `YYYYMMDD-model-effort-advice` in `~/bridge-tournaments` on the machine that runs it, and use `--label model-effort --harness claude-code|codex`.
 
 - Claude: start the two players of a table together, as subagents, with the file's text as their whole prompt, the model and the effort that the label says.
 - Codex: a Claude Code session on the desktop starts each player as a `codex exec` process, with the same rule (the prompt file is the whole prompt; both players of a table run at once; no one opens the table file). See "Codex players" in the `bridge-tournament` skill. Keep every player's transcript, and look in them for anyone who read a table file.
@@ -100,7 +100,7 @@ Boards 1 to 8, commit `0ffd0d7`, 32 players a run, the numbers in IMPs a deal ag
 Eight deals give errors of 2 to 3 IMPs a deal; 16 deals give about 1.7 to 2.2, which will tell Sonnet from Opus only if they are 4 apart. With the advice out the money goes further:
 
 - **Claude**: Opus at medium effort and Sonnet at low effort, boards 1 to 16, `none` (64 sessions each, about 36 and 30 points of the 5-hour allowance, one run in each of two windows, about 12% of the week together). Haiku is only needed again as a floor, and Sonnet at high effort is not worth its cost.
-- **OpenAI**: stage 1 for the OpenAI configurations, boards 1 to 8, `none`, by Bridge desktop with `codex exec` (see the skill), after its pilot. Build from the tip of this branch: the robots' code is the same as at `0ffd0d7` (only `tournament.rs` and the docs changed since), unlike the stage 0 build `5d49563`, which has an older splinter rule and a different wording.
+- **OpenAI**: stage 1 for the OpenAI configurations, boards 1 to 8, `none`, by Bridge desktop with `codex exec` (see the skill), after its pilot. Build from the commit that this branch's new runs share (see "Robots changed: PR 117"), not the stage 0 build `5d49563`.
 - Stop after stage 2 and write what it shows. If the Claude and OpenAI results fit together, put the best of each family in front of people (goal 4).
 
 ## Personas as entries (decided 23 December)
@@ -131,3 +131,11 @@ The twelve personas of PR 121 (`robot/src/compare/people.rs`: robots with names,
 - The 16 boards that the plan has would give errors of about 1.7 to 2.2, which tells the models from Stella only if they are 4 IMPs apart. The Claude runs show it does not tell Sonnet from Opus. To see a gap of 1.5 to 2 IMPs a deal, a model needs the 64 boards (error about 0.6 to 0.7 for the robots' luck alone, a little more for the model's).
 - 64 boards is 8 times a screen: 256 players a run, about 140 points of the 5-hour allowance for Opus at medium effort (two windows), and from this stage's figures about 25 points of the weekly one. So it can be done for one or two configurations, not all. Suggested: Opus at medium effort for 64 boards with `none`, and Sonnet at low effort only if the weekly allowance is left; the other configurations stay at 8 boards. The Claude promotion ends on Christmas, so Opus has to start first.
 - The OpenAI configurations have the same choice: the screen of 8 boards first (with `codex exec`, after the pilot), and 64 boards for the best of them.
+
+## Robots changed: PR 117 (23 December)
+
+PR 117 (the judgement in place of the contract rules) is in `main`, and this branch has merged it (`e1d3a2e`). The robots now bid differently from the build of the finished runs (`0ffd0d7`, and `1cc9b41` for the personas): Stella at temperature 0 still scores exactly 0 on all 64 boards and the aggression test passes, but the robots' own result on the same board and side differs at 14 of 128 tables (7 of the 64 deals; boards 3 and 4 are among the first 8) from the committed persona runs' baselines.
+
+- **Every run that is compared must be built from one commit of `main`**, with the play model fetched. `tournament compare` says when the robots' own scores differ between runs ("the robots' own scores differ"); do not compare such runs.
+- **The finished model runs (stage 0 and 1, at `0ffd0d7`) are against the old robots**, as opponents and as the baseline, so they are not comparable with a run from this commit. Re-scoring them against a new baseline would not help, since their opponents' calls were the old robots'. They stay as the record of the first screen; the stage 1 figures above show the old robots' scale only.
+- **The persona runs cost no tokens**, so they are played again from this commit (`tournament persona RUN --persona NAME --boards 64`), and the model runs that the plan wants (stage 1 for the OpenAI configurations, the Claude stage 2) start from this commit as well. The Claude configurations whose 8-board screen is to stay a point of comparison have to be played again (about 14 to 34 points of the 5-hour allowance each, see `usage.md`), which David decides.
