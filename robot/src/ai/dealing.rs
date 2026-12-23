@@ -293,11 +293,7 @@ pub(super) fn deal_three_by_suits(cards: &[Card], bounds: [&(HandValuation, Hand
             }
             let spots = &mut spots[k];
             let small = length - set.count_ones() as usize;
-            for s in 0..small {
-                let j = rng.gen_range(s as u32..spots.len() as u32) as usize;
-                spots.swap(s, j);
-                first = first.insert(spots[s]);
-            }
+            first += draw_n(spots, 0, small, rng);
             rest.extend_from_slice(&spots[small..]);
         }
         let Some(values) = fits(first, bounds[0]) else { continue };
@@ -316,11 +312,17 @@ fn choose(n: usize, k: usize) -> f64 {
     (0..k).fold(1.0, |ways, i| ways * (n - i) as f64 / (i + 1) as f64)
 }
 
-/// The 13 cards from `from` in `cards`, drawn at random from those at `from`
-/// and after by the steps of a Fisher-Yates shuffle, which draw at random
-/// whatever order the cards are in, so that `cards` need not be put back.
+/// The 13 cards from `from` in `cards`, drawn at random ([`draw_n`]).
 fn draw(cards: &mut [Card], from: usize, rng: &mut impl Rng) -> Cards {
-    (from..from + 13).fold(Cards::EMPTY, |hand, k| {
+    draw_n(cards, from, 13, rng)
+}
+
+/// The `n` cards from `from` in `cards`, drawn at random from those at
+/// `from` and after by the steps of a Fisher-Yates shuffle, which draw at
+/// random whatever order the cards are in, so that `cards` need not be put
+/// back.
+fn draw_n(cards: &mut [Card], from: usize, n: usize, rng: &mut impl Rng) -> Cards {
+    (from..from + n).fold(Cards::EMPTY, |hand, k| {
         // Drawn as a u32, which is drawn alike on every platform, as a usize
         // is not, so that the browser's robot deals as the server does.
         cards.swap(k, rng.gen_range(k as u32..cards.len() as u32) as usize);

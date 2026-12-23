@@ -213,14 +213,14 @@ fn key_suit(trumps: Option<Suit>) -> Suit {
 
 /// An ask that the judgement may make ([`ask_after`]): the bid that asks,
 /// what it asks for, and the suit that it takes for trumps, if any (over a
-/// weak two, its suit), with whether our side has agreed it by both bidding
-/// it.
+/// weak two, its suit), with whether the judgement asks only when it knows
+/// of a fit (`Situation::knows_a_fit`), as with 4NT and no suit agreed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ask {
     pub(crate) bid: Bid,
     pub(crate) asked: Asked,
     pub(crate) trumps: Option<Suit>,
-    pub(crate) agreed: bool,
+    pub(crate) needs_a_fit: bool,
 }
 
 impl Ask {
@@ -320,7 +320,7 @@ impl Ask {
     /// answer `step` ([`Ask::placements`]): one that is not below the answer,
     /// and when it is the answer, by passing.
     pub(crate) fn continues(self, step: usize, call: Bid) -> bool {
-        call >= self.answer(step) && self.placements().contains(&call)
+        self.continuations(step).contains(&call)
     }
 
     /// The contracts that the asker may place after partner's answer `step`.
@@ -358,7 +358,7 @@ impl Ask {
 /// last suit, if partner's last call was one.
 pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
     if let Some(cue) = super::super::cue::active(table, history) {
-        return table.slam_ask().map(|scheme| Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: Some(cue.trumps), agreed: true });
+        return table.slam_ask().map(|scheme| Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: Some(cue.trumps), needs_a_fit: false });
     }
     if let Some(ask) = feature_ask(table, history) {
         return Some(ask);
@@ -372,10 +372,10 @@ pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
         && table.plays_gerber()
         && table.refine(&history[..n - 1]).is_some_and(|m| m.bounds().0.length.iter().all(|&l| l >= 2));
     if over_notrump {
-        return Some(Ask { bid: GERBER, asked: Asked::Cards(Scheme::Aces), trumps: agreed, agreed: agreed.is_some() });
+        return Some(Ask { bid: GERBER, asked: Asked::Cards(Scheme::Aces), trumps: agreed, needs_a_fit: false });
     }
     if agreed.is_some() {
-        return Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: agreed, agreed: true });
+        return Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: agreed, needs_a_fit: false });
     }
     let notrump = (0..n).filter(|i| (n - i).is_multiple_of(2)).any(|i| matches!(history[i], Bid::NT(_)));
     let trumps = match (scheme, n.checked_sub(2).map(|i| history[i])) {
@@ -384,7 +384,7 @@ pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
         (_, Some(Bid::Suit(_, suit))) => Some(suit),
         _ => return None,
     };
-    Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps, agreed: false })
+    Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps, needs_a_fit: true })
 }
 
 /// The ask for a feature, 2NT, directly over partner's weak two, after a
@@ -396,7 +396,7 @@ fn feature_ask(table: &Convention, history: &[Bid]) -> Option<Ask> {
         return None;
     };
     (table.plays_feature_ask() && table.refine(&history[..n - 1]).is_some_and(|m| m.is_preempt()))
-        .then_some(Ask { bid: FEATURE, asked: Asked::Feature, trumps: Some(suit), agreed: false })
+        .then_some(Ask { bid: FEATURE, asked: Asked::Feature, trumps: Some(suit), needs_a_fit: false })
 }
 
 /// What a table says of the ask for a feature over a weak two.
@@ -426,7 +426,7 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards, the four aces and the king of the agreed suit,",
     };
     let steps = |ask: Bid, scheme: Scheme| {
-        let ask = Ask { bid: ask, asked: Asked::Cards(scheme), trumps: None, agreed: false };
+        let ask = Ask { bid: ask, asked: Asked::Cards(scheme), trumps: None, needs_a_fit: false };
         and(ask.answers().enumerate().map(move |(step, answer)| {
             let shown = scheme.shown(step);
             let counts = or(shown.iter().filter(|&&(n, _)| n <= scheme.cards()).map(|(n, _)| n.to_string()));
@@ -497,10 +497,12 @@ pub(crate) const GERBER: Bid = Bid::Suit(4, Suit::Clubs);
 /// The ask for a feature over partner's weak two.
 pub(crate) const FEATURE: Bid = Bid::NT(2);
 
-/// Whether `call` may be an ask ([`ask_after`]), as a cheap test before
-/// asking the table.
-pub(crate) fn may_ask(call: Bid) -> bool {
-    call == ASK || call == GERBER || call == FEATURE
+/// Whether the last of `bids` may be an ask ([`ask_after`]), as a cheap
+/// test of the calls before asking the table: 4NT anywhere, Gerber's 4C
+/// only directly over 1NT or 2NT and a pass, and 2NT only directly over a
+/// weak two and a pass or a double.
+pub(crate) fn may_ask(bids: &[Bid]) -> bool {
+    matches!(bids, [.., ASK] | [.., Bid::NT(1 | 2), Bid::Pass, GERBER] | [.., Bid::Suit(2, _), Bid::Pass | Bid::Double, FEATURE])
 }
 
 /// The suit that an ask after `history` counts key cards in: the last suit

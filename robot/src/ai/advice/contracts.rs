@@ -7,7 +7,7 @@
 //! When a contract depends on partner, what matters is what our next bid
 //! tells them: the judgement also says with which hands partner would bid
 //! the contract after it.
-use super::{versus, versus_passing, Bound, Candidate, Line, Measure, Shown, Strain};
+use super::{percent, versus, versus_passing, Bound, Candidate, Line, Measure, Shown, Strain};
 use crate::ai::compete::{self, trump, ContractKind as Kind, Weighed};
 use crate::ai::explore::TRUMPS;
 use crate::ai::{legal_bids, Convention};
@@ -85,7 +85,9 @@ impl Convention {
                     return None;
                 }
                 let text = Text::from(Kind::of(c.call).name())
-                    + format!(": makes about {:.0}%,", 100.0 * c.chance)
+                    + ": makes about"
+                    + percent(c.chance)
+                    + ","
                     + compared
                     + "."
                     + route;

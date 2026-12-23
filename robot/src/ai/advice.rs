@@ -198,7 +198,7 @@ impl Convention {
                 let rank = self.first_fit(&bids, &hand, usize::MAX).map(|(i, _)| i);
                 Some(Candidate::new(bid, meaning, &hand, rank, || {
                     super::cue::starting_fit(self, history)?;
-                    Some(self.situation(history).map_or(compete::cueing_needs(false), |s| s.what_cueing_needs()))
+                    Some(compete::cueing_needs(self.situation(history).is_some_and(|s| s.is_forced())))
                 }))
             })
             .collect();
@@ -236,18 +236,13 @@ impl Convention {
                 "Partner's bid is game forcing, so keep bidding until you reach game.",
             )),
             (Forcing::Forcing, _) => Some(Text::from("Partner's bid is forcing, so you must bid.")),
-            (_, Some(pass)) if !pass.fits() => Some(match (&pass.judged, chosen) {
+            (_, Some(pass)) if !pass.fits() => Some(match (&pass.judged, &pass.meaning, chosen) {
                 // What passing leaves, against the bid that does better.
-                (Some(_), Some(chosen)) => match self.situation(history) {
-                    Some(situation) if chosen.bid != Bid::Pass => {
-                        let left = situation.standing();
-                        let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
-                        Text::from("You should bid, since") + chosen.bid + "does better than leaving" + whose + left + "."
-                    }
-                    _ => Text::from("You should bid, since passing would do worse."),
-                },
-                (Some(_), None) => Text::from("You should bid, since passing would do worse."),
-                (None, _) => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
+                (Some(_), Convention::Judging { situation, .. }, Some(chosen)) if chosen.bid != Bid::Pass => {
+                    Text::from("You should bid, since") + chosen.bid + "does better than leaving" + whose(situation) + situation.standing() + "."
+                }
+                (Some(_), _, _) => Text::from("You should bid, since passing would do worse."),
+                (None, _, _) => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
             }),
             _ => None,
         });
@@ -1112,6 +1107,17 @@ fn versus_passing(score: f64) -> Text {
     versus(score, Text::from("passing"))
 }
 
+/// A chance, as a whole percentage.
+fn percent(chance: f64) -> String {
+    format!("{:.0}%", 100.0 * chance)
+}
+
+/// Whose is the contract that stands, which passing leaves: partner's or
+/// the opponents'.
+fn whose(situation: &compete::Situation) -> &'static str {
+    if situation.standing_is_ours() { "partner's" } else { "their" }
+}
+
 /// What the competitive judgement weighs for `call` in its `situation` with
 /// `hand`, or nothing for a call that it does not weigh.  For a bid: the
 /// chance that its contract makes and whether it beats passing; with `full`,
@@ -1119,14 +1125,12 @@ fn versus_passing(score: f64) -> Text {
 /// comes from (in response to partner's judged bid, the count alone, over
 /// the hands that partner bids it with), the contract that passing leaves, and the
 /// parts of the count without which the hand would call otherwise.  For the
-/// ask for aces or key cards, how often the contract placed after the answer
+/// judgement's ask, how often the contract placed after the answer
 /// makes, and what it gains.  For a pass, how often the contract that
 /// passing leaves makes.
 fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, full: bool, weighed: &[compete::Weighed]) -> Option<Text> {
     let pass = &weighed[0];
-    let percent = |chance: f64| format!("{:.0}%", 100.0 * chance);
-    let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
-    let theirs = Text::from(whose) + pass.contract + "would make about" + percent(pass.chance);
+    let theirs = Text::from(whose(situation)) + pass.contract + "would make about" + percent(pass.chance);
     // A penalty double leaves their contract in, doubled, and is weighed by
     // our defence, counted with partner at the least that the calls show.
     if call == Bid::Double {

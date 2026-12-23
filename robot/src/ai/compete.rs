@@ -291,15 +291,16 @@ pub struct Situation {
     /// The hands that make a call, and whether that counts those that go
     /// past a game to a slam ([`Situation::making_hands`]), once found.
     made_by: Mutex<Vec<Made>>,
-    /// The ask for aces or key cards that the judgement weighs, if it may
-    /// ask ([`Situation::weigh_ask`]).
+    /// The ask that the judgement weighs, if it may ask
+    /// ([`asking::ask_after`], [`Situation::weigh_ask`]).
     ask: Option<Ask>,
     /// The side controls already established in a cue auction.
     cue: Option<super::cue::Exchange>,
     /// Where it may ask, the bids in a suit or notrump up to game or of a
     /// slam that are not among its calls, as other entries of the table
-    /// describe them: it asks only if asking is better than these too, but
-    /// never makes them itself.
+    /// describe them, or in a cue auction the sign-off in game: it asks
+    /// only if asking is better than these too, but never makes them
+    /// itself.
     rivals: Vec<Bid>,
     kind: Kind,
 }
@@ -452,9 +453,7 @@ fn responding(table: &Convention, history: &[Bid]) -> Option<(Bid, Arc<Situation
         return None;
     }
     let call = history[n - 2];
-    if (!up_to_game(call) || is_game(call)) && call != invites::QUANTITATIVE {
-        return None;
-    }
+    invites::goes_on_to(call)?;
     match table.refine(&history[..n - 1])? {
         Convention::Judging { situation, .. } if matches!(situation.kind, Kind::Compete) => Some((call, situation)),
         _ => None,
@@ -490,7 +489,7 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     }
     if let Some(cue) = super::cue::active(table, history) {
         return call == Bid::Suit(6, cue.trumps)
-            || (call == ASK && table.slam_ask().is_some() && !table.judgement().1);
+            || (asks(table, bids) && !table.judgement().1);
     }
     if asks(table, bids) {
         return standing(history).is_some_and(|s| s.bid < call) && !table.judgement().1 && responding(table, history).is_none();
@@ -507,7 +506,7 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
 /// the others ([`asking::ask_after`]).
 pub(crate) fn asks(table: &Convention, bids: &[Bid]) -> bool {
     let Some((&call, history)) = bids.split_last() else { return false };
-    if !may_ask(call) {
+    if !may_ask(bids) {
         return false;
     }
     asking::ask_after(table, history).is_some_and(|ask| ask.bid == call)
@@ -525,11 +524,11 @@ fn passes_out(history: &[Bid]) -> bool {
 /// it is the judgement's ask.
 fn asked_by_judgement(table: &Convention, bids: &[Bid]) -> Option<Arc<Situation>> {
     let &last = bids.last()?;
-    if !may_ask(last) {
+    if !may_ask(bids) {
         return None;
     }
     match table.refine(bids)? {
-        Convention::Judging { situation, .. } if situation.ask.is_some_and(|ask| ask.bid == last) => Some(situation),
+        Convention::Judging { situation, .. } if situation.is_ask(last) => Some(situation),
         _ => None,
     }
 }
@@ -568,7 +567,7 @@ fn placing(table: &Convention, history: &[Bid]) -> Option<(Arc<Situation>, usize
 fn captained(table: &Convention, history: &[Bid]) -> bool {
     let n = history.len();
     n >= 6
-        && may_ask(history[n - 6])
+        && may_ask(&history[..n - 5])
         && leaves(history[n - 1])
         && leaves(history[n - 3])
         && leaves(history[n - 5])
@@ -582,9 +581,8 @@ fn captained(table: &Convention, history: &[Bid]) -> bool {
 /// the answer, or passing the asker's contract.
 pub(crate) fn in_ask(table: &Convention, history: &[Bid]) -> bool {
     let n = history.len();
-    let back = |k: usize| n.checked_sub(k).map(|i| history[i]);
     // Cheap tests of the calls first, as every call of every auction asks.
-    let shaped = [2, 4, 6].into_iter().any(|k| back(k).is_some_and(may_ask));
+    let shaped = [2, 4, 6].into_iter().any(|k| n >= k && may_ask(&history[..=n - k]));
     shaped && (answering(table, history).is_some() || placing(table, history).is_some() || captained(table, history))
 }
 
@@ -713,12 +711,6 @@ impl Situation {
         worth
     }
 
-    /// What [`Situation::worth_cueing`] asks of a hand, in words
-    /// ([`cueing_needs`]).
-    pub(crate) fn what_cueing_needs(&self) -> &'static str {
-        cueing_needs(self.forced)
-    }
-
     /// [`Situation::worth_cueing`], worked out.
     fn work_out_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
         let game = game_in(Some(trumps));
@@ -759,9 +751,7 @@ impl Situation {
         // All the favorable controls together can be rare in the original
         // sample. Deal for them explicitly, keeping the auction's bounds.
         if partners.len() < ENOUGH {
-            let mut hasher = std::hash::DefaultHasher::new();
-            (self.seed, hand.cards, trumps).hash(&mut hasher);
-            let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+            let mut rng = self.rng((hand.cards, trumps));
             let mut cards: Vec<Card> = (Cards::ALL - hand.cards).into_iter().collect();
             let conditioned = deal_three(&mut cards, [&(min, max), &right, &left], DEALT, DEALT * ATTEMPTS, &mut rng);
             if conditioned.len() > partners.len() {
@@ -842,9 +832,7 @@ impl Situation {
         let partner = (min, max);
         let [left, _, right, _] = &self.shown;
         let any = (HandValuation::MIN, HandValuation::MAX);
-        let mut hasher = std::hash::DefaultHasher::new();
-        (self.seed, hand.cards).hash(&mut hasher);
-        let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+        let mut rng = self.rng(hand.cards);
         let mut cards: Vec<Card> = (Cards::ALL - hand.cards).into_iter().collect();
         let mut partners = deal_three(&mut cards, [&partner, right, left], DEALT, DEALT * ATTEMPTS, &mut rng);
         if partners.is_empty() {
@@ -922,9 +910,7 @@ impl Situation {
     /// whose points are dropped and lengths kept, and the opponents' too.
     fn deal_answering(&self, held: Cards, ask: Ask, step: usize) -> Vec<HandValuation> {
         let [left, partner, right, _] = &self.shown;
-        let mut hasher = std::hash::DefaultHasher::new();
-        (self.seed, held, step).hash(&mut hasher);
-        let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+        let mut rng = self.rng((held, step));
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
         let (mut lengths, any) = ((HandValuation::MIN, HandValuation::MAX), (HandValuation::MIN, HandValuation::MAX));
         (lengths.0.length, lengths.1.length) = (partner.0.length, partner.1.length);
@@ -967,7 +953,7 @@ impl Situation {
         weighed
     }
 
-    /// What asking for aces or key cards with `ask` gains over passing:
+    /// What asking with `ask` gains over passing:
     /// `partners` are grouped by the answer that each gives, and after each
     /// answer the seat places the contract best against that answer's hands
     /// ([`Situation::weigh_continuations`]); the ask scores the mean of
@@ -1028,8 +1014,9 @@ impl Situation {
     }
 
     /// Whether a hand of values `mine` may ask here: by Gerber, whose
-    /// contracts are in notrump as much as a suit, or with a suit agreed;
-    /// with none, when it holds eight cards with the fewest that partner has
+    /// contracts are in notrump as much as a suit, with a suit agreed, or
+    /// for a feature, all of which need no fit
+    /// ([`Ask::needs_a_fit`](asking::Ask)); with none agreed, when it holds eight cards with the fewest that partner has
     /// shown of the suit that the ask takes for trumps (of any suit, by plain
     /// Blackwood), and cannot agree it below game.  Players agree a
     /// suit before they ask where they can, and the forcing bids that would
@@ -1043,8 +1030,7 @@ impl Situation {
         };
         match self.ask {
             None => false,
-            // The ask for a feature places 3NT as much as the suit.
-            Some(ask) if ask.agreed || ask.is_gerber() || ask.is_feature() => true,
+            Some(ask) if !ask.needs_a_fit => true,
             Some(Ask { trumps: Some(trumps), .. }) => fits(trumps),
             Some(Ask { trumps: None, .. }) => Suit::ALL.into_iter().any(fits),
         }
@@ -1524,7 +1510,6 @@ impl Situation {
     }
 
     /// Whether partner's bid forces the seat to bid.
-    #[cfg(any(test, feature = "benchmarks"))]
     pub(crate) fn is_forced(&self) -> bool {
         self.forced
     }
@@ -1532,6 +1517,15 @@ impl Situation {
     /// Whether the contract that passing leaves is partner's.
     pub(crate) fn standing_is_ours(&self) -> bool {
         self.ours
+    }
+
+    /// A random number generator seeded from the auction and `key`, so
+    /// that the same situation deals the same hands every time.  The key's
+    /// fields are hashed after the seed, as one tuple with it.
+    fn rng(&self, key: impl Hash) -> rand::rngs::StdRng {
+        let mut hasher = std::hash::DefaultHasher::new();
+        (self.seed, key).hash(&mut hasher);
+        rand::rngs::StdRng::seed_from_u64(hasher.finish())
     }
 
     /// The contract that stands, which passing leaves.
@@ -1556,9 +1550,7 @@ impl Situation {
             let [left, partner, right, _] = &self.shown;
             let any = (HandValuation::MIN, HandValuation::MAX);
             let mut cards: Vec<Card> = Cards::ALL.into_iter().collect();
-            let mut hasher = std::hash::DefaultHasher::new();
-            self.seed.hash(&mut hasher);
-            let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+            let mut rng = self.rng(());
             let (mut partners, mut seats, mut tried) = (Vec::with_capacity(DEALT), Vec::with_capacity(SEATS), 0);
             for bounds in [[partner, right, left, own], [partner, &any, &any, &any], [&any; 4]] {
                 if partners.is_empty() {
@@ -1603,9 +1595,7 @@ impl Situation {
         }
         let [left, partner, right, _] = &self.shown;
         let any = (HandValuation::MIN, HandValuation::MAX);
-        let mut hasher = std::hash::DefaultHasher::new();
-        (self.seed, held).hash(&mut hasher);
-        let mut rng = rand::rngs::StdRng::seed_from_u64(hasher.finish());
+        let mut rng = self.rng(held);
         let mut cards: Vec<Card> = (Cards::ALL - held).into_iter().collect();
         let mut deal = |bounds: [&(HandValuation, HandValuation); 3]| {
             let mut dealt = deal_three(&mut cards, bounds, DEALT, DEALT * ATTEMPTS, &mut rng);
@@ -1779,8 +1769,10 @@ impl Situation {
         }
         // The hands that go past a game to a slam in its strain would have
         // bid the game too, so they take nothing from what it shows.
-        let mut least = self.making_hands(call, false, deal_again).iter().map(|hand| hand.hcp).min()?;
-        let mut most = self.making_hands(call, true, deal_again).iter().map(|hand| hand.hcp).max()?;
+        let game = self.making_hands(call, false, deal_again);
+        let mut least = game.iter().map(|hand| hand.hcp).min()?;
+        let beyond = self.making_hands(call, true, deal_again);
+        let mut most = beyond.iter().map(|hand| hand.hcp).max()?;
         let (any_least, any_most) = (HandValuation::MIN.hcp, HandValuation::MAX.hcp);
         if self.forced && !is_game(call) {
             // Every hand that comes to the last resort makes one of them, so
@@ -1801,8 +1793,7 @@ impl Situation {
             // deals that fit them are held to what is left.)  But where some
             // hands in the deals go past the game to a slam, a hand stronger
             // than those that stop in the game bids the slam too.
-            let game = self.making_hands(call, false, deal_again);
-            let slams = is_game(call) && self.making_hands(call, true, deal_again).len() > game.len();
+            let slams = is_game(call) && beyond.len() > game.len();
             most = if slams { game.iter().map(|hand| hand.hcp).max().unwrap_or(any_most) } else { any_most };
         }
         Some((least, most))
@@ -1888,7 +1879,7 @@ impl Situation {
     /// those: its other bids are the table's last resort
     /// ([`Situation::forced_bid`]).
     ///
-    /// Where it may ask for aces or key cards, it asks if asking is the best
+    /// Where it may ask, it asks if asking is the best
     /// of all it weighs, its rivals too ([`Situation::rivals`]); otherwise it
     /// decides among its own calls.
     fn decide(&self, weighed: &[Weighed], allowed: impl Fn(Bid) -> bool) -> Bid {

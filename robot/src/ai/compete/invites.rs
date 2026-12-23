@@ -60,6 +60,13 @@ fn invited_by(standing: Bid, call: Bid) -> Option<Bid> {
     if !call.is_contract() || call <= standing || trump(call) != trump(standing) {
         return None;
     }
+    goes_on_to(call)
+}
+
+/// The contract that partner may go on to after our `call`: the game, from
+/// below it, or 6NT from 4NT.  Partner answers only these of the
+/// judgement's bids ([`super::responding`]), and only these raises invite.
+pub(super) fn goes_on_to(call: Bid) -> Option<Bid> {
     match call {
         QUANTITATIVE => Some(Bid::NT(6)),
         _ => game_after(call),
@@ -67,7 +74,7 @@ fn invited_by(standing: Bid, call: Bid) -> Option<Bid> {
 }
 
 /// The raise of partner's notrump that invites 6NT.
-pub(super) const QUANTITATIVE: Bid = Bid::NT(4);
+const QUANTITATIVE: Bid = Bid::NT(4);
 
 /// Whether raising partner's `standing`, which the seat may pass, to `call`
 /// may invite ([`invited_by`]), as [`Situation::new`] needs to know before

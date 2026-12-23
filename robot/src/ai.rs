@@ -121,7 +121,9 @@ pub fn legal_bids(history: &[Bid]) -> Vec<Bid> {
 
 /// The calls that the judgement may make, as the auctions that end in them:
 /// a pass, the bids in a suit and some in notrump, if `doubles`, a penalty
-/// double, and if `asks`, the ask for aces or key cards with 4NT.
+/// double, and if `asks`, 4NT where it is not the ask, which is the entry of
+/// `Convention::add_judged_ask`, such as the raise of notrump that invites
+/// 6NT.
 fn judged_auctions(doubles: bool, asks: bool) -> Auctions {
     let calls: Vec<String> = std::iter::once("P$".to_string())
         .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
@@ -739,7 +741,7 @@ impl Fit {
 /// is the robot's order of preference: `ConventionalBid` bids the first entry
 /// that matches a legal bid and fits the hand.  Every entry that matches a
 /// bid describes it, so a later entry for the same bid is a fallback, and
-/// what a bid tells partner is everything its entries allow.  `Forced`, `Contract` and `Judged` entries are
+/// what a bid tells partner is everything its entries allow.  `Forced`, `Explore` and `Judged` entries are
 /// defaults, for bids that no other entry describes, and only the first of
 /// them to match a bid applies.
 ///
@@ -1350,7 +1352,7 @@ impl Convention {
     }
     /// What the entry at `index` of this table says about the last of
     /// `bids`, whose `bids_string` is `auction`, if it describes it.
-    /// `Forced`, `Contract` and `Judged` entries are defaults: only `default`, from
+    /// `Forced`, `Explore` and `Judged` entries are defaults: only `default`, from
     /// `default_for`, describes a bid, and a `Forced` one only if partner
     /// forced.
     fn resolve(&self, index: usize, bids: &[Bid], default: Option<usize>) -> Option<Convention> {
@@ -1670,7 +1672,7 @@ impl Convention {
     /// `auction`, in order.
     /// The entries that may describe the last of `bids`, whose
     /// `bids_string` is `auction`, in table order.  In the judgement's ask
-    /// for aces or key cards ([`compete::in_ask`]), only its own entries.
+    /// ([`compete::in_ask`]), only its own entries.
     fn candidates(&self, bids: &[Bid], auction: &str) -> Vec<usize> {
         match self {
             Convention::Ordered { by_bid, .. } => {
@@ -2282,10 +2284,10 @@ impl Convention {
 
     /// The judgement's ask alone, 4NT and, if `gerber`, Gerber's 4C over
     /// partner's notrump (`compete::asking::ask_after`), with partner
-    /// answering by `ask`, to put before entries that the judgement would
-    /// otherwise give way to: it asks where it would rather ask than make
-    /// any natural call (`compete::Situation::decide`).  It describes only
-    /// the asks.
+    /// answering by `scheme`, to put before the judgement's cue slams, the
+    /// exploring bids and its own bids: it asks where it would rather ask
+    /// than make any natural call (`compete::Situation::decide`).  It
+    /// describes only the asks.
     fn add_judged_ask(&mut self, scheme: compete::asking::Scheme, gerber: bool) {
         self.explain(compete::asking::explanation(scheme, gerber));
         self.add(Convention::Judged {

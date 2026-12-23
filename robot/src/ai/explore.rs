@@ -93,7 +93,14 @@ impl Convention {
     /// known.
     pub(crate) fn explored_meaning(&self, bids: &[Bid]) -> Option<Convention> {
         let (&bid, history) = bids.split_last()?;
-        if !self.game_forced_after(history) {
+        let legal = legal_bids(history);
+        // Only the cheapest part-score bid in a suit explores, which is
+        // quicker to tell than the rest, so it comes first.
+        let cheapest = |b: Bid| match b {
+            Bid::Suit(_, suit) => legal.iter().find(|c| trump(**c) == Some(suit)) == Some(&b) && matches!(Kind::of(b), Kind::PartScore),
+            _ => false,
+        };
+        if !cheapest(bid) || !self.game_forced_after(history) {
             return None;
         }
         let theirs = self.lengths_shown(bids, 2);
@@ -101,14 +108,12 @@ impl Convention {
         if Suit::ALL.iter().any(|&s| theirs[s] + mine[s] >= TRUMPS) {
             return None;
         }
-        let legal = legal_bids(history);
         // What a bid would show, if it explores.
         let explores = |b: Bid| {
             let Bid::Suit(level, suit) = b else {
                 return None;
             };
-            let cheapest = legal.iter().find(|c| trump(**c) == Some(suit)) == Some(&b);
-            if !cheapest || !matches!(Kind::of(b), Kind::PartScore) {
+            if !cheapest(b) {
                 return None;
             }
             let (shown, partners) = (mine[suit], theirs[suit]);
@@ -126,13 +131,11 @@ impl Convention {
         // The bid denies the cheaper bids that would explore.
         let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
         min.length[exploration.suit] = exploration.length;
+        let mut auction = bids.to_vec();
         for &cheaper in legal.iter().take_while(|&&c| c != bid) {
-            let mut auction = history.to_vec();
-            auction.push(cheaper);
-            if self.conventional(&auction) {
-                continue;
-            }
-            if let Some(e) = explores(cheaper) {
+            let Some(e) = explores(cheaper) else { continue };
+            *auction.last_mut().unwrap() = cheaper;
+            if !self.conventional(&auction) {
                 max.length[e.suit] = max.length[e.suit].min(e.length - 1);
             }
         }

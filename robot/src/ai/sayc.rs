@@ -253,8 +253,10 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     opener_rebids(&mut s, two_over_one);
     responder_rebids(&mut s);
     competition(&mut s);
-    // The judgement's ask for aces or key cards, then the bids that explore
-    // in a game force, and the judgement's bids, which place the contract.
+    // The judgement's asks, for aces or key cards and for a feature over a
+    // weak two, its slams after a cue bid and the replies to cue bids, then
+    // the bids that explore in a game force, and the judgement's bids,
+    // which place the contract.
     if let Some(scheme) = ask {
         s.0.add_judged_ask(scheme, true);
     }

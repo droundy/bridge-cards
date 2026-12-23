@@ -90,9 +90,9 @@ fn cue_bid_partner_deals_keep_the_controls_when_the_calls_cannot_be_dealt() {
 fn over_jacoby_a_cue_needs_only_slam_to_beat_game() {
     let table = BiddingSystem::Sheets.convention();
     let jacoby = table.situation(&calls("1H P 2N P")).unwrap();
-    assert!(!jacoby.what_cueing_needs().contains("game to be worth bidding"));
+    assert!(!cueing_needs(jacoby.is_forced()).contains("game to be worth bidding"));
     let natural = table.situation(&calls("1S P 2S P")).unwrap();
-    assert!(natural.what_cueing_needs().contains("game to be worth bidding"));
+    assert!(cueing_needs(natural.is_forced()).contains("game to be worth bidding"));
 }
 
 #[test]
