@@ -150,11 +150,14 @@ pub struct Hand {
     /// Whether the competitive judgement weighs the hand, which it does but
     /// in a replay of an auction ([`Hand::replayed`]).
     judged: bool,
+    /// The aggression that the hand is counted by, if not the bidder's own
+    /// ([`Convention::other_counts`]).
+    counted_by: Option<Aggression>,
 }
 
 impl From<Cards> for Hand {
     fn from(cards: Cards) -> Hand {
-        Hand { cards, values: cards.values(), judged: true }
+        Hand { cards, values: cards.values(), judged: true, counted_by: None }
     }
 }
 
@@ -208,6 +211,20 @@ impl Convention {
     /// The bid that this table makes with `hand` after `history`, and what it
     /// means, or `None` to pass.
     fn choose(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
+        let chosen = self.choose_as_counted(history, hand);
+        if chosen.as_ref().is_some_and(|&(bid, _)| bid != Bid::Pass) {
+            return chosen;
+        }
+        self.other_counts(history, hand)
+            .iter()
+            .filter_map(|hand| self.choose_as_counted(history, hand))
+            .find(|&(bid, _)| bid != Bid::Pass)
+            .or(chosen)
+    }
+
+    /// The bid that this table makes with `hand` after `history`, counting
+    /// it as `hand` says.
+    fn choose_as_counted(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
         // Over partner's forcing bid, with nothing in the table that fits,
         // the judgement makes the best of its bids rather than pass.
         self.first_fitting(history, hand)
@@ -252,8 +269,10 @@ impl Convention {
     /// once so that it can be tried on many hands: [`CallMatcher::bid_for`]
     /// says what [`Convention::bid_for`] does, for the cost of comparing the
     /// hand with some bounds, where `bid_for` matches every entry of the
-    /// table against the auction of every legal bid.
+    /// table against the auction of every legal bid.  It counts a hand for
+    /// what it is worth, so it is not for a bidder with an aggression.
     pub(crate) fn matcher(&self, history: &[Bid]) -> CallMatcher {
+        debug_assert!(self.system().is_none(), "a matcher counts every hand for what it is worth");
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let mut entries: Vec<(usize, Bid, Convention)> = Vec::new();
@@ -296,6 +315,7 @@ impl Convention {
     ) -> Option<(usize, Convention)> {
         let auction = bids_string(bids);
         let default = self.default_for(&auction, bids);
+        let hand = &bids.last().map_or(*hand, |&bid| self.counting(hand, bid));
         for i in self.candidates(bids, &auction) {
             if before <= i {
                 break;
@@ -560,6 +580,8 @@ impl PlayAI for RandomPlay {
 
 use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF8};
 mod advice;
+mod aggression;
+pub use aggression::Aggression;
 mod auction;
 mod compete;
 mod cue;
@@ -830,6 +852,9 @@ pub enum Convention {
         meanings: Meanings,
         /// What the table says about how it bids: see `Convention::explain`.
         explanations: Vec<Explanation>,
+        /// How the bidder counts its hand, if not for what it is worth, and
+        /// the system's own table: see `Convention::with_aggression`.
+        counting: Option<(Aggression, Arc<Convention>)>,
     },
     /// Several entries that describe the same bid, of which the bidder may
     /// have used any.
@@ -1202,7 +1227,12 @@ impl Convention {
     }
     /// What the last of `actual_bids` means: the entry that describes it, or
     /// `Either` of them when several do.
+    ///
+    /// A bidder with an aggression reads every bid as the system has it.
     pub fn refine(&self, actual_bids: &[Bid]) -> Option<Convention> {
+        if let Some(system) = self.system() {
+            return system.refine(actual_bids);
+        }
         if let Convention::Ordered { meanings, .. } = self {
             return meanings.get(actual_bids, || self.refine_afresh(actual_bids));
         }
@@ -1614,6 +1644,7 @@ impl Convention {
             by_bid: Default::default(),
             meanings: Meanings::default(),
             explanations: Vec::new(),
+            counting: None,
         }
     }
     /// Have this table say `explanation` of how it bids, after what it

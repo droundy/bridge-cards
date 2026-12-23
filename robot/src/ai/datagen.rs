@@ -321,9 +321,16 @@ pub fn board_of_deal(seed: u64) -> u32 {
 /// The auction that `table` bids with `hands` from `dealer`, cut short with
 /// passes after 60 calls.
 pub fn table_auction(table: &Convention, hands: Seated<Cards>, dealer: Seat) -> Vec<Bid> {
+    auction_by(|_| table, hands, dealer)
+}
+
+/// [`table_auction`] where the player in each seat bids by the table that
+/// `table` gives for it.
+pub(crate) fn auction_by<'a>(table: impl Fn(Seat) -> &'a Convention, hands: Seated<Cards>, dealer: Seat) -> Vec<Bid> {
     let mut bids: Vec<Bid> = Vec::new();
     while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-        let bid = if bids.len() >= 60 { Bid::Pass } else { table.bid_for(&bids, &hands[dealer + bids.len()].into()) };
+        let seat = dealer + bids.len();
+        let bid = if bids.len() >= 60 { Bid::Pass } else { table(seat).bid_for(&bids, &hands[seat].into()) };
         bids.push(bid);
     }
     bids
