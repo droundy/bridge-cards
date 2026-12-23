@@ -25,3 +25,8 @@ Meters are the laptop's Claude Pro 5-hour / weekly percentages, read between run
 | 20261222-screen-sonnet-high-none | none | 65% / 44% → 99% / 48% | one run at high effort took about 34 points of the 5-hour allowance |
 
 The weekly allowance is not the limit: stage 1 so far is 13 points of it. The 5-hour allowance is, and Sonnet at high effort costs about twice what Sonnet at low effort does. Sonnet (high) with advice and both Opus runs wait for the reset at 07:50Z on 2026-12-23.
+
+| 20261222-screen-opus-medium-none | none | 2% / 49% → 38% / 53% | Opus at medium effort; 1 restart |
+| 20261222-screen-opus-medium-full | full | 38% / 53% → 74% / 58% | 2 restarts (a player that stopped before moving, and a stuck one) |
+
+Opus at medium effort cost about the same 5-hour allowance as Sonnet at high effort (about 18 to 36 points a run; the second figure includes this session's own work while it waited). Sonnet (high) with advice was not run: it would not fit in the 5-hour window that is left.
