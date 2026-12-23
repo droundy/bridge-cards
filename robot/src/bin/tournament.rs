@@ -16,9 +16,11 @@
 //! play against the robots, and not against each other, since a player costs
 //! tokens.  On each board the pair plays both sides, North-South in one table
 //! and East-West in another, and each result is scored in IMPs against what
-//! the robots score for that side on the board when they play alone.  Board
-//! *i* of a tournament has the vulnerability of board *i* (`text-game new
-//! --board`), so that IMPs are won and lost on vulnerable boards too.
+//! the robots score for that side on the board when they play alone.  Each
+//! seed of `tournament/boards-v1.txt` has the vulnerability of its own place
+//! in the file, counted from 1 whatever `--offset` is (`text-game new
+//! --board`), so that IMPs are won and lost on vulnerable boards too, and the
+//! boards after an offset are the ones that a longer run would have played.
 //!
 //! **`setup`** takes the first `--boards` seeds of `tournament/boards-v1.txt`
 //! (after `--offset`), and for each makes a table in `RUN/tables` for each of
@@ -238,11 +240,12 @@ fn setup(options: &Options) {
         || BOARDS.to_string(),
         |file| std::fs::read_to_string(file).unwrap_or_else(|e| die(format!("{file}: {e}"))),
     );
+    let offset = options.offset.unwrap_or(0);
     let seeds: Vec<u64> = text
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .map(|line| line.trim().parse().unwrap_or_else(|_| die(format!("not a seed: {line}"))))
-        .skip(options.offset.unwrap_or(0))
+        .skip(offset)
         .take(options.boards.unwrap_or(8))
         .collect();
     if seeds.is_empty() {
@@ -267,9 +270,10 @@ fn setup(options: &Options) {
     for (i, seed) in seeds.iter().enumerate() {
         let name = board_name(i + 1);
         let baseline = dir.join("baseline").join(format!("{name}.json")).display().to_string();
-        // Board i has the vulnerability of board i, so that IMPs are on
-        // vulnerable boards too.
-        let number = (i + 1).to_string();
+        // A seed has the vulnerability of its place in the board set, not of
+        // its place in this run, so that IMPs are on vulnerable boards too
+        // and a run that starts later in the set agrees with a longer one.
+        let number = (offset + i + 1).to_string();
         made.push(["new", &baseline, "--seed", &seed.to_string(), "--board", &number, "--system", &system, "--humans", "none", "--force"].map(String::from).to_vec());
         for side in &sides {
             let table = dir.join("tables").join(table_file(i + 1, side)).display().to_string();
