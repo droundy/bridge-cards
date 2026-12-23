@@ -82,15 +82,7 @@ impl BridgeAi {
     }
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
-        Self::with_convention(system.convention())
-    }
-    /// A robot that bids according to `system`, but counts its hand for more
-    /// or less than it is worth.
-    pub fn with_aggression(system: BiddingSystem, aggression: Aggression) -> Self {
-        Self::with_convention(Arc::new(system.table().with_aggression(aggression)))
-    }
-    fn with_convention(convention: Arc<Convention>) -> Self {
-        let bidder = ConventionalBid(convention);
+        let bidder = ConventionalBid(system.convention());
         let player = fitted_play::ModelPlay;
         BridgeAi { bidder, player }
     }
@@ -156,13 +148,14 @@ pub struct Hand {
     /// Whether the competitive judgement weighs the hand, which it does but
     /// in a replay of an auction ([`Hand::replayed`]).
     judged: bool,
-    /// How a bidder with an [`Aggression`] counts the hand.
-    count: aggression::Count,
+    /// The aggression that the hand is counted by, if not the bidder's own
+    /// ([`Convention::other_counts`]).
+    counted_by: Option<Aggression>,
 }
 
 impl From<Cards> for Hand {
     fn from(cards: Cards) -> Hand {
-        Hand { cards, values: cards.values(), judged: true, count: Default::default() }
+        Hand { cards, values: cards.values(), judged: true, counted_by: None }
     }
 }
 
@@ -220,15 +213,15 @@ impl Convention {
         if chosen.as_ref().is_some_and(|&(bid, _)| bid != Bid::Pass) {
             return chosen;
         }
-        self.other_counts(history)
+        self.other_counts(history, hand)
             .iter()
-            .filter_map(|&count| self.choose_as_counted(history, &Hand { count, ..*hand }))
+            .filter_map(|hand| self.choose_as_counted(history, hand))
             .find(|&(bid, _)| bid != Bid::Pass)
             .or(chosen)
     }
 
     /// The bid that this table makes with `hand` after `history`, counting
-    /// it as `hand.count` says.
+    /// it as `hand` says.
     fn choose_as_counted(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
         // With nothing else, it bids the contract that the rules know, and
         // the judgement gives way to it: where the rules apply, they know
@@ -364,7 +357,7 @@ impl Convention {
     ) -> Option<(usize, Convention)> {
         let auction = bids_string(bids);
         let default = self.default_for(&auction, bids);
-        let counted = bids.last().map_or(*hand, |&bid| self.counting(hand, bid));
+        let hand = &bids.last().map_or(*hand, |&bid| self.counting(hand, bid));
         for i in self.candidates(bids, &auction) {
             if before <= i {
                 break;
@@ -373,8 +366,6 @@ impl Convention {
                 continue;
             }
             if let Some(c) = self.resolve(i, bids, default) {
-                // The judgement counts the hand by the aggression itself.
-                let hand = if matches!(c, Convention::Judging { .. }) { hand } else { &counted };
                 if c.fits(hand)
                     && (!c.is_cue()
                         || cue::starting_fit(self, &bids[..bids.len() - 1]).is_none_or(|trumps| {
@@ -1373,7 +1364,7 @@ impl Convention {
     ///
     /// A bidder with an aggression reads every bid as the system has it.
     pub fn refine(&self, actual_bids: &[Bid]) -> Option<Convention> {
-        if let Convention::Ordered { counting: Some((_, system)), .. } = self {
+        if let Some(system) = self.system() {
             return system.refine(actual_bids);
         }
         if let Convention::Ordered { meanings, .. } = self {

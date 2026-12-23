@@ -70,7 +70,7 @@ impl Situation {
         }
         let game = game_after(self.standing)?;
         let strain = trump(self.standing);
-        let mut own: Vec<f64> = self.public().partners.iter().map(|p| own_count(p, strain)).collect();
+        let mut own: Vec<f64> = self.as_read().public().partners.iter().map(|p| own_count(p, strain)).collect();
         own.sort_by(f64::total_cmp);
         let threshold = *own.get(own.len() / 2)?;
         Some(Invitation { strain, threshold, game })

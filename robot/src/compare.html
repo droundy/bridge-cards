@@ -8,8 +8,22 @@
 <p>[% game.vulnerability().text() %]</p>
 <table class="results">
 <tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th></tr>
-[% for i in comparison.by_score() { %]
-[% self.line(i) %]
+[% for i in comparison.by_score() {
+    let row = &comparison.rows[i]; %]
+<tr class="pick[% if i == 0 { %] mine[% } %][% if i == self.selected { %] selected[% } %]" onclick="show_robots([% i %])">
+    <td class="number">[% comparison.my_score(row) %]</td>
+    [% if let Some(contract) = row.contract() { %]
+    <td>[% contract.bid %][% if let Some(call) = contract.doubling { call } %] [% contract.declarer.name() %] [% made(&contract) %]</td>
+    [% } else { %]
+    <td>Passed out</td>
+    [% } %]
+    [% if let Some(players) = &row.players {
+        for pair in people::pairs(players) { %]
+    <th class="who">[% pair %]</th>
+    [% } } else { %]
+    <th class="who" colspan="2">Your table</th>
+    [% } %]
+</tr>
 [% } %]
 </table>
 [% if let Some(players) = self.players() { %]

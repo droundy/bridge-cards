@@ -17,18 +17,11 @@ use display_as::{format_as, with_template, DisplayAs, HTML};
 use std::cmp::Ordering;
 use wasm_bindgen::prelude::*;
 
-/// Whose result a row is.
-#[derive(Debug, Clone, PartialEq)]
-enum Who {
-    /// The people at the table.
-    Table,
-    /// A table of these people ([`people`]).
-    People(Seated<&'static people::Persona>),
-}
-
 /// One way that the deal went.
 struct Row {
-    who: Who,
+    /// The personas who sat there ([`people`]), or `None` for the player's
+    /// own table.
+    players: Option<Seated<&'static people::Persona>>,
     /// The game as it ended.
     end: GameState<()>,
 }
@@ -99,7 +92,7 @@ impl Comparison {
         Some(Comparison {
             seat,
             rows: vec![Row {
-                who: Who::Table,
+                players: None,
                 end: game.without_connections(),
             }],
         })
@@ -131,17 +124,6 @@ impl Comparison {
         Comparison::new(game, seat)
     }
 
-    /// Adds one more table of people after the other rows, if there are
-    /// more to come, and says whether there were.  Each takes a while, so
-    /// the page shows them as they come.
-    pub fn another_table(&mut self) -> bool {
-        let more = self.tables() < people::TABLES;
-        if more {
-            self.add_people();
-        }
-        more
-    }
-
     /// The table of results, with the auction of the row `selected` (the
     /// player's own table if none is) and, when `step` is given, the hands
     /// after that many of its cards have been played.  Clicking in it calls
@@ -170,36 +152,11 @@ impl<'a> Panel<'a> {
         &self.comparison.rows[self.selected]
     }
 
-    /// The line of the table of results for row `i`.
-    fn line(&'a self, i: usize) -> ResultRow<'a> {
-        ResultRow { panel: self, i }
-    }
-
     /// Who sat at the table whose auction is shown, and the system they bid,
     /// if they were people.
     fn players(&self) -> Option<String> {
-        match &self.row().who {
-            Who::People(players) => Some(format!("Bidding {}: {}", self.row().end.system.name(), people::introduced(players))),
-            _ => None,
-        }
-    }
-}
-
-/// A line of the table of results: the row numbered `i`.
-struct ResultRow<'a> {
-    panel: &'a Panel<'a>,
-    i: usize,
-}
-
-impl ResultRow<'_> {
-    /// The classes of the line, by which it is styled.
-    fn class(&self) -> &'static str {
-        match (self.i == self.panel.selected, self.i == 0) {
-            (true, true) => "pick mine selected",
-            (true, false) => "pick selected",
-            (false, true) => "pick mine",
-            (false, false) => "pick",
-        }
+        let Row { players, end } = self.row();
+        players.as_ref().map(|players| format!("Bidding {}: {}", end.system.name(), people::introduced(players)))
     }
 }
 
@@ -235,9 +192,6 @@ impl ReplayHand<'_> {
 
 #[with_template("[%" "%]" "compare-hand.html")]
 impl<'a> DisplayAs<HTML> for ReplayHand<'a> {}
-
-#[with_template("[%" "%]" "compare-row.html")]
-impl<'a> DisplayAs<HTML> for ResultRow<'a> {}
 
 #[with_template("[%" "%]" "compare.html")]
 impl<'a> DisplayAs<HTML> for Panel<'a> {}

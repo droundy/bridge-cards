@@ -212,8 +212,12 @@ pub struct Situation {
     /// How many IMPs a contract of ours that goes down counts against a
     /// call, as the table's `Judged` entry has it ([`CAUTION`]).
     caution: f64,
-    /// How the seat counts its hand (`Convention::with_aggression`).
+    /// How the seat counts its hand (`Convention::with_aggression`), which
+    /// the judgement does itself: it starts from the cards.
     aggression: super::Aggression,
+    /// For a seat with an aggression, the situation as the system has it,
+    /// which says what bids mean ([`Situation::as_read`]).
+    system: Option<Arc<Situation>>,
     /// Whether the judgement counts partner as the calls have told it
     /// ([`Opposite::Told`]) rather than over partner's hands dealt to fit
     /// them.
@@ -611,7 +615,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, aggression: table.aggression(), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, aggression: table.aggression().in_eighths(), system: table.system().and_then(|system| system.situation(history)), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -672,6 +676,7 @@ impl Situation {
 
     /// [`Situation::worth_cueing`], worked out.
     fn work_out_cueing(&self, hand: &Hand, trumps: Suit) -> bool {
+        let hand = &Hand::from(hand.cards);
         let game = game_in(Some(trumps));
         let dealt = self.partners(hand.cards);
         if !self.forced {
@@ -1615,11 +1620,16 @@ impl Situation {
         self.public().seats.iter().zip(self.chosen()).filter(move |&(_, &c)| c == call).map(|(seat, _)| seat)
     }
 
+    /// This situation as everyone reads it.
+    fn as_read(&self) -> &Situation {
+        self.system.as_deref().unwrap_or(self)
+    }
+
     /// Whether `hand` is one that the table's bid `call` shows: its
     /// high-card points are in the call's band ([`Situation::band`]), which
     /// any hand is when it shows none.
     fn shows(&self, call: Bid, hand: &HandValuation) -> bool {
-        self.band(call, true).is_none_or(|(least, most)| self.aggression.may_count(hand.hcp, trump(call), least, most))
+        self.as_read().band(call, true).is_none_or(|(least, most)| self.aggression.may_count(hand.hcp, trump(call), least, most))
     }
 
     /// The fewest and the most high-card points of the hands with which the
@@ -1824,6 +1834,7 @@ impl Situation {
         if let Some(&best) = self.best.lock().unwrap().get(&hand.cards) {
             return best;
         }
+        let hand = &Hand::from(hand.cards);
         // An invitation is answered by the rule that it was made under.
         let best = match self.invited() {
             _ if self.calls.len() == 1 => self.calls[0],

@@ -29,16 +29,14 @@ async function add_tables() {
     try {
         let last_shown = Date.now();
         await breathe();
-        let added = false;
         while (comparison.another_table()) {
-            added = true;
             if (Date.now() - last_shown > 500) {
                 show();
                 last_shown = Date.now();
             }
             await breathe();
         }
-        if (added) { show(); }
+        show();
     } catch (error) {
         postMessage({ game: compared, error: String(error) });
     }
@@ -50,13 +48,14 @@ onmessage = async function (event) {
     try {
         await ready;
         // Each click asks about the same hand, which is compared only once.
-        if (game !== compared) {
+        const another = game !== compared;
+        if (another) {
             comparison = Comparison.of(game, seat);
             compared = game;
         }
         shown = { row, step };
         show();
-        add_tables();
+        if (another) { add_tables(); }
     } catch (error) {
         postMessage({ game, error: String(error) });
     }

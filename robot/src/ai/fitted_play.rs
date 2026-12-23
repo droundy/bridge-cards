@@ -2943,7 +2943,6 @@ pub(crate) fn hands_at<C>(game: &GameState<C>, seats: [Seat; 2], deal: [Cards; 2
     hands
 }
 
-#[cfg(test)]
 /// The chance that the player of `view` plays each card that they could,
 /// by the play model `model`: the softmax of its scores divided by
 /// `temperature`, which is fitted so that these are chances and not only an
@@ -3142,43 +3141,39 @@ impl super::PlayAI for ModelPlay {
 /// `temperature`.  So cards that are as good are played as often as each
 /// other, and at a low temperature a bad card hardly ever.  The same `rng`
 /// plays the same way.
-pub struct LoosePlay<R> {
+#[derive(Debug)]
+pub struct LoosePlay {
     /// How many tricks worse a card has to be to be played e times less.
     pub temperature: f64,
-    pub rng: R,
-}
-
-impl<R> std::fmt::Debug for LoosePlay<R> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "LoosePlay at {}", self.temperature)
-    }
+    pub rng: rand::rngs::StdRng,
 }
 
 /// The temperature at which [`LoosePlay`] leads with the chances that the
 /// leads are best, since their scores are not in tricks.
 const LEADS_BY_CHANCE: f64 = 0.2;
 
-impl<R: rand::Rng> super::PlayAI for LoosePlay<R> {
+impl super::PlayAI for LoosePlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         use super::opening_lead::{scored_opening_leads, Auction};
+        use rand::seq::SliceRandom;
         let Some(model) = model() else {
             return super::RandomPlay.play(game);
         };
+        let legal = game.could_be_played();
+        if legal.len() == 1 {
+            return legal.min().unwrap();
+        }
         let convention = game.system.convention();
-        let scored: Vec<(f64, Card)> = match View::new(game, &convention) {
-            Some(view) => view.legal().map(|card| (model.score(&view, card) / self.temperature, card)).collect(),
-            None => match (Auction::new(game), game.lead) {
-                (Some(auction), Some(leader)) => scored_opening_leads(&auction, game.hands[leader])
-                    .into_iter()
-                    .map(|(score, card)| (score * LEADS_BY_CHANCE / self.temperature, card))
-                    .collect(),
-                _ => return model_card(model, game, &convention),
-            },
+        let choices: Vec<(Card, f64)> = match (View::new(game, &convention), Auction::new(game), game.lead) {
+            (Some(view), _, _) => chances(&view, model, self.temperature),
+            (None, Some(auction), Some(leader)) => {
+                let (scores, leads): (Vec<f64>, Vec<Card>) = scored_opening_leads(&auction, game.hands[leader]).into_iter().unzip();
+                let chances = super::fitting::softmax(scores.into_iter().map(|score| score * LEADS_BY_CHANCE / self.temperature));
+                leads.into_iter().zip(chances).collect()
+            }
+            _ => return legal.min().unwrap(),
         };
-        // The highest of scores with noise from the Gumbel distribution
-        // added is a draw from their softmax.
-        let mut noisy = |score: f64| score - (-self.rng.gen_range(f64::MIN_POSITIVE..1.0).ln()).ln();
-        scored.into_iter().map(|(score, card)| (noisy(score), card)).max_by(|a, b| a.0.total_cmp(&b.0)).expect("a hand to play has a card").1
+        choices.choose_weighted(&mut self.rng, |&(_, chance)| chance).expect("a hand to play has a card").0
     }
 }
 

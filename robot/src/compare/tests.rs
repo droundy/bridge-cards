@@ -127,7 +127,7 @@ fn tables_of_people_come_one_at_a_time() {
     for sides in [[Seat::North, Seat::South], [Seat::East, Seat::West]] {
         let mut names: Vec<String> = Vec::new();
         for row in &south.rows[1..] {
-            let Who::People(players) = &row.who else { panic!("{:?}", row.who) };
+            let players = row.players.as_ref().unwrap();
             names.extend(sides.map(|seat| format!("{:?}", players[seat])));
         }
         names.sort();

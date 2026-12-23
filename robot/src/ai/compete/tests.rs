@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::datagen::{parse_call, records, table_auction, Record};
+use crate::ai::datagen::{auction_by, parse_call, records, table_auction, Record};
 use crate::ai::knowledge::imps;
 use crate::BiddingSystem;
 use crate::ai::Hand;
@@ -470,15 +470,7 @@ fn score_judged_entries() {
         .map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
             let (_, table, old) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
-            let bid = |judging: [bool; 4]| {
-                let mut bids: Vec<Bid> = Vec::new();
-                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-                    let seat = dealer + bids.len();
-                    let by: &Convention = if judging[seat as usize] { table } else { old };
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
-                }
-                bids
-            };
+            let bid = |judging: [bool; 4]| auction_by(|seat| if judging[seat as usize] { table } else { old }, *hands, dealer);
             let plain = bid([false; 4]);
             [Seat::South, Seat::West].map(|side| {
                 let judged = bid(std::array::from_fn(|i| i == side as usize || i == (side + 2) as usize));
@@ -1022,15 +1014,7 @@ fn team_match(name: &str, tables: &[(BiddingSystem, Convention, Convention)]) {
         .map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
             let (_, first, second) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
-            let bid = |first_side: Seat| {
-                let mut bids: Vec<Bid> = Vec::new();
-                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-                    let seat = dealer + bids.len();
-                    let by = if seat == first_side || seat == first_side + 2 { first } else { second };
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
-                }
-                bids
-            };
+            let bid = |first_side: Seat| auction_by(|seat| if seat == first_side || seat == first_side + 2 { first } else { second }, *hands, dealer);
             let (one, other) = (bid(Seat::South), bid(Seat::West));
             let gain = (one != other).then(|| [false, true].map(|penalised| imps(our_score(record, &one, dealer, Seat::South, penalised) - our_score(record, &other, dealer, Seat::South, penalised))));
             // Where the two auctions part: the same calls before, and the
@@ -1216,15 +1200,7 @@ fn inspect_penalty_doubles() {
         .flat_map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
             let (_, table, old) = tables.iter().find(|(s, _, _)| *s == record.system).unwrap();
-            let bid = |judging: [bool; 4]| {
-                let mut bids: Vec<Bid> = Vec::new();
-                while bids.len() < 4 || bids[bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass] {
-                    let seat = dealer + bids.len();
-                    let by: &Convention = if judging[seat as usize] { table } else { old };
-                    bids.push(if bids.len() >= 60 { Bid::Pass } else { by.bid_for(&bids, &hands[seat].into()) });
-                }
-                bids
-            };
+            let bid = |judging: [bool; 4]| auction_by(|seat| if judging[seat as usize] { table } else { old }, *hands, dealer);
             let plain = bid([false; 4]);
             [Seat::South, Seat::West]
                 .into_iter()

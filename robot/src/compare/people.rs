@@ -3,14 +3,14 @@
 //! a little loosely, and like some bidding systems better than others, so
 //! that different tables come to different contracts, and take different
 //! tricks in the same one, as they do at a club.
-use super::{deal_of, play_out, Comparison, Row, Who};
+use super::{deal_of, play_out, Comparison, Row};
 use crate::ai::fitted_play::LoosePlay;
 use crate::ai::{Aggression, Convention};
 use crate::datagen::auction_by;
 use crate::{BiddingSystem, GameState, Seat, Seated};
 use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
+use wasm_bindgen::prelude::*;
 
 /// How many tables of people a hand is compared with: the personas make as
 /// many pairs, and each pair sits North–South at one table and East–West at
@@ -24,50 +24,36 @@ pub(super) const TABLES: usize = PERSONAS.len() / 2;
 const TEMPERATURE: f64 = 0.05;
 
 /// Somebody with a name and a way of bidding.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub(super) struct Persona {
     name: &'static str,
     /// How they bid, in a few words.
     style: &'static str,
-    /// The points too many that they count their hand for, for suits and for
-    /// notrump.
-    points: (f64, f64),
+    /// How many points too many they count their hand for.
+    aggression: Aggression,
     /// How much they like each system, from 0 to 1, in the order of
     /// [`BiddingSystem::ALL`].
     likes: [f64; BiddingSystem::ALL.len()],
 }
 
-/// Everyone who may sit at a table.  Their numbers were drawn at random, once,
-/// about what each style says and a favourite system, so that nobody is quite regular but
-/// everybody is always the same.  Only Stella bids as the system says.
+/// Everyone, all of whom sit at two of the tables.  Their numbers were drawn
+/// at random, once, about what each style says and a favourite system, so
+/// that nobody is quite regular but everybody is always the same.  Only
+/// Stella bids as the system says.
 static PERSONAS: [Persona; 12] = [
-    Persona { name: "Dana", style: "bold", points: (1.0, 0.9), likes: [0.1, 0.8, 0.4] },
-    Persona { name: "Hank", style: "a little bold", points: (0.6, 0.7), likes: [0.1, 0.9, 0.1] },
-    Persona { name: "Clara", style: "a little careful", points: (-0.8, -0.2), likes: [0.1, 0.8, 0.2] },
-    Persona { name: "Wanda", style: "shy of notrump", points: (0.1, -1.3), likes: [0.4, 1.0, 0.6] },
-    Persona { name: "Rex", style: "very bold", points: (1.3, 1.5), likes: [0.4, 0.3, 1.0] },
-    Persona { name: "Nate", style: "bold in notrump", points: (0.1, 1.0), likes: [0.3, 0.1, 0.7] },
-    Persona { name: "Stella", style: "by the book", points: (0.0, 0.0), likes: [0.5, 0.0, 0.9] },
-    Persona { name: "Fred", style: "a little careful", points: (-0.6, -0.2), likes: [0.2, 0.1, 0.7] },
-    Persona { name: "Trudy", style: "bold in the suits", points: (1.2, 0.0), likes: [0.7, 0.3, 0.1] },
-    Persona { name: "Bea", style: "a little bold", points: (0.4, 0.3), likes: [1.0, 0.2, 0.3] },
-    Persona { name: "Sid", style: "shy of the suits", points: (-1.2, 0.3), likes: [0.9, 0.3, 0.4] },
-    Persona { name: "Tim", style: "careful", points: (-0.9, -1.0), likes: [0.9, 0.4, 0.5] },
+    Persona { name: "Dana", style: "bold", aggression: Aggression { suits: 1.0, notrump: 0.9 }, likes: [0.1, 0.8, 0.4] },
+    Persona { name: "Hank", style: "a little bold", aggression: Aggression { suits: 0.6, notrump: 0.7 }, likes: [0.1, 0.9, 0.1] },
+    Persona { name: "Clara", style: "a little careful", aggression: Aggression { suits: -0.8, notrump: -0.2 }, likes: [0.1, 0.8, 0.2] },
+    Persona { name: "Wanda", style: "shy of notrump", aggression: Aggression { suits: 0.1, notrump: -1.3 }, likes: [0.4, 1.0, 0.6] },
+    Persona { name: "Rex", style: "very bold", aggression: Aggression { suits: 1.3, notrump: 1.5 }, likes: [0.4, 0.3, 1.0] },
+    Persona { name: "Nate", style: "bold in notrump", aggression: Aggression { suits: 0.1, notrump: 1.0 }, likes: [0.3, 0.1, 0.7] },
+    Persona { name: "Stella", style: "by the book", aggression: Aggression { suits: 0.0, notrump: 0.0 }, likes: [0.5, 0.0, 0.9] },
+    Persona { name: "Fred", style: "a little careful", aggression: Aggression { suits: -0.6, notrump: -0.2 }, likes: [0.2, 0.1, 0.7] },
+    Persona { name: "Trudy", style: "bold in the suits", aggression: Aggression { suits: 1.2, notrump: 0.0 }, likes: [0.7, 0.3, 0.1] },
+    Persona { name: "Bea", style: "a little bold", aggression: Aggression { suits: 0.4, notrump: 0.3 }, likes: [1.0, 0.2, 0.3] },
+    Persona { name: "Sid", style: "shy of the suits", aggression: Aggression { suits: -1.2, notrump: 0.3 }, likes: [0.9, 0.3, 0.4] },
+    Persona { name: "Tim", style: "careful", aggression: Aggression { suits: -0.9, notrump: -1.0 }, likes: [0.9, 0.4, 0.5] },
 ];
-
-impl Persona {
-    /// The table that this persona bids `system` by, made once.
-    fn table(&'static self, system: BiddingSystem) -> &'static Convention {
-        static TABLES: [[OnceLock<Convention>; PERSONAS.len()]; BiddingSystem::ALL.len()] =
-            [const { [const { OnceLock::new() }; PERSONAS.len()] }; BiddingSystem::ALL.len()];
-        let system_number = BiddingSystem::ALL.iter().position(|&s| s == system).unwrap();
-        let number = PERSONAS.iter().position(|p| p == self).unwrap();
-        TABLES[system_number][number].get_or_init(|| {
-            let (suits, notrump) = self.points;
-            system.convention().with_aggression(Aggression { suits, notrump })
-        })
-    }
-}
 
 /// The system that a table of `players` bids: the one that the four of them
 /// together like best.  They all bid the same one, since a bidder reads
@@ -114,35 +100,41 @@ pub(super) fn introduced(players: &Seated<&'static Persona>) -> String {
     format!("{north}, {east}, {south} and {west}.")
 }
 
+#[wasm_bindgen]
 impl Comparison {
-    /// How many tables of people have been added.
-    pub(super) fn tables(&self) -> usize {
-        self.rows.iter().filter(|row| matches!(row.who, Who::People(_))).count()
-    }
-
-    /// Adds the next table of people.
-    pub(super) fn add_people(&mut self) {
+    /// Adds one more table of people to the results, if there are more to
+    /// come, and says whether there were.  Each takes a while, so the page
+    /// shows them as they come.
+    pub fn another_table(&mut self) -> bool {
+        // The first row is the player's own table.
+        let table = self.rows.len() - 1;
+        if table == TABLES {
+            return false;
+        }
         let game = &self.rows[0].end;
-        let table = self.tables();
         let players = seated(game, table);
         let system = vote(&players);
-        let bids = auction_by(|seat| players[seat].table(system), game.original_hands, game.dealer);
+        let bidders: Seated<Convention> = Seat::ALL.map(|seat| system.convention().with_aggression(players[seat].aggression)).into();
+        let bids = auction_by(|seat| &bidders[seat], game.original_hands, game.dealer);
         let mut cards = LoosePlay { temperature: TEMPERATURE, rng: luck(game, table) };
         let end = play_out(deal_of(game, system, &bids), &mut cards);
-        self.rows.push(Row { who: Who::People(players), end });
+        self.rows.push(Row { players: Some(players), end });
+        true
     }
+}
 
+impl Comparison {
     /// How the player's table did against the tables of people, in words, if
     /// there are any yet.
     pub(super) fn standing(&self) -> Option<String> {
         let mine = self.my_score(&self.rows[0]);
-        let scores = || self.rows.iter().filter(|row| matches!(row.who, Who::People(_))).map(|row| self.my_score(row));
-        let (beaten, tied) = (scores().filter(|&score| score < mine).count(), scores().filter(|&score| score == mine).count());
+        let others: Vec<i32> = self.rows[1..].iter().map(|row| self.my_score(row)).collect();
+        let (beaten, tied) = (others.iter().filter(|&&score| score < mine).count(), others.iter().filter(|&&score| score == mine).count());
         let tied = match tied {
             0 => String::new(),
             _ => format!(" and tied {tied}"),
         };
-        match self.tables() {
+        match others.len() {
             0 => None,
             1 => Some(format!("You beat {beaten}{tied} of 1 other table")),
             tables => Some(format!("You beat {beaten}{tied} of {tables} other tables")),

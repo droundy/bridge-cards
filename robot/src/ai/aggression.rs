@@ -32,22 +32,16 @@ impl Aggression {
         Aggression { suits: points, notrump: points }
     }
 
-    /// What is added to the count of our contract in `strain`, in eighths of
-    /// a point, as the judgement counts.
-    pub(super) fn points(self, strain: Option<Suit>) -> f64 {
-        let points = if strain.is_some() { self.suits } else { self.notrump };
-        (8.0 * points).round() / 8.0
+    /// The aggression to the nearest eighths of a point, in which the
+    /// judgement counts.
+    pub(super) fn in_eighths(self) -> Self {
+        let round = |points: f64| (8.0 * points).round() / 8.0;
+        Aggression { suits: round(self.suits), notrump: round(self.notrump) }
     }
 
-    /// The points added to a hand to see whether it fits `bid`.  A pass says
-    /// that the hand has too little for any bid, so it goes by the bolder
-    /// count.
-    fn points_for(self, bid: Bid) -> f64 {
-        match bid {
-            Bid::NT(_) => self.notrump,
-            Bid::Pass => self.suits.max(self.notrump),
-            _ => self.suits,
-        }
+    /// What is added to the count of our contract in `strain`.
+    pub(super) fn points(self, strain: Option<Suit>) -> f64 {
+        if strain.is_some() { self.suits } else { self.notrump }
     }
 
     /// Whether a high card count may be taken for one of `least` to `most`
@@ -57,20 +51,6 @@ impl Aggression {
         let whole = if points > 0.0 { points.ceil() } else { points.floor() };
         (least..=most).contains(&hcp) || (least..=most).contains(&hcp.saturating_add_signed(whole as i8))
     }
-}
-
-/// How a bidder counts a hand, given its [`Aggression`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) enum Count {
-    /// By its aggression, for suits or notrump as the bid is.
-    #[default]
-    Own,
-    /// The same, but for no more than the hand is worth.
-    NoMore,
-    /// By the bolder of its aggressions, whatever the bid.
-    Bolder,
-    /// For what it is worth.
-    Worth,
 }
 
 /// `values` with `points` more in every count of the hand's points.  What
@@ -87,22 +67,23 @@ fn adding(mut values: HandValuation, points: i8) -> HandValuation {
 }
 
 impl Hand {
-    /// The hand as a bidder of `aggression` counts it for `bid`.
-    fn counted_for(&self, aggression: Aggression, bid: Bid) -> Hand {
-        let points = match self.count {
-            Count::Own => aggression.points_for(bid),
-            Count::NoMore => aggression.points_for(bid).min(0.0),
-            Count::Bolder => aggression.points_for(Bid::Pass),
-            Count::Worth => 0.0,
-        };
-        if points == 0.0 {
-            return *self;
+    /// The whole points that `aggression` adds to this hand, for a bid in a
+    /// suit and in notrump.
+    fn whole_points(&self, aggression: Aggression) -> (i8, i8) {
+        if aggression == Aggression::default() {
+            return (0, 0);
         }
         let mut hasher = std::hash::DefaultHasher::new();
         self.cards.hash(&mut hasher);
         // From 0 up to 1, spread evenly over the hands.
         let spread = (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64;
-        Hand { values: adding(self.values, (points + spread).floor() as i8), ..*self }
+        let whole = |points: f64| (points + spread).floor() as i8;
+        (whole(aggression.suits), whole(aggression.notrump))
+    }
+
+    /// This hand counted by `aggression` whatever the table's bidder has.
+    pub(super) fn counted_by(&self, aggression: Aggression) -> Hand {
+        Hand { counted_by: Some(aggression), ..*self }
     }
 }
 
@@ -112,10 +93,18 @@ impl Convention {
     pub fn with_aggression(self: &Arc<Self>, aggression: Aggression) -> Convention {
         let mut table = (**self).clone();
         if let Convention::Ordered { counting, .. } = &mut table {
-            let system = counting.take().map_or_else(|| self.clone(), |(_, system)| system);
-            *counting = Some((aggression, system));
+            *counting = Some((aggression, self.clone()));
         }
         table
+    }
+
+    /// The system that this table's bidder reads everyone's bids by, if it
+    /// is not this table itself.
+    pub(super) fn system(&self) -> Option<&Arc<Convention>> {
+        match self {
+            Convention::Ordered { counting: Some((_, system)), .. } => Some(system),
+            _ => None,
+        }
     }
 
     /// How this table's bidder counts its hand.
@@ -126,29 +115,39 @@ impl Convention {
         }
     }
 
-    /// The other counts by which this table's bidder looks for a bid after
-    /// `history`, when it would pass by its own.  Over partner's forcing bid
-    /// it may not: a hand that opened light for its suits, say, may then be
-    /// too weak for any rebid in notrump as the bidder counts it for that.
-    /// Elsewhere a bold bidder makes the bid that the hand is worth, such as
-    /// a weak two with 10 points, which are too many for one counted as 11.
-    pub(super) fn other_counts(&self, history: &[Bid]) -> &'static [Count] {
-        let Aggression { suits, notrump } = self.aggression();
-        let forced = || matches!(history, [partners @ .., Bid::Pass] if self.check_forcing(partners) >= Forcing::Forcing);
-        if suits == 0.0 && notrump == 0.0 {
-            &[]
-        } else if forced() {
-            &[Count::Bolder, Count::Worth]
-        } else if suits.max(notrump) > 0.0 {
-            &[Count::NoMore]
-        } else {
-            &[]
+    /// `hand` counted in the other ways in which this table's bidder looks
+    /// for a bid after `history`, when it would pass by its own.  Over
+    /// partner's forcing bid it may not: a hand that opened light for its
+    /// suits, say, may then be too weak for any rebid in notrump as the
+    /// bidder counts it for that, so it goes by the bolder of its counts, and
+    /// then by what the hand is worth.  Elsewhere a bold bidder makes the bid
+    /// that the hand is worth, such as a weak two with 10 points, which are
+    /// too many for one counted as 11.
+    pub(super) fn other_counts(&self, history: &[Bid], hand: &Hand) -> Vec<Hand> {
+        let own = self.aggression();
+        if hand.whole_points(own) == (0, 0) {
+            return Vec::new();
         }
+        let forced = matches!(history, [partners @ .., Bid::Pass] if self.check_forcing(partners) >= Forcing::Forcing);
+        let others = if forced {
+            vec![Aggression::both(own.suits.max(own.notrump)), Aggression::default()]
+        } else {
+            vec![Aggression { suits: own.suits.min(0.0), notrump: own.notrump.min(0.0) }]
+        };
+        // A count that comes to the same whole points finds the same bid.
+        others.into_iter().filter(|&other| hand.whole_points(other) != hand.whole_points(own)).map(|other| hand.counted_by(other)).collect()
     }
 
-    /// `hand` as this table's bidder counts it for `bid`.
+    /// `hand` as this table's bidder counts it for `bid`.  A pass says that
+    /// the hand has too little for any bid, so it goes by the bolder count.
     pub(super) fn counting(&self, hand: &Hand, bid: Bid) -> Hand {
-        hand.counted_for(self.aggression(), bid)
+        let (suits, notrump) = hand.whole_points(hand.counted_by.unwrap_or(self.aggression()));
+        let points = match bid {
+            Bid::NT(_) => notrump,
+            Bid::Pass => suits.max(notrump),
+            _ => suits,
+        };
+        Hand { values: adding(hand.values, points), ..*hand }
     }
 }
 

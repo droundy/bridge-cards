@@ -88,6 +88,9 @@
     const kept = 'finished ' + location.pathname;
     var finished = JSON.parse(sessionStorage.getItem(kept));
     var robots = null;
+    // Whether the results are on show, rather than closed or not asked for:
+    // the worker goes on to add tables to them after they are closed.
+    var comparing = false;
     function note_finished_hand() {
         const done = document.querySelector('#main template.finished-hand');
         if (!done) { return; }
@@ -101,6 +104,7 @@
         document.getElementById('compare').innerHTML = html;
     }
     function offer_robots(trouble) {
+        comparing = false;
         show_comparison((trouble ? '<p>' + trouble + '</p>' : '') +
             '<p><button onclick="ask_robots()">How did other tables do?</button></p>');
     }
@@ -111,13 +115,14 @@
         offer_robots('The other tables could not play that hand.');
     }
     function ask_robots() {
+        comparing = true;
         show_comparison('<p>The other tables are playing it&hellip;</p>');
         if (!robots) {
             robots = new Worker('/compare-worker.js', { type: 'module' });
             robots.onerror = robots_failed;
             robots.onmessage = function (event) {
                 // An answer about an older hand is of no interest now.
-                if (event.data.game !== finished.game) { return; }
+                if (!comparing || event.data.game !== finished.game) { return; }
                 if (event.data.error) { return robots_failed(event.data.error); }
                 show_comparison('<p><strong>Last hand, at other tables</strong> ' +
                     '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
