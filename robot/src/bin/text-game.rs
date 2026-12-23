@@ -468,27 +468,28 @@ fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
     if game.bidder() != Some(me) {
         return;
     }
-    if let (Some(text), true) = (game.bidding_advice(me), matches!(advice, Advice::Full | Advice::Html | Advice::Short)) {
+    if let Some(text) = game.bidding_advice(me) {
         let text = html(text);
         match advice {
+            Advice::Full => println!("Advice:\n{}", plain_lines(&text).trim_start_matches("Bidding advice").trim_start()),
             Advice::Html => println!("<div class=\"advice\">{text}</div>"),
             // What comes before the table of every bid.
             Advice::Short => println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text)).trim_start_matches("Bidding advice ")),
-            _ => println!("Advice:\n{}", plain_lines(&text).trim_start_matches("Bidding advice").trim_start()),
+            Advice::Hover | Advice::None => {}
         }
     }
     let legal: Vec<Bid> = robot::legal_bids(&game.bids).into_iter().collect();
-    let names: Vec<String> = legal.iter().map(|&bid| bid_text(bid)).collect();
-    println!("Legal calls: {}", names.join(" "));
     if advice == Advice::Hover {
         // What each call would show, as its tooltip on the page's button.
         println!("What each call would mean:");
-        for bid in legal {
+        for &bid in &legal {
             if let Some(meaning) = game.bid_convention2(bid, &game.bids) {
                 println!("{}: {}", bid_text(bid), plain(&html(meaning)));
             }
         }
     }
+    let names: Vec<String> = legal.iter().map(|&bid| bid_text(bid)).collect();
+    println!("Legal calls: {}", names.join(" "));
 }
 
 /// The contract, the hands that `me` can see, the tricks so far and, when it
