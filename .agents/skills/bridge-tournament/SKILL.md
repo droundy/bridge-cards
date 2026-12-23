@@ -15,6 +15,8 @@ Ask the user's permission to run `./fetch-play-model.sh` (it downloads the robot
 cargo build --release -p robot --bin text-game --bin tournament
 ```
 
+`setup` stops if the binary has no play model in it all the same, which happens when cargo has not noticed the file: `touch robot/src/ai/play_model.bin` and build again.
+
 Keep runs outside the repository, in `~/bridge-tournaments/`, one directory for each run named `YYYYMMDD-label` (such as `20261221-haiku-high`). Every tool that runs a tournament (Claude Code, Codex) uses that directory, so that each finds the others' results: `target/release/tournament list` shows the runs and whether they are scored.
 
 ## 2. Set up
@@ -55,7 +57,7 @@ Pilot first: boards 1 and 2 with `--advice none` for the cheapest model, scored,
 target/release/tournament score RUN
 ```
 
-It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, total team IMPs and their average and standard error per deal (NS + EW), the total for each side, and the technical event counts. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few deals say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
+It prints, and writes to `RUN/report.md` in the same form every time, the contract of each table for the players and for the robots, the IMPs, total team IMPs and their average and standard error per deal (NS + EW), the matchpoints against the robots (the share of tables where the pair scored more than they did, with half for the same), the total for each side, and the technical event counts. It also writes `RUN/results.jsonl`, the data. Show the user the report as it is, then add a few lines: the number of tables (a few deals say little), and what the players reported about the advice or the output that looked wrong (known advice problems are in `ADVICE-BUGS.md`; add new ones there).
 
 ## 5. Compare players
 
@@ -65,4 +67,4 @@ To compare players (such as one model at three efforts), run steps 2 to 4 once f
 target/release/tournament compare RUN1 RUN2 RUN3 --out ~/bridge-tournaments/comparison.md
 ```
 
-It lists the IMPs of each table side by side and, for each pair, sums NS and EW before calculating each run’s average per deal and paired difference, with standard errors across deals and whether the difference is clear. Show that to the user as it is. Check that the runs finished the same number of tables.
+It lists the IMPs of each table side by side and, for each pair, sums NS and EW before calculating each run’s average per deal and paired difference, with standard errors across deals and whether the difference is clear. It also ranks the runs and the robots by matchpoints, as if they had all played the boards at one club: IMPs weigh a few big swings heavily, and matchpoints count how often one does better. They depend on who is in the comparison, so give the same runs to compare two rankings. Show that to the user as it is. Check that the runs finished the same number of tables, and that it does not say that the robots' own scores differ, which means that some run was played against other robots.

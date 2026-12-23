@@ -135,6 +135,8 @@
 
 **Total +39.50 IMPs** for the team over 64 deals (128 tables): +0.62 a deal, standard error 0.52.
 
+**Matchpoints against the robots 49.6%**, standard error 1.77: 1 for each table that scores more than the robots there, and ½ for the same.
+
 - North-South: +34 IMPs over 64 tables
 - East-West: +5.50 IMPs over 64 tables
 

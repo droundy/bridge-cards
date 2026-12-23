@@ -45,7 +45,7 @@
 //! luck in the cards for each replay.
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
-use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PersonaPlayer, PlayerName, Seat};
+use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PlayerName, Seat};
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Write};
@@ -339,15 +339,13 @@ impl Session {
         self.record(&action);
     }
 
-    /// Plays the hand to its end with `persona` in the seats of the people.
-    fn play_out(&mut self, persona: &mut PersonaPlayer) {
+    /// Plays the hand to its end with `persona` in the seats of the people,
+    /// after [`Session::advance`] has come to the first of them.
+    fn play_out(&mut self, persona: &mut BridgeAi) {
         while let Some(seat) = self.actor() {
-            if self.table.humans.contains(&seat) {
-                let action = persona.play(&self.game);
-                self.record_legal(seat, action);
-            } else {
-                self.advance();
-            }
+            let action = persona.play(&self.game);
+            self.record_legal(seat, action);
+            self.advance();
         }
     }
 
@@ -719,7 +717,7 @@ impl Options {
                 }
                 "--persona" => {
                     let wanted = value();
-                    options.persona = Some(Persona::named(&wanted).unwrap_or_else(|| die(format!("no persona {wanted}"))));
+                    options.persona = Some(Persona::named(&wanted).unwrap_or_else(|e| die(e)));
                 }
                 "--replay" => options.replay = number(&arg, value()),
                 "--temperature" => {
@@ -790,7 +788,7 @@ fn new_table(options: &Options) {
         let north_south = session.table.humans.first().is_some_and(|seat| seat.is_north_south());
         (session.table.seed, north_south, options.replay).hash(&mut hasher);
         let temperature = options.temperature.unwrap_or(Persona::TEMPERATURE);
-        session.play_out(&mut PersonaPlayer::new(persona, session.table.system, temperature, hasher.finish()));
+        session.play_out(&mut persona.robot(session.table.system, temperature, hasher.finish()));
     }
     save(file, &session.table);
     session.show_anyone();

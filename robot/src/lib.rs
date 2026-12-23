@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 mod ai;
 pub use ai::{datagen, knowledge, points_formula};
 mod compare;
-pub use compare::{Comparison, Persona, PersonaPlayer};
+pub use compare::{Comparison, Persona};
 #[cfg(feature = "benchmarks")]
 pub mod benches;
 #[cfg(any(test, feature = "benchmarks"))]

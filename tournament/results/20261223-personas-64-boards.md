@@ -146,6 +146,22 @@ Team IMPs against the robots per deal (NS + EW; standard error):
 - persona-sid: -0.76 (0.45)
 - persona-tim: -0.86 (0.50)
 
+Matchpoints among these runs and the robots, as if they had all played the boards at one club: at each table, the share of the other entries that scored less, with half for the same score (standard error across deals). They depend on who is compared.
+
+- robots: 52.4% (1.29)
+- persona-rex: 51.9% (1.77)
+- persona-trudy: 51.8% (1.44)
+- persona-nate: 51.7% (1.31)
+- persona-dana: 51.0% (1.56)
+- persona-stella: 50.1% (0.78)
+- persona-hank: 49.5% (1.33)
+- persona-bea: 49.4% (0.97)
+- persona-wanda: 49.1% (1.12)
+- persona-clara: 48.6% (1.29)
+- persona-tim: 48.3% (1.36)
+- persona-fred: 48.3% (1.20)
+- persona-sid: 48.0% (1.28)
+
 Difference of each pair on the same deals, after summing NS and EW:
 
 - persona-rex minus persona-dana: +0.36 IMPs a deal (standard error 0.48), no clear difference

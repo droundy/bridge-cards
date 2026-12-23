@@ -120,7 +120,7 @@ The twelve personas of PR 121 (`robot/src/compare/people.rs`: robots with names,
 
 ## Personas findings (Bridge desktop, 23 December)
 
-`tournament/results/20261223-personas.md` has the table. All 12 personas played boards 1 to 64 (and so 8 and 16) against the robots; the code is on the branch `tournament-personas` (`1cc9b41` = `0ffd0d7` + PR 121 + `tournament persona`; no pull request yet, and it needs PR 121 first). Stella at temperature 0 scores 0 on all 128 tables, and aggression 0 bids exactly as no aggression on all 64 boards (a test now).
+`tournament/results/20261223-personas.md` has the table. All 12 personas played boards 1 to 64 (and so 8 and 16) against the robots; the code is in this pull request (the runs were made at `1cc9b41` = `0ffd0d7` + PR 121 + `tournament persona`). Stella at temperature 0 scores 0 on all 128 tables, and aggression 0 bids exactly as no aggression on all 64 boards (a test now).
 
 - **The personas are close to the robots**: −0.86 to +0.62 IMPs a deal over 64 boards (standard errors 0.3 to 0.7), the bold ahead and the careful behind, and none 2 standard errors from the robots. Over 8 boards they are at −0.70 to +0.92, and Tim is first over 8 and last over 64, so 8 boards rank nothing.
 - **The luck of loose card play alone** is a standard deviation of 3 to 4.7 IMPs for a deal played once: 1.1 to 1.6 IMPs a deal over 8 boards, 0.4 to 0.6 over 64. This is the least that a score over 8 boards can be off by luck, and it fits the standard errors of 1.7 to 3.2 that the models had.

@@ -33,6 +33,8 @@ Opus at medium effort cost about the same 5-hour allowance as Sonnet at high eff
 
 ## Stage 0 (Terra medium, commit 5d49563)
 
+**These two runs cannot be compared with any others.** Their binaries were built without the play model (`"play_model": false` in `results.jsonl`), so Terra's opponents and the baseline were robots that play the cards by searching. They say only that the prompt and the harness work. Terra's pilot has to be played again.
+
 | run | boards | advice | sessions | subagent tokens | tool calls | notes |
 |---|---|---|---|---|---|---|
 | 20261222-terra-medium-none | 2 | none | 8 | unavailable | unavailable | Plus allowance not exposed by harness |
