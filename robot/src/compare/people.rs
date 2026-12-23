@@ -12,8 +12,10 @@ use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
 
-/// How many tables of people a hand is compared with.
-pub(super) const TABLES: usize = 20;
+/// How many tables of people a hand is compared with: the personas make as
+/// many pairs, and each pair sits North–South at one table and East–West at
+/// the next.
+pub(super) const TABLES: usize = PERSONAS.len() / 2;
 
 /// How loosely people play the cards ([`LoosePlay`]).  At 0.05 it costs a
 /// side about a tenth of a trick a deal, and about half of the deals come
@@ -24,30 +26,30 @@ const TEMPERATURE: f64 = 0.05;
 /// Somebody with a name and a way of bidding.
 #[derive(Debug, PartialEq)]
 pub(super) struct Persona {
-    pub(super) name: &'static str,
+    name: &'static str,
     /// How they bid, in a few words.
-    pub(super) style: &'static str,
+    style: &'static str,
     /// The points too many that they count their hand for, for suits and for
     /// notrump.
     points: (f64, f64),
 }
 
 /// Everyone who may sit at a table.  Their points were drawn at random, once,
-/// about what each name suggests, so that nobody is quite regular but
+/// about what each style says, so that nobody is quite regular but
 /// everybody is always the same.  Only Stella bids as the system says.
 static PERSONAS: [Persona; 12] = [
-    Persona { name: "Reckless Rex", style: "very bold", points: (1.3, 1.5) },
-    Persona { name: "Daring Dana", style: "bold", points: (1.0, 0.9) },
-    Persona { name: "Breezy Bea", style: "a little bold", points: (0.4, 0.3) },
-    Persona { name: "Hopeful Hank", style: "a little bold", points: (0.6, 0.7) },
-    Persona { name: "Trumpeting Trudy", style: "bold in the suits", points: (1.2, 0.0) },
-    Persona { name: "Notrump Nate", style: "bold in notrump", points: (0.1, 1.0) },
-    Persona { name: "Steady Stella", style: "by the book", points: (0.0, 0.0) },
-    Persona { name: "Careful Clara", style: "a little careful", points: (-0.8, -0.2) },
-    Persona { name: "Frugal Fred", style: "a little careful", points: (-0.6, -0.2) },
-    Persona { name: "Wary Wanda", style: "shy of notrump", points: (0.1, -1.3) },
-    Persona { name: "Suit-shy Sid", style: "shy of the suits", points: (-1.2, 0.3) },
-    Persona { name: "Timid Tim", style: "careful", points: (-0.9, -1.0) },
+    Persona { name: "Rex", style: "very bold", points: (1.3, 1.5) },
+    Persona { name: "Dana", style: "bold", points: (1.0, 0.9) },
+    Persona { name: "Bea", style: "a little bold", points: (0.4, 0.3) },
+    Persona { name: "Hank", style: "a little bold", points: (0.6, 0.7) },
+    Persona { name: "Trudy", style: "bold in the suits", points: (1.2, 0.0) },
+    Persona { name: "Nate", style: "bold in notrump", points: (0.1, 1.0) },
+    Persona { name: "Stella", style: "by the book", points: (0.0, 0.0) },
+    Persona { name: "Clara", style: "a little careful", points: (-0.8, -0.2) },
+    Persona { name: "Fred", style: "a little careful", points: (-0.6, -0.2) },
+    Persona { name: "Wanda", style: "shy of notrump", points: (0.1, -1.3) },
+    Persona { name: "Sid", style: "shy of the suits", points: (-1.2, 0.3) },
+    Persona { name: "Tim", style: "careful", points: (-0.9, -1.0) },
 ];
 
 impl Persona {
@@ -64,70 +66,72 @@ impl Persona {
     }
 }
 
-/// The luck of table number `table` of the deal of `game`, from a seed of the
-/// two, so that everyone who asks is shown the same.
-fn luck(game: &GameState<()>, table: usize) -> StdRng {
+/// Chance for the deal of `game`, from a seed of the deal and `of`, so that
+/// everyone who asks is shown the same.
+fn luck(game: &GameState<()>, of: usize) -> StdRng {
     let mut hasher = std::hash::DefaultHasher::new();
     for seat in Seat::ALL {
         game.original_hands[seat].hash(&mut hasher);
     }
-    (table as u64).hash(&mut hasher);
+    (of as u64).hash(&mut hasher);
     StdRng::seed_from_u64(hasher.finish())
 }
 
-/// Who sits where at a table: four of the personas.
-fn seated(rng: &mut StdRng) -> Seated<&'static Persona> {
-    let mut drawn = PERSONAS.choose_multiple(rng, 4);
-    [(); 4].map(|()| drawn.next().expect("more than four personas")).into()
+/// Who sits where at table number `table` of the deal of `game`.
+fn seated(game: &GameState<()>, table: usize) -> Seated<&'static Persona> {
+    let mut personas: Vec<&'static Persona> = PERSONAS.iter().collect();
+    personas.shuffle(&mut luck(game, TABLES));
+    let pair = |n: usize| &personas[2 * (n % TABLES)..][..2];
+    let (north_south, east_west) = (pair(table), pair(table + 1));
+    Seat::ALL.map(|seat| if seat.is_north_south() { north_south[seat as usize / 2] } else { east_west[seat as usize / 2] }).into()
 }
 
-/// One of the tables of people.
-pub(super) struct People {
-    pub(super) players: Seated<&'static Persona>,
-    /// The number of the row with their result.
-    pub(super) row: usize,
+/// The names of the `players` who sit North–South, and of those who sit
+/// East–West.
+pub(super) fn pairs(players: &Seated<&'static Persona>) -> [String; 2] {
+    [[Seat::North, Seat::South], [Seat::East, Seat::West]].map(|[one, other]| format!("{} & {}", players[one].name, players[other].name))
+}
+
+/// All the `players`, with how they bid.
+pub(super) fn introduced(players: &Seated<&'static Persona>) -> String {
+    let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| {
+        let who = players[seat];
+        format!("{seat:?} {} ({})", who.name, who.style)
+    });
+    format!("{north}, {east}, {south} and {west}.")
 }
 
 impl Comparison {
-    /// Adds the next table of people, to the row of those that came to the
-    /// same contract and tricks if there is one.  Rows never move, since the
-    /// page names them by their number.
+    /// How many tables of people have been added.
+    pub(super) fn tables(&self) -> usize {
+        self.rows.iter().filter(|row| matches!(row.who, Who::People(_))).count()
+    }
+
+    /// Adds the next table of people.
     pub(super) fn add_people(&mut self) {
         let game = &self.rows[0].end;
-        let mut rng = luck(game, self.people.len());
-        let players = seated(&mut rng);
+        let table = self.tables();
+        let players = seated(game, table);
         let bids = auction_by(|seat| players[seat].table(game.system), game.original_hands, game.dealer);
-        let end = play_out(deal_of(game, game.system, &bids), &mut LoosePlay { temperature: TEMPERATURE, rng });
-        let same = |row: &Row| row.who == Who::People && row.contract() == end.contract();
-        let row = self.rows.iter().position(same).unwrap_or_else(|| {
-            self.rows.push(Row { who: Who::People, end });
-            self.rows.len() - 1
-        });
-        self.people.push(People { players, row });
+        let mut cards = LoosePlay { temperature: TEMPERATURE, rng: luck(game, table) };
+        let end = play_out(deal_of(game, game.system, &bids), &mut cards);
+        self.rows.push(Row { who: Who::People(players), end });
     }
 
-    /// The tables of people whose result is the row numbered `row`.
-    pub(super) fn tables_of(&self, row: usize) -> impl Iterator<Item = &People> {
-        self.people.iter().filter(move |people| people.row == row)
-    }
-
-    /// The numbers of the rows of people, the best score for the side that is
-    /// shown them first, as on a club's traveller, and then the commonest.
-    pub(super) fn people_rows(&self) -> Vec<usize> {
-        let mut rows: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].who == Who::People).collect();
-        rows.sort_by_key(|&i| std::cmp::Reverse((self.my_score(&self.rows[i]), self.tables_of(i).count())));
-        rows
-    }
-
-    /// How the player's table did against the tables of people, in words.
-    pub(super) fn standing(&self) -> String {
+    /// How the player's table did against the tables of people, in words, if
+    /// there are any yet.
+    pub(super) fn standing(&self) -> Option<String> {
         let mine = self.my_score(&self.rows[0]);
-        let scores = || self.people.iter().map(|people| self.my_score(&self.rows[people.row]));
+        let scores = || self.rows.iter().filter(|row| matches!(row.who, Who::People(_))).map(|row| self.my_score(row));
         let (beaten, tied) = (scores().filter(|&score| score < mine).count(), scores().filter(|&score| score == mine).count());
-        let same = match tied {
+        let tied = match tied {
             0 => String::new(),
-            _ => format!(", and the same as {tied}"),
+            _ => format!(" and tied {tied}"),
         };
-        format!("You did better than {beaten} of these {} tables{same}.", self.people.len())
+        match self.tables() {
+            0 => None,
+            1 => Some(format!("You beat {beaten}{tied} of 1 other table")),
+            tables => Some(format!("You beat {beaten}{tied} of {tables} other tables")),
+        }
     }
 }

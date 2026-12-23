@@ -1,20 +1,15 @@
 [% let comparison = self.comparison;
-   let ns = comparison.seat.is_north_south(); %]
+   let game = &comparison.rows[0].end; %]
+[% if let Some(standing) = comparison.standing() { %]
+<p class="standing">[% standing %]</p>
+[% } %]
+<p>[% game.vulnerability().text() %][% if comparison.tables() > 0 { %]. The other tables bid [% game.system.name() %], some boldly and some carefully.[% } %]</p>
 <table class="results">
-<tr><th></th><th>Contract</th><th>Tricks</th><th>[% if ns { %]N–S[% } else { %]E–W[% } %]</th><th>You, IMPs</th></tr>
-[% for i in self.robot_rows() { %]
+<tr><th>[% if comparison.seat.is_north_south() { %]N–S score[% } else { %]E–W score[% } %]</th><th>Contract</th><th class="who">N–S</th><th class="who">E–W</th><th>You, IMPs</th></tr>
+[% for i in comparison.by_score() { %]
 [% self.line(i) %]
-[% } %]
-[% if !comparison.people.is_empty() { %]
-<tr class="people"><td colspan="5">Other tables bidding [% comparison.rows[0].end.system.name() %], with some bolder and some more careful players</td></tr>
-[% for i in comparison.people_rows() { %]
-[% self.line(i) %]
-[% } %]
 [% } %]
 </table>
-[% if !comparison.people.is_empty() { %]
-<p>[% comparison.standing() %]</p>
-[% } %]
 [% if let Some(players) = self.players() { %]
 <p>[% players %]</p>
 [% } %]

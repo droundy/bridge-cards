@@ -12,14 +12,15 @@ use crate::ai::PlayAI;
 use crate::datagen::table_auction;
 use crate::knowledge::imps;
 use crate::{
-    AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, TrickCards,
+    AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, Seated, TrickCards,
 };
 use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
+use std::cmp::Ordering;
 use wasm_bindgen::prelude::*;
 
 /// Whose result a row is.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Who {
     /// The people at the table.
     Table,
@@ -29,9 +30,8 @@ enum Who {
     /// Robots playing the table's auction, which tells the table's bidding
     /// from its card play.
     TableAuction,
-    /// Tables of people with names, who all came to the same contract and
-    /// tricks ([`people`]).
-    People,
+    /// A table of these people ([`people`]).
+    People(Seated<&'static people::Persona>),
 }
 
 impl Who {
@@ -43,7 +43,7 @@ impl Who {
                 format!("Robots: {}", names.join(", "))
             }
             Who::TableAuction => "Robots play your auction".into(),
-            Who::People => "Other tables".into(),
+            Who::People(players) => people::pairs(players).join(" v. "),
         }
     }
 }
@@ -115,8 +115,6 @@ pub struct Comparison {
     seat: Seat,
     /// The table's own result first.
     rows: Vec<Row>,
-    /// The tables of people so far.
-    people: Vec<people::People>,
 }
 
 impl Comparison {
@@ -132,7 +130,6 @@ impl Comparison {
                 who: Who::Table,
                 end: game.without_connections(),
             }],
-            people: Vec::new(),
         };
         // The table's own system first, which a row that it shares with
         // others is played and explained by.
@@ -173,13 +170,13 @@ impl Comparison {
         }
     }
 
-    /// Whose result row `i` is.
-    fn label(&self, i: usize) -> String {
-        match self.tables_of(i).count() {
-            0 => self.rows[i].who.label(),
-            1 => "1 table".into(),
-            tables => format!("{tables} tables"),
-        }
+    /// The rows by their numbers, the best score for the player's side first,
+    /// as on a club's traveller, with the player's own table before others of
+    /// the same score.
+    fn by_score(&self) -> Vec<usize> {
+        let mut rows: Vec<usize> = (0..self.rows.len()).collect();
+        rows.sort_by_key(|&i| std::cmp::Reverse(self.my_score(&self.rows[i])));
+        rows
     }
 
     /// The score of `row` for the side of the player this is shown to.
@@ -204,11 +201,11 @@ impl Comparison {
         Comparison::new(game, seat)
     }
 
-    /// Adds one more table of people to the results, if there are
+    /// Adds one more table of people after the other rows, if there are
     /// more to come, and says whether there were.  Each takes a while, so
     /// the page shows the robots first and then these as they come.
     pub fn another_table(&mut self) -> bool {
-        let more = self.people.len() < people::TABLES;
+        let more = self.tables() < people::TABLES;
         if more {
             self.add_people();
         }
@@ -248,25 +245,12 @@ impl<'a> Panel<'a> {
         ResultRow { panel: self, i }
     }
 
-    /// The rows that are not of people.
-    fn robot_rows(&self) -> impl Iterator<Item = usize> + use<'a> {
-        self.comparison.rows.iter().enumerate().filter(|(_, row)| row.who != Who::People).map(|(i, _)| i)
-    }
-
     /// Who sat at the table whose auction is shown, if they were people.
     fn players(&self) -> Option<String> {
-        let mut tables = self.comparison.tables_of(self.selected);
-        let players = &tables.next()?.players;
-        let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| {
-            let who = players[seat];
-            format!("{seat:?} {} ({})", who.name, who.style)
-        });
-        let others = match tables.count() {
-            0 => String::new(),
-            1 => " Another table came to the same.".into(),
-            n => format!(" {n} other tables came to the same."),
-        };
-        Some(format!("{north}, {east}, {south} and {west}.{others}"))
+        match &self.row().who {
+            Who::People(players) => Some(people::introduced(players)),
+            _ => None,
+        }
     }
 }
 
@@ -274,6 +258,29 @@ impl<'a> Panel<'a> {
 struct ResultRow<'a> {
     panel: &'a Panel<'a>,
     i: usize,
+}
+
+impl ResultRow<'_> {
+    /// The classes of the line, by which it is styled.
+    fn class(&self) -> &'static str {
+        match (self.i == self.panel.selected, self.i == 0) {
+            (true, true) => "pick mine selected",
+            (true, false) => "pick selected",
+            (false, true) => "pick mine",
+            (false, false) => "pick",
+        }
+    }
+}
+
+/// How `contract` came out, as players write it: "=" when it just made, and
+/// otherwise the tricks over or under.
+fn made(contract: &Contract) -> String {
+    let needed = 6 + contract.bid.level().expect("a contract has a level");
+    match contract.tricks.cmp(&needed) {
+        Ordering::Equal => "=".into(),
+        Ordering::Greater => format!("+{}", contract.tricks - needed),
+        Ordering::Less => format!("−{}", needed - contract.tricks),
+    }
 }
 
 /// One of the four hands as the play is stepped through.

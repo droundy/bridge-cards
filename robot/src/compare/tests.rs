@@ -89,7 +89,6 @@ fn the_two_sides_see_opposite_results() {
                 end: row.end.without_connections(),
             })
             .collect(),
-        people: Vec::new(),
     };
     for (a, b) in south.rows.iter().zip(&west.rows) {
         assert_eq!(south.my_score(a), -west.my_score(b));
@@ -169,8 +168,8 @@ fn the_robots_always_do_the_same() {
     assert_eq!(first.html(None, None), again.html(None, None));
 }
 
-/// The tables of people come one at a time, the same for everyone, and each
-/// is counted in one row, whose number does not change.
+/// The tables of people come one at a time after the other rows, the same
+/// for everyone, and everybody sits once each way.
 #[test]
 fn tables_of_people_come_one_at_a_time() {
     if crate::ai::fitted_play::model().is_none() {
@@ -178,17 +177,23 @@ fn tables_of_people_come_one_at_a_time() {
     }
     let game = finished(4, &one_notrump());
     let mut south = Comparison::new(game.without_connections(), Seat::South).unwrap();
-    let robots = south.rows.len();
-    assert!(!south.html(None, None).contains("Other tables"));
     let mut again = Comparison::new(game, Seat::South).unwrap();
-    for tables in 1..=3 {
-        assert!(south.another_table() && again.another_table());
-        assert_eq!(tables, south.people_rows().into_iter().map(|i| south.tables_of(i).count()).sum::<usize>());
+    let others = south.rows.len();
+    while south.another_table() {
+        assert!(again.another_table());
     }
-    assert_eq!(south.html(None, None), again.html(None, None));
-    let html = south.html(Some(robots), None);
-    assert!(html.contains("of these 3 tables"), "{html}");
-    assert!(html.contains(south.people[0].players[Seat::North].name), "{html}");
+    assert_eq!(others + people::TABLES, south.rows.len());
+    assert_eq!(south.html(Some(others), None), again.html(Some(others), None));
+    for sides in [[Seat::North, Seat::South], [Seat::East, Seat::West]] {
+        let mut names: Vec<String> = Vec::new();
+        for row in &south.rows[others..] {
+            let Who::People(players) = &row.who else { panic!("{:?}", row.who) };
+            names.extend(sides.map(|seat| format!("{:?}", players[seat])));
+        }
+        names.sort();
+        names.dedup();
+        assert_eq!(2 * people::TABLES, names.len());
+    }
 }
 
 #[test]

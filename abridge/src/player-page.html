@@ -119,7 +119,7 @@
                 // An answer about an older hand is of no interest now.
                 if (event.data.game !== finished.game) { return; }
                 if (event.data.error) { return robots_failed(event.data.error); }
-                show_comparison('<p><strong>Last hand, as the robots had it</strong> ' +
+                show_comparison('<p><strong>Last hand, at other tables</strong> ' +
                     '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
             };
         }
