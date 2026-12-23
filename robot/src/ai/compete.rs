@@ -212,6 +212,8 @@ pub struct Situation {
     /// How many IMPs a contract of ours that goes down counts against a
     /// call, as the table's `Judged` entry has it ([`CAUTION`]).
     caution: f64,
+    /// How the seat counts its hand (`Convention::with_aggression`).
+    aggression: super::Aggression,
     /// Whether the judgement counts partner as the calls have told it
     /// ([`Opposite::Told`]) rather than over partner's hands dealt to fit
     /// them.
@@ -609,7 +611,7 @@ impl Situation {
         let judged = [3, 2, 1].map(|back| table.judged_points(history, back));
         let mut hasher = std::hash::DefaultHasher::new();
         format!("{history:?}").hash(&mut hasher);
-        Some(Situation { standing, ours, doubled, times, passable, forced, caution, told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, caution, aggression: table.aggression(), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -1045,7 +1047,7 @@ impl Situation {
             // An invitation is what partner makes of it: the game, or the
             // raise itself.  Partner told is weighed apart, below.
             let accepted = match partner {
-                Opposite::Dealt(dealt) => invitation.filter(|i| i.accepts(dealt)).map(|i| i.game),
+                Opposite::Dealt(dealt) => invitation.filter(|i| i.accepts(dealt, Default::default())).map(|i| i.game),
                 Opposite::Told(_) => None,
             };
             for (i, (w, &invites)) in bids.iter_mut().zip(&invites).enumerate() {
@@ -1198,7 +1200,8 @@ impl Situation {
 
     /// The count of [`Situation::counted`], for slams if `slam`.
     fn counted_by(&self, slam: bool, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
-        match partner {
+        let aggression = if ours { self.aggression.points(strain) } else { 0.0 };
+        aggression + match partner {
             Opposite::Dealt(partner) => count_by(if slam { &SLAM_WEIGHTS } else { &WEIGHTS }, mine, partner, &self.shown[1].1, strain, ours, without),
             Opposite::Told(told) => people_count(mine, told, strain, ours, slam),
         }
@@ -1302,7 +1305,7 @@ impl Situation {
                 continue;
             }
             let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| (p.length(suit) - 3.0).max(0.0)).sum::<f64>());
-            if prune && own_count(mine, strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
+            if prune && own_count(mine, strain) + self.aggression.points(strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
                 continue;
             }
             let losers = self.quick_losers(mine, strain);
@@ -1616,7 +1619,7 @@ impl Situation {
     /// high-card points are in the call's band ([`Situation::band`]), which
     /// any hand is when it shows none.
     fn shows(&self, call: Bid, hand: &HandValuation) -> bool {
-        self.band(call, true).is_none_or(|(least, most)| (least..=most).contains(&hand.hcp))
+        self.band(call, true).is_none_or(|(least, most)| self.aggression.may_count(hand.hcp, trump(call), least, most))
     }
 
     /// The fewest and the most high-card points of the hands with which the
@@ -1824,7 +1827,7 @@ impl Situation {
         // An invitation is answered by the rule that it was made under.
         let best = match self.invited() {
             _ if self.calls.len() == 1 => self.calls[0],
-            Some(i) if i.accepts(hand) && self.calls.contains(&i.game) => i.game,
+            Some(i) if i.accepts(hand, self.aggression) && self.calls.contains(&i.game) => i.game,
             Some(_) => Bid::Pass,
             None => self.choose(&self.weigh(hand), &hand.values),
         };

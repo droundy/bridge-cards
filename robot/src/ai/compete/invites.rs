@@ -38,9 +38,10 @@ impl Invitation {
         )
     }
 
-    /// Whether partner goes on to game with `hand`.
-    pub(super) fn accepts(&self, hand: &HandValuation) -> bool {
-        own_count(hand, self.strain) >= self.threshold
+    /// Whether partner goes on to game with `hand`, which it counts by
+    /// `aggression`.
+    pub(super) fn accepts(&self, hand: &HandValuation, aggression: crate::ai::Aggression) -> bool {
+        own_count(hand, self.strain) + aggression.points(self.strain) >= self.threshold
     }
 }
 

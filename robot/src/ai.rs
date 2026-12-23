@@ -82,7 +82,15 @@ impl BridgeAi {
     }
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
-        let bidder = ConventionalBid(system.convention());
+        Self::with_convention(system.convention())
+    }
+    /// A robot that bids according to `system`, but counts its hand for more
+    /// or less than it is worth.
+    pub fn with_aggression(system: BiddingSystem, aggression: Aggression) -> Self {
+        Self::with_convention(Arc::new(system.table().with_aggression(aggression)))
+    }
+    fn with_convention(convention: Arc<Convention>) -> Self {
+        let bidder = ConventionalBid(convention);
         let player = fitted_play::ModelPlay;
         BridgeAi { bidder, player }
     }
@@ -148,11 +156,13 @@ pub struct Hand {
     /// Whether the competitive judgement weighs the hand, which it does but
     /// in a replay of an auction ([`Hand::replayed`]).
     judged: bool,
+    /// How a bidder with an [`Aggression`] counts the hand.
+    count: aggression::Count,
 }
 
 impl From<Cards> for Hand {
     fn from(cards: Cards) -> Hand {
-        Hand { cards, values: cards.values(), judged: true }
+        Hand { cards, values: cards.values(), judged: true, count: Default::default() }
     }
 }
 
@@ -206,6 +216,20 @@ impl Convention {
     /// The bid that this table makes with `hand` after `history`, and what it
     /// means, or `None` to pass.
     fn choose(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
+        let chosen = self.choose_as_counted(history, hand);
+        if chosen.as_ref().is_some_and(|&(bid, _)| bid != Bid::Pass) {
+            return chosen;
+        }
+        self.other_counts(history)
+            .iter()
+            .filter_map(|&count| self.choose_as_counted(history, &Hand { count, ..*hand }))
+            .find(|&(bid, _)| bid != Bid::Pass)
+            .or(chosen)
+    }
+
+    /// The bid that this table makes with `hand` after `history`, counting
+    /// it as `hand.count` says.
+    fn choose_as_counted(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
         // With nothing else, it bids the contract that the rules know, and
         // the judgement gives way to it: where the rules apply, they know
         // better.  So the judgement, which deals hands, is asked only when
@@ -307,14 +331,14 @@ impl Convention {
     pub(crate) fn contract_known(
         &self,
         history: &[Bid],
-        hand: &HandValuation,
+        hand: &Hand,
     ) -> Option<(Bid, Convention)> {
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let fitting = legal_bids(history).into_iter().rev().filter_map(|b| {
             *bids.last_mut().unwrap() = b;
             self.refine(&bids)
-                .filter(|c| c.fits_when_nothing_explores(hand))
+                .filter(|c| c.fits_when_nothing_explores(&self.counting(hand, b)))
                 .map(|c| (b, c))
         });
         let mut last = None;
@@ -340,6 +364,7 @@ impl Convention {
     ) -> Option<(usize, Convention)> {
         let auction = bids_string(bids);
         let default = self.default_for(&auction, bids);
+        let counted = bids.last().map_or(*hand, |&bid| self.counting(hand, bid));
         for i in self.candidates(bids, &auction) {
             if before <= i {
                 break;
@@ -348,6 +373,8 @@ impl Convention {
                 continue;
             }
             if let Some(c) = self.resolve(i, bids, default) {
+                // The judgement counts the hand by the aggression itself.
+                let hand = if matches!(c, Convention::Judging { .. }) { hand } else { &counted };
                 if c.fits(hand)
                     && (!c.is_cue()
                         || cue::starting_fit(self, &bids[..bids.len() - 1]).is_none_or(|trumps| {
@@ -639,6 +666,8 @@ impl PlayAI for RandomPlay {
 
 use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF8};
 mod advice;
+mod aggression;
+pub use aggression::Aggression;
 mod auction;
 mod compete;
 mod cue;
@@ -929,6 +958,8 @@ pub enum Convention {
         meanings: Meanings,
         /// What the table says about how it bids: see `Convention::explain`.
         explanations: Vec<Explanation>,
+        /// How the bidder counts its hand: see `Convention::with_aggression`.
+        aggression: Aggression,
     },
     /// Several entries that describe the same bid, of which the bidder may
     /// have used any.
@@ -1752,6 +1783,7 @@ impl Convention {
             by_bid: Default::default(),
             meanings: Meanings::default(),
             explanations: Vec::new(),
+            aggression: Aggression::default(),
         }
     }
     /// Have this table say `explanation` of how it bids, after what it

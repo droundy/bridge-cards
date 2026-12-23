@@ -984,17 +984,40 @@ fn match_asking_against_not() {
     team_match("asking", &tables);
 }
 
+/// A team match like `match_told_against_dealt`, of each system's table at
+/// each aggression of `AGGRESSIONS` (or a few of them) against the table as
+/// it is ([`Convention::with_aggression`]).  Each is the points for suits
+/// and for notrump, as in `1/0.5`, or one number for both.
+#[test]
+#[ignore = "bids thousands of deals for minutes"]
+fn match_aggressions() {
+    let aggressions = std::env::var("AGGRESSIONS").unwrap_or("-2 -1 1 2 1/0 0/1".to_string());
+    for aggression in aggressions.split_whitespace() {
+        let points = |text: &str| text.parse::<f64>().unwrap();
+        let by = aggression.split_once('/').map_or_else(
+            || crate::ai::Aggression::both(points(aggression)),
+            |(suits, notrump)| crate::ai::Aggression { suits: points(suits), notrump: points(notrump) },
+        );
+        let tables: Vec<(BiddingSystem, Convention, Convention)> = BiddingSystem::ALL
+            .into_iter()
+            .map(|system| (system, system.table().with_aggression(by), (**system.table()).clone()))
+            .collect();
+        team_match(&format!("aggression {aggression}"), &tables);
+    }
+}
+
 /// A team match on the test deals, at most `COMPETE_DEALS` of them, of the
 /// first of each system's two `tables` against the second: at one table the
 /// first sits North and South, at the other East and West.  The IMPs are
 /// the first team's, called `name`, scored double dummy as the data give
 /// the tricks, undoubled and doubled when two or more down.  Where the
-/// auctions part is written to `SCORE_OUT`, if set.
+/// auctions part is written to `SCORE_OUT`, if set.  How often each team
+/// declares and goes down shows how boldly it bids.
 fn team_match(name: &str, tables: &[(BiddingSystem, Convention, Convention)]) {
     let deals: usize = std::env::var("COMPETE_DEALS").map_or(usize::MAX, |d| d.parse().unwrap());
     let records: Vec<Record> = records().into_iter().filter(|r| r.is_test()).take(deals).collect();
     let started = std::time::Instant::now();
-    let gains: Vec<(BiddingSystem, Option<[i32; 2]>, Option<String>)> = records
+    let results: Vec<_> = records
         .par_iter()
         .map(|record| {
             let (dealer, hands) = (record.dealer, &record.hands);
@@ -1033,9 +1056,24 @@ fn team_match(name: &str, tables: &[(BiddingSystem, Convention, Convention)]) {
                     (0..4).map(|i| format!("{}", hands[dealer + i])).collect::<Vec<_>>().join(" "),
                 )
             });
-            (record.system, gain, parted)
+            // Whether each contract was the first team's, and went down.
+            let declared: Vec<(bool, bool)> = [(&one, Seat::South), (&other, Seat::West)]
+                .into_iter()
+                .filter_map(|(bids, first_side)| {
+                    let (_, declarer, _) = final_contract(bids, dealer)?;
+                    let first = declarer == first_side || declarer == first_side + 2;
+                    Some((first, our_score(record, bids, dealer, declarer, false) < 0))
+                })
+                .collect();
+            ((record.system, gain, parted), declared)
         })
         .collect();
+    let (gains, declared): (Vec<_>, Vec<_>) = results.into_iter().unzip();
+    for (team, first) in [(name, true), ("other", false)] {
+        let down: Vec<bool> = declared.iter().flatten().filter(|d| d.0 == first).map(|d| d.1).collect();
+        let failed = down.iter().filter(|&&d| d).count();
+        println!("The {team} team declares {} contracts and goes down in {:.1}%", down.len(), 100.0 * failed as f64 / down.len() as f64);
+    }
     if let Ok(path) = std::env::var("SCORE_OUT") {
         let lines: Vec<&String> = gains.iter().filter_map(|g| g.2.as_ref()).collect();
         std::fs::write(path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
