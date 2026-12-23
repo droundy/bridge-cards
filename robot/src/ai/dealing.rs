@@ -166,7 +166,7 @@ pub(super) fn deal_three(cards: &mut [Card], bounds: [&(HandValuation, HandValua
     let mut firsts = Vec::with_capacity(wanted);
     for _ in 0..tries {
         let Some(first) = fits(draw(cards, 0, rng), bounds[0]) else { continue };
-        if fits(draw(cards, 13, rng), bounds[1]).is_some() && fits(cards[26..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card)), bounds[2]).is_some() {
+        if the_rest_fit(cards, 13, [bounds[1], bounds[2]], rng) {
             firsts.push(first);
             if firsts.len() == wanted {
                 break;
@@ -174,6 +174,12 @@ pub(super) fn deal_three(cards: &mut [Card], bounds: [&(HandValuation, HandValua
         }
     }
     firsts
+}
+
+/// Whether the other two hands fit their `bounds` when the second is drawn
+/// from `cards` at `from` ([`draw`]) and the third takes the 13 after it.
+fn the_rest_fit(cards: &mut [Card], from: usize, bounds: [&(HandValuation, HandValuation); 2], rng: &mut impl Rng) -> bool {
+    fits(draw(cards, from, rng), bounds[0]).is_some() && fits(cards[from + 13..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card)), bounds[1]).is_some()
 }
 
 /// The values of `hand` if it fits the bounds `(min, max)`.
@@ -245,8 +251,7 @@ pub(super) fn deal_three_by_suits(cards: &[Card], bounds: [&(HandValuation, Hand
     }
     let ends: Vec<(usize, f64)> = (usize::from(min.hcp)..=usize::from(max.hcp).min(POINTS - 1)).map(|p| (p, counted[4][13][p])).filter(|&(_, n)| n > 0.0).collect();
     let mut firsts = Vec::with_capacity(wanted);
-    let total: f64 = ends.iter().map(|&(_, n)| n).sum();
-    if total == 0.0 {
+    if ends.is_empty() {
         return firsts;
     }
     // Picks one of `items` with chances in proportion to `weight`.
@@ -296,12 +301,7 @@ pub(super) fn deal_three_by_suits(cards: &[Card], bounds: [&(HandValuation, Hand
             rest.extend_from_slice(&spots[small..]);
         }
         let Some(values) = fits(first, bounds[0]) else { continue };
-        let second = (0..13).fold(Cards::EMPTY, |hand, k| {
-            let j = rng.gen_range(k as u32..rest.len() as u32) as usize;
-            rest.swap(k, j);
-            hand.insert(rest[k])
-        });
-        if fits(second, bounds[1]).is_some() && fits(rest[13..].iter().fold(Cards::EMPTY, |hand, &card| hand.insert(card)), bounds[2]).is_some() {
+        if the_rest_fit(&mut rest, 0, [bounds[1], bounds[2]], rng) {
             firsts.push(values);
             if firsts.len() == wanted {
                 break;

@@ -8,7 +8,7 @@
 //! tells them: the judgement also says with which hands partner would bid
 //! the contract after it.
 use super::{versus, versus_passing, Bound, Candidate, Line, Measure, Shown, Strain};
-use crate::ai::compete::{self, trump, ContractKind as Kind};
+use crate::ai::compete::{self, trump, ContractKind as Kind, Weighed};
 use crate::ai::explore::TRUMPS;
 use crate::ai::{legal_bids, Convention};
 use crate::Bid;
@@ -17,15 +17,6 @@ use wording::{and, Text};
 
 /// How many contracts the advice lists, so that it fits on a screen.
 const CONTRACTS: usize = 6;
-
-/// A contract the partnership might reach, as the judgement weighs it.
-struct Contract {
-    bid: Bid,
-    /// How often it makes, over partner's dealt hands.
-    chance: f64,
-    /// The IMPs it is expected to gain over passing.
-    score: f64,
-}
 
 impl Convention {
     /// The contracts worth bidding toward after `history`, in words, each
@@ -54,19 +45,17 @@ impl Convention {
         let Some(situation) = compete::Situation::new(self, history, calls) else {
             return Vec::new();
         };
-        let contracts: Vec<Contract> = situation
-            .weigh(hand)
-            .into_iter()
-            .filter(|w| w.call != Bid::Pass && w.call == w.contract)
-            .map(|w| Contract { bid: w.call, chance: w.chance, score: w.score })
-            .collect();
+        // Each contract bid, as the judgement weighs it: how often it
+        // makes, over partner's dealt hands, and the IMPs it is expected to
+        // gain over passing.
+        let contracts: Vec<Weighed> = situation.weigh(hand).into_iter().filter(|w| w.call != Bid::Pass && w.call == w.contract).collect();
 
-        let mut worth: Vec<(&Contract, Option<&Contract>)> = Vec::new();
+        let mut worth: Vec<(&Weighed, Option<&Weighed>)> = Vec::new();
         for strain in Strain::all() {
             // Cheapest first, one of each kind: the cheapest game.
-            let mut kinds: Vec<&Contract> = Vec::new();
-            for c in contracts.iter().filter(|c| strain_of(c.bid) == strain && likely_fit(c.bid, hand, partner)) {
-                if kinds.last().is_none_or(|k| Kind::of(k.bid) != Kind::of(c.bid)) {
+            let mut kinds: Vec<&Weighed> = Vec::new();
+            for c in contracts.iter().filter(|c| strain_of(c.call) == strain && likely_fit(c.call, hand, partner)) {
+                if kinds.last().is_none_or(|k| Kind::of(k.call) != Kind::of(c.call)) {
                     kinds.push(c);
                 }
             }
@@ -78,7 +67,7 @@ impl Convention {
             worth.extend(
                 (best.unwrap_or(0)..kinds.len())
                     .take(2)
-                    .filter(|&i| best.is_some() || Kind::of(kinds[i].bid) <= Kind::Game)
+                    .filter(|&i| best.is_some() || Kind::of(kinds[i].call) <= Kind::Game)
                     .map(|i| (kinds[i], below(i))),
             );
         }
@@ -86,21 +75,21 @@ impl Convention {
             .into_iter()
             .filter_map(|(c, below)| {
                 let compared = match below {
-                    Some(b) => versus(c.score - b.score, Text::from(b.bid)),
+                    Some(b) => versus(c.score - b.score, Text::from(b.call)),
                     None => versus_passing(c.score),
                 };
-                let route = self.route(history, c.bid, chosen, candidates);
+                let route = self.route(history, c.call, chosen, candidates);
                 // A contract that is not worth bidding, and that partner
                 // would not bid after the bid suggested, is out of reach.
                 if c.score <= below.map_or(0.0, |b| b.score) && route.is_empty() {
                     return None;
                 }
-                let text = Text::from(Kind::of(c.bid).name())
+                let text = Text::from(Kind::of(c.call).name())
                     + format!(": makes about {:.0}%,", 100.0 * c.chance)
                     + compared
                     + "."
                     + route;
-                Some((strain_of(c.bid), Line { bid: c.bid, text }))
+                Some((strain_of(c.call), Line { bid: c.call, text }))
             })
             .take(CONTRACTS)
             .collect()
@@ -118,7 +107,8 @@ impl Convention {
         };
         let mut bids = history.to_vec();
         bids.extend([bid, Bid::Pass, contract]);
-        let meaning = self.refine(&bids).filter(|m| matches!(m, Convention::Judging { .. }));
+        // Without dealing again, which the candidates avoid too.
+        let meaning = self.refine(&bids).filter(|m| matches!(m, Convention::Judging { .. })).map(Convention::deals_only);
         let shown = meaning.and_then(|m| {
             let (min, max) = m.probable();
             (min.hcp <= max.hcp).then(|| Bound::at_least(Measure::Hcp, min.hcp)).flatten()
@@ -139,7 +129,7 @@ pub(super) fn together(hand: &HandValuation, partner: &Shown) -> Option<Text> {
         .collect();
     for &suit in Suit::ALL.iter().rev() {
         let cards = hand.length[suit] + partner.min.length[suit];
-        if cards >= 8 {
+        if cards >= TRUMPS {
             has.extend(Bound::at_least(Measure::Length(suit), cards));
         }
     }

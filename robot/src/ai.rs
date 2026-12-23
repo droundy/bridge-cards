@@ -208,7 +208,7 @@ impl Convention {
     fn choose(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
         // Over partner's forcing bid, with nothing in the table that fits,
         // the judgement makes the best of its bids rather than pass.
-        self.first_fit_before(history, hand, usize::MAX)
+        self.first_fitting(history, hand)
             .or_else(|| self.forced_judgement(history, hand))
     }
 
@@ -221,16 +221,15 @@ impl Convention {
         Some((bid, self.refine(&bids)?))
     }
 
-    /// The fitting bid after `history` whose entry comes first, and before
-    /// the entry `before`, and the highest of those when one entry describes
-    /// several.
-    fn first_fit_before(&self, history: &[Bid], hand: &Hand, before: usize) -> Option<(Bid, Convention)> {
+    /// The fitting bid after `history` whose entry comes first, and the
+    /// highest of those when one entry describes several.
+    fn first_fitting(&self, history: &[Bid], hand: &Hand) -> Option<(Bid, Convention)> {
         let mut bids = history.to_vec();
         bids.push(Bid::Pass);
         let mut best: Option<(usize, Bid, Convention)> = None;
         for b in legal_bids(history).into_iter().rev() {
             *bids.last_mut().unwrap() = b;
-            let before = best.as_ref().map_or(before, |&(j, _, _)| j);
+            let before = best.as_ref().map_or(usize::MAX, |&(j, _, _)| j);
             if let Some((i, c)) = self.first_fit(&bids, hand, before) {
                 best = Some((i, b, c));
             }
@@ -1382,7 +1381,7 @@ impl Convention {
                 }
                 let (&call, history) = bids.split_last().unwrap();
                 if let Some(ask) = compete::answering(self, history) {
-                    let step = ask.answers().iter().position(|&a| a == call)?;
+                    let step = ask.step_of(call)?;
                     return Some(Convention::Rule {
                         auctions: Auctions::empty(),
                         the_description: format_as!(HTML, ask.describe(step)),
@@ -1505,10 +1504,10 @@ impl Convention {
                 let asked;
                 let what = if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
-                } else if let Some(ask) = situation.asking().filter(|ask| ask.bid == *call) {
+                } else if let Some(ask) = situation.ask_by(*call) {
                     asked = format!(
                         "Asks partner for {}, and forces. Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet.",
-                        compete::asking::scheme_cards(ask.scheme)
+                        ask.what()
                     );
                     &asked
                 } else {
@@ -1592,7 +1591,7 @@ impl Convention {
             Convention::Judged { .. } => Forcing::Passable,
             Convention::Explore { .. } => Forcing::GameForcing,
             // The judgement's ask: partner answers it.
-            Convention::Judging { call, situation, .. } if situation.asking().is_some_and(|ask| ask.bid == *call) => Forcing::Forcing,
+            Convention::Judging { call, situation, .. } if situation.ask_by(*call).is_some() => Forcing::Forcing,
             Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
@@ -2142,7 +2141,7 @@ impl Convention {
     fn add_preempts(&mut self) {
         let sheets = self;
         use bridge_deck::Suit::*;
-        let game_level = |suit: Suit| if suit >= Hearts { 4 } else { 5 };
+        let game_level = |suit: Suit| datagen::game_in(Some(suit)).level().expect("a game is a bid");
         let raises: Vec<String> = [(2, Diamonds), (2, Hearts), (2, Spades), (3, Clubs), (3, Diamonds)]
             .into_iter()
             .flat_map(|(level, suit)| {
@@ -2287,16 +2286,14 @@ impl Convention {
     /// otherwise give way to: it asks where it would rather ask than make
     /// any natural call (`compete::Situation::decide`).  It describes only
     /// the asks.
-    fn add_judged_ask(&mut self, ask: Option<compete::asking::Scheme>, gerber: bool) {
-        if let Some(scheme) = ask {
-            self.explain(compete::asking::explanation(scheme, gerber));
-        }
+    fn add_judged_ask(&mut self, scheme: compete::asking::Scheme, gerber: bool) {
+        self.explain(compete::asking::explanation(scheme, gerber));
         self.add(Convention::Judged {
             the_name: JUDGED_ASK,
             auctions: Auctions::new(if gerber { &["4N$", "4C$"][..] } else { &["4N$"] }).unwrap(),
             caution: compete::CAUTION,
             told: false,
-            ask,
+            ask: Some(scheme),
         });
     }
 
@@ -3271,8 +3268,8 @@ impl Convention {
         let mut sheets = sheets.most_forcing_then_highest();
         let raises = cue::Raises { minors: cue::MinorRaises::Inverted, jacoby: cue::JacobyRebids::Cues };
         sheets.add_cue_bids(ask.is_some(), raises);
-        if ask.is_some() {
-            sheets.add_judged_ask(ask, false);
+        if let Some(scheme) = ask {
+            sheets.add_judged_ask(scheme, false);
         }
         sheets.add_judged_cue_slams(ask, raises);
         sheets.add_cue_replies(raises);
@@ -5410,7 +5407,7 @@ fn sayc_asks_for_aces_as_the_booklet_says() {
     // and Gerber over 1NT asks for aces as in SAYC.
     let two_over_one = BiddingSystem::TwoOverOne.convention();
     let ask = |table: &Convention, bids: &[Bid]| match table.refine(bids) {
-        Some(Convention::Judging { call, situation, .. }) => situation.asking().filter(|ask| ask.bid == call).map(|ask| ask.name()),
+        Some(Convention::Judging { call, situation, .. }) => situation.ask_by(call).map(|ask| ask.name()),
         _ => None,
     };
     let sayc = BiddingSystem::Sayc.convention();

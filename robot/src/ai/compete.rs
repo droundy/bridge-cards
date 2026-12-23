@@ -479,7 +479,7 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
     // After our ask: partner answers in a step, the asker places the
     // contract, and partner passes it.
     if let Some(ask) = answering(table, history) {
-        return ask.answers().contains(&call);
+        return ask.step_of(call).is_some();
     }
     if let Some((asked, step)) = placing(table, history) {
         let ask = asked.ask.expect("a situation that asked");
@@ -504,16 +504,13 @@ pub(crate) fn weighs(table: &Convention, bids: &[Bid]) -> bool {
 }
 
 /// Whether the last of `bids` is the ask that the judgement may make after
-/// the others ([`asking::ask_after`]), or in a cue auction 4NT.
+/// the others ([`asking::ask_after`]).
 pub(crate) fn asks(table: &Convention, bids: &[Bid]) -> bool {
     let Some((&call, history)) = bids.split_last() else { return false };
     if !may_ask(call) {
         return false;
     }
-    match super::cue::active(table, history) {
-        Some(_) => call == ASK && table.slam_ask().is_some(),
-        None => asking::ask_after(table, history).is_some_and(|ask| ask.bid == call),
-    }
+    asking::ask_after(table, history).is_some_and(|ask| ask.bid == call)
 }
 
 /// Whether a pass after `history` would end the auction.  The judgement
@@ -562,7 +559,7 @@ fn placing(table: &Convention, history: &[Bid]) -> Option<(Arc<Situation>, usize
         return None;
     }
     let asked = asked_by_judgement(table, &history[..n - 3])?;
-    let step = asked.ask?.answers().iter().position(|&a| a == history[n - 2])?;
+    let step = asked.ask?.step_of(history[n - 2])?;
     Some((asked, step))
 }
 
@@ -576,7 +573,7 @@ fn captained(table: &Convention, history: &[Bid]) -> bool {
         && leaves(history[n - 3])
         && leaves(history[n - 5])
         && history[n - 2].is_contract()
-        && asked_by_judgement(table, &history[..n - 5]).and_then(|asked| asked.ask).is_some_and(|ask| ask.answers().contains(&history[n - 4]))
+        && asked_by_judgement(table, &history[..n - 5]).and_then(|asked| asked.ask).is_some_and(|ask| ask.step_of(history[n - 4]).is_some())
         && matches!(table.refine(&history[..n - 1]), Some(Convention::Judging { situation, .. }) if matches!(situation.kind, Kind::Place { .. }))
 }
 
@@ -623,12 +620,10 @@ impl Situation {
             (None, None) => (bid, Kind::Compete),
         };
         // Where the judgement may ask: the table's ask among its calls
-        // ([`asking::ask_after`]), or in a cue auction 4NT in its suit.
+        // ([`asking::ask_after`]).
         let cue = super::cue::active(table, history);
-        let ask = match (&kind, cue) {
-            (Kind::Compete, _) if told => None,
-            (Kind::Compete, Some(cue)) => table.slam_ask().map(|scheme| Ask { bid: ASK, scheme, trumps: Some(cue.trumps), agreed: true }),
-            (Kind::Compete, None) => asking::ask_after(table, history),
+        let ask = match &kind {
+            Kind::Compete if !told => asking::ask_after(table, history),
             _ => None,
         }
         .filter(|ask| calls.contains(&ask.bid));
@@ -688,15 +683,14 @@ impl Situation {
         self.weigh_without(hand, None)
     }
 
-    /// The ask for aces or key cards that the judgement may make here, if
-    /// it may.
-    pub(crate) fn asking(&self) -> Option<Ask> {
-        self.ask
+    /// The judgement's ask here, if `call` makes it.
+    pub(crate) fn ask_by(&self, call: Bid) -> Option<Ask> {
+        self.ask.filter(|ask| ask.bid == call)
     }
 
     /// Whether `call` is the judgement's ask here.
     fn is_ask(&self, call: Bid) -> bool {
-        self.ask.is_some_and(|ask| ask.bid == call)
+        self.ask_by(call).is_some()
     }
 
     /// The game that either partner compares with asking or bidding slam.
@@ -911,7 +905,7 @@ impl Situation {
             again = self.deal_answering(hand.cards, ask, step);
             answering = if again.is_empty() { dealt.iter() } else { again.iter() }.map(Opposite::Dealt).collect();
         }
-        let answer = ask.answers()[step];
+        let answer = ask.answer(step);
         let mut placed = self.weigh_continuations(ask, step, hand, &answering, without, &mut Worked::default());
         for w in &mut placed {
             if w.call == answer {
@@ -980,7 +974,7 @@ impl Situation {
     /// those, each answer weighed by its share of `partners`.
     fn weigh_ask(&self, ask: Ask, mine: &HandValuation, partners: &[Opposite<'_>], without: Option<Part>, worked: &mut Worked) -> Weighed {
         let mut weighed = Weighed::new(ask.bid, ask.bid);
-        for step in 0..ask.answers().len() {
+        for step in 0..ask.steps() {
             let answering: Vec<Opposite<'_>> = partners
                 .iter()
                 .copied()
@@ -1538,6 +1532,11 @@ impl Situation {
     /// Whether the contract that passing leaves is partner's.
     pub(crate) fn standing_is_ours(&self) -> bool {
         self.ours
+    }
+
+    /// The contract that stands, which passing leaves.
+    pub(crate) fn standing(&self) -> Bid {
+        self.standing
     }
 
     /// The auction as anybody can deal it, knowing only what the calls have

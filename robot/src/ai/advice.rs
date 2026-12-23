@@ -240,7 +240,7 @@ impl Convention {
                 // What passing leaves, against the bid that does better.
                 (Some(_), Some(chosen)) => match self.situation(history) {
                     Some(situation) if chosen.bid != Bid::Pass => {
-                        let left = situation.weigh(&hand)[0].contract;
+                        let left = situation.standing();
                         let whose = if situation.standing_is_ours() { "partner's" } else { "their" };
                         Text::from("You should bid, since") + chosen.bid + "does better than leaving" + whose + left + "."
                     }
@@ -1171,7 +1171,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let w = weighed.iter().find(|w| w.call == call)?;
     // A slam or an ask after a cue bid is weighed against signing off in
     // game, and anything else against passing, which the pass line tells.
-    let ask = situation.asking().filter(|ask| ask.bid == call);
+    let ask = situation.ask_by(call);
     let signoff = situation.cue_signoff()
         .filter(|_| ask.is_some() || compete::is_slam(call))
         .and_then(|game| weighed.iter().find(|w| w.call == game));
@@ -1190,12 +1190,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
     if let Some(ask) = ask {
-        let cards = compete::asking::scheme_cards(ask.scheme);
         let what = match ask.trumps {
-            Some(trumps) if !matches!(ask.scheme, compete::asking::Scheme::Aces | compete::asking::Scheme::Feature) => {
-                format!("asks for {cards} in {} ({})", trumps.name(), ask.name())
-            }
-            _ => format!("asks for {cards} ({})", ask.name()),
+            Some(trumps) if ask.counts_key_cards() => format!("asks for {} in {} ({})", ask.what(), trumps.name(), ask.name()),
+            _ => format!("asks for {} ({})", ask.what(), ask.name()),
         };
         let asks = Text::from(what) + "; placed after the answer, the contract makes about" + percent(w.chance) + "," + verdict;
         if !full {
@@ -1388,9 +1385,7 @@ fn below_slam(slam: Bid) -> Bid {
     match slam {
         Bid::Suit(7, suit) => Bid::Suit(6, suit),
         Bid::NT(7) => Bid::NT(6),
-        Bid::Suit(_, suit @ (Suit::Clubs | Suit::Diamonds)) => Bid::Suit(5, suit),
-        Bid::Suit(_, suit) => Bid::Suit(4, suit),
-        _ => Bid::NT(3),
+        _ => super::datagen::game_in(compete::trump(slam)),
     }
 }
 

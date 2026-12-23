@@ -1427,7 +1427,7 @@ fn a_judged_bid_narrows_the_points_that_it_shows() {
                 let call = *call;
                 // An ask shows nothing, and the contract placed after its
                 // answer only its length.
-                let asks = situation.asking().is_some_and(|ask| ask.bid == call);
+                let asks = situation.ask_by(call).is_some();
                 // Nor does a game in a game force that the weakest hands
                 // bid too, such as responder's preference after 2C.
                 let forced_game = !situation.passable && is_game(call);

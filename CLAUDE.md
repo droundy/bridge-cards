@@ -156,7 +156,7 @@ A tournament's board *i* is on board *i* (`tournament setup` gives it to `text-g
 A convention set is a table (`Convention::Ordered`) of entries, each with its `Auctions`.
 An entry holds min/max `HandValuation` bounds (`Simple`), or several `Fit`s whose bounds can carry `ShapeRule`s such as "spades at least as long as hearts" or balanced (`Rule`), plus a `Forcing` level that only says what the bid means.
 The table's order is the robot's preference: `ConventionalBid` bids the first entry that matches a legal bid and fits the hand.
-Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Forced`, `Contract`, `Explore` and `Judged` entries are defaults, used only when no other entry matches.
+Every entry that matches a bid describes it, so a later entry for the same bid is a fallback, and partner learns the hull of them all; `Forced`, `Explore` and `Judged` entries are defaults, used only when no other entry matches.
 Natural bids and slams are the judgement's.
 The judgement weighs the bids after our side's redouble too, and the table's own entries decide the redouble, the pass that defends and the penalty doubles of the escape.
 `Convention::sheets()` builds the house convention set.

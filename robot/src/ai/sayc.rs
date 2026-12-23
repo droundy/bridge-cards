@@ -255,8 +255,8 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     competition(&mut s);
     // The judgement's ask for aces or key cards, then the bids that explore
     // in a game force, and the judgement's bids, which place the contract.
-    if ask.is_some() {
-        s.0.add_judged_ask(ask, true);
+    if let Some(scheme) = ask {
+        s.0.add_judged_ask(scheme, true);
     }
     s.0.add_feature_ask();
     s.0.add_judged_cue_slams(ask, raises);
