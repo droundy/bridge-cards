@@ -2,23 +2,23 @@
 
 Results of the runs go into the same pull request as this plan, under `tournament/results/`.
 
-Who drives which family: a Codex session on the desktop starts the OpenAI players (Bridge desktop only prepared the build and the play model); the laptop session starts the Claude players as subagents.
+Who drives which family: the laptop session starts the Claude players as subagents; Bridge desktop, a Claude Code session on the desktop, starts the OpenAI players as `codex exec` processes (see "Codex players" in the `bridge-tournament` skill). A Codex session was tried first for stage 0 and left a player waiting 11 hours for a partner that it had not started, so the orchestrator is now independent of the model under test.
 
 ## Goals
 
-1. Check that the bidding advice reads well and helps, and list what to improve.
+1. ~~Check that the bidding advice reads well and helps, and list what to improve.~~ Dropped from the tournament on 23 December (see "Decision: no advice"); the advice problems that players noticed are in `ADVICE-BUGS.md`.
 2. Find which models play well enough to be useful at finding flaws in the robots' play.
 3. Give data for a fun comparison of AI models.
 4. Give first data for showing people how they compare with AI players. Real data will come only from the few models that look interesting.
 
-Every model plays with and without the advice, so that a model's own skill and the advice's effect can be told apart.
+Every run plays with no advice (`--advice none`).
 
 ## Design
 
 - Players are a pair of one model at one effort, playing against the robots (not each other), on the first boards of `boards-v1.txt`, both sides of each board (so four player sessions a board). All runs that are compared use the same boards, `--system sayc`, and one commit of the repository (the binaries are built from it, and `manifest.json` keeps it).
 - Scoring is `tournament score` and `tournament compare` (see the `bridge-tournament` skill): IMPs per board, NS + EW, against the robots on the same board, with the standard error across boards. Differences between runs are paired by board.
-- **Advice levels** (`--advice`, PR 119): `none` (the bare auction), `hover` (what each call made and each legal call means, as the page's tooltips), `short` (a line and the suggested call), `full` (all the advice, as plain text), and `html` (the page's snippet; only for checking formatting, not part of the tournament). The tournament compares `none` with `full` for every model, and adds `hover` for the finalists.
-- Players' replies (at most 3 lines on advice that looked wrong) and the `technical.jsonl` events are the main evidence for goal 1. Read them, and for each run count how often a player made the suggested call and how those boards scored when it did not.
+- **Advice levels** (`--advice`, PR 119): `none` (the bare auction), `hover` (what each call made and each legal call means, as the page's tooltips), `short` (a line and the suggested call), `full` (all the advice, as plain text), and `html` (the page's snippet; only for checking formatting, not part of the tournament). The tournament uses `none` only (see "Decision: no advice"); the other levels stay in the tools.
+- Players' replies (the one word `done`, and at most 3 lines on an error or confusing output) and the `technical.jsonl` events show whether the harness and the play worked. Read them.
 
 ## Models and effort
 
@@ -36,8 +36,8 @@ Anthropic has a Christmas promotion (double the tokens, and a reset, until Chris
 Stop after each stage, write what was learned into this file, and size the next stage from it. Spend at most about 40% of a weekly allowance for each family on stages 1 and 2.
 
 0. **Pilot** (about 16 player sessions for each configuration): boards 1 and 2, `--boards 2`, advice `none` and `full`, one cheap configuration for each family (Haiku and Terra), plus Sonnet at low effort. It checks the prompt and the harness, and measures what a session costs (below). Read every player's reply.
-1. **Screen**: boards 1 to 8 for every configuration above, with `none` and `full` (about 32 sessions a run, 16 runs in all). Eight boards give about ±3 IMPs a board, so only large gaps between models show. This is for goals 2 and 3. A model is useful as a reviewer of the robots' play (goal 2) if it scores near the robots or better, rarely makes a refused or confused move, and its replies make sense; then ask it to review the robots' play on the boards where it did much better.
-2. **Focus**: the full set of 16 boards (`--boards 16`, one run for each setting, so that each setting is one manifest and one report) for the best configuration of each family and one cheap one, with `none`, `hover` and `full`. This is for goal 4 and for the advice (goal 1); the boards are the first of the sets that people will play (PRs 115 and 116). A 16-board run costs twice a screening run (64 sessions), and its first 8 boards are the screening run's boards, so `tournament compare` still pairs a focus run with the screen's. (`--offset 8 --boards 8` would also give boards 9 to 16 with their own vulnerability, since the harness numbers boards from their place in the set; that is cheaper, but it leaves two runs to put together.)
+1. **Screen**: boards 1 to 8 for every configuration above, with `none` (about 32 sessions a run, 8 runs in all; the `full` runs that were already done are kept as data). Eight boards give about ±3 IMPs a board, so only large gaps between models show. This is for goals 2 and 3. A model is useful as a reviewer of the robots' play (goal 2) if it scores near the robots or better, rarely makes a refused or confused move, and its replies make sense; then ask it to review the robots' play on the boards where it did much better.
+2. **Focus**: the full set of 16 boards (`--boards 16`, one run for each setting, so that each setting is one manifest and one report) for the best configuration of each family and one cheap one, with `none`. This is for goal 4; the boards are the first of the sets that people will play (PRs 115 and 116). A 16-board run costs twice a screening run (64 sessions), and its first 8 boards are the screening run's boards, so `tournament compare` still pairs a focus run with the screen's. (`--offset 8 --boards 8` would also give boards 9 to 16 with their own vulnerability, since the harness numbers boards from their place in the set; that is cheaper, but it leaves two runs to put together.)
 
 If a stage costs too much, use fewer boards, or play one side of each board (`--sides ns`, half the sessions).
 
@@ -50,7 +50,7 @@ For every run: the number of sessions and tool calls, the time, and the allowanc
 Follow the `bridge-tournament` skill. Build the binaries from the commit that all runs share (until PR 119 is merged, from the `plain-advice` branch), with the play model fetched and checked (`./fetch-play-model.sh`: without it the robots play at random). Name a run `YYYYMMDD-model-effort-advice` in `~/bridge-tournaments` on the machine that runs it, and use `--label model-effort --harness claude-code|codex`.
 
 - Claude: start the two players of a table together, as subagents, with the file's text as their whole prompt, the model and the effort that the label says.
-- Codex: start each player however Codex starts agents, with the same rule (the prompt file is the whole prompt; both players of a table run at once; no one opens the table file). If it has no subagents, `codex exec -m MODEL -c model_reasoning_effort=EFFORT --sandbox workspace-write` with the prompt on its input should do (check `codex exec --help` for the flags). Keep every player's transcript, and look in them for anyone who read a table file.
+- Codex: a Claude Code session on the desktop starts each player as a `codex exec` process, with the same rule (the prompt file is the whole prompt; both players of a table run at once; no one opens the table file). See "Codex players" in the `bridge-tournament` skill. Keep every player's transcript, and look in them for anyone who read a table file.
 
 After `tournament score RUN`, copy `report.md`, `results.jsonl`, `manifest.json` and `technical.jsonl` into `tournament/results/RUN/` in this branch (not the tables, which hold every hand, and not the transcripts), and push. The two machines' runs come together in this pull request; `tournament compare` needs the runs on one machine, so copy the run directories from the other.
 
@@ -70,3 +70,7 @@ Haiku and Sonnet at low effort, boards 1 and 2, `none` and `full` advice (`tourn
 - **Output notes from players:** after the hand ends, `show` and `act` print all four hands and the seed, which several noted because the prompt says never to reveal them (it is fine once the hand is over; the prompt could say so); every `show` prints the whole auction and play history again; one found that card counts looked inconsistent in mid-trick, and one that dummy's 3♣ was played while dummy's clubs were listed as "98" (probably the played card leaving the list); one that a `Waiting for` line came in a confusing order.
 - **Tooling:** two runs of one label with different advice are both headed by the label in `tournament compare`, so give each run a label that includes the advice (such as `haiku-none`); `setup` records the commit of the directory that it is run from, not of the binary, so run it from a checkout at the commit of the binaries.
 - **The OpenAI side has not started.**
+
+## Decision: no advice (23 December)
+
+The advice is out of the tournament. After 7 of the 8 stage 1 screens the two advice levels were within noise of each other for every model (Haiku −9.9 `none` and −6.4 `full` a deal, standard errors about 2; Sonnet low −3.9 and −5.4; Opus medium −2.4 and −1.8), and players mostly called the advice neutral. It added a second variable to every comparison, a feedback line to every prompt and a second run for each model, so each setting costs half as much now and there is room for more boards or models. Checking the quality of the advice is a separate process, outside the tournament; the problems that players noticed so far are in `ADVICE-BUGS.md`, and the stage 1 `full` runs are data for it. The finished `full` runs stay in `tournament/results/`, and `tournament compare` still reads them, since `--advice` is still a setting.

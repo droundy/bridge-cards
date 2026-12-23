@@ -31,6 +31,22 @@ Start one player for each prompt file, in the model and at the effort that the l
 
 `tournament status RUN` says how many tables are finished and, for each that is not, whose move it is and which prompt file starts that player. A table keeps every move, so a player that was stopped (by a rate limit, say) is restarted by giving a new agent the same prompt again: it looks at the table, sees the play so far and carries on. Do that until every table is finished, and say which could not be. Each prompt records a `start` event every time the player is launched. It also asks the player to record timed-out waits and failed CLI commands with `tournament event`; these go to `RUN/technical.jsonl`. Keep event details short and never include hand contents.
 
+### Codex players
+
+A Claude Code session on the machine that has Codex is the orchestrator, and any small Claude model will do: it only starts processes and watches `tournament status`. The players are the Codex models under test, so the orchestrator's own skill never counts. (A Codex session that tried to start the players itself left one waiting 11 hours for a partner it never started.)
+
+For each board and side, start the two players in one command, in the background, so that they run together, with the prompt file on standard input, something like:
+
+```sh
+codex exec -m MODEL -c model_reasoning_effort=EFFORT --sandbox workspace-write --json -C DIR - < RUN/prompts/b001-ns-north.txt > TRANSCRIPTS/b001-ns-north.jsonl
+```
+
+Take the flags from `codex exec --help` and settle `DIR` and what the sandbox lets a player write (the table files are in `RUN/tables`) with the pilot run below before anything else, because a player that cannot write its table cannot play. Several boards may run at once, but one run at a time, and read the allowance meter between runs. Keep the transcripts in `RUN/transcripts/` or beside it, outside the repository.
+
+Then, every few minutes, `tournament status RUN`. A table that is not finished and whose player's process has exited is restarted with the same command from the same prompt file, with its partner still running; do not start a second process for a player that is still running (wait on process ids, and never `pkill` by a pattern that matches your own shell). If both players of a table have exited, restart both together. After the run, check the transcripts for commands that touch `tables/` other than the prompt's `text-game` and `tournament event` ones, and add the token counts of the transcripts' usage events to `tournament/results/usage.md` (the Plus allowance is not shown, so give the tokens).
+
+Pilot first: boards 1 and 2 with `--advice none` for the cheapest model, scored, with every player's reply read, before stage 1.
+
 ## 4. Score and report
 
 ```sh
