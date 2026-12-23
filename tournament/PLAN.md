@@ -117,3 +117,17 @@ The twelve personas of PR 121 (`robot/src/compare/people.rs`: robots with names,
 - **What it is for:** goal 3 (a ranking that has named people in it, and the models among them) and the luck of a score; and for goal 4, the same entries beside human results on the same boards.
 - **Later, not now:** the tables of the models and the personas can join the field that PR 115 and PR 116 build ("How did other tables do?"). The tables hold every hand, so they could be shown only after someone has played the board.
 - **Build**: a way to make and play a table with persona robots in the pair's seats (for instance `tournament persona RUN --persona dana --replays 8`, which writes tables that `score` reads as it does for the models). Bridge desktop wrote PR 121 and knows `Comparison` and `LoosePlay`.
+
+## Personas findings (Bridge desktop, 23 December)
+
+`tournament/results/20261223-personas.md` has the table. All 12 personas played boards 1 to 64 (and so 8 and 16) against the robots; the code is on the branch `tournament-personas` (`1cc9b41` = `0ffd0d7` + PR 121 + `tournament persona`; no pull request yet, and it needs PR 121 first). Stella at temperature 0 scores 0 on all 128 tables, and aggression 0 bids exactly as no aggression on all 64 boards (a test now).
+
+- **The personas are close to the robots**: −0.86 to +0.62 IMPs a deal over 64 boards (standard errors 0.3 to 0.7), the bold ahead and the careful behind, and none 2 standard errors from the robots. Over 8 boards they are at −0.70 to +0.92, and Tim is first over 8 and last over 64, so 8 boards rank nothing.
+- **The luck of loose card play alone** is a standard deviation of 3 to 4.7 IMPs for a deal played once: 1.1 to 1.6 IMPs a deal over 8 boards, 0.4 to 0.6 over 64. This is the least that a score over 8 boards can be off by luck, and it fits the standard errors of 1.7 to 3.2 that the models had.
+- **Against the personas' −0.70 to +0.92 on the same 8 boards**, the models are at −1.75 to −9.88. Haiku (both advice levels), Sonnet low with advice and Sonnet high are more than 2 standard errors below Stella; Sonnet low without advice and Opus (both) are not. So the screen separates Haiku and Sonnet high from the robots, and does not separate Opus or Sonnet low.
+
+### Stage 2, sized again
+
+- The 16 boards that the plan has would give errors of about 1.7 to 2.2, which tells the models from Stella only if they are 4 IMPs apart. The Claude runs show it does not tell Sonnet from Opus. To see a gap of 1.5 to 2 IMPs a deal, a model needs the 64 boards (error about 0.6 to 0.7 for the robots' luck alone, a little more for the model's).
+- 64 boards is 8 times a screen: 256 players a run, about 140 points of the 5-hour allowance for Opus at medium effort (two windows), and from this stage's figures about 25 points of the weekly one. So it can be done for one or two configurations, not all. Suggested: Opus at medium effort for 64 boards with `none`, and Sonnet at low effort only if the weekly allowance is left; the other configurations stay at 8 boards. The Claude promotion ends on Christmas, so Opus has to start first.
+- The OpenAI configurations have the same choice: the screen of 8 boards first (with `codex exec`, after the pilot), and 64 boards for the best of them.
