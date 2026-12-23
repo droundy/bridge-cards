@@ -2339,8 +2339,11 @@ impl Convention {
                 max.length[short] = 1;
                 max.hcp_in_suit[short] = 1;
                 if opening < Hearts {
-                    max.length[Hearts] = 3;
-                    max.length[Spades] = 3;
+                    // Deny a four card major, but not in the splinter suit,
+                    // which the singleton limit above already bounds.
+                    for major in [Hearts, Spades].into_iter().filter(|&major| major != short) {
+                        max.length[major] = 3;
+                    }
                 }
                 let level = if short > opening { 3 } else { 4 };
                 self.add(Convention::Simple {
