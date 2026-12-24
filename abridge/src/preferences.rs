@@ -81,7 +81,7 @@ impl Preferences {
             .as_deref()
             .or_else(|| jar.get("name").map(|c| c.value()))
             .and_then(crate::clean_name);
-        if !AVATAR_THEMES.iter().any(|t| t.slug == preferences.robots) {
+        if AvatarTheme::named(&preferences.robots).is_none() {
             preferences.robots = Preferences::default().robots;
         }
         preferences
@@ -97,7 +97,7 @@ impl Preferences {
     pub(crate) fn change(&mut self, change: Preference) {
         match change {
             Preference::Robots(theme) => {
-                if AVATAR_THEMES.iter().any(|t| t.slug == theme) {
+                if AvatarTheme::named(&theme).is_some() {
                     self.robots = theme;
                 }
             }
@@ -108,7 +108,7 @@ impl Preferences {
 
     /// The theme that the robots are shown in.
     pub(crate) fn theme(&self) -> &'static AvatarTheme {
-        AVATAR_THEMES.iter().find(|t| t.slug == self.robots).unwrap_or(&AVATAR_THEMES[0])
+        AvatarTheme::named(&self.robots).unwrap_or(&AVATAR_THEMES[0])
     }
 
     /// The message that tells the page to keep them, as the JSON that it

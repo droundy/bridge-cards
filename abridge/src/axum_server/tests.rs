@@ -1013,6 +1013,10 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
         assert!(body.contains(&format!("aria-label=\"{}\"", theme.name)), "{body}");
         assert!(body.contains(&format!("src=\"/avatars/{}/", theme.slug)), "{body}");
     }
+    // The one that is chosen is pressed, and the pictures wait until the
+    // settings are opened.
+    assert_eq!(1, body.matches("aria-pressed=\"true\"><img").count(), "{body}");
+    assert_eq!(AVATAR_THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;

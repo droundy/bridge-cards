@@ -305,7 +305,17 @@ pub(crate) struct AvatarTheme {
     pub(crate) name: &'static str,
     /// The picture of each persona, by its file name
     /// (`robot::Persona::file_name`).
-    pub(crate) avatars: [(&'static str, &'static [u8]); 13],
+    pub(crate) avatars: [(&'static str, &'static [u8]); PERSONAS],
+}
+
+/// How many personas there are, each with a picture in every theme.
+const PERSONAS: usize = 13;
+
+impl AvatarTheme {
+    /// The theme that `slug` names, if there is one.
+    pub(crate) fn named(slug: &str) -> Option<&'static AvatarTheme> {
+        AVATAR_THEMES.iter().find(|t| t.slug == slug)
+    }
 }
 
 /// The pictures of every persona in the folder `avatars/{theme}`.
@@ -362,8 +372,8 @@ pub(crate) static AVATAR_THEMES: [AvatarTheme; 5] = [
 /// The picture of a persona in `theme`, `file` being its file name and
 /// ".webp".
 async fn avatar(Path((theme, file)): Path<(String, String)>, request: HeaderMap) -> Response {
-    static TAGS: [[OnceLock<String>; 13]; AVATAR_THEMES.len()] =
-        [const { [const { OnceLock::new() }; 13] }; AVATAR_THEMES.len()];
+    static TAGS: [[OnceLock<String>; PERSONAS]; AVATAR_THEMES.len()] =
+        [const { [const { OnceLock::new() }; PERSONAS] }; AVATAR_THEMES.len()];
     let name = file.strip_suffix(".webp");
     let Some(t) = AVATAR_THEMES.iter().position(|t| t.slug == theme) else {
         return StatusCode::NOT_FOUND.into_response();

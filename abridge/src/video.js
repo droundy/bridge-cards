@@ -761,7 +761,7 @@ var video = (function () {
             localStorage.removeItem('video photo');
         }
         tell({ Photo: p });
-        if (!preview) { show_photo_settings(photo_box); }
+        if (!preview) { show_photo_settings(); }
         render();
     }
 
@@ -798,23 +798,20 @@ var video = (function () {
     // server draws, where it leaves room for them, so that a preview of the
     // camera carries on while the page is redrawn.
     const photo_box = document.createElement('div');
-    let photo_box_filled = false;
+    show_photo_settings();
 
     function place_photo_settings() {
         const place = document.getElementById('photo-settings');
         if (!place || place.contains(photo_box)) { return; }
-        if (!photo_box_filled) {
-            show_photo_settings(photo_box);
-            photo_box_filled = true;
-        }
         place.append(photo_box);
         // A video stops when it is taken out of the page.
         for (const video of photo_box.querySelectorAll('video')) { video.play().catch(() => {}); }
     }
 
-    // Shows in `box` the picture of me that is kept, if there is one, and
-    // buttons to take a new one or to drop it.
-    function show_photo_settings(box) {
+    // Shows in the settings the picture of me that is kept, if there is one,
+    // and buttons to take a new one or to drop it.
+    function show_photo_settings() {
+        const box = photo_box;
         stop_preview();
         const shown = document.createElement('div');
         shown.className = 'my-photo';
@@ -828,15 +825,16 @@ var video = (function () {
         }
         box.replaceChildren(shown);
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            box.append(button(photo ? 'Take a new one' : 'Take one', () => preview_photo(box)));
+            box.append(button(photo ? 'Take a new one' : 'Take one', preview_photo));
         }
         if (photo) {
-            box.append(button('Remove', () => { set_photo(null); show_photo_settings(box); }));
+            box.append(button('Remove', () => set_photo(null)));
         }
     }
 
-    // Shows in `box` what the camera sees, to zoom in on and keep.
-    async function preview_photo(box) {
+    // Shows in the settings what the camera sees, to zoom in on and keep.
+    async function preview_photo() {
+        const box = photo_box;
         stop_preview();
         const asked = preview_asked;
         let opened;
@@ -846,7 +844,7 @@ var video = (function () {
             });
         } catch (e) {
             if (asked !== preview_asked) { return; }
-            show_photo_settings(box);
+            show_photo_settings();
             box.append(document.createTextNode(' The camera could not be opened.'));
             return;
         }
@@ -875,9 +873,9 @@ var video = (function () {
             button('Keep', () => {
                 const p = capture(video, z);
                 if (p) { set_photo(p); }
-                show_photo_settings(box);
+                show_photo_settings();
             }),
-            button('Cancel', () => show_photo_settings(box)));
+            button('Cancel', show_photo_settings));
     }
 
     // How far in to zoom on my picture, for the others and for me.
@@ -1017,10 +1015,10 @@ var video = (function () {
         disconnected: () => { me = null; peers = []; render(); },
         // The table is gone: the call ends, and the camera opened for a new
         // picture of me is closed.
-        stop: () => { stop(); show_photo_settings(photo_box); },
+        stop: () => { stop(); show_photo_settings(); },
         // The settings are closed, which turns off the camera if it was opened
         // for a new picture of me.
-        close_photo_settings: () => show_photo_settings(photo_box),
+        close_photo_settings: show_photo_settings,
         // An icon by name, as an SVG, for the page of tiles in css-test.
         icon: icon,
     };

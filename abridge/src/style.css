@@ -10,6 +10,8 @@
     --danger: #ea4335;
     --danger-hover: #c5221f;
     --primary: #1a73e8;
+    /* What is chosen or turned on: a setting, or the robots. */
+    --chosen: #3a6b3a;
 
     --spades: black;
     --hearts: red;
@@ -206,7 +208,7 @@ a.button {
 }
 
 .settings-button[aria-expanded="true"] {
-    background: #3a6b3a;
+    background: var(--chosen);
     color: white;
 }
 
@@ -255,18 +257,19 @@ a.button {
     font-size: inherit;
 }
 
-/* Of the choices, the one that is chosen, which cannot be chosen again. */
-.settings .panel button:disabled {
+/* Of the choices, the one that is chosen: a system, which cannot be chosen
+   again, or the look of the robots. */
+.settings .panel button:disabled,
+.settings .panel button[aria-pressed="true"] {
     opacity: 1;
     color: white;
-    background: #3a6b3a;
-    border-color: #3a6b3a;
+    background: var(--chosen);
+    border-color: var(--chosen);
 }
 
-/* Each theme is shown by a picture of the same persona in it, and the one
-   that is chosen is framed in green. */
-/* The pictures go on a row of their own under the words, and wrap
-   together. */
+/* Each theme is shown by a picture of the same persona in it, on a row of
+   their own under the words that wraps together, and the one that is chosen
+   is framed in green. */
 .settings .panel .themes .choices {
     display: flex;
     flex-wrap: wrap;
@@ -280,10 +283,6 @@ a.button {
     line-height: 0;
 }
 
-.settings .panel .themes button:disabled {
-    background: #3a6b3a;
-}
-
 .settings .panel .themes img {
     width: 3rem;
     height: 3rem;
@@ -292,8 +291,7 @@ a.button {
 
 /* Links that can be read on the dark background too. */
 @media (prefers-color-scheme: dark) {
-    .systems a,
-    .settings a {
+    .systems a {
         color: #8ab4f8;
     }
 }
@@ -578,7 +576,7 @@ button:disabled {
 
 /* While this page has the robots playing for the empty seats. */
 .robots[aria-pressed="true"] {
-    background: #3a6b3a;
+    background: var(--chosen);
     color: white;
 }
 
