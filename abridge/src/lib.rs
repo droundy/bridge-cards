@@ -582,6 +582,14 @@ impl<'a> Player<'a> {
         Some(format!("/avatars/{}/{}.webp", self.preferences.theme().slug, persona.file_name()))
     }
 
+    /// The persona whose picture stands for each theme in the settings, the
+    /// same one in all of them so that they can be compared, and another
+    /// for each board.
+    fn theme_sample(&self) -> String {
+        let personas: Vec<_> = robot::Persona::everyone().collect();
+        personas[self.game.board as usize % personas.len()].file_name()
+    }
+
     fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {
         if self.seat == seat {
             IsMe::Me(self.game.names[seat].clone())

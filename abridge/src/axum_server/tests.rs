@@ -1009,7 +1009,9 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     for theme in &AVATAR_THEMES {
         let choose = format!("{{&quot;Preference&quot;:{{&quot;Robots&quot;:&quot;{}&quot;}}}}", theme.slug);
         assert!(body.contains(&choose), "no {choose} in {body}");
-        assert!(body.contains(&format!(">{}</button>", theme.name)), "{body}");
+        // Each shows one persona's picture in it, named for the theme.
+        assert!(body.contains(&format!("aria-label=\"{}\"", theme.name)), "{body}");
+        assert!(body.contains(&format!("src=\"/avatars/{}/", theme.slug)), "{body}");
     }
 
     let mut south = connect(addr, "t/south/ws").await;

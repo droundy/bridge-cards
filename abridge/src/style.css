@@ -263,6 +263,24 @@ a.button {
     border-color: #3a6b3a;
 }
 
+/* Each theme is shown by a picture of the same persona in it, and the one
+   that is chosen is framed in green. */
+.settings .panel .themes button {
+    padding: 2px;
+    line-height: 0;
+    vertical-align: middle;
+}
+
+.settings .panel .themes button:disabled {
+    background: #3a6b3a;
+}
+
+.settings .panel .themes img {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 0.3rem;
+}
+
 /* Links that can be read on the dark background too. */
 @media (prefers-color-scheme: dark) {
     .systems a,
