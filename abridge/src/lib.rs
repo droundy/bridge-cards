@@ -3,6 +3,7 @@ use bridge_deck::Suit;
 use dashmap::DashMap;
 use display_as::{format_as, with_template, DisplayAs, HTML};
 use futures::{SinkExt, StreamExt};
+use preferences::{Preference, Preferences};
 use relay::Relay;
 use robot::{Action, Bid, GameState, PlayerName, Seat, Seated};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use tokio::sync::broadcast::Sender;
 use tokio::sync::{mpsc, RwLock};
 
 mod axum_server;
+mod preferences;
 mod relay;
 mod video;
 pub use axum_server::{serve_abridge, Config};
@@ -180,6 +182,9 @@ struct WsSender {
     /// says which persona sits in each seat that it plays
     /// (`robot::Persona::cast`).
     cast: Option<u64>,
+    /// What the player has chosen for how their page looks and sounds, from
+    /// their cookie (the robot tab's are the defaults).
+    preferences: Preferences,
 }
 
 impl std::ops::Deref for WsSender {
@@ -228,7 +233,7 @@ fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
 
 async fn ws_connected(
     myseat: Option<Seat>,
-    name: Option<String>,
+    preferences: Preferences,
     cast: Option<u64>,
     ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
@@ -245,11 +250,13 @@ async fn ws_connected(
     {
         // Save the sender in our list of connected users.
         let mut g = game.write().await;
+        let name = preferences.name.clone();
         let connection = WsSender {
             tx: tx.clone(),
             video: None,
             has_photo: false,
             cast,
+            preferences,
         };
         // Taking a seat may drop whoever was there from the call, and a
         // newcomer has to be told who is in it.
@@ -315,6 +322,17 @@ async fn ws_connected(
         };
         // Video is set up over the same socket, and is none of the game's
         // business: the robot is asked nothing.
+        // So are the player's preferences, which change only their own page.
+        if let (Some(seat), Some(change)) = (myseat, Preference::parse(text.as_str())) {
+            let mut g = game.write().await;
+            if let Some(connection) = g.connections[seat].as_mut().filter(|c| c.same_channel(&tx)) {
+                connection.preferences.change(change);
+                let keep = connection.preferences.keep_message();
+                connection.send(Message::Text(keep.into())).ok();
+                send_player_page(&g, seat);
+            }
+            continue;
+        }
         if let (Some(seat), Some(request)) = (myseat, video::parse(text.as_str())) {
             match request {
                 // Signals only pass along, and there are many of them.
@@ -400,7 +418,13 @@ async fn ws_connected(
                     }
                     Action::Name(name) => {
                         if let (Some(myseat), Some(name)) = (myseat, clean_name(&name)) {
-                            g.names[myseat] = PlayerName::Human(name);
+                            g.names[myseat] = PlayerName::Human(name.clone());
+                            // The name is kept with the player's preferences.
+                            if let Some(connection) = g.connections[myseat].as_mut() {
+                                connection.preferences.name = Some(name);
+                                let keep = connection.preferences.keep_message();
+                                connection.send(Message::Text(keep.into())).ok();
+                            }
                             if video::in_use(&g) {
                                 video::send_peers_to_all(&g, relay);
                             }
@@ -473,7 +497,11 @@ fn send_player_pages(g: &GameState<WsSender>) {
 /// Sends the player at `seat`, if there is one, their page.
 pub(crate) fn send_player_page(g: &GameState<WsSender>, seat: Seat) {
     if let Some(s) = &g.connections[seat] {
-        let pp = Player { seat, game: g };
+        let pp = Player {
+            seat,
+            game: g,
+            preferences: &s.preferences,
+        };
         let msg = format_as!(HTML, "" pp);
         s.send(Message::Text(msg.into_string().into())).ok();
     }
@@ -515,6 +543,8 @@ impl Room {
 struct Player<'a> {
     seat: Seat,
     game: &'a GameState<WsSender>,
+    /// What the player has chosen for how their page looks and sounds.
+    preferences: &'a Preferences,
 }
 #[with_template("[%" "%]" "player.html")]
 impl<'a> DisplayAs<HTML> for Player<'a> {}
@@ -541,14 +571,15 @@ impl<'a> Player<'a> {
         }
     }
 
-    /// The file name of the picture of the persona at `seat`, if a robot is
-    /// there and is one, which it is when it has a persona's name.
+    /// Where the picture of the persona at `seat` is, in the theme that the
+    /// player chose, if a robot is there and is one, which it is when it has
+    /// a persona's name.
     fn avatar(&self, seat: Seat) -> Option<String> {
         let PlayerName::Robot(name) = &self.game.names[seat] else {
             return None;
         };
         let persona = robot::Persona::named(name).ok()?;
-        Some(persona.file_name())
+        Some(format!("/avatars/{}/{}.webp", self.preferences.theme().slug, persona.file_name()))
     }
 
     fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {
@@ -604,9 +635,8 @@ struct SeatTile {
     name: IsMe<PlayerName>,
     seat: Seat,
     kind: TileKind,
-    /// The file name of the picture of the robot's persona, shown in place
-    /// of the icon in the theme that the player chose (`show_avatars` in
-    /// `player-page.html`).
+    /// Where the picture of the robot's persona is, shown in place of the
+    /// icon.
     avatar: Option<String>,
 }
 #[with_template("[%" "%]" "seat-tile.html")]

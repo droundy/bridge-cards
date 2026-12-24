@@ -761,6 +761,7 @@ var video = (function () {
             localStorage.removeItem('video photo');
         }
         tell({ Photo: p });
+        if (!preview) { show_photo_settings(photo_box); }
         render();
     }
 
@@ -791,6 +792,24 @@ var video = (function () {
             preview.getTracks().forEach(t => t.stop());
             preview = null;
         }
+    }
+
+    // The settings for the picture of me, kept here and put in each page the
+    // server draws, where it leaves room for them, so that a preview of the
+    // camera carries on while the page is redrawn.
+    const photo_box = document.createElement('div');
+    let photo_box_filled = false;
+
+    function place_photo_settings() {
+        const place = document.getElementById('photo-settings');
+        if (!place || place.contains(photo_box)) { return; }
+        if (!photo_box_filled) {
+            show_photo_settings(photo_box);
+            photo_box_filled = true;
+        }
+        place.append(photo_box);
+        // A video stops when it is taken out of the page.
+        for (const video of photo_box.querySelectorAll('video')) { video.play().catch(() => {}); }
     }
 
     // Shows in `box` the picture of me that is kept, if there is one, and
@@ -977,7 +996,7 @@ var video = (function () {
         prune(asking, call => wanted.has(call));
     }
 
-    document.addEventListener('DOMContentLoaded', render);
+    document.addEventListener('DOMContentLoaded', () => { place_photo_settings(); render(); });
     // Closing the tab leaves the call.
     window.addEventListener('pagehide', () => { if (stream) { leave(); } });
 
@@ -986,7 +1005,7 @@ var video = (function () {
         attach: send => { send_message = send; },
         receive: receive,
         // The table has been drawn anew.
-        updated: render,
+        updated: () => { place_photo_settings(); render(); },
         // Whether the page is in a call, which reloading it would end.
         active: () => !!stream,
         // The socket has opened, the first time or after being lost.  The
@@ -997,10 +1016,9 @@ var video = (function () {
         // The socket is lost.  The connections carry on without it.
         disconnected: () => { me = null; peers = []; render(); },
         stop: stop,
-        // The settings for the picture of me, shown in an element, and closed,
-        // which turns off the camera if it was opened for them.
-        photo_settings: show_photo_settings,
-        close_photo_settings: stop_preview,
+        // The settings are closed, which turns off the camera if it was opened
+        // for a new picture of me.
+        close_photo_settings: () => show_photo_settings(photo_box),
         // An icon by name, as an SVG, for the page of tiles in css-test.
         icon: icon,
     };

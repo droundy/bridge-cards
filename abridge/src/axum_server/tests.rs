@@ -1,5 +1,5 @@
 use super::*;
-use crate::{close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
+use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
 use robot::{Action, Bid, GameState};
@@ -414,6 +414,10 @@ async fn send(client: &mut Client, action: &Action) {
         .unwrap();
 }
 
+async fn send_text(client: &mut Client, text: &str) {
+    client.send(tungstenite::Message::text(text.to_string())).await.unwrap();
+}
+
 // In the tests below, every action sends South an update once the server has
 // handled it, so South's `recv` waits for that.
 
@@ -674,8 +678,9 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     send(&mut south, &Action::ToggleCountForMe).await;
     let cast = robot::Persona::cast(7);
     // Each robot's tile shows its persona's picture, once the robot tab has
-    // named the seats, which it may do after South's first page.
-    let pictures: Vec<String> = [Seat::West, Seat::North, Seat::East].map(|seat| format!("data-persona=\"{}\"", cast[seat].file_name())).to_vec();
+    // named the seats, which it may do after South's first page.  (The page
+    // writes the slashes of addresses as `&#x2f;`.)
+    let pictures: Vec<String> = [Seat::West, Seat::North, Seat::East].map(|seat| format!("people&#x2f;{}.webp", cast[seat].file_name())).to_vec();
     let mut page = String::new();
     for _ in 0..10 {
         page = recv(&mut south).await.into_text().unwrap().to_string();
@@ -1002,8 +1007,9 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     assert_eq!(4, body.matches("class=\"seattile ").count());
     // The player chooses how the robots look from every theme there is.
     for theme in &AVATAR_THEMES {
-        assert!(body.contains(&format!("<option value=\"{}\">{}</option>", theme.slug, theme.name)), "{body}");
-        assert!(body.contains(&format!("'{}', ", theme.slug)), "{body}");
+        let choose = format!("{{&quot;Preference&quot;:{{&quot;Robots&quot;:&quot;{}&quot;}}}}", theme.slug);
+        assert!(body.contains(&choose), "no {choose} in {body}");
+        assert!(body.contains(&format!(">{}</button>", theme.name)), "{body}");
     }
 
     let mut south = connect(addr, "t/south/ws").await;
@@ -1029,25 +1035,66 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
 async fn the_settings_hold_the_system_and_counting() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
-    let (_, body) = get(addr, "/t/south").await;
-    assert!(body.contains("id=\"settings-dialog\""), "{body}");
-    let template = |page: &str| {
-        let start = page.find("<template id=\"table-settings-template\">").expect("no table settings");
-        page[start..start + page[start..].find("</template>").unwrap()].to_string()
+    // The settings, and the rest of the page.
+    let split = |page: &str| {
+        let start = page.find("<details id=\"settings\"").expect("no settings");
+        let end = start + page[start..].find("</details>").unwrap();
+        (page[start..end].to_string(), format!("{}{}", &page[..start], &page[end..]))
     };
-    let settings = template(&body);
+    let (_, body) = get(addr, "/t/south").await;
+    let (settings, rest) = split(&body);
     assert_eq!(3, settings.matches("SetSystem").count(), "{settings}");
     assert!(settings.contains("ToggleCountForMe"), "{settings}");
     // Outside the settings there is only the system's name and the way to them.
-    let (before, after) = body.split_once("<template id=\"table-settings-template\">").unwrap();
-    assert!(!before.contains("SetSystem") && !after.split_once("</template>").unwrap().1.contains("SetSystem"));
-    assert!(!before.contains("ToggleCountForMe") && !after.split_once("</template>").unwrap().1.contains("ToggleCountForMe"));
-    assert!(before.contains("onclick=\"open_settings()\">change</button>"), "{before}");
+    assert!(!rest.contains("SetSystem") && !rest.contains("ToggleCountForMe"), "{rest}");
+    assert!(rest.contains("onclick=\"open_settings()\">change</button>"), "{rest}");
     // Once the bidding has started the system is only named.
     game.write().await.bids = vec![Bid::Pass];
     let (_, body) = get(addr, "/t/south").await;
-    assert!(!template(&body).contains("SetSystem"), "{body}");
-    assert!(!body.contains(">change</button>"), "{body}");
+    let (settings, rest) = split(&body);
+    assert!(!settings.contains("SetSystem"), "{settings}");
+    assert!(!rest.contains(">change</button>"), "{rest}");
+}
+
+/// A player's preferences come from their cookie, are drawn into their page,
+/// and are changed one at a time over the websocket, which sends back the
+/// cookie that keeps them, as it does when they change their name.
+#[tokio::test]
+async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
+    use tungstenite::client::IntoClientRequest;
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    // The page as first sent.
+    let (_, body) = get_with(addr, "/t/south", "Cookie: preferences=robots=cats&bell=false\r\n").await;
+    assert!(!body.contains("data-bell") && body.contains("data-notices"), "{body}");
+    // The robots' pictures are in the theme chosen.
+    let _robot = connect(addr, "t/south/robot/ws?cast=3").await;
+    let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
+    request.headers_mut().insert("Cookie", "preferences=robots=cats&bell=false".parse().unwrap());
+    let (mut south, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let west = format!("cats&#x2f;{}.webp", robot::Persona::cast(3)[Seat::West].file_name());
+    let page = page_with(&mut south, &west).await;
+    assert!(!page.contains("people&#x2f;"), "{page}");
+    // A change is kept and sent back, and the page is drawn with it.
+    let keeps = |text: &str| -> Option<String> {
+        let message: serde_json::Value = serde_json::from_str(text).ok()?;
+        Some(message["preferences"].as_str()?.to_string())
+    };
+    let next_kept = async |client: &mut Client| loop {
+        if let Some(cookie) = keeps(recv(client).await.to_text().unwrap()) {
+            return cookie;
+        }
+    };
+    send_text(&mut south, r#"{"Preference":{"Bell":true}}"#).await;
+    assert_eq!("robots=cats&bell=true&notices=true", next_kept(&mut south).await);
+    page_with(&mut south, "data-bell").await;
+    send_text(&mut south, r#"{"Preference":{"Robots":"people"}}"#).await;
+    assert_eq!("robots=people&bell=true&notices=true", next_kept(&mut south).await);
+    page_with(&mut south, "people&#x2f;").await;
+    // As is a new name.
+    send(&mut south, &Action::Name("Ada Lovelace".to_string())).await;
+    assert_eq!("name=Ada+Lovelace&robots=people&bell=true&notices=true", next_kept(&mut south).await);
+    assert_eq!(PlayerName::Human("Ada Lovelace".to_string()), game.read().await.names[Seat::South]);
 }
 
 /// The page says, for the script that tells the player, whether it is their

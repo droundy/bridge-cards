@@ -2,8 +2,9 @@
 //! `--domain` obtained and renewed by `rustls-acme`.
 
 use super::relay::{self, Relay, RelayConfig};
+use crate::preferences::Preferences;
 use super::{
-    clean_name, clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
+    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
     TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
@@ -405,9 +406,15 @@ async fn table_seat(
     let game = Arc::clone(&app.tables.entry(table));
     let mut g = game.write().await;
     g.touch();
-    g.names[seat] = PlayerName::Human(cookie_name(&jar).unwrap_or_else(random_name));
+    let preferences = Preferences::from_cookies(&jar);
+    g.names[seat] = PlayerName::Human(preferences.name.clone().unwrap_or_else(random_name));
     // Render while `g` is held, since the page borrows from it.
-    Ok(Page(PlayerPage(Player { seat, game: &g })).into_response())
+    let page = PlayerPage(Player {
+        seat,
+        game: &g,
+        preferences: &preferences,
+    });
+    Ok(Page(page).into_response())
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {
@@ -435,11 +442,6 @@ async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String
     }
 }
 
-/// The name a player's cookie gives them, if it gives one.
-fn cookie_name(jar: &CookieJar) -> Option<String> {
-    jar.get("name").and_then(|c| clean_name(c.value()))
-}
-
 async fn table_sock(
     State(app): State<AppState>,
     Path((table, seat)): Path<(String, String)>,
@@ -448,9 +450,9 @@ async fn table_sock(
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
-    let name = cookie_name(&jar);
+    let preferences = Preferences::from_cookies(&jar);
     Ok(ws.on_upgrade(move |socket| {
-        ws_connected(Some(seat), name, None, socket, game, app.table_updates, app.relay)
+        ws_connected(Some(seat), preferences, None, socket, game, app.table_updates, app.relay)
     }))
 }
 
@@ -467,7 +469,7 @@ async fn table_robot_sock(
     let game = Arc::clone(&app.tables.entry(table));
     let cast = query.as_deref().and_then(|query| query.strip_prefix("cast=")?.parse().ok()).unwrap_or_else(rand::random);
     Ok(ws.on_upgrade(move |socket| {
-        ws_connected(None, None, Some(cast), socket, game, app.table_updates, app.relay)
+        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.table_updates, app.relay)
     }))
 }
 

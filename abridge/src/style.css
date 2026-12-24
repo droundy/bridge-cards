@@ -151,8 +151,7 @@ a.button {
     opacity: 1;
 }
 
-#name-dialog,
-#settings-dialog {
+#name-dialog {
     box-sizing: border-box;
     width: min(22rem, calc(100vw - 2rem));
     padding: 1.2rem;
@@ -163,8 +162,7 @@ a.button {
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
 }
 
-#name-dialog::backdrop,
-#settings-dialog::backdrop {
+#name-dialog::backdrop {
     background: rgba(0, 0, 0, 0.55);
 }
 
@@ -191,28 +189,63 @@ a.button {
     outline-offset: 1px;
 }
 
-#settings-dialog {
-    width: min(30rem, calc(100vw - 2rem));
+/* The settings: a button at the top like the others, and what it opens
+   below it, which stays open while the page is redrawn. */
+.settings {
+    float: right;
+    position: relative;
+    z-index: 20;
 }
 
-#settings-dialog h2 {
-    margin: 0 0 0.6rem;
-    font-size: 1.2rem;
+.settings > summary {
+    list-style: none;
+    cursor: pointer;
+    width: 2.5em;
+    box-sizing: border-box;
+    padding: 0.1em 0;
+    text-align: center;
+    font-size: 0.6em;
+    color: ButtonText;
+    background: ButtonFace;
+    border: 1px solid ButtonBorder;
+    border-radius: 0.2em;
 }
 
-#settings-dialog h3 {
-    margin: 1rem 0 0.4rem;
+.settings > summary::-webkit-details-marker {
+    display: none;
+}
+
+.settings > .panel {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    box-sizing: border-box;
+    width: min(30rem, calc(100vw - 1rem));
+    max-height: 85vh;
+    overflow-y: auto;
+    margin-top: 0.2rem;
+    padding: 0.4rem 1.2rem 0.8rem;
+    font-size: 0.75em;
+    border: 1px solid var(--dummy-background);
+    border-radius: 0.8rem;
+    background: var(--background);
+    color: var(--text);
+    box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
+}
+
+.settings h3 {
+    margin: 0.8rem 0 0.4rem;
     font-size: 1rem;
 }
 
-#settings-dialog .setting,
-#settings-dialog .check,
-#settings-dialog .systems {
+.settings .setting,
+.settings .check,
+.settings .systems {
     display: block;
     margin: 0.5rem 0;
 }
 
-#settings-dialog .my-photo {
+.settings .my-photo {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -226,15 +259,15 @@ a.button {
     color: #9aa0a6;
 }
 
-#settings-dialog .my-photo img,
-#settings-dialog .my-photo video {
+.settings .my-photo img,
+.settings .my-photo video {
     width: 100%;
     height: 100%;
     object-fit: cover;
 }
 
-#settings-dialog #photo-settings button,
-#settings-dialog #photo-settings input {
+.settings #photo-settings button,
+.settings #photo-settings input {
     margin-right: 0.3rem;
     vertical-align: middle;
 }
@@ -245,8 +278,7 @@ a.button {
     font-size: smaller;
 }
 
-#name-dialog .buttons,
-#settings-dialog .buttons {
+#name-dialog .buttons {
     display: flex;
     justify-content: flex-end;
     gap: 0.6rem;
@@ -457,7 +489,7 @@ button:disabled {
        middle of the window. */
     .robots,
     .redeal,
-    .settings-button {
+    .settings {
         float: none;
         position: absolute;
         top: 0;
@@ -471,7 +503,7 @@ button:disabled {
         right: 5.5em;
     }
 
-    .settings-button {
+    .settings {
         right: 11em;
     }
 
@@ -489,12 +521,6 @@ button:disabled {
 
 .leave {
     float: right;
-}
-
-/* What opens the settings. */
-.settings-button {
-    float: right;
-    width: 2.5em;
 }
 
 .robots {
