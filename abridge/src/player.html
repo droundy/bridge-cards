@@ -21,7 +21,7 @@
 <label class="check"><input type="checkbox" [% Action::ToggleCountForMe %][% if self.game.count_for_me[self.seat] { %] checked[% } %]> Count for me: show the points in the hands I can see (the others see that I am counting)</label>
 </div></details>
 <div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
-<div class="systems">Bidding <a href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
+<div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
 <div class="vulnerability">[% self.game.vulnerability().text() %]</div>
 [% robot::AuctionTable(self.game) %]
 </div><div class="play">

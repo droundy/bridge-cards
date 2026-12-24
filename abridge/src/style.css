@@ -225,7 +225,7 @@ a.button {
     overflow-y: auto;
     margin-top: 0.2rem;
     padding: 0.4rem 1.2rem 0.8rem;
-    font-size: 0.75em;
+    font-size: 16px;
     border: 1px solid var(--dummy-background);
     border-radius: 0.8rem;
     background: var(--background);
@@ -235,7 +235,21 @@ a.button {
 
 .settings h3 {
     margin: 0.8rem 0 0.4rem;
-    font-size: 1rem;
+    font-size: 1.1em;
+}
+
+/* Everything in the settings is the same size, and a button as wide as
+   its words. */
+.settings .panel label,
+.settings .panel button,
+.settings .panel .systems a {
+    font-size: inherit;
+}
+
+.settings .panel button {
+    width: auto;
+    padding: 0.1em 0.5em;
+    white-space: nowrap;
 }
 
 .settings .setting,
@@ -270,6 +284,11 @@ a.button {
 .settings #photo-settings input {
     margin-right: 0.3rem;
     vertical-align: middle;
+}
+
+/* The bidding system's name, which is the way to its booklet. */
+.systems a.system {
+    font-size: inherit;
 }
 
 /* The way to the settings from the bidding system's name. */
