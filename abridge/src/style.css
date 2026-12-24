@@ -132,10 +132,6 @@ a.button {
     font-size: small;
 }
 
-.name button {
-    width: 5em;
-}
-
 /* My own name, which opens the dialog to change it. */
 .name.me {
     cursor: pointer;
@@ -248,18 +244,11 @@ a.button {
     font-size: 1.1em;
 }
 
-/* Everything in the settings is the same size, and a button as wide as
-   its words. */
+/* Everything in the settings is the same size. */
 .settings .panel label,
 .settings .panel button,
 .settings .panel .systems a {
     font-size: inherit;
-}
-
-.settings .panel button {
-    width: auto;
-    padding: 0.1em 0.5em;
-    white-space: nowrap;
 }
 
 /* Of the choices, the one that is chosen, which cannot be chosen again. */
@@ -330,9 +319,7 @@ a.button {
     margin-top: 1.2rem;
 }
 
-/* The buttons are as wide as their words, not the page's usual button. */
 #name-dialog button {
-    width: auto;
     min-width: 4.5em;
     padding: 0.35em 1em;
 }
@@ -405,7 +392,11 @@ a.button {
     text-shadow: 0 0 0 var(--clubs), 1px 1px 1px var(--hover1), -1px -1px 1px var(--hover1), 1px -1px 1px var(--hover1), -1px 1px 1px var(--hover1), 0em 0em 5px var(--hover2), 0px 0px 10px var(--hover3);
 }
 
+/* A button is as wide as its words, on one line.  The bid buttons are a
+   grid of their own (`.bidboard`), and the buttons of the video call are
+   round. */
 button {
+    white-space: nowrap;
     color: var(--text);
     background-image: linear-gradient(var(--background), var(--dummy-background));
     border-style: solid;
@@ -416,8 +407,7 @@ button {
     border-width: 1px;
     border-radius: 3px;
     /* box-shadow: rgba(255,255,255,.6) 0 1px 0 inset; */
-    box-sizing: border-box;  
-    width: 3em;
+    box-sizing: border-box;
     margin: 0.25em;
     margin-bottom: 0;
     margin-top: 0;
@@ -456,7 +446,12 @@ button:hover {
     font-size: small;
 } */
 
-button.pass {
+/* Five bids to a row, and a pass as wide as the row. */
+.bidboard button {
+    width: 3em;
+}
+
+.bidboard button.pass {
     width: 10em;
 }
 
@@ -1076,10 +1071,6 @@ body:has(#video-bar button) {
     clear: both;
     text-align: center;
     font-size: small;
-}
-
-#compare button {
-    width: auto;
 }
 
 .results {
