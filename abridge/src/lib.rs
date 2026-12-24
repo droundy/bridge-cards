@@ -584,10 +584,16 @@ impl<'a> Player<'a> {
 
     /// The persona whose picture stands for each theme in the settings, the
     /// same one in all of them so that they can be compared, and another
-    /// for each board.
+    /// for each board.  The page picks another each time the settings are
+    /// opened, from [`Player::persona_files`].
     fn theme_sample(&self) -> String {
         let personas: Vec<_> = robot::Persona::everyone().collect();
         personas[self.game.board as usize % personas.len()].file_name()
+    }
+
+    /// The file name of every persona's picture, with spaces between.
+    fn persona_files(&self) -> String {
+        robot::Persona::everyone().map(|p| p.file_name()).collect::<Vec<_>>().join(" ")
     }
 
     fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {

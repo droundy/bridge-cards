@@ -3,8 +3,8 @@
 <h3>Me</h3>
 <div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
 <div class="setting">My picture, shown when my camera is off <div id="photo-settings"></div></div>
-<div class="setting themes">Robots look like[% let sample = self.theme_sample(); for theme in &crate::axum_server::AVATAR_THEMES { %]
-    <button [% Preference::Robots(theme.slug.to_string()) %] title="[% theme.name %]" aria-label="[% theme.name %]"[% if theme.slug == self.preferences.theme().slug { %] disabled[% } %]><img src="/avatars/[% theme.slug %]/[% sample %].webp" alt=""></button>[% } %]</div>
+<div class="setting themes" data-personas="[% self.persona_files() %]">Robots look like<div class="choices">[% let sample = self.theme_sample(); for theme in &crate::axum_server::AVATAR_THEMES { %]
+    <button [% Preference::Robots(theme.slug.to_string()) %] title="[% theme.name %]" aria-label="[% theme.name %]"[% if theme.slug == self.preferences.theme().slug { %] disabled[% } %]><img src="/avatars/[% theme.slug %]/[% sample %].webp" alt=""></button>[% } %]</div></div>
 <label class="check"><input type="checkbox" [% Preference::Bell(!self.preferences.bell) %][% if self.preferences.bell { %] checked[% } %]> Ring a bell on my turn</label>
 <label class="check"><input type="checkbox" class="asks-notices" [% Preference::Notices(!self.preferences.notices) %][% if self.preferences.notices { %] checked[% } %]> Notify me on my turn when I am away <span class="notices-blocked"></span></label>
 <h3>This table</h3>

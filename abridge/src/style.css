@@ -265,10 +265,19 @@ a.button {
 
 /* Each theme is shown by a picture of the same persona in it, and the one
    that is chosen is framed in green. */
+/* The pictures go on a row of their own under the words, and wrap
+   together. */
+.settings .panel .themes .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+}
+
 .settings .panel .themes button {
+    margin: 0;
     padding: 2px;
     line-height: 0;
-    vertical-align: middle;
 }
 
 .settings .panel .themes button:disabled {

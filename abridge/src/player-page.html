@@ -21,15 +21,37 @@
     // that way when the page is replaced.
     var open_sections = {};
     document.addEventListener('toggle', function (event) {
+        // Opened by the player, not opened again after the page was redrawn.
+        var opened = event.target.open && !open_sections[event.target.id];
         if (event.target.id) {
             open_sections[event.target.id] = event.target.open;
         }
         if (event.target.id === 'settings') {
+            if (opened) { pick_sample(); }
             document.getElementById('settings-button').setAttribute('aria-expanded', event.target.open);
             // A camera opened for a new picture of me is closed with them.
             if (!event.target.open) { video.close_photo_settings(); }
         }
     }, true);
+    // The persona whose picture stands for each look of the robots in the
+    // settings, the same in all of them, picked again each time the
+    // settings are opened and kept while the page is redrawn.
+    var sample = null;
+    function show_sample() {
+        if (!sample) { return; }
+        for (var img of document.querySelectorAll('#settings .themes img')) {
+            img.src = img.getAttribute('src').replace(/[^\/]+\.webp$/, sample + '.webp');
+        }
+    }
+    function pick_sample() {
+        var themes = document.querySelector('#settings .themes');
+        var img = themes && themes.querySelector('img');
+        if (!img) { return; }
+        var shown = img.getAttribute('src').match(/([^\/]+)\.webp$/)[1];
+        var others = themes.dataset.personas.split(' ').filter(function (p) { return p !== shown; });
+        sample = others[Math.floor(Math.random() * others.length)];
+        show_sample();
+    }
     function got_message(event) {
         // The server sends the page as HTML, and what it has to say about
         // video as JSON.
@@ -50,6 +72,7 @@
         }
         note_finished_hand();
         video.updated();
+        show_sample();
         note_turn(true);
     }
     function lost_connection(event) {
