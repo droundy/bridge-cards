@@ -270,8 +270,9 @@ pub(super) fn natural_raise(bids: &[Bid]) -> Option<Suit> {
 /// booklet's starts it one round later.
 fn start<'a>(table: &Convention, history: &'a [Bid]) -> Option<(Exchange, &'a [Bid])> {
     // The longest exchange: three passes, the opening, the raise and the
-    // rebid after Jacoby 2NT, and three cues, each with its pass.
-    if history.len() > 15 {
+    // rebid after Jacoby 2NT, three cues, each with its pass, and the
+    // sign-off with its pass.
+    if history.len() > 17 {
         return None;
     }
     let first = history.iter().position(|&bid| bid != Bid::Pass)?;
@@ -466,13 +467,15 @@ impl Convention {
                     max,
                 );
             }
-            // Passing partner's sign-off comes after the judgement's slams
-            // ([`Convention::add_cue_replies`]).
+            // Partner's slam is passed, whether or not it came over a
+            // sign-off.  Passing partner's sign-off comes after the
+            // judgement's slams ([`Convention::add_cue_replies`]).
+            let game = game_in(Some(trumps)).level().unwrap();
             self.add_passable(
                 PASS,
-                replies(trumps, raise)
-                    .into_iter()
-                    .map(|(prefix, _)| format!("{prefix} 6{trumps:?} P P$")),
+                replies(trumps, raise).into_iter().flat_map(|(prefix, _)| {
+                    [format!("{prefix} 6{trumps:?} P P$"), format!("{prefix} {game}{trumps:?} P 6{trumps:?} P P$")]
+                }),
                 "",
                 HandValuation::MAX,
             );
@@ -939,6 +942,25 @@ mod tests {
             // With nothing outside its top trumps and the void, it passes.
             let weaker = Hand::from("S AK65 H 1098652 D C 543".parse::<Cards>().unwrap());
             assert_eq!(table.bid_for(&signed_off, &weaker), Pass, "{name}");
+            // A slam bid over the sign-off is passed, as the table says.
+            let slam = [signed_off.as_slice(), &[Suit(6, Spades), Pass]].concat();
+            assert_eq!(table.bid_for(&slam, &south), Pass, "{name}");
+            let passed = [slam.as_slice(), &[Pass]].concat();
+            assert!(table.refine(&passed).is_some_and(|bid| bid.is_cue_pass()), "{name}");
         }
+    }
+
+    #[test]
+    fn the_longest_exchange_can_be_signed_off() {
+        // Three passes, Jacoby with opener's shortness, three cues and the
+        // sign-off: seventeen calls.
+        let cues = [Pass, Pass, Pass, Suit(1, Spades), Pass, NT(2), Pass, Suit(3, Clubs), Pass, Suit(3, Diamonds), Pass, Suit(3, Hearts), Pass, Suit(4, Clubs), Pass];
+        let table = BiddingSystem::Sayc.convention();
+        let exchange = super::active(&table, &cues).unwrap();
+        assert!(!exchange.signed_off);
+        let signed_off = [cues.as_slice(), &[Suit(4, Spades), Pass]].concat();
+        let exchange = super::active(&table, &signed_off).unwrap();
+        assert!(exchange.signed_off);
+        assert_eq!(exchange.trumps, Spades);
     }
 }
