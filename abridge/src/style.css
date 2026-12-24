@@ -399,7 +399,8 @@ button:disabled {
     /* Floats would make the board narrower, and so push the middle off the
        middle of the window. */
     .robots,
-    .redeal {
+    .redeal,
+    .avatar-theme {
         float: none;
         position: absolute;
         top: 0;
@@ -411,6 +412,10 @@ button:disabled {
 
     .redeal {
         right: 5.5em;
+    }
+
+    .avatar-theme {
+        right: 11em;
     }
 
     .advice {
@@ -427,6 +432,12 @@ button:disabled {
 
 .leave {
     float: right;
+}
+
+/* The menu of how the robots look. */
+.avatar-theme {
+    float: right;
+    width: 5em;
 }
 
 .robots {

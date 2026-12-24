@@ -674,9 +674,8 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     send(&mut south, &Action::ToggleCountForMe).await;
     let cast = robot::Persona::cast(7);
     // Each robot's tile shows its persona's picture, once the robot tab has
-    // named the seats, which it may do after South's first page.  (The page
-    // writes the slashes of its address as `&#x2f;`.)
-    let pictures: Vec<String> = [Seat::West, Seat::North, Seat::East].map(|seat| format!("avatars&#x2f;{}.webp", cast[seat].file_name())).to_vec();
+    // named the seats, which it may do after South's first page.
+    let pictures: Vec<String> = [Seat::West, Seat::North, Seat::East].map(|seat| format!("data-persona=\"{}\"", cast[seat].file_name())).to_vec();
     let mut page = String::new();
     for _ in 0..10 {
         page = recv(&mut south).await.into_text().unwrap().to_string();
@@ -720,13 +719,17 @@ async fn every_persona_has_a_picture() {
         let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         (String::from_utf8(response[..end].to_vec()).unwrap(), response.len() - end - 4)
     };
-    for persona in robot::Persona::everyone() {
-        let (head, size) = head(format!("/avatars/{}.webp", persona.file_name())).await;
-        assert!(head.starts_with("HTTP/1.1 200") && head.contains("image/webp") && size > 1000, "{}: {head}", persona.name());
+    for theme in &AVATAR_THEMES {
+        for persona in robot::Persona::everyone() {
+            let (head, size) = head(format!("/avatars/{}/{}.webp", theme.slug, persona.file_name())).await;
+            assert!(head.starts_with("HTTP/1.1 200") && head.contains("image/webp") && size > 1000, "{} {}: {head}", theme.slug, persona.name());
+        }
+        assert_eq!(robot::Persona::everyone().count(), theme.avatars.len());
     }
-    assert_eq!(robot::Persona::everyone().count(), AVATARS.len());
-    let (head, _) = get(addr, "/avatars/nobody.webp").await;
-    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+    for nobody in ["/avatars/people/nobody.webp", "/avatars/dogs/timid_tim.webp", "/avatars/timid_tim.webp"] {
+        let (head, _) = get(addr, nobody).await;
+        assert!(head.starts_with("HTTP/1.1 404"), "{nobody}: {head}");
+    }
 }
 
 #[tokio::test]
@@ -997,6 +1000,11 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     // Everyone has a tile of their own to join from, and one for each seat.
     assert!(body.contains("class=\"seattile mine\""), "{body}");
     assert_eq!(4, body.matches("class=\"seattile ").count());
+    // The player chooses how the robots look from every theme there is.
+    for theme in &AVATAR_THEMES {
+        assert!(body.contains(&format!("<option value=\"{}\">{}</option>", theme.slug, theme.name)), "{body}");
+        assert!(body.contains(&format!("'{}', ", theme.slug)), "{body}");
+    }
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;

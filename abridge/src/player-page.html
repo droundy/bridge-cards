@@ -34,6 +34,7 @@
         }
         console.log('got html data');
         document.getElementById('main').innerHTML = event.data;
+        show_avatars();
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
@@ -284,6 +285,24 @@
         document.getElementById('name-dialog').showModal();
         input.select();
     }
+    // How the robots look, which each player chooses for themself from the
+    // themes that the server has pictures of the personas in.
+    const avatar_themes = [[% for theme in &crate::axum_server::AVATAR_THEMES { %]'[% theme.slug %]', [% } %]];
+    function avatar_theme() {
+        const theme = localStorage.getItem('avatar theme');
+        return avatar_themes.includes(theme) ? theme : avatar_themes[0];
+    }
+    // Puts each persona's picture, in the theme chosen, in the tiles that
+    // the server named it in.
+    function show_avatars() {
+        for (const picture of document.querySelectorAll('img[data-persona]')) {
+            picture.src = '/avatars/' + avatar_theme() + '/' + picture.dataset.persona + '.webp';
+        }
+    }
+    function choose_avatar_theme(theme) {
+        localStorage.setItem('avatar theme', theme);
+        show_avatars();
+    }
     function save_name(event) {
         event.preventDefault();
         // The browser has already refused a blank name.
@@ -298,6 +317,7 @@
 <body>
     <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
+    <select class="avatar-theme" id="avatar-theme" onchange="choose_avatar_theme(this.value)" title="How the robots look" aria-label="How the robots look">[% for theme in &crate::axum_server::AVATAR_THEMES { %]<option value="[% theme.slug %]">[% theme.name %]</option>[% } %]</select>
     <dialog id="name-dialog">
         <form onsubmit="save_name(event)">
             <label>My name <input id="name-input" required maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false" oninput="this.setCustomValidity(this.value.trim() ? '' : 'Please enter a name.')"></label>
@@ -312,6 +332,8 @@
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
     <script>
+        document.getElementById('avatar-theme').value = avatar_theme();
+        show_avatars();
         if (finished) { offer_robots(); }
         note_finished_hand();
         // A hand that was finished before the page was reloaded may not have

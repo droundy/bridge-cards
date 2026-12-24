@@ -194,7 +194,7 @@ fn router(app: AppState) -> Router {
         .route("/compare-worker.js", get(compare_worker_js))
         .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
-        .route("/avatars/{file}", get(avatar))
+        .route("/avatars/{theme}/{file}", get(avatar))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
@@ -295,30 +295,66 @@ async fn video_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-/// The picture of each persona, by its file name (`robot::Persona::file_name`),
-/// as the seat of a robot shows it.
-pub(crate) static AVATARS: [(&str, &[u8]); 13] = [
-    ("breezy_bea", include_bytes!("avatars/breezy_bea.webp")),
-    ("careful_clara", include_bytes!("avatars/careful_clara.webp")),
-    ("daring_dana", include_bytes!("avatars/daring_dana.webp")),
-    ("frugal_fred", include_bytes!("avatars/frugal_fred.webp")),
-    ("hopeful_hank", include_bytes!("avatars/hopeful_hank.webp")),
-    ("notrump_nate", include_bytes!("avatars/notrump_nate.webp")),
-    ("perfect_percy", include_bytes!("avatars/perfect_percy.webp")),
-    ("reckless_rex", include_bytes!("avatars/reckless_rex.webp")),
-    ("steady_stella", include_bytes!("avatars/steady_stella.webp")),
-    ("suit_shy_sid", include_bytes!("avatars/suit_shy_sid.webp")),
-    ("timid_tim", include_bytes!("avatars/timid_tim.webp")),
-    ("trumpeting_trudy", include_bytes!("avatars/trumpeting_trudy.webp")),
-    ("wary_wanda", include_bytes!("avatars/wary_wanda.webp")),
+/// A set of pictures of the personas, one of which each player chooses for
+/// how the robots look to them.
+pub(crate) struct AvatarTheme {
+    /// What its folder and its addresses call it.
+    pub(crate) slug: &'static str,
+    /// What the player chooses it by.
+    pub(crate) name: &'static str,
+    /// The picture of each persona, by its file name
+    /// (`robot::Persona::file_name`).
+    pub(crate) avatars: [(&'static str, &'static [u8]); 13],
+}
+
+/// The pictures of every persona in the folder `avatars/{theme}`.
+macro_rules! avatars {
+    ($theme:literal) => {
+        [
+            ("breezy_bea", include_bytes!(concat!("avatars/", $theme, "/breezy_bea.webp")).as_slice()),
+            ("careful_clara", include_bytes!(concat!("avatars/", $theme, "/careful_clara.webp")).as_slice()),
+            ("daring_dana", include_bytes!(concat!("avatars/", $theme, "/daring_dana.webp")).as_slice()),
+            ("frugal_fred", include_bytes!(concat!("avatars/", $theme, "/frugal_fred.webp")).as_slice()),
+            ("hopeful_hank", include_bytes!(concat!("avatars/", $theme, "/hopeful_hank.webp")).as_slice()),
+            ("notrump_nate", include_bytes!(concat!("avatars/", $theme, "/notrump_nate.webp")).as_slice()),
+            ("perfect_percy", include_bytes!(concat!("avatars/", $theme, "/perfect_percy.webp")).as_slice()),
+            ("reckless_rex", include_bytes!(concat!("avatars/", $theme, "/reckless_rex.webp")).as_slice()),
+            ("steady_stella", include_bytes!(concat!("avatars/", $theme, "/steady_stella.webp")).as_slice()),
+            ("suit_shy_sid", include_bytes!(concat!("avatars/", $theme, "/suit_shy_sid.webp")).as_slice()),
+            ("timid_tim", include_bytes!(concat!("avatars/", $theme, "/timid_tim.webp")).as_slice()),
+            ("trumpeting_trudy", include_bytes!(concat!("avatars/", $theme, "/trumpeting_trudy.webp")).as_slice()),
+            ("wary_wanda", include_bytes!(concat!("avatars/", $theme, "/wary_wanda.webp")).as_slice()),
+        ]
+    };
+}
+
+/// The themes the players can choose from, the first being the one that they
+/// see until they choose.
+pub(crate) static AVATAR_THEMES: [AvatarTheme; 2] = [
+    AvatarTheme {
+        slug: "people",
+        name: "People",
+        avatars: avatars!("people"),
+    },
+    AvatarTheme {
+        slug: "cats",
+        name: "Cats",
+        avatars: avatars!("cats"),
+    },
 ];
 
-/// The picture of a persona, `file` being its file name and ".webp".
-async fn avatar(Path(file): Path<String>, request: HeaderMap) -> Response {
-    static TAGS: [OnceLock<String>; AVATARS.len()] = [const { OnceLock::new() }; AVATARS.len()];
+/// The picture of a persona in `theme`, `file` being its file name and
+/// ".webp".
+async fn avatar(Path((theme, file)): Path<(String, String)>, request: HeaderMap) -> Response {
+    static TAGS: [[OnceLock<String>; 13]; AVATAR_THEMES.len()] =
+        [const { [const { OnceLock::new() }; 13] }; AVATAR_THEMES.len()];
     let name = file.strip_suffix(".webp");
-    match AVATARS.iter().position(|&(avatar, _)| Some(avatar) == name) {
-        Some(i) => built_in(&request, "image/webp", AVATARS[i].1, &TAGS[i]),
+    let Some(t) = AVATAR_THEMES.iter().position(|t| t.slug == theme) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let avatars = &AVATAR_THEMES[t].avatars;
+    match avatars.iter().position(|&(avatar, _)| Some(avatar) == name) {
+        Some(i) => built_in(&request, "image/webp", avatars[i].1, &TAGS[t][i]),
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }

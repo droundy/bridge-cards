@@ -541,14 +541,14 @@ impl<'a> Player<'a> {
         }
     }
 
-    /// Where the picture of the persona at `seat` is, if a robot is there
-    /// and is one, which it is when it has a persona's name.
+    /// The file name of the picture of the persona at `seat`, if a robot is
+    /// there and is one, which it is when it has a persona's name.
     fn avatar(&self, seat: Seat) -> Option<String> {
         let PlayerName::Robot(name) = &self.game.names[seat] else {
             return None;
         };
         let persona = robot::Persona::named(name).ok()?;
-        Some(format!("/avatars/{}.webp", persona.file_name()))
+        Some(persona.file_name())
     }
 
     fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {
@@ -604,8 +604,9 @@ struct SeatTile {
     name: IsMe<PlayerName>,
     seat: Seat,
     kind: TileKind,
-    /// Where the picture of the robot's persona is, shown in place of the
-    /// icon.
+    /// The file name of the picture of the robot's persona, shown in place
+    /// of the icon in the theme that the player chose (`show_avatars` in
+    /// `player-page.html`).
     avatar: Option<String>,
 }
 #[with_template("[%" "%]" "seat-tile.html")]
