@@ -780,8 +780,13 @@ var video = (function () {
     // The camera, opened only to show what a new picture of me would be, in
     // the settings, and closed again as soon as one is kept or not.
     let preview = null;
+    // How many times the camera has been asked for or closed, so that a
+    // camera that opens after the settings were closed, or after it was asked
+    // for again, is closed at once.
+    let preview_asked = 0;
 
     function stop_preview() {
+        preview_asked += 1;
         if (preview) {
             preview.getTracks().forEach(t => t.stop());
             preview = null;
@@ -814,14 +819,20 @@ var video = (function () {
     // Shows in `box` what the camera sees, to zoom in on and keep.
     async function preview_photo(box) {
         stop_preview();
+        const asked = preview_asked;
         let opened;
         try {
             opened = await navigator.mediaDevices.getUserMedia({
                 video: { width: { ideal: SIDE }, height: { ideal: SIDE }, aspectRatio: { ideal: 1 } },
             });
         } catch (e) {
+            if (asked !== preview_asked) { return; }
             show_photo_settings(box);
             box.append(document.createTextNode(' The camera could not be opened.'));
+            return;
+        }
+        if (asked !== preview_asked) {
+            opened.getTracks().forEach(t => t.stop());
             return;
         }
         preview = opened;
