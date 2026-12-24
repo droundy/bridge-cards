@@ -275,7 +275,7 @@
     function show_notices_blocked() {
         var blocked = !('Notification' in window) || Notification.permission === 'denied';
         for (var note of document.querySelectorAll('.notices-blocked')) {
-            note.textContent = blocked ? '(this browser does not let this site notify you)' : '';
+            note.textContent = blocked ? '(blocked by this browser)' : '';
         }
     }
     // Opens or closes the settings, or turns them over if `open` is not
