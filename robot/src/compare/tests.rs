@@ -177,3 +177,25 @@ fn every_row_is_scored_by_the_boards_vulnerability() {
         }
     }
 }
+
+#[test]
+fn the_standing_counts_matchpoints_and_imps_against_the_average() {
+    let standing = |mine, others: &[i32]| people::Standing::of(mine, others).map(|standing| standing.text());
+    assert_eq!(standing(420, &[]), None);
+    // Beat one of one: all the matchpoints, and 420 more than 170 is 6 IMPs.
+    assert_eq!(
+        standing(420, &[170]).as_deref(),
+        Some("You beat 1 of 1 other table, for 100% of the matchpoints, and win 6 IMPs against their average.")
+    );
+    // A tie is one matchpoint of two, and level with the average.
+    assert_eq!(
+        standing(420, &[420]).as_deref(),
+        Some("You beat 0 and tied 1 of 1 other table, for 50% of the matchpoints, and are level with their average in IMPs.")
+    );
+    // 3 beaten and 1 tied of 6 is 7 of 12 matchpoints.  The average is
+    // 180, so 140 is 40 below it, which is 1 IMP.
+    assert_eq!(
+        standing(140, &[-50, 110, 120, 140, 330, 430]).as_deref(),
+        Some("You beat 3 and tied 1 of 6 other tables, for 58% of the matchpoints, and lose 1 IMP against their average.")
+    );
+}

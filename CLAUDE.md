@@ -104,6 +104,8 @@ Only one connection is the table's `ai`, the latest.
 **After a hand, the browser compares it with other tables.** A finished hand's page holds the game as JSON, and `player-page.html` offers to show how others did with the last hand, even after a redeal.
 A worker (`abridge/src/compare-worker.js`) loads the robot's wasm and asks `robot::Comparison` (`robot/src/compare.rs` and `compare.html`) for the HTML, so the server does none of the work.
 It shows the player's table in a list by score with six others, and any table's system, auction and play to step through.
+Above the list it says how the player's table did against the others as a club scores it (`Standing` in `compare/people.rs`): the tables beaten and tied, the share of the matchpoints, and the IMPs won or lost against the others' average score.
+The page has the worker score every finished hand this way as soon as it is done, keeps the scores for the tab (`sessionStorage`, `scored <path>`), and shows the running score over the table's hands only inside that panel, since a table of friends may not want a score on show.
 Twelve personas sit there (`robot/src/compare/people.rs`), such as the bold Dana and the careful Tim, each always bidding with the same aggression (`Convention::with_aggression`), in six pairs that each sit once each way.
 Each persona likes each system by a number, and a table bids the one that its four players together like best, whatever the player's table bids: all four bid the same one, since a bidder would misread opponents who bid another.
 They play the cards by `LoosePlay` (`fitted_play.rs`), which draws each card from the softmax of the play model's scores, in tricks, at a temperature.

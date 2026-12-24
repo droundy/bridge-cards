@@ -124,20 +124,89 @@ impl Comparison {
 }
 
 impl Comparison {
-    /// How the player's table did against the tables of people, in words, if
-    /// there are any yet.
-    pub(super) fn standing(&self) -> Option<String> {
+    /// How the player's table did against the tables of people, if there are
+    /// any yet.
+    pub(super) fn standing(&self) -> Option<Standing> {
         let mine = self.my_score(&self.rows[0]);
         let others: Vec<i32> = self.rows[1..].iter().map(|row| self.my_score(row)).collect();
-        let (beaten, tied) = (others.iter().filter(|&&score| score < mine).count(), others.iter().filter(|&&score| score == mine).count());
+        Standing::of(mine, &others)
+    }
+}
+
+#[wasm_bindgen]
+impl Comparison {
+    /// The player's matchpoints against the tables of people so far (see
+    /// [`Standing`]), which the page adds up over the hands of a table.
+    pub fn matchpoints(&self) -> Option<u32> {
+        self.standing().map(|standing| standing.matchpoints() as u32)
+    }
+
+    /// The most matchpoints there could be against those tables.
+    pub fn top(&self) -> Option<u32> {
+        self.standing().map(|standing| standing.top() as u32)
+    }
+
+    /// The IMPs that the player's table wins against those tables' average
+    /// score, less than zero if it loses them.
+    pub fn imps(&self) -> Option<i32> {
+        self.standing().map(|standing| standing.imps)
+    }
+}
+
+/// How a table did against others, as a club scores it: the tables it beat
+/// and tied, which give it two matchpoints for each table beaten and one for
+/// each tie, out of two for each table, and the IMPs it wins or loses
+/// against the others' average score.
+#[derive(Debug, PartialEq)]
+pub(super) struct Standing {
+    beaten: usize,
+    tied: usize,
+    tables: usize,
+    imps: i32,
+}
+
+impl Standing {
+    /// How a table that scored `mine` did against tables that scored
+    /// `others`, if there are any.
+    pub(super) fn of(mine: i32, others: &[i32]) -> Option<Standing> {
+        if others.is_empty() {
+            return None;
+        }
+        let average = others.iter().map(|&score| score as f64).sum::<f64>() / others.len() as f64;
+        Some(Standing {
+            beaten: others.iter().filter(|&&score| score < mine).count(),
+            tied: others.iter().filter(|&&score| score == mine).count(),
+            tables: others.len(),
+            imps: crate::ai::knowledge::imps((mine as f64 - average).round() as i32),
+        })
+    }
+
+    fn matchpoints(&self) -> usize {
+        2 * self.beaten + self.tied
+    }
+
+    fn top(&self) -> usize {
+        2 * self.tables
+    }
+
+    /// The standing in words.
+    pub(super) fn text(&self) -> String {
+        let Standing { beaten, tied, tables, imps } = *self;
         let tied = match tied {
             0 => String::new(),
             _ => format!(" and tied {tied}"),
         };
-        match others.len() {
-            0 => None,
-            1 => Some(format!("You beat {beaten}{tied} of 1 other table")),
-            tables => Some(format!("You beat {beaten}{tied} of {tables} other tables")),
-        }
+        let tables = match tables {
+            1 => "1 other table".to_string(),
+            n => format!("{n} other tables"),
+        };
+        let percent = (100.0 * self.matchpoints() as f64 / self.top() as f64).round();
+        let unit = |n: i32| if n == 1 { "1 IMP".to_string() } else { format!("{n} IMPs") };
+        let against = match imps.signum() {
+            1 => format!("win {} against their average", unit(imps)),
+            -1 => format!("lose {} against their average", unit(-imps)),
+            _ => "are level with their average in IMPs".to_string(),
+        };
+        format!("You beat {beaten}{tied} of {tables}, for {percent}% of the matchpoints, and {against}.")
     }
 }

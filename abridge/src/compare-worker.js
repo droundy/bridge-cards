@@ -4,7 +4,9 @@
 // It is sent {game, seat, row, step}, and answers {game, html}, or
 // {game, error}.  It answers with the player's own table first, and then again
 // with the others once they are all done, so that the list, which is in order
-// of score, does not move under the player's pointer meanwhile.
+// of score, does not move under the player's pointer meanwhile.  That second
+// answer also has the player's score against the other tables, {matchpoints,
+// top, imps}, which the page adds up over the hands of the table.
 import init, { Comparison } from '/robot.js';
 
 const ready = init();
@@ -14,8 +16,8 @@ let compared = null;
 let shown = {};
 let adding = false;
 
-function show() {
-    postMessage({ game: compared, html: comparison.html(shown.row, shown.step) });
+function show(score) {
+    postMessage({ game: compared, html: comparison.html(shown.row, shown.step), score });
 }
 
 // Lets the messages that have come meanwhile be answered.
@@ -29,7 +31,7 @@ async function add_tables() {
     adding = true;
     try {
         do { await breathe(); } while (comparison.another_table());
-        show();
+        show({ matchpoints: comparison.matchpoints(), top: comparison.top(), imps: comparison.imps() });
     } catch (error) {
         postMessage({ game: compared, error: String(error) });
     }
