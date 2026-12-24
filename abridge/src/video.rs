@@ -216,13 +216,8 @@ pub(crate) fn handle(
             let Some(connection) = &mut g.connections[seat] else {
                 return;
             };
-            let had = std::mem::replace(&mut connection.has_photo, photo.is_some());
+            connection.has_photo = photo.is_some();
             relay_photo(g, seat, photo.as_deref());
-            if had != photo.is_some() {
-                // A seat with a picture has a tile for the pages that are not
-                // in the call, so they are drawn again.
-                crate::send_player_pages(g);
-            }
         }
         // Signals change nothing, and are passed along by `signal`.
         Request::Signal { .. } => {}
@@ -230,7 +225,7 @@ pub(crate) fn handle(
 }
 
 /// Whether the player at `seat` has a picture to show, which is all that the
-/// server knows of it, so that it can draw a tile.
+/// server knows of it, so that it can say when it is gone.
 pub(crate) fn has_photo(g: &GameState<WsSender>, seat: Seat) -> bool {
     g.connections[seat].as_ref().is_some_and(|c| c.has_photo)
 }
@@ -256,8 +251,8 @@ pub(crate) fn ask_for_photos(g: &GameState<WsSender>) {
 }
 
 /// Redraws the tiles of the pages that show who is in the call: those of the
-/// players in it, and of `seat`, who has just joined or left.  The others
-/// see only their own tile, which does not change.
+/// players in it, and of `seat`, who has just joined or left.  The others see
+/// nobody in the call, which has not changed.
 fn send_call_pages(g: &GameState<WsSender>, seat: Seat) {
     for s in Seat::ALL {
         if s == seat || in_call(g, s) {

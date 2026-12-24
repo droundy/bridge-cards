@@ -1033,7 +1033,7 @@ async fn the_page_says_when_it_is_your_turn() {
 }
 
 #[tokio::test]
-async fn a_photo_is_passed_on_and_not_kept_and_gives_a_tile_to_pages_not_in_the_call() {
+async fn a_photo_is_passed_on_and_not_kept() {
     const PHOTO: &str = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
     // The next photo passed on to `client`.
     async fn photo_message(client: &mut Client) -> serde_json::Value {
@@ -1048,24 +1048,12 @@ async fn a_photo_is_passed_on_and_not_kept_and_gives_a_tile_to_pages_not_in_the_
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;
     join(&mut south, "south's secret").await;
-    // North is not in the call, and is passed the picture, and its page gets
-    // a tile for South, who is not in a call with it.
+    // North is not in the call, and is passed the picture, for the tile that
+    // its page has for South.
     ask(&mut south, serde_json::json!({ "Photo": PHOTO })).await;
-    let (mut passed, mut tile) = (false, false);
-    while !(passed && tile) {
-        let message = recv(&mut north).await;
-        let text = message.to_text().unwrap();
-        if text.starts_with('{') {
-            let message: serde_json::Value = serde_json::from_str(text).unwrap();
-            if message["video"] == "photo" {
-                assert_eq!("south", message["seat"]);
-                assert_eq!(PHOTO, message["photo"]);
-                passed = true;
-            }
-        } else {
-            tile = text.contains("data-seat=\"south\"") && text.contains("absent");
-        }
-    }
+    let message = photo_message(&mut north).await;
+    assert_eq!("south", message["seat"]);
+    assert_eq!(PHOTO, message["photo"]);
     // Someone who arrives later is not sent it, but South is asked to send it again.
     let mut east = connect(addr, "t/east/ws").await;
     loop {
