@@ -97,7 +97,7 @@ That connection becomes `GameState.ai`.
 When it is the turn of a seat with no human connected, the server sends the worker the `serde_json` of `GameState`.
 Connections and conventions are `#[serde(skip)]`, so the worker receives every hand.
 The worker calls `choose_play` (`#[wasm_bindgen]` in `robot/src/ai.rs`) and sends the resulting `Action` back like any player, taking at least a second over each so that the others can follow.
-Seats with no human get `PlayerName::Robot` only while an AI connection is open.
+Seats with no human get `PlayerName::Robot` only while an AI connection is open, named for a persona: the page draws a cast when its robots are turned on and keeps it for the tab (`sessionStorage`, `robots <path>`), the robot websocket passes it as `?cast=N`, and `Persona::cast` seats four different personas from it, Perfect Percy (the plain robot) among those who can sit, so that a seat keeps its persona until the robots are turned off. `choose_play` plays for the seat whose turn it is as the persona its name says (`Persona::robot_to_act`).
 The page reloads when its own websocket is lost, so the tab (`sessionStorage`, `robots <path>`) remembers that it has the robots and starts them again; the worker itself reconnects when its websocket is lost, and tells the page when it cannot go on (the table has closed), which stops the robots like the button does, by `terminate()`.
 Only one connection is the table's `ai`, the latest.
 
@@ -106,7 +106,7 @@ A worker (`abridge/src/compare-worker.js`) loads the robot's wasm and asks `robo
 It shows the player's table in a list by score with six others, and any table's system, auction and play to step through.
 Above the list it says how the player's table did against the others as a club scores it (`Standing` in `compare/people.rs`): the tables beaten and tied, the share of the matchpoints, and the IMPs won or lost against the others' average score.
 The page has the worker score every finished hand this way as soon as it is done, for a running score over the table's hands, shown only inside that panel, since a table of friends may not want a score on show: a blob that only Rust reads and writes (`compare/running.rs`, `Comparison::scored`), which the page keeps for the tab.
-Twelve personas sit there (`robot/src/compare/people.rs`), such as the bold Dana and the careful Tim, each always bidding with the same aggression (`Convention::with_aggression`), in six pairs that each sit once each way.
+Twelve personas sit there (`robot/src/compare/people.rs`), such as Daring Dana and Timid Tim, whose names say how they bid, each always bidding with the same aggression (`Convention::with_aggression`), in six pairs that each sit once each way.
 Each persona likes each system by a number, and a table bids the one that its four players together like best, whatever the player's table bids: all four bid the same one, since a bidder would misread opponents who bid another.
 They play the cards by `LoosePlay` (`fitted_play.rs`), which draws each card from the softmax of the play model's scores, in tricks, at a temperature.
 The worker plays the tables one at a time (`Comparison::another_table`), so that it can answer clicks meanwhile, and shows them once they are all done, in a second or so; the rows keep their numbers, by which the page asks for them.

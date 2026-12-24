@@ -385,19 +385,24 @@ async fn table_sock(
     let game = Arc::clone(&app.tables.entry(table));
     let name = cookie_name(&jar);
     Ok(ws.on_upgrade(move |socket| {
-        ws_connected(Some(seat), name, socket, game, app.table_updates, app.relay)
+        ws_connected(Some(seat), name, None, socket, game, app.table_updates, app.relay)
     }))
 }
 
+/// The robot tab's websocket.  Its query, `cast=N`, says which personas its
+/// robots are, and is the same until the robots are turned off; without one
+/// they are drawn at random.
 async fn table_robot_sock(
     State(app): State<AppState>,
     Path((table, seat)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
+    let cast = query.as_deref().and_then(|query| query.strip_prefix("cast=")?.parse().ok()).unwrap_or_else(rand::random);
     Ok(ws.on_upgrade(move |socket| {
-        ws_connected(None, None, socket, game, app.table_updates, app.relay)
+        ws_connected(None, None, Some(cast), socket, game, app.table_updates, app.relay)
     }))
 }
 

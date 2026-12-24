@@ -663,6 +663,39 @@ async fn a_seat_whose_page_never_connected_is_shown_as_a_robot() {
     assert!(matches!(g.names[Seat::South], PlayerName::Human(_)));
 }
 
+/// The robots' seats are named for the personas of the robot tab's cast, and
+/// a seat that a player leaves gets its persona back.
+#[tokio::test]
+async fn robot_seats_are_named_for_the_personas_of_the_cast() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let _robot = connect(addr, "t/south/robot/ws?cast=7").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    send(&mut south, &Action::ToggleCountForMe).await;
+    recv(&mut south).await;
+    let cast = robot::Persona::cast(7);
+    let persona = |seat: Seat| PlayerName::Robot(cast[seat].name().to_string());
+    {
+        let g = game.read().await;
+        for seat in [Seat::West, Seat::North, Seat::East] {
+            assert_eq!(persona(seat), g.names[seat]);
+        }
+        assert!(matches!(g.names[Seat::South], PlayerName::Human(_)));
+    }
+    drop(south);
+    let mut north = connect(addr, "t/north/ws").await;
+    // South's seat is the robot's again once its websocket has closed.
+    for _ in 0..50 {
+        send(&mut north, &Action::ToggleCountForMe).await;
+        recv(&mut north).await;
+        if game.read().await.names[Seat::South] == persona(Seat::South) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("South is {:?}", game.read().await.names[Seat::South]);
+}
+
 #[tokio::test]
 async fn a_websocket_takes_its_seat_with_its_name() {
     use tungstenite::client::IntoClientRequest;

@@ -176,6 +176,10 @@ struct WsSender {
     /// to be shown to the table, in the call or not.  The server does not keep
     /// the picture, only passes it on (see `video::relay_photo`).
     has_photo: bool,
+    /// For a robot tab, the cast that its robots were started with, which
+    /// says which persona sits in each seat that it plays
+    /// (`robot::Persona::cast`).
+    cast: Option<u64>,
 }
 
 impl std::ops::Deref for WsSender {
@@ -202,15 +206,19 @@ fn read_action(myseat: Option<Seat>, text: &str) -> serde_json::Result<(Option<u
     }
 }
 
-/// Names as robots the seats the robot plays: every seat nobody is
+/// Names for their personas the seats the robot plays: every seat nobody is
 /// connected to, while a robot tab is, including one whose page was loaded
-/// but never connected.  Returns whether any name changed.
+/// but never connected.  The robot tab's cast says who sits in each, so that
+/// a seat keeps its persona while the robots play, and the robots play as
+/// the names say (`robot::choose_play`).  Returns whether any name changed.
 fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     let mut changed = false;
-    if g.ai.is_some() {
+    if let Some(cast) = g.ai.as_ref().and_then(|ai| ai.cast) {
+        let personas = robot::Persona::cast(cast);
         for seat in Seat::ALL {
-            if g.connections[seat].is_none() && !g.names[seat].is_robot() {
-                g.names[seat] = PlayerName::Robot(random_name());
+            let name = PlayerName::Robot(personas[seat].name().to_string());
+            if g.connections[seat].is_none() && g.names[seat] != name {
+                g.names[seat] = name;
                 changed = true;
             }
         }
@@ -221,6 +229,7 @@ fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
 async fn ws_connected(
     myseat: Option<Seat>,
     name: Option<String>,
+    cast: Option<u64>,
     ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
     table_updates: Sender<()>,
@@ -240,6 +249,7 @@ async fn ws_connected(
             tx: tx.clone(),
             video: None,
             has_photo: false,
+            cast,
         };
         // Taking a seat may drop whoever was there from the call, and a
         // newcomer has to be told who is in it.
@@ -419,11 +429,8 @@ async fn ws_connected(
         }
         println!("A human closed!");
         g.connections[seat] = None;
-        if g.ai.is_some() {
-            g.names[seat] = PlayerName::Robot(random_name());
-        } else {
-            g.names[seat] = PlayerName::None;
-        }
+        g.names[seat] = PlayerName::None;
+        name_robot_seats(&mut g);
     } else {
         if !ours(&g.ai) {
             return;

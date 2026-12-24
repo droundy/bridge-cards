@@ -17,55 +17,83 @@ use wasm_bindgen::prelude::*;
 /// another.
 pub(super) const TABLES: usize = PERSONAS.len() / 2;
 
-/// Somebody with a name and a way of bidding.
+/// Somebody with a name and a way of bidding, which the name says.
 #[derive(Debug)]
 pub struct Persona {
     name: &'static str,
-    /// How they bid, in a few words.
-    style: &'static str,
     /// How many points too many they count their hand for.
     aggression: Aggression,
+    /// How loosely they play the cards ([`LoosePlay`]).
+    temperature: f64,
     /// How much they like each system, from 0 to 1, in the order of
     /// [`BiddingSystem::ALL`].
     likes: [f64; BiddingSystem::ALL.len()],
 }
 
-/// Everyone, all of whom sit at two of the tables.  Their numbers were drawn
-/// at random, once, about what each style says and a favourite system, so
-/// that nobody is quite regular but everybody is always the same.  Only
-/// Stella bids as the system says.
+/// Everyone at the other tables, all of whom sit at two of them.  Their
+/// numbers were drawn at random, once, about what each name says and a
+/// favourite system, so that nobody is quite regular but everybody is always
+/// the same.  Only Stella bids as the system says.
 static PERSONAS: [Persona; 12] = [
-    Persona { name: "Dana", style: "bold", aggression: Aggression { suits: 1.0, notrump: 0.9 }, likes: [0.1, 0.8, 0.4] },
-    Persona { name: "Hank", style: "a little bold", aggression: Aggression { suits: 0.6, notrump: 0.7 }, likes: [0.1, 0.9, 0.1] },
-    Persona { name: "Clara", style: "a little careful", aggression: Aggression { suits: -0.8, notrump: -0.2 }, likes: [0.1, 0.8, 0.2] },
-    Persona { name: "Wanda", style: "shy of notrump", aggression: Aggression { suits: 0.1, notrump: -1.3 }, likes: [0.4, 1.0, 0.6] },
-    Persona { name: "Rex", style: "very bold", aggression: Aggression { suits: 1.3, notrump: 1.5 }, likes: [0.4, 0.3, 1.0] },
-    Persona { name: "Nate", style: "bold in notrump", aggression: Aggression { suits: 0.1, notrump: 1.0 }, likes: [0.3, 0.1, 0.7] },
-    Persona { name: "Stella", style: "by the book", aggression: Aggression { suits: 0.0, notrump: 0.0 }, likes: [0.5, 0.0, 0.9] },
-    Persona { name: "Fred", style: "a little careful", aggression: Aggression { suits: -0.6, notrump: -0.2 }, likes: [0.2, 0.1, 0.7] },
-    Persona { name: "Trudy", style: "bold in the suits", aggression: Aggression { suits: 1.2, notrump: 0.0 }, likes: [0.7, 0.3, 0.1] },
-    Persona { name: "Bea", style: "a little bold", aggression: Aggression { suits: 0.4, notrump: 0.3 }, likes: [1.0, 0.2, 0.3] },
-    Persona { name: "Sid", style: "shy of the suits", aggression: Aggression { suits: -1.2, notrump: 0.3 }, likes: [0.9, 0.3, 0.4] },
-    Persona { name: "Tim", style: "careful", aggression: Aggression { suits: -0.9, notrump: -1.0 }, likes: [0.9, 0.4, 0.5] },
+    Persona { name: "Daring Dana", aggression: Aggression { suits: 1.0, notrump: 0.9 }, temperature: Persona::TEMPERATURE, likes: [0.1, 0.8, 0.4] },
+    Persona { name: "Hopeful Hank", aggression: Aggression { suits: 0.6, notrump: 0.7 }, temperature: Persona::TEMPERATURE, likes: [0.1, 0.9, 0.1] },
+    Persona { name: "Careful Clara", aggression: Aggression { suits: -0.8, notrump: -0.2 }, temperature: Persona::TEMPERATURE, likes: [0.1, 0.8, 0.2] },
+    Persona { name: "Wary Wanda", aggression: Aggression { suits: 0.1, notrump: -1.3 }, temperature: Persona::TEMPERATURE, likes: [0.4, 1.0, 0.6] },
+    Persona { name: "Reckless Rex", aggression: Aggression { suits: 1.3, notrump: 1.5 }, temperature: Persona::TEMPERATURE, likes: [0.4, 0.3, 1.0] },
+    Persona { name: "Notrump Nate", aggression: Aggression { suits: 0.1, notrump: 1.0 }, temperature: Persona::TEMPERATURE, likes: [0.3, 0.1, 0.7] },
+    Persona { name: "Steady Stella", aggression: Aggression { suits: 0.0, notrump: 0.0 }, temperature: Persona::TEMPERATURE, likes: [0.5, 0.0, 0.9] },
+    Persona { name: "Frugal Fred", aggression: Aggression { suits: -0.6, notrump: -0.2 }, temperature: Persona::TEMPERATURE, likes: [0.2, 0.1, 0.7] },
+    Persona { name: "Trumpeting Trudy", aggression: Aggression { suits: 1.2, notrump: 0.0 }, temperature: Persona::TEMPERATURE, likes: [0.7, 0.3, 0.1] },
+    Persona { name: "Breezy Bea", aggression: Aggression { suits: 0.4, notrump: 0.3 }, temperature: Persona::TEMPERATURE, likes: [1.0, 0.2, 0.3] },
+    Persona { name: "Suit-shy Sid", aggression: Aggression { suits: -1.2, notrump: 0.3 }, temperature: Persona::TEMPERATURE, likes: [0.9, 0.3, 0.4] },
+    Persona { name: "Timid Tim", aggression: Aggression { suits: -0.9, notrump: -1.0 }, temperature: Persona::TEMPERATURE, likes: [0.9, 0.4, 0.5] },
 ];
 
+/// The robot itself, which bids as the system says and plays the cards by
+/// the play model alone.  It sits only at the player's own table.
+static PERCY: Persona = Persona { name: "Perfect Percy", aggression: Aggression { suits: 0.0, notrump: 0.0 }, temperature: 0.0, likes: [1.0; 3] };
+
 impl Persona {
-    /// How loosely every persona plays the cards ([`LoosePlay`]).  At 0.05 it
-    /// costs a side about a tenth of a trick a deal, and about half of the
-    /// deals come out a trick or more different; at 0.02, almost nothing and
-    /// a third, and at 0.1, a quarter of a trick or so.
+    /// How loosely every persona but Percy plays the cards ([`LoosePlay`]).
+    /// At 0.05 it costs a side about a tenth of a trick a deal, and about
+    /// half of the deals come out a trick or more different; at 0.02, almost
+    /// nothing and a third, and at 0.1, a quarter of a trick or so.
     pub const TEMPERATURE: f64 = 0.05;
 
-    /// The persona called `name`, in capitals or not, or who there is.
-    pub fn named(name: &str) -> Result<&'static Persona, String> {
-        PERSONAS.iter().find(|persona| persona.name.eq_ignore_ascii_case(name)).ok_or_else(|| {
-            let names: Vec<&str> = PERSONAS.iter().map(|persona| persona.name).collect();
-            format!("no persona {name}: {}", names.join(", "))
-        })
+    /// Everyone who can sit at the player's own table: the personas of the
+    /// other tables, and Percy.
+    fn everyone() -> impl Iterator<Item = &'static Persona> {
+        PERSONAS.iter().chain([&PERCY])
     }
 
+    /// The persona called `name`, or by the last word of it ("Dana" for
+    /// Daring Dana), in capitals or not, or who there is.
+    pub fn named(name: &str) -> Result<&'static Persona, String> {
+        Persona::everyone()
+            .find(|persona| persona.name.eq_ignore_ascii_case(name) || persona.first_name().eq_ignore_ascii_case(name))
+            .ok_or_else(|| {
+                let names: Vec<&str> = Persona::everyone().map(|persona| persona.name).collect();
+                format!("no persona {name}: {}", names.join(", "))
+            })
+    }
+
+    /// The whole name, such as "Daring Dana".
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// The name without the word that says how they bid, such as "Dana".
+    pub fn first_name(&self) -> &'static str {
+        self.name.rsplit(' ').next().unwrap_or(self.name)
+    }
+
+    /// The four who sit in the robots' seats at a table whose robots were
+    /// started with `cast`: anyone, Percy too, and nobody twice.  A seat
+    /// keeps its persona as long as the cast lasts.
+    pub fn cast(cast: u64) -> Seated<&'static Persona> {
+        let mut everyone: Vec<&'static Persona> = Persona::everyone().collect();
+        everyone.shuffle(&mut StdRng::seed_from_u64(cast));
+        Seat::ALL.map(|seat| everyone[seat as usize]).into()
     }
 
     /// This persona as a robot that bids `system`, whatever they like best,
@@ -73,6 +101,26 @@ impl Persona {
     /// the luck of `seed`.
     pub fn robot(&self, system: BiddingSystem, temperature: f64, seed: u64) -> BridgeAi {
         BridgeAi::loose(system, self.aggression, temperature, seed)
+    }
+
+    /// The robot for the seat whose turn it is in `game`: the persona that
+    /// its name says, at the persona's own temperature, with the luck of the
+    /// deal, the seat and the cards played so far, so that everyone sees the
+    /// same; or the plain robot if the name is no persona's.
+    pub(crate) fn robot_to_act(game: &GameState<()>) -> BridgeAi {
+        let seat = game.turn();
+        let persona = seat.and_then(|seat| match &game.names[seat] {
+            crate::PlayerName::Robot(name) => Persona::named(name).ok(),
+            _ => None,
+        });
+        match (persona, seat) {
+            (Some(persona), Some(seat)) => {
+                let mut hasher = deal_hasher(game);
+                (seat as usize, game.played.len(), game.bids.len()).hash(&mut hasher);
+                persona.robot(game.system, persona.temperature, hasher.finish())
+            }
+            _ => BridgeAi::with_system(game.system),
+        }
     }
 }
 
@@ -115,15 +163,12 @@ fn seated(game: &GameState<()>, table: usize) -> Seated<&'static Persona> {
 /// The names of the `players` who sit North–South, and of those who sit
 /// East–West.
 pub(super) fn pairs(players: &Seated<&'static Persona>) -> [String; 2] {
-    [[Seat::North, Seat::South], [Seat::East, Seat::West]].map(|[one, other]| format!("{} & {}", players[one].name, players[other].name))
+    [[Seat::North, Seat::South], [Seat::East, Seat::West]].map(|[one, other]| format!("{} & {}", players[one].first_name(), players[other].first_name()))
 }
 
-/// All the `players`, with how they bid.
+/// All the `players`, by their whole names, which say how they bid.
 pub(super) fn introduced(players: &Seated<&'static Persona>) -> String {
-    let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| {
-        let who = players[seat];
-        format!("{seat:?} {} ({})", who.name, who.style)
-    });
+    let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| format!("{seat:?} {}", players[seat].name));
     format!("{north}, {east}, {south} and {west}.")
 }
 

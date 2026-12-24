@@ -261,7 +261,7 @@ fn try_read_manifest(dir: &Path) -> Result<Manifest, String> {
 
 /// `tournament persona`: a run that a persona plays, set up and scored.
 fn persona(mut options: Options) {
-    let name = robot::Persona::named(need(&options.persona, "--persona")).unwrap_or_else(|e| die(e)).name().to_lowercase();
+    let name = robot::Persona::named(need(&options.persona, "--persona")).unwrap_or_else(|e| die(e)).first_name().to_lowercase();
     options.label.get_or_insert_with(|| format!("persona-{name}"));
     options.harness.get_or_insert_with(|| "robot".to_string());
     options.advice = Some("none".to_string());

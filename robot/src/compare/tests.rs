@@ -1,5 +1,6 @@
 use super::*;
 use crate::datagen::deal;
+use crate::{Action, BridgeAi, PlayerName};
 
 /// The deal of `seed`, bid by `bids` and played to the end with the lowest
 /// legal card each time.
@@ -227,3 +228,43 @@ fn the_standing_counts_matchpoints_and_imps_against_the_average() {
         Some("You beat 3 and tied 1 of 6 other tables, for 58% of the matchpoints, and lose 1 IMP against their average.")
     );
 }
+
+#[test]
+fn a_cast_seats_four_different_personas_the_same_each_time() {
+    let cast = Persona::cast(7);
+    assert_eq!(Seat::ALL.map(|seat| cast[seat].name()), Seat::ALL.map(|seat| Persona::cast(7)[seat].name()));
+    let mut names: Vec<&str> = Seat::ALL.map(|seat| cast[seat].name()).to_vec();
+    names.sort();
+    names.dedup();
+    assert_eq!(4, names.len());
+    // Percy, the robot itself, sits at some tables too.
+    assert!((0..100).any(|seed| Seat::ALL.iter().any(|&seat| Persona::cast(seed)[seat].name() == "Perfect Percy")));
+}
+
+#[test]
+fn a_persona_is_found_by_its_whole_name_or_its_first() {
+    assert_eq!("Daring Dana", Persona::named("dana").unwrap().name());
+    assert_eq!("Daring Dana", Persona::named("Daring Dana").unwrap().name());
+    assert_eq!("Dana", Persona::named("Daring Dana").unwrap().first_name());
+    assert_eq!("Suit-shy Sid", Persona::named("sid").unwrap().name());
+    assert!(Persona::named("Bob").is_err());
+}
+
+/// A robot seat bids as the persona it is named for: Percy as the plain
+/// robot, and Reckless Rex, who counts his hand for more, opens a hand that
+/// the plain robot passes.
+#[test]
+fn a_robot_seat_plays_as_its_persona() {
+    let mut game = GameState::<()>::on_board(1);
+    game.set_system(BiddingSystem::Sayc);
+    game.dealer = Seat::South;
+    game.hands[Seat::South] = "S KQ32 H K32 D QJ2 C 432".parse().unwrap();
+    let plain = BridgeAi::with_system(game.system).play(&game);
+    game.names[Seat::South] = PlayerName::Robot("Perfect Percy".to_string());
+    assert_eq!(plain, Persona::robot_to_act(&game).play(&game));
+    game.names[Seat::South] = PlayerName::Robot("Reckless Rex".to_string());
+    let rex = Persona::robot_to_act(&game).play(&game);
+    assert_eq!(Action::Bid(Seat::South, Bid::Pass), plain);
+    assert_ne!(plain, rex, "Rex opens");
+}
+

@@ -234,7 +234,10 @@
     // that has them.  They run in a worker, with a websocket of their own.
     var robot_player = null;
     // The page is reloaded when its websocket is lost, which must not stop
-    // the robots, so the tab remembers, by table, that it has them.
+    // the robots, so the tab remembers, by table, that it has them, and their
+    // cast, which says which persona sits in each seat they play: the same
+    // ones come back after a reload, and turning the robots off and on again
+    // draws others.
     var robots_key = 'robots ' + location.pathname;
     function toggle_robots() {
         if (robot_player) {
@@ -243,12 +246,14 @@
             start_robots();
         }
     }
-    function start_robots() {
-        var address = ws_protocol + location.host + location.pathname + '/robot/ws';
+    // Starts the robots with `cast`, or with a new one.
+    function start_robots(cast) {
+        cast = cast || String(Math.floor(Math.random() * 4294967296));
+        var address = ws_protocol + location.host + location.pathname + '/robot/ws?cast=' + cast;
         robot_player = new Worker('/robot-worker.js?' + encodeURIComponent(address), { type: 'module' });
         robot_player.onmessage = function (event) { stop_robots(event.data.ended); };
         robot_player.onerror = function () { stop_robots('The robots could not be loaded.'); };
-        sessionStorage.setItem(robots_key, 'yes');
+        sessionStorage.setItem(robots_key, cast);
         show_robots_button();
     }
     // Ends the robots, with the reason if they could not go on.
@@ -313,7 +318,7 @@
         score_finished();
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
-        if (sessionStorage.getItem(robots_key) === 'yes') { start_robots(); }
+        if (sessionStorage.getItem(robots_key)) { start_robots(sessionStorage.getItem(robots_key)); }
     </script>
 </body>
 
