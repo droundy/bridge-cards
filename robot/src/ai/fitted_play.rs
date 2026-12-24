@@ -3143,7 +3143,8 @@ impl super::PlayAI for ModelPlay {
 /// plays the same way.
 #[derive(Debug)]
 pub struct LoosePlay {
-    /// How many tricks worse a card has to be to be played e times less.
+    /// How many tricks worse a card has to be to be played e times less.  At
+    /// 0 it plays as [`ModelPlay`] does.
     pub temperature: f64,
     pub rng: rand::rngs::StdRng,
 }
@@ -3156,6 +3157,9 @@ impl super::PlayAI for LoosePlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
         use super::opening_lead::{scored_opening_leads, Auction};
         use rand::seq::SliceRandom;
+        if self.temperature == 0.0 {
+            return ModelPlay.play(game);
+        }
         let Some(model) = model() else {
             return super::RandomPlay.play(game);
         };

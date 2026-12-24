@@ -73,12 +73,20 @@ impl BiddingSystem {
 
 /// The robot: it bids by its convention, and plays the cards by the play
 /// model that self-play learned ([`fitted_play::ModelPlay`]), which chooses
-/// without searching.
+/// without searching.  The personas ([`crate::Persona`]) are robots that bid
+/// and play a little otherwise.
 #[derive(Debug)]
 pub struct BridgeAi {
     /// The system that it bids by, at each board's vulnerability.
     system: BiddingSystem,
-    player: fitted_play::ModelPlay,
+    /// How it counts its hands: as the system does for the robot, and
+    /// otherwise for a persona.
+    aggression: Aggression,
+    /// A persona's tables, with its aggression, by vulnerability, each made
+    /// when it is first needed, so that each keeps what it has worked out.
+    tables: [Option<Arc<Convention>>; 4],
+    /// At temperature 0 the play model's own player.
+    player: fitted_play::LoosePlay,
 }
 
 impl Default for BridgeAi {
@@ -93,12 +101,27 @@ impl BridgeAi {
     }
     /// A robot that bids according to `system`.
     pub fn with_system(system: BiddingSystem) -> Self {
-        BridgeAi { system, player: fitted_play::ModelPlay }
+        Self::loose(system, Aggression::default(), 0.0, 0)
+    }
+    /// A robot that bids `system` with `aggression` and plays the cards at
+    /// `temperature`, by the luck of `seed`: the same seed plays the same way.
+    pub(crate) fn loose(system: BiddingSystem, aggression: Aggression, temperature: f64, seed: u64) -> Self {
+        let rng = rand::SeedableRng::seed_from_u64(seed);
+        BridgeAi { system, aggression, tables: Default::default(), player: fitted_play::LoosePlay { temperature, rng } }
+    }
+    /// The table that it bids by when `vulnerable`.
+    fn table(&mut self, vulnerable: Vulnerable) -> Arc<Convention> {
+        let table = self.system.table_at(vulnerable);
+        if self.aggression == Aggression::default() {
+            return table.clone();
+        }
+        let aggression = self.aggression;
+        self.tables[vulnerable.index()].get_or_insert_with(|| Arc::new(table.with_aggression(aggression))).clone()
     }
     /// Decide which play to make.
     pub fn play<C>(&mut self, game: &GameState<C>) -> Action {
         if let Some(seat) = game.bidder() {
-            let mut bidder = ConventionalBid(self.system.table_at(game.vulnerable()).clone());
+            let mut bidder = ConventionalBid(self.table(game.vulnerable()));
             Action::Bid(seat, bidder.bid(&game.bids, game.hands[seat]))
         } else {
             Action::Play(game.hand_playing().unwrap(), self.player.play(game))
