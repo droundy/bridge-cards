@@ -185,12 +185,16 @@ a.button {
     outline-offset: 1px;
 }
 
+/* The settings, Redeal and Robots, at the top on the right. */
+.top-buttons {
+    float: right;
+    display: flex;
+}
+
 /* The button for the settings, beside Redeal: an icon, in the page's own
    colours like the other buttons. */
 .settings-button {
-    float: right;
-    width: 2.5em;
-    padding: 1px 0;
+    padding: 1px 0.6em;
     line-height: 0;
 }
 
@@ -527,24 +531,11 @@ button:disabled {
 
     /* Floats would make the board narrower, and so push the middle off the
        middle of the window. */
-    .robots,
-    .redeal,
-    .settings-button {
+    .top-buttons {
         float: none;
         position: absolute;
         top: 0;
-    }
-
-    .robots {
         right: 0;
-    }
-
-    .redeal {
-        right: 5.5em;
-    }
-
-    .settings-button {
-        right: 11em;
     }
 
     .advice {
@@ -554,18 +545,8 @@ button:disabled {
     }
 }
 
-.redeal {
-    float: right;
-    width: 5em;
-}
-
 .leave {
     float: right;
-}
-
-.robots {
-    float: right;
-    width: 5em;
 }
 
 /* While this page has the robots playing for the empty seats. */
