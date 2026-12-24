@@ -57,3 +57,11 @@ The meters cannot compare these runs, because of that coding session, so this co
 | 20261223-opus-5.6-medium | 214k | 1,472k | 32.6M |
 | 20261223-opus-5.6-high | 273k | 1,568k | 36.3M |
 | 20261223-opus-5.6-xhigh | 640k | 2,291k | 42.2M |
+
+## Sonnet 5.6, boards 1 to 8 (commit 1be5611)
+
+Players are subagents of a Sonnet 5.6 session, 8 at a time. Meters are the Claude Pro 5-hour / weekly percentages around the run and include the orchestrating session's own work. Tokens are counted from the players' transcripts (each API message once).
+
+| run | sessions | tool calls | output | written to cache | read from cache | meters before → after | notes |
+|---|---|---|---|---|---|---|---|
+| 20261223-sonnet-5.6-low | 32 | 540 | 178k | 1,577k | 37.6M | 67% / 93% → 90% / 96% | no restarts, timeouts or failed commands |
