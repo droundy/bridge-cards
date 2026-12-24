@@ -989,14 +989,14 @@ async fn setting_up_video_is_not_a_move_in_the_game() {
 }
 
 /// Each seat has a tile in its hand that the page's script puts a picture
-/// in, once the player is in the call.
+/// in, whether or not the player is in the call.
 #[tokio::test]
-async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
+async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     let (addr, _app) = serve().await;
     let (_, body) = get(addr, "/t/south").await;
-    // Everyone has a tile of their own to join from, and nobody else's.
+    // Everyone has a tile of their own to join from, and one for each seat.
     assert!(body.contains("class=\"seattile mine\""), "{body}");
-    assert_eq!(1, body.matches("class=\"seattile ").count());
+    assert_eq!(4, body.matches("class=\"seattile ").count());
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;
@@ -1008,15 +1008,11 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
     in_call(&mut north).await;
     join(&mut north, "north's secret").await;
     page_with(&mut south, "seattile peer\" data-seat=\"north\"").await;
-    // Not being in the call, North sees only their own tile.
+    page_with(&mut north, "seattile peer\" data-seat=\"south\"").await;
+    // Not being in the call, North sees South as not in it either.
     ask(&mut north, serde_json::json!("Leave")).await;
-    for _ in 0..20 {
-        let page = page_with(&mut north, "class=\"seattile mine\"").await;
-        if page.matches("class=\"seattile ").count() == 1 {
-            return;
-        }
-    }
-    panic!("North was left seeing everyone's tile");
+    let page = page_with(&mut north, "seattile absent\" data-seat=\"south\"").await;
+    assert_eq!(4, page.matches("class=\"seattile ").count(), "{page}");
 }
 
 /// The page says, for the script that tells the player, whether it is their

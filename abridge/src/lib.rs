@@ -520,25 +520,18 @@ struct Player<'a> {
 impl<'a> DisplayAs<HTML> for Player<'a> {}
 
 impl<'a> Player<'a> {
-    /// What is at the top of the hand of `seat`: the player's name, on a tile
-    /// of their own when there is a call to see them in.
+    /// What is at the top of the hand of `seat`: the player's name, on a
+    /// square tile for their picture, which every seat has, in or out of a
+    /// call, so that the table looks the same either way.
     fn tile(&self, seat: Seat) -> SeatTile {
         let kind = if seat == self.seat {
-            Some(TileKind::Mine)
-        } else if !video::in_call(self.game, self.seat) {
-            // Not in the call, there are no pictures but the players' kept
-            // ones and the personas'.
-            if video::has_photo(self.game, seat) {
-                Some(TileKind::Absent)
-            } else {
-                self.avatar(seat).map(|_| TileKind::Robot)
-            }
-        } else if video::in_call(self.game, seat) {
-            Some(TileKind::Peer)
+            TileKind::Mine
+        } else if video::in_call(self.game, self.seat) && video::in_call(self.game, seat) {
+            TileKind::Peer
         } else if self.game.names[seat].is_robot() {
-            Some(TileKind::Robot)
+            TileKind::Robot
         } else {
-            Some(TileKind::Absent)
+            TileKind::Absent
         };
         SeatTile {
             name: self.get_name(seat),
@@ -602,15 +595,15 @@ impl TileKind {
     }
 }
 
-/// The top of a hand: the name at a seat, on a tile for a picture when there
-/// is a `kind` of tile, and then the opening of the `cards` that the hand
-/// goes on to hold, which the hand closes.  The page's script puts the
+/// The top of a hand: the name at a seat, on a tile for a picture, and then
+/// the opening of the `cards` that the hand goes on to hold, which the hand
+/// closes.  The page's script puts the
 /// picture and the buttons in the tile, and keeps them across the redrawing
 /// that replaces it.
 struct SeatTile {
     name: IsMe<PlayerName>,
     seat: Seat,
-    kind: Option<TileKind>,
+    kind: TileKind,
     /// Where the picture of the robot's persona is, shown in place of the
     /// icon.
     avatar: Option<String>,
