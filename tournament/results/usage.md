@@ -65,3 +65,4 @@ Players are subagents of a Sonnet 5.6 session, 8 at a time. Meters are the Claud
 | run | sessions | tool calls | output | written to cache | read from cache | meters before → after | notes |
 |---|---|---|---|---|---|---|---|
 | 20261223-sonnet-5.6-low | 32 | 540 | 178k | 1,577k | 37.6M | 67% / 93% → 90% / 96% | no restarts, timeouts or failed commands |
+| 20261223-sonnet-5.6-high | 38 (6 restarts) | 621 | 450k | 2,058k | 42.8M | two parts: 93% → 99% weekly before the weekly limit, then 0% / 0% → 58% / 8% (5-hour / weekly) after the reset | weekly limit stopped six players on boards 3 and 4; 1 failed command; two players (South, boards 2 and 7) wrote their own double-dummy solvers |
