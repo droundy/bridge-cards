@@ -47,3 +47,11 @@ Opus 5.6 players are subagents of an Opus 5.6 session, 8 at a time (2 boards). M
 | run | boards | advice | sessions | subagent tokens | tool calls | meters before → after | notes |
 |---|---|---|---|---|---|---|---|
 | 20261223-opus-5.6-high | 1–8 | none | 32 | 2,395k | 538 | 6% / 72% → 44% / 77% | no restarts or timeouts, 1 failed command (a wrong `--after`) |
+| 20261223-opus-5.6-xhigh | 1–8 | none | 35 | 2,751k (without the 3 stopped players) | 530 (the same) | 44% / 77% → 79% / 81% (boards 1–4), 2% / 84% → 31% / 88% (boards 5–8) | 15 timed-out waits; 3 restarts on board 3, after the login expired; the meters include a coding session on the same account |
+
+The meters cannot compare these two runs, because of that coding session, so this counts the tokens in the players' transcripts (each API message once, the stopped players included):
+
+| run | output | written to cache | read from cache |
+|---|---|---|---|
+| 20261223-opus-5.6-high | 273k | 1,568k | 36.3M |
+| 20261223-opus-5.6-xhigh | 640k | 2,291k | 42.2M |
