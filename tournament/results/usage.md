@@ -49,12 +49,14 @@ Opus 5.6 players are subagents of an Opus 5.6 session, 8 at a time (2 boards). M
 | 20261223-opus-5.6-high | 1–8 | none | 32 | 2,395k | 538 | 6% / 72% → 44% / 77% | no restarts or timeouts, 1 failed command (a wrong `--after`) |
 | 20261223-opus-5.6-xhigh | 1–8 | none | 35 | 2,751k (without the 3 stopped players) | 530 (the same) | 44% / 77% → 79% / 81% (boards 1–4), 2% / 84% → 31% / 88% (boards 5–8) | 15 timed-out waits; 3 restarts on board 3, after the login expired; the meters include a coding session on the same account |
 | 20261223-opus-5.6-medium | 1–8 | none | 32 | 2,299k | 497 | 31% / 88% → 64% / 92% | 3 failed commands (each a stale `--after`); two players wrote a helper script under the same name in the shared scratchpad, with no harm to either table |
+| 20261223-opus-5.6-low | 1–8 | none | 32 | 2,329k | 494 | 5% / 1% → 63% / 9% | after the reset of 24 December, by a fresh session; the meters include the Sonnet session that ran at the same time; 3 failed commands (each a wrong `--after`) |
 
 The meters cannot compare these runs, because of that coding session, so this counts the tokens in the players' transcripts (each API message once, the stopped players included):
 
 | run | output | written to cache | read from cache |
 |---|---|---|---|
 | 20261223-opus-5.6-medium | 214k | 1,472k | 32.6M |
+| 20261223-opus-5.6-low | 173k | 1,502k | 32.9M |
 | 20261223-opus-5.6-high | 273k | 1,568k | 36.3M |
 | 20261223-opus-5.6-xhigh | 640k | 2,291k | 42.2M |
 
