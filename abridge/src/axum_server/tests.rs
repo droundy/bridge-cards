@@ -712,6 +712,60 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     panic!("South is {:?}", game.read().await.names[Seat::South]);
 }
 
+/// A player chooses who each robot is, from every persona.  One already at
+/// another seat changes places with the one chosen over, the choice outlasts
+/// the robots being turned off and on, and Anyone gives the seat back to the
+/// cast.  Neither the robot tab nor anyone can choose for a player's seat.
+#[tokio::test]
+async fn a_player_chooses_who_the_robots_are() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let robot = connect(addr, "t/south/robot/ws?cast=7").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let cast = robot::Persona::cast(7);
+    let name = |persona: &robot::Persona| PlayerName::Robot(persona.name().to_string());
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
+    // South's page offers every persona, and Anyone, and the robots'
+    // pictures choose them.
+    send(&mut south, &Action::ToggleCountForMe).await;
+    let page = recv(&mut south).await.into_text().unwrap().to_string();
+    assert_eq!(robot::Persona::everyone().count() + 1, page.matches("<button data-persona=").count(), "{page}");
+    assert_eq!(3, page.matches("onclick=\"choose_persona(this, ").count(), "{page}");
+    // West is chosen to be North's persona, so the two change places.
+    let choose = |seat: Seat, persona: Option<&robot::Persona>| Action::ChoosePersona(seat, persona.map(|p| p.name().to_string()));
+    send(&mut south, &choose(Seat::West, Some(cast[Seat::North]))).await;
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::North]) && g.names[Seat::North] == name(cast[Seat::West])).await, "{:?}", game.read().await.names);
+    // Someone who was not at the table can be chosen too.
+    let outsider = robot::Persona::everyone().find(|&p| Seat::ALL.iter().all(|&seat| !std::ptr::eq(cast[seat], p))).unwrap();
+    send(&mut south, &choose(Seat::East, Some(outsider))).await;
+    assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider)).await, "{:?}", game.read().await.names);
+    // A player's seat is not the robots' to have, nor is a name anyone's
+    // that is no persona's.
+    send(&mut south, &choose(Seat::South, Some(outsider))).await;
+    send_text(&mut south, r#"{"ChoosePersona":["East","Nobody At All"]}"#).await;
+    recv(&mut south).await;
+    // The choices outlast the robots, and a new cast.
+    drop(robot);
+    assert!(eventually(&game, |g| !g.names[Seat::West].is_robot()).await);
+    // (A robot tab is sent nothing until a robot is to act, which South may be.)
+    let (mut robot, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/robot/ws?cast=8")).await.unwrap();
+    assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider) && g.names[Seat::West] == name(cast[Seat::North])).await, "{:?}", game.read().await.names);
+    assert!(matches!(game.read().await.names[Seat::South], PlayerName::Human(_)));
+    // The robot tab chooses nothing.
+    let asked = game.read().await.robot_asked;
+    send_text(&mut robot, &format!(r#"{{"asked":{asked},"action":{}}}"#, serde_json::to_string(&choose(Seat::East, None)).unwrap())).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(game.read().await.names[Seat::East], name(outsider));
+    // Anyone gives East back to the cast, which never seats anyone twice.
+    send(&mut south, &choose(Seat::East, None)).await;
+    assert!(eventually(&game, |g| g.names[Seat::East] != name(outsider)).await);
+    let g = game.read().await;
+    let mut names: Vec<_> = Seat::ALL.iter().map(|&seat| format!("{:?}", g.names[seat])).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(4, names.len(), "{names:?}");
+}
+
 #[tokio::test]
 async fn every_persona_has_a_picture() {
     let (addr, _app) = serve().await;
@@ -1014,9 +1068,10 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
         assert!(body.contains(&format!("src=\"/avatars/{}/", theme.slug)), "{body}");
     }
     // The one that is chosen is pressed, and the pictures wait until the
-    // settings are opened.
+    // settings are opened, as those of the personas to choose wait for their
+    // dialog.
     assert_eq!(1, body.matches("aria-pressed=\"true\"><img").count(), "{body}");
-    assert_eq!(AVATAR_THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
+    assert_eq!(AVATAR_THEMES.len() + robot::Persona::everyone().count(), body.matches("loading=\"lazy\"").count(), "{body}");
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;

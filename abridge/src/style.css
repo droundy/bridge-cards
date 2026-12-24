@@ -149,7 +149,8 @@ a.button {
     opacity: 1;
 }
 
-#name-dialog {
+#name-dialog,
+#persona-dialog {
     box-sizing: border-box;
     width: min(22rem, calc(100vw - 2rem));
     padding: 1.2rem;
@@ -160,7 +161,8 @@ a.button {
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
 }
 
-#name-dialog::backdrop {
+#name-dialog::backdrop,
+#persona-dialog::backdrop {
     background: rgba(0, 0, 0, 0.55);
 }
 
@@ -341,14 +343,16 @@ a.button {
     font-size: smaller;
 }
 
-#name-dialog .buttons {
+#name-dialog .buttons,
+#persona-dialog .buttons {
     display: flex;
     justify-content: flex-end;
     gap: 0.6rem;
     margin-top: 1.2rem;
 }
 
-#name-dialog button {
+#name-dialog button,
+#persona-dialog .buttons button {
     min-width: 4.5em;
     padding: 0.35em 1em;
 }
@@ -763,9 +767,59 @@ table {
     height: 60%;
 }
 
-/* A persona's picture fills the tile, as a photo does, under the name. */
+/* A persona's picture fills the tile, as a photo does, under the name, and
+   is clicked to choose another. */
 .seattile .avatar.persona {
     inset: 0;
+    cursor: pointer;
+}
+
+/* Who the robot at a seat is chosen from: every persona's picture, with
+   their name under it, and Anyone. */
+#persona-dialog {
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+}
+
+#persona-dialog h3 {
+    margin: 0 0 0.8rem;
+}
+
+#persona-dialog .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    gap: 0.5rem;
+}
+
+#persona-dialog .choices button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0.3rem;
+    font-size: small;
+    line-height: 1.2;
+}
+
+#persona-dialog .choices img,
+#persona-dialog .choices .dice {
+    width: 5rem;
+    height: 5rem;
+    border-radius: 0.4rem;
+}
+
+#persona-dialog .choices .dice {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 3rem;
+}
+
+#persona-dialog .choices button[aria-pressed="true"] {
+    color: white;
+    background: var(--chosen);
+    border-color: var(--chosen);
 }
 
 .seattile .avatar img {

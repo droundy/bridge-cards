@@ -393,6 +393,24 @@
         document.getElementById('name-dialog').showModal();
         input.select();
     }
+    // The robot at a seat is chosen, by clicking its picture, from every
+    // persona in a dialog that the table's redrawing does not touch, filled
+    // from the choices that the server drew in the page, in the look that the
+    // player chose.  "Anyone" leaves it to the robots' cast.
+    function choose_persona(tile, seat) {
+        var dialog = document.getElementById('persona-dialog');
+        var list = dialog.querySelector('.choices');
+        list.replaceChildren(document.getElementById('persona-choices').content.cloneNode(true));
+        for (var button of list.querySelectorAll('button')) {
+            button.setAttribute('aria-pressed', button.dataset.persona === tile.dataset.persona);
+            button.onclick = function () {
+                send_message(JSON.stringify({ "ChoosePersona": [seat, this.dataset.persona || null] }));
+                dialog.close();
+            };
+        }
+        document.getElementById('persona-title').textContent = 'Who plays ' + seat + '?';
+        dialog.showModal();
+    }
     function save_name(event) {
         event.preventDefault();
         // The browser has already refused a blank name.
@@ -419,6 +437,11 @@
                 <button type="submit">Save</button>
             </div>
         </form>
+    </dialog>
+    <dialog id="persona-dialog" aria-labelledby="persona-title">
+        <h3 id="persona-title"></h3>
+        <div class="choices"></div>
+        <div class="buttons"><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
     </dialog>
     <section id="video" hidden></section>
     <div id="video-bar"></div>

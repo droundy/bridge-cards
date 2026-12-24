@@ -213,13 +213,14 @@ fn read_action(myseat: Option<Seat>, text: &str) -> serde_json::Result<(Option<u
 
 /// Names for their personas the seats the robot plays: every seat nobody is
 /// connected to, while a robot tab is, including one whose page was loaded
-/// but never connected.  The robot tab's cast says who sits in each, so that
-/// a seat keeps its persona while the robots play, and the robots play as
-/// the names say (`robot::choose_play`).  Returns whether any name changed.
+/// but never connected.  The robot tab's cast says who sits in each, but for
+/// the personas the players chose, so that a seat keeps its persona while the
+/// robots play, and the robots play as the names say (`robot::choose_play`).
+/// Returns whether any name changed.
 fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     let mut changed = false;
     if let Some(cast) = g.ai.as_ref().and_then(|ai| ai.cast) {
-        let personas = robot::Persona::cast(cast);
+        let personas = robot::Persona::cast_choosing(cast, g.chosen_personas);
         for seat in Seat::ALL {
             let name = PlayerName::Robot(personas[seat].name().to_string());
             if g.connections[seat].is_none() && g.names[seat] != name {
@@ -229,6 +230,29 @@ fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
         }
     }
     changed
+}
+
+/// Makes the robot at `seat` the persona called `name`, or whoever the cast
+/// has there if it is none, from now on.  A robot that is that persona
+/// already, at another seat, takes the one at `seat` in its place, so that
+/// the two change seats.
+fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: Option<&str>) {
+    let Ok(chosen) = name.map(robot::Persona::named).transpose() else {
+        return;
+    };
+    let persona_at = |g: &GameState<WsSender>, seat: Seat| match &g.names[seat] {
+        PlayerName::Robot(name) => robot::Persona::named(name).ok(),
+        _ => None,
+    };
+    if let Some(chosen) = chosen {
+        let leaving = persona_at(g, seat);
+        for other in Seat::ALL.into_iter().filter(|&other| other != seat) {
+            if persona_at(g, other).is_some_and(|there| std::ptr::eq(there, chosen)) {
+                g.chosen_personas[other] = leaving;
+            }
+        }
+    }
+    g.chosen_personas[seat] = chosen;
 }
 
 async fn ws_connected(
@@ -386,6 +410,11 @@ async fn ws_connected(
                         if g.bids.is_empty() {
                             g.set_system(system);
                             println!("sending table update: {:?}", table_updates.send(()).is_ok());
+                        }
+                    }
+                    Action::ChoosePersona(seat, name) => {
+                        if myseat.is_some() && g.names[seat].is_robot() {
+                            choose_persona(&mut g, seat, name.as_deref());
                         }
                     }
                     Action::Redeal => {
@@ -567,19 +596,22 @@ impl<'a> Player<'a> {
             name: self.get_name(seat),
             seat,
             kind,
-            avatar: self.avatar(seat),
+            persona: self.persona(seat).map(|persona| (persona.name(), self.avatar(persona))),
         }
     }
 
-    /// Where the picture of the persona at `seat` is, in the theme that the
-    /// player chose, if a robot is there and is one, which it is when it has
-    /// a persona's name.
-    fn avatar(&self, seat: Seat) -> Option<String> {
+    /// The persona that the robot at `seat` is, if a robot is there and is
+    /// one, which it is when it has a persona's name.
+    fn persona(&self, seat: Seat) -> Option<&'static robot::Persona> {
         let PlayerName::Robot(name) = &self.game.names[seat] else {
             return None;
         };
-        let persona = robot::Persona::named(name).ok()?;
-        Some(format!("/avatars/{}/{}.webp", self.preferences.theme().slug, persona.file_name()))
+        robot::Persona::named(name).ok()
+    }
+
+    /// Where the picture of `persona` is, in the theme that the player chose.
+    fn avatar(&self, persona: &robot::Persona) -> String {
+        format!("/avatars/{}/{}.webp", self.preferences.theme().slug, persona.file_name())
     }
 
     /// The persona whose picture stands for each theme in the settings, the
@@ -649,9 +681,9 @@ struct SeatTile {
     name: IsMe<PlayerName>,
     seat: Seat,
     kind: TileKind,
-    /// Where the picture of the robot's persona is, shown in place of the
-    /// icon.
-    avatar: Option<String>,
+    /// The name of the robot's persona and where its picture is, shown in
+    /// place of the icon, which the player clicks to choose another.
+    persona: Option<(&'static str, String)>,
 }
 #[with_template("[%" "%]" "seat-tile.html")]
 impl DisplayAs<HTML> for SeatTile {}

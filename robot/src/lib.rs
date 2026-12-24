@@ -34,6 +34,9 @@ pub enum Action {
     ToggleCountForMe,
     /// Choose the bidding system, before the first bid.
     SetSystem(BiddingSystem),
+    /// Choose which persona the robot at a seat is, by name, or, with none,
+    /// let it be whoever the robots' cast has there.
+    ChoosePersona(Seat, Option<String>),
 }
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}
@@ -339,6 +342,11 @@ pub struct GameState<C> {
     /// ends in a contract that nobody bid; `None` when they all do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_calls: Option<usize>,
+    /// The persona that the players chose for the robot at each seat, if they
+    /// chose one, which it is whenever a robot sits there, until they choose
+    /// again.  The robots play as the seats' names say, so they are not told.
+    #[serde(skip)]
+    pub chosen_personas: Seated<Option<&'static Persona>>,
 }
 
 /// The number of the first board.
@@ -400,6 +408,7 @@ impl<C> GameState<C> {
             system: BiddingSystem::default(),
             hands_called_by: None,
             known_calls: None,
+            chosen_personas: Seated::default(),
         }
     }
 
@@ -460,6 +469,7 @@ impl<C> GameState<C> {
             system: self.system,
             hands_called_by: self.hands_called_by,
             known_calls: self.known_calls,
+            chosen_personas: self.chosen_personas,
         }
     }
 
@@ -611,6 +621,7 @@ impl<C> GameState<C> {
         let connections = std::mem::take(&mut self.connections);
         let count_for_me = self.count_for_me;
         let system = self.system;
+        let chosen_personas = self.chosen_personas;
         // The questions keep counting, so that an answer about the old deal
         // is not taken for one about the new.
         let robot_asked = self.robot_asked;
@@ -623,6 +634,7 @@ impl<C> GameState<C> {
             count_for_me,
             system,
             robot_asked,
+            chosen_personas,
             ..GameState::new()
         }
     }
