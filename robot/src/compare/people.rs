@@ -131,25 +131,18 @@ impl Comparison {
         let others: Vec<i32> = self.rows[1..].iter().map(|row| self.my_score(row)).collect();
         Standing::of(mine, &others)
     }
+
+    /// Whether every table of people has played the hand.
+    pub(super) fn all_played(&self) -> bool {
+        self.rows.len() == 1 + TABLES
+    }
 }
 
-#[wasm_bindgen]
-impl Comparison {
-    /// The player's matchpoints against the tables of people so far (see
-    /// [`Standing`]), which the page adds up over the hands of a table.
-    pub fn matchpoints(&self) -> Option<u32> {
-        self.standing().map(|standing| standing.matchpoints() as u32)
-    }
-
-    /// The most matchpoints there could be against those tables.
-    pub fn top(&self) -> Option<u32> {
-        self.standing().map(|standing| standing.top() as u32)
-    }
-
-    /// The IMPs that the player's table wins against those tables' average
-    /// score, less than zero if it loses them.
-    pub fn imps(&self) -> Option<i32> {
-        self.standing().map(|standing| standing.imps)
+/// `n` IMPs in words.
+pub(super) fn imps_in_words(n: i32) -> String {
+    match n {
+        1 => "1 IMP".to_string(),
+        n => format!("{n} IMPs"),
     }
 }
 
@@ -181,12 +174,20 @@ impl Standing {
         })
     }
 
-    fn matchpoints(&self) -> usize {
+    /// Two for each table beaten and one for each tie.
+    pub(super) fn matchpoints(&self) -> usize {
         2 * self.beaten + self.tied
     }
 
-    fn top(&self) -> usize {
+    /// The most matchpoints there could be: two for each table.
+    pub(super) fn top(&self) -> usize {
         2 * self.tables
+    }
+
+    /// The IMPs won against the other tables' average score, less than zero
+    /// if they are lost.
+    pub(super) fn imps(&self) -> i32 {
+        self.imps
     }
 
     /// The standing in words.
@@ -201,10 +202,9 @@ impl Standing {
             n => format!("{n} other tables"),
         };
         let percent = (100.0 * self.matchpoints() as f64 / self.top() as f64).round();
-        let unit = |n: i32| if n == 1 { "1 IMP".to_string() } else { format!("{n} IMPs") };
         let against = match imps.signum() {
-            1 => format!("win {} against their average", unit(imps)),
-            -1 => format!("lose {} against their average", unit(-imps)),
+            1 => format!("win {} against their average", imps_in_words(imps)),
+            -1 => format!("lose {} against their average", imps_in_words(-imps)),
             _ => "are level with their average in IMPs".to_string(),
         };
         format!("You beat {beaten}{tied} of {tables}, for {percent}% of the matchpoints, and {against}.")

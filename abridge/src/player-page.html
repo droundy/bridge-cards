@@ -102,37 +102,14 @@
         score_finished();
     }
     // Each hand finished here is scored against the other tables as soon as
-    // it is done, so that the running score over the hands of the table can
-    // be shown with the other tables' results: each hand's matchpoints, the
-    // most it could have had, and its IMPs against the other tables'
-    // average.  It is shown only there, when the player asks, since a table
-    // of friends may not want a score on show.  The scores are kept for the
-    // tab, with the last hand scored, so that none is counted twice.
-    const scored_key = 'scored ' + location.pathname;
-    var scored = JSON.parse(sessionStorage.getItem(scored_key)) || { last: null, hands: [] };
+    // it is done, for the running score over the hands of the table, which
+    // the worker's answers show with the other tables' results, and only
+    // there, when the player asks, since a table of friends may not want a
+    // score on show.  It is a blob that only the robot reads, kept for the
+    // tab; the robot counts no hand twice.
+    const running_key = 'running ' + location.pathname;
     function score_finished() {
-        if (!finished || scored.last === finished.game) { return; }
-        compare_worker().postMessage({ game: finished.game, seat: finished.seat });
-    }
-    function note_score(game, score) {
-        if (!score || score.top === undefined || scored.last === game) { return; }
-        scored.last = game;
-        scored.hands.push(score);
-        sessionStorage.setItem(scored_key, JSON.stringify(scored));
-    }
-    // The running score in words, if more than one hand has been scored.
-    function running_score() {
-        const hands = scored.hands.length;
-        if (hands < 2) { return ''; }
-        const total = function (name) {
-            return scored.hands.reduce(function (sum, hand) { return sum + hand[name]; }, 0);
-        };
-        const percent = Math.round(100 * total('matchpoints') / total('top'));
-        const imps = total('imps');
-        const unit = Math.abs(imps) === 1 ? '1 IMP' : Math.abs(imps) + ' IMPs';
-        const against = imps > 0 ? 'won ' + unit : imps < 0 ? 'lost ' + unit : 'are level in IMPs';
-        return '<p>Over ' + hands + ' hands here, against the other tables, you have ' +
-            percent + '% of the matchpoints, and ' + against + '.</p>';
+        if (finished) { show_robots(); }
     }
     function show_comparison(html) {
         document.getElementById('compare').innerHTML = html;
@@ -153,13 +130,15 @@
             robots = new Worker('/compare-worker.js', { type: 'module' });
             robots.onerror = robots_failed;
             robots.onmessage = function (event) {
-                note_score(event.data.game, event.data.score);
+                if (event.data.running !== undefined) {
+                    sessionStorage.setItem(running_key, event.data.running);
+                    return;
+                }
                 // An answer about an older hand is of no interest now.
                 if (!comparing || event.data.game !== finished.game) { return; }
                 if (event.data.error) { return robots_failed(event.data.error); }
                 show_comparison('<p><strong>Last hand, at other tables</strong> ' +
-                    '<button onclick="offer_robots()">Close</button></p>' + running_score() +
-                    event.data.html);
+                    '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
             };
         }
         return robots;
@@ -170,7 +149,8 @@
         show_robots();
     }
     function show_robots(row, step) {
-        compare_worker().postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
+        compare_worker().postMessage({ game: finished.game, seat: finished.seat, row: row, step: step,
+            running: sessionStorage.getItem(running_key) });
     }
     // Whether it was the player's turn in the table as last drawn.
     var was_my_turn = false;
