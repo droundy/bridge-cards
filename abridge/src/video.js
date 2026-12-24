@@ -737,16 +737,19 @@ var video = (function () {
         controls.append(join_button);
     }
 
-    // What `video` shows now, zoomed by `z`, as a small square JPEG that the
-    // others accept as a picture of me, or null if it shows nothing yet.
-    function capture(video, z) {
-        if (!video || !video.videoWidth) { return null; }
+    // What `source`, a video or a picture, shows now, zoomed by `z` into its
+    // middle, as a small square JPEG that the others accept as a picture of
+    // me, or null if it shows nothing yet.
+    function capture(source, z) {
+        const width = source && (source.videoWidth || source.naturalWidth);
+        const height = source && (source.videoHeight || source.naturalHeight);
+        if (!width || !height) { return null; }
         const SIZE = 128;
-        const side = Math.min(video.videoWidth, video.videoHeight) / z;
+        const side = Math.min(width, height) / z;
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = SIZE;
-        canvas.getContext('2d').drawImage(video,
-            (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side,
+        canvas.getContext('2d').drawImage(source,
+            (width - side) / 2, (height - side) / 2, side, side,
             0, 0, SIZE, SIZE);
         return valid_photo(canvas.toDataURL('image/jpeg', 0.8));
     }
@@ -809,7 +812,7 @@ var video = (function () {
     }
 
     // Shows in the settings the picture of me that is kept, if there is one,
-    // and buttons to take a new one or to drop it.
+    // and buttons to take a new one, to upload one or to drop it.
     function show_photo_settings() {
         const box = photo_box;
         stop_preview();
@@ -827,6 +830,7 @@ var video = (function () {
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
             box.append(button(photo ? 'Take a new one' : 'Take one', preview_photo));
         }
+        box.append(button('Upload one', upload_photo));
         if (photo) {
             box.append(button('Remove', () => set_photo(null)));
         }
@@ -858,20 +862,56 @@ var video = (function () {
         video.playsInline = true;
         video.autoplay = true;
         video.srcObject = opened;
+        zoom_to_keep(video);
+    }
+
+    // Asks for a picture from this device, and shows it in the settings to
+    // zoom in on and keep, as one from the camera is.
+    function upload_photo() {
+        stop_preview();
+        const asked = preview_asked;
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.onchange = () => {
+            const file = input.files && input.files[0];
+            if (!file || asked !== preview_asked) { return; }
+            const url = URL.createObjectURL(file);
+            const picture = document.createElement('img');
+            picture.alt = 'The picture';
+            picture.onload = () => {
+                URL.revokeObjectURL(url);
+                if (asked === preview_asked) { zoom_to_keep(picture); }
+            };
+            picture.onerror = () => {
+                URL.revokeObjectURL(url);
+                if (asked !== preview_asked) { return; }
+                show_photo_settings();
+                photo_box.append(document.createTextNode(' That is not a picture that can be shown.'));
+            };
+            picture.src = url;
+        };
+        input.click();
+    }
+
+    // Shows `source`, the camera's video or an uploaded picture, in the
+    // settings with a slider to zoom in on its middle, and buttons to keep
+    // what it shows as the picture of me or not.
+    function zoom_to_keep(source) {
         let z = zoom;
-        video.style.transform = 'scale(' + z + ')';
+        source.style.transform = 'scale(' + z + ')';
         const frame = document.createElement('div');
         frame.className = 'my-photo';
-        frame.append(video);
+        frame.append(source);
         const slider = zoom_slider();
         slider.value = z;
         slider.oninput = slider.onchange = () => {
             z = clamp_zoom(slider.value);
-            video.style.transform = 'scale(' + z + ')';
+            source.style.transform = 'scale(' + z + ')';
         };
-        box.replaceChildren(frame, slider,
+        photo_box.replaceChildren(frame, slider,
             button('Keep', () => {
-                const p = capture(video, z);
+                const p = capture(source, z);
                 if (p) { set_photo(p); }
                 show_photo_settings();
             }),

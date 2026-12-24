@@ -312,10 +312,11 @@
     }
     function open_settings() { toggle_settings(true); }
     // A click elsewhere, or Escape, closes them, but not one in the dialog
-    // for my name that they open.
+    // for my name that they open, nor one on what the click itself took out
+    // of the page, as the photo settings' buttons are.
     document.addEventListener('click', function (event) {
         var settings = document.getElementById('settings');
-        if (settings && settings.open && !settings.contains(event.target) &&
+        if (settings && settings.open && event.target.isConnected && !settings.contains(event.target) &&
             !event.target.closest('#settings-button, dialog, .systems .change')) {
             toggle_settings(false);
         }
