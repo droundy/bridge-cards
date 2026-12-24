@@ -135,3 +135,12 @@ The question is whether any available model can outplay the robots, so high effo
 - **Priority order (Claude):** Opus 5.6 at high effort, then at `xhigh`, then at `max`, each on boards 1 to 8. After that, the runs that look as if they could beat the robots go on over more of the 64 boards, the best first. Lower efforts and the cheaper models follow if the allowance is left.
 - **Pacing:** one run at a time, a few tables at a time, and read the usage meter between them. On 23 December the weekly Claude allowance stood at 71% (reset 28 December), so 64 boards at high effort do not fit before the reset.
 - Eight deals give errors of 2 to 3 IMPs a deal, so the first batch only shows whether a model is far from the robots. It takes 64 boards to see a gap of 1.5 to 2 IMPs.
+
+## Next rounds (decided 23 December, after boards 1 to 8)
+
+Boards 1 to 8, Opus 5.6, IMPs a deal against the robots: `medium` +2.6, `high` +6.6, `xhigh` +5.75 (standard errors about 1.9), so the three cannot be told apart yet. David's choice: **more boards at these three levels** (`max` is left out for now).
+
+- Go in rounds of 8 boards, each round at all three efforts (boards 9 to 16 at `medium`, `high` and `xhigh`, then 17 to 24, and so on), so that whenever it stops the three have played the same boards.
+- Start after the weekly reset (28 December 05:00 UTC). A round has cost roughly 15 points of the weekly allowance by the meter, which also counted other work, so 64 boards take more than one week.
+- The three run directories (`~/bridge-tournaments/20261223-opus-5.6-{medium,high,xhigh}`) are already set up over all 64 boards: play the prompts from `b009` on. Use the same binaries (`target/claude-tournament-main/release/`, built at `e1d3a2e`), even if `main` has moved on, such as by PR 114: a new build would change the robots and the boards could not be compared.
+- Give subagents no `model` parameter and run the orchestrator as `claude-opus-5-6`, checking one subagent's model first. A fresh orchestrator session is cheaper than one that carries the first round's history.
