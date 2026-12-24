@@ -101,13 +101,13 @@
         offer_robots();
         score_finished();
     }
-    // Each hand finished here is scored against the other tables as soon as
-    // it is done, for the running score over the hands of the table, which
-    // the worker's answers show with the other tables' results, and only
-    // there, when the player asks, since a table of friends may not want a
-    // score on show.  It is a blob that only the robot reads, kept for the
-    // tab; the robot counts no hand twice.
+    // The running score over the hands of the table, a blob that only the
+    // robot reads, kept for the tab.  The other tables' results show it, and
+    // nothing else does, since a table of friends may not want a score on
+    // show.
     const running_key = 'running ' + location.pathname;
+    // Scores the finished hand against the other tables as soon as it is
+    // done, for the running score; the robot counts no hand twice.
     function score_finished() {
         if (finished) { show_robots(); }
     }
@@ -128,6 +128,7 @@
     function compare_worker() {
         if (!robots) {
             robots = new Worker('/compare-worker.js', { type: 'module' });
+            robots.postMessage({ running: sessionStorage.getItem(running_key) || '' });
             robots.onerror = robots_failed;
             robots.onmessage = function (event) {
                 if (event.data.running !== undefined) {
@@ -149,8 +150,7 @@
         show_robots();
     }
     function show_robots(row, step) {
-        compare_worker().postMessage({ game: finished.game, seat: finished.seat, row: row, step: step,
-            running: sessionStorage.getItem(running_key) });
+        compare_worker().postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
     // Whether it was the player's turn in the table as last drawn.
     var was_my_turn = false;

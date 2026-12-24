@@ -64,13 +64,19 @@ fn vote(players: &Seated<&'static Persona>) -> BiddingSystem {
     BiddingSystem::ALL[best.expect("some system")]
 }
 
-/// Chance for the deal of `game`, from a seed of the deal and `of`, so that
-/// everyone who asks is shown the same.
-fn luck(game: &GameState<()>, of: usize) -> StdRng {
+/// A hasher that has hashed the deal of `game`, which tells deals apart.
+pub(super) fn deal_hasher(game: &GameState<()>) -> std::hash::DefaultHasher {
     let mut hasher = std::hash::DefaultHasher::new();
     for seat in Seat::ALL {
         game.original_hands[seat].hash(&mut hasher);
     }
+    hasher
+}
+
+/// Chance for the deal of `game`, from a seed of the deal and `of`, so that
+/// everyone who asks is shown the same.
+fn luck(game: &GameState<()>, of: usize) -> StdRng {
+    let mut hasher = deal_hasher(game);
     (of as u64).hash(&mut hasher);
     StdRng::seed_from_u64(hasher.finish())
 }
@@ -138,12 +144,20 @@ impl Comparison {
     }
 }
 
-/// `n` IMPs in words.
-pub(super) fn imps_in_words(n: i32) -> String {
-    match n {
-        1 => "1 IMP".to_string(),
-        n => format!("{n} IMPs"),
+/// The IMPs won against the other tables' average, `imps`, or lost if it is
+/// less than zero, in words: "win 6 IMPs", "lose 1 IMP" or "break even".
+pub(super) fn win_or_lose(imps: i32) -> String {
+    let count = |n: i32| if n == 1 { "1 IMP".to_string() } else { format!("{n} IMPs") };
+    match imps.signum() {
+        1 => format!("win {}", count(imps)),
+        -1 => format!("lose {}", count(-imps)),
+        _ => "break even".to_string(),
     }
+}
+
+/// `matchpoints` out of `top`, as a whole percentage.
+pub(super) fn percent(matchpoints: usize, top: usize) -> f64 {
+    (100.0 * matchpoints as f64 / top as f64).round()
 }
 
 /// How a table did against others, as a club scores it: the tables it beat
@@ -155,7 +169,9 @@ pub(super) struct Standing {
     beaten: usize,
     tied: usize,
     tables: usize,
-    imps: i32,
+    /// The IMPs won against the others' average, less than zero if they are
+    /// lost.
+    pub(super) imps: i32,
 }
 
 impl Standing {
@@ -184,12 +200,6 @@ impl Standing {
         2 * self.tables
     }
 
-    /// The IMPs won against the other tables' average score, less than zero
-    /// if they are lost.
-    pub(super) fn imps(&self) -> i32 {
-        self.imps
-    }
-
     /// The standing in words.
     pub(super) fn text(&self) -> String {
         let Standing { beaten, tied, tables, imps } = *self;
@@ -201,12 +211,8 @@ impl Standing {
             1 => "1 other table".to_string(),
             n => format!("{n} other tables"),
         };
-        let percent = (100.0 * self.matchpoints() as f64 / self.top() as f64).round();
-        let against = match imps.signum() {
-            1 => format!("win {} against their average", imps_in_words(imps)),
-            -1 => format!("lose {} against their average", imps_in_words(-imps)),
-            _ => "are level with their average in IMPs".to_string(),
-        };
-        format!("You beat {beaten}{tied} of {tables}, for {percent}% of the matchpoints, and {against}.")
+        let percent = percent(self.matchpoints(), self.top());
+        let imps = win_or_lose(imps);
+        format!("You beat {beaten}{tied} of {tables}, for {percent}% of the matchpoints, and {imps} against their average.")
     }
 }

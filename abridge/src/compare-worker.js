@@ -1,17 +1,17 @@
 // Works out what other tables of robots do with a finished hand, away from
 // the page, which stays free to play the next one meanwhile.
 //
-// It is sent {game, seat, row, step, running}, and answers {game, html}, or
-// {game, error}.  It answers with the player's own table first, and then again
-// with the others once they are all done, so that the list, which is in order
-// of score, does not move under the player's pointer meanwhile.
+// It is sent {running} first, and then {game, seat, row, step}, and answers
+// {game, html}, or {game, error}.  It answers with the player's own table
+// first, and then again with the others once they are all done, so that the
+// list, which is in order of score, does not move under the player's pointer
+// meanwhile.
 //
 // `running` is the running score over the hands of the table, a blob that
-// only the robot's wasm reads, which the page keeps for the tab.  Once a
-// hand's tables are all done the worker answers {game, running} with that hand
-// added, even if another hand is being asked about by then.  The worker keeps
-// the newest blob itself, from the first that the page sends it, so that two
-// hands scored close together both count.
+// only the robot's wasm reads, which the page keeps for the tab.  The worker
+// keeps the newest, so that two hands scored close together both count, and
+// once a hand's tables are all done it sends {game, running} with that hand
+// added, even if another hand is being asked about by then.
 import init, { Comparison } from '/robot.js';
 
 const ready = init();
@@ -20,7 +20,7 @@ let compared = null;
 // The row and step that were last asked for.
 let shown = {};
 // The running score's blob.
-let running = null;
+let running = '';
 
 function show() {
     postMessage({ game: compared, html: comparison.html(shown.row, shown.step, running) });
@@ -40,11 +40,7 @@ async function add_tables(mine, game) {
         do { await breathe(); } while (mine.another_table());
         running = mine.scored(running);
         postMessage({ game, running });
-        if (mine === comparison) {
-            show();
-        } else {
-            mine.free();
-        }
+        if (mine === comparison) { show(); }
     } catch (error) {
         postMessage({ game, error: String(error) });
     }
@@ -52,7 +48,10 @@ async function add_tables(mine, game) {
 
 onmessage = async function (event) {
     const { game, seat, row, step } = event.data;
-    if (running === null) { running = event.data.running || ''; }
+    if (game === undefined) {
+        running = event.data.running;
+        return;
+    }
     try {
         await ready;
         // Each click asks about the same hand, which is compared only once.

@@ -129,7 +129,7 @@ impl Comparison {
     /// after that many of its cards have been played.  Clicking in it calls
     /// the page's `show_robots` with a row and a step.  Once the tables have
     /// all played, it says the running score of `running`, the blob that
-    /// [`Comparison::scored`] gives, with this hand in it.
+    /// [`Comparison::scored`] gave with this hand in it.
     pub fn html(&self, selected: Option<usize>, step: Option<usize>, running: &str) -> String {
         let selected = selected.unwrap_or(0).min(self.rows.len() - 1);
         let cards = self.rows[selected].plays().len();
@@ -137,7 +137,7 @@ impl Comparison {
             comparison: self,
             selected,
             step: step.map(|step| step.min(cards)),
-            running: self.all_played().then(|| self.running(running).text()).flatten(),
+            running: self.all_played().then(|| running::Running::of(running).text()).flatten(),
         };
         format_as!(HTML, "" panel).into_string()
     }

@@ -157,10 +157,10 @@ fn the_running_score_adds_up_the_hands_once_each() {
     assert_eq!(running.text(), None, "one hand's standing says it all");
     running.add(2, &people::Standing::of(420, &[170; 6]).unwrap());
     running.add(2, &people::Standing::of(420, &[170; 6]).unwrap());
-    assert_eq!(Running::of(&running.blob()), running);
+    assert_eq!(Running::of(&serde_json::to_string(&running).unwrap()), running);
     assert_eq!(
         running.text().as_deref(),
-        Some("Over 2 hands here, against the other tables, you have 79% of the matchpoints, and won 5 IMPs.")
+        Some("Over 2 hands here, you score 79% of the matchpoints against the other tables, and win 5 IMPs against their averages.")
     );
 }
 
@@ -218,7 +218,7 @@ fn the_standing_counts_matchpoints_and_imps_against_the_average() {
     // A tie is one matchpoint of two, and level with the average.
     assert_eq!(
         standing(420, &[420]).as_deref(),
-        Some("You beat 0 and tied 1 of 1 other table, for 50% of the matchpoints, and are level with their average in IMPs.")
+        Some("You beat 0 and tied 1 of 1 other table, for 50% of the matchpoints, and break even against their average.")
     );
     // 3 beaten and 1 tied of 6 is 7 of 12 matchpoints.  The average is
     // 180, so 140 is 40 below it, which is 1 IMP.
