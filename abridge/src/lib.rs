@@ -526,8 +526,13 @@ impl<'a> Player<'a> {
         let kind = if seat == self.seat {
             Some(TileKind::Mine)
         } else if !video::in_call(self.game, self.seat) {
-            // Not in the call, there are no pictures but the players' kept ones.
-            video::has_photo(self.game, seat).then_some(TileKind::Absent)
+            // Not in the call, there are no pictures but the players' kept
+            // ones and the personas'.
+            if video::has_photo(self.game, seat) {
+                Some(TileKind::Absent)
+            } else {
+                self.avatar(seat).map(|_| TileKind::Robot)
+            }
         } else if video::in_call(self.game, seat) {
             Some(TileKind::Peer)
         } else if self.game.names[seat].is_robot() {
@@ -539,7 +544,18 @@ impl<'a> Player<'a> {
             name: self.get_name(seat),
             seat,
             kind,
+            avatar: self.avatar(seat),
         }
+    }
+
+    /// Where the picture of the persona at `seat` is, if a robot is there
+    /// and is one, which it is when it has a persona's name.
+    fn avatar(&self, seat: Seat) -> Option<String> {
+        let PlayerName::Robot(name) = &self.game.names[seat] else {
+            return None;
+        };
+        let persona = robot::Persona::named(name).ok()?;
+        Some(format!("/avatars/{}.webp", persona.file_name()))
     }
 
     fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {
@@ -595,6 +611,9 @@ struct SeatTile {
     name: IsMe<PlayerName>,
     seat: Seat,
     kind: Option<TileKind>,
+    /// Where the picture of the robot's persona is, shown in place of the
+    /// icon.
+    avatar: Option<String>,
 }
 #[with_template("[%" "%]" "seat-tile.html")]
 impl DisplayAs<HTML> for SeatTile {}

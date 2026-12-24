@@ -194,6 +194,7 @@ fn router(app: AppState) -> Router {
         .route("/compare-worker.js", get(compare_worker_js))
         .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
+        .route("/avatars/{file}", get(avatar))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
@@ -292,6 +293,34 @@ async fn video_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
     let file = include_bytes!("video.js");
     built_in(&request, "text/javascript", file, &TAG)
+}
+
+/// The picture of each persona, by its file name (`robot::Persona::file_name`),
+/// as the seat of a robot shows it.
+pub(crate) static AVATARS: [(&str, &[u8]); 13] = [
+    ("breezy_bea", include_bytes!("avatars/breezy_bea.webp")),
+    ("careful_clara", include_bytes!("avatars/careful_clara.webp")),
+    ("daring_dana", include_bytes!("avatars/daring_dana.webp")),
+    ("frugal_fred", include_bytes!("avatars/frugal_fred.webp")),
+    ("hopeful_hank", include_bytes!("avatars/hopeful_hank.webp")),
+    ("notrump_nate", include_bytes!("avatars/notrump_nate.webp")),
+    ("perfect_percy", include_bytes!("avatars/perfect_percy.webp")),
+    ("reckless_rex", include_bytes!("avatars/reckless_rex.webp")),
+    ("steady_stella", include_bytes!("avatars/steady_stella.webp")),
+    ("suit_shy_sid", include_bytes!("avatars/suit_shy_sid.webp")),
+    ("timid_tim", include_bytes!("avatars/timid_tim.webp")),
+    ("trumpeting_trudy", include_bytes!("avatars/trumpeting_trudy.webp")),
+    ("wary_wanda", include_bytes!("avatars/wary_wanda.webp")),
+];
+
+/// The picture of a persona, `file` being its file name and ".webp".
+async fn avatar(Path(file): Path<String>, request: HeaderMap) -> Response {
+    static TAGS: [OnceLock<String>; AVATARS.len()] = [const { OnceLock::new() }; AVATARS.len()];
+    let name = file.strip_suffix(".webp");
+    match AVATARS.iter().position(|&(avatar, _)| Some(avatar) == name) {
+        Some(i) => built_in(&request, "image/webp", AVATARS[i].1, &TAGS[i]),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn robot_worker_js(request: HeaderMap) -> Response {

@@ -623,6 +623,13 @@ table {
     height: 60%;
 }
 
+/* A persona's picture, which is round and fills the tile above the name. */
+.seattile .avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
 .seattile video:not([hidden]) ~ .avatar {
     display: none;
 }

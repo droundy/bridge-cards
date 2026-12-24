@@ -62,7 +62,7 @@ impl Persona {
 
     /// Everyone who can sit at the player's own table: the personas of the
     /// other tables, and Percy.
-    fn everyone() -> impl Iterator<Item = &'static Persona> {
+    pub fn everyone() -> impl Iterator<Item = &'static Persona> {
         PERSONAS.iter().chain([&PERCY])
     }
 
@@ -80,6 +80,12 @@ impl Persona {
     /// The whole name, such as "Daring Dana".
     pub fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// The name as a file's is written, such as "daring_dana" or
+    /// "suit_shy_sid", as for a picture of them.
+    pub fn file_name(&self) -> String {
+        self.name.to_lowercase().replace([' ', '-'], "_")
     }
 
     /// The name without the word that says how they bid, such as "Dana".
