@@ -82,8 +82,9 @@ pub struct BridgeAi {
     /// How it counts its hands: as the system does for the robot, and
     /// otherwise for a persona.
     aggression: Aggression,
-    /// A persona's tables, with its aggression, by vulnerability, each made
-    /// when it is first needed, so that each keeps what it has worked out.
+    /// Its tables by vulnerability, the system's own or, for a persona, with
+    /// its aggression, each made when it is first needed, so that each keeps
+    /// what it has worked out.
     tables: [Option<Arc<Convention>>; 4],
     /// At temperature 0 the play model's own player.
     player: fitted_play::LoosePlay,
@@ -111,12 +112,9 @@ impl BridgeAi {
     }
     /// The table that it bids by when `vulnerable`.
     fn table(&mut self, vulnerable: Vulnerable) -> Arc<Convention> {
-        let table = self.system.table_at(vulnerable);
-        if self.aggression == Aggression::default() {
-            return table.clone();
-        }
-        let aggression = self.aggression;
-        self.tables[vulnerable.index()].get_or_insert_with(|| Arc::new(table.with_aggression(aggression))).clone()
+        let (system, aggression) = (self.system.table_at(vulnerable), self.aggression);
+        let table = || if aggression == Aggression::default() { system.clone() } else { Arc::new(system.with_aggression(aggression)) };
+        self.tables[vulnerable.index()].get_or_insert_with(table).clone()
     }
     /// Decide which play to make.
     pub fn play<C>(&mut self, game: &GameState<C>) -> Action {

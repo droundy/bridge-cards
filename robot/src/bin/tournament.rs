@@ -214,8 +214,11 @@ impl Options {
                 "--persona" => options.persona = Some(value()),
                 "--replays" => options.replays = Some(number(value()).max(1)),
                 "--temperature" => {
+                    // As `text-game new` checks it, so that setup does not fail
+                    // half way.
                     let text = value();
-                    options.temperature = Some(text.parse().unwrap_or_else(|_| die(format!("{arg} is a number, not {text}"))));
+                    let temperature = text.parse().ok().filter(|t: &f64| t.is_finite() && *t >= 0.0);
+                    options.temperature = Some(temperature.unwrap_or_else(|| die(format!("{arg} is a number from 0, not {text}"))));
                 }
                 "--force" => options.force = true,
                 flag if flag.starts_with("--") => die(format!("unknown flag {flag}")),
@@ -328,11 +331,14 @@ fn setup(options: &Options, persona: Option<PersonaRun>) {
         // its place in this run, so that IMPs are on vulnerable boards too
         // and a run that starts later in the set agrees with a longer one.
         let number = (offset + i + 1).to_string();
-        made.push(["new", &baseline, "--seed", &seed.to_string(), "--board", &number, "--system", system, "--humans", "none", "--force"].map(String::from).to_vec());
+        // `text-game new` of the table in `file`, with `humans` in its seats.
+        let new = |file: &str, humans: &str| ["new", file, "--seed", &seed.to_string(), "--board", &number, "--system", system, "--humans", humans].map(String::from).to_vec();
+        made.push([new(&baseline, "none"), vec!["--force".to_string()]].concat());
         for side in &manifest.sides {
             for replay in 1..=manifest.replays() {
                 let table = dir.join("tables").join(table_file(i + 1, side, replay)).display().to_string();
-                let mut args = ["new", &table, "--seed", &seed.to_string(), "--board", &number, "--system", system, "--humans", side, "--advice", advice].map(String::from).to_vec();
+                let mut args = new(&table, side);
+                args.extend(["--advice".to_string(), advice.to_string()]);
                 for seat in side_seats(side) {
                     args.extend(["--player".to_string(), format!("{}={label}", seat.long_name())]);
                 }
