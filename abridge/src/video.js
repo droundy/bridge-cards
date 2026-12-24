@@ -1015,7 +1015,9 @@ var video = (function () {
         reconnected: () => { if (stream) { ask_to_join(); } },
         // The socket is lost.  The connections carry on without it.
         disconnected: () => { me = null; peers = []; render(); },
-        stop: stop,
+        // The table is gone: the call ends, and the camera opened for a new
+        // picture of me is closed.
+        stop: () => { stop(); show_photo_settings(photo_box); },
         // The settings are closed, which turns off the camera if it was opened
         // for a new picture of me.
         close_photo_settings: () => show_photo_settings(photo_box),
