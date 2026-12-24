@@ -64,13 +64,19 @@ fn vote(players: &Seated<&'static Persona>) -> BiddingSystem {
     BiddingSystem::ALL[best.expect("some system")]
 }
 
-/// Chance for the deal of `game`, from a seed of the deal and `of`, so that
-/// everyone who asks is shown the same.
-fn luck(game: &GameState<()>, of: usize) -> StdRng {
+/// A hasher that has hashed the deal of `game`, which tells deals apart.
+pub(super) fn deal_hasher(game: &GameState<()>) -> std::hash::DefaultHasher {
     let mut hasher = std::hash::DefaultHasher::new();
     for seat in Seat::ALL {
         game.original_hands[seat].hash(&mut hasher);
     }
+    hasher
+}
+
+/// Chance for the deal of `game`, from a seed of the deal and `of`, so that
+/// everyone who asks is shown the same.
+fn luck(game: &GameState<()>, of: usize) -> StdRng {
+    let mut hasher = deal_hasher(game);
     (of as u64).hash(&mut hasher);
     StdRng::seed_from_u64(hasher.finish())
 }
@@ -124,20 +130,89 @@ impl Comparison {
 }
 
 impl Comparison {
-    /// How the player's table did against the tables of people, in words, if
-    /// there are any yet.
-    pub(super) fn standing(&self) -> Option<String> {
+    /// How the player's table did against the tables of people, if there are
+    /// any yet.
+    pub(super) fn standing(&self) -> Option<Standing> {
         let mine = self.my_score(&self.rows[0]);
         let others: Vec<i32> = self.rows[1..].iter().map(|row| self.my_score(row)).collect();
-        let (beaten, tied) = (others.iter().filter(|&&score| score < mine).count(), others.iter().filter(|&&score| score == mine).count());
+        Standing::of(mine, &others)
+    }
+
+    /// Whether every table of people has played the hand.
+    pub(super) fn all_played(&self) -> bool {
+        self.rows.len() == 1 + TABLES
+    }
+}
+
+/// The IMPs won against the other tables' average, `imps`, or lost if it is
+/// less than zero, in words: "win 6 IMPs", "lose 1 IMP" or "break even".
+pub(super) fn win_or_lose(imps: i32) -> String {
+    let count = |n: i32| if n == 1 { "1 IMP".to_string() } else { format!("{n} IMPs") };
+    match imps.signum() {
+        1 => format!("win {}", count(imps)),
+        -1 => format!("lose {}", count(-imps)),
+        _ => "break even".to_string(),
+    }
+}
+
+/// `matchpoints` out of `top`, as a whole percentage.
+pub(super) fn percent(matchpoints: usize, top: usize) -> f64 {
+    (100.0 * matchpoints as f64 / top as f64).round()
+}
+
+/// How a table did against others, as a club scores it: the tables it beat
+/// and tied, which give it two matchpoints for each table beaten and one for
+/// each tie, out of two for each table, and the IMPs it wins or loses
+/// against the others' average score.
+#[derive(Debug, PartialEq)]
+pub(super) struct Standing {
+    beaten: usize,
+    tied: usize,
+    tables: usize,
+    /// The IMPs won against the others' average, less than zero if they are
+    /// lost.
+    pub(super) imps: i32,
+}
+
+impl Standing {
+    /// How a table that scored `mine` did against tables that scored
+    /// `others`, if there are any.
+    pub(super) fn of(mine: i32, others: &[i32]) -> Option<Standing> {
+        if others.is_empty() {
+            return None;
+        }
+        let average = others.iter().map(|&score| score as f64).sum::<f64>() / others.len() as f64;
+        Some(Standing {
+            beaten: others.iter().filter(|&&score| score < mine).count(),
+            tied: others.iter().filter(|&&score| score == mine).count(),
+            tables: others.len(),
+            imps: crate::ai::knowledge::imps((mine as f64 - average).round() as i32),
+        })
+    }
+
+    /// Two for each table beaten and one for each tie.
+    pub(super) fn matchpoints(&self) -> usize {
+        2 * self.beaten + self.tied
+    }
+
+    /// The most matchpoints there could be: two for each table.
+    pub(super) fn top(&self) -> usize {
+        2 * self.tables
+    }
+
+    /// The standing in words.
+    pub(super) fn text(&self) -> String {
+        let Standing { beaten, tied, tables, imps } = *self;
         let tied = match tied {
             0 => String::new(),
             _ => format!(" and tied {tied}"),
         };
-        match others.len() {
-            0 => None,
-            1 => Some(format!("You beat {beaten}{tied} of 1 other table")),
-            tables => Some(format!("You beat {beaten}{tied} of {tables} other tables")),
-        }
+        let tables = match tables {
+            1 => "1 other table".to_string(),
+            n => format!("{n} other tables"),
+        };
+        let percent = percent(self.matchpoints(), self.top());
+        let imps = win_or_lose(imps);
+        format!("You beat {beaten}{tied} of {tables}, for {percent}% of the matchpoints, and {imps} against their average.")
     }
 }

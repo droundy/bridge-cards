@@ -1,7 +1,11 @@
 [% let comparison = self.comparison;
    let game = &comparison.rows[0].end; %]
 [% if let Some(standing) = comparison.standing() { %]
-<p class="standing">[% standing %]</p>
+<p class="standing">[% standing.text() %]</p>
+[% if let Some(running) = &self.running { %]
+<p>[% running %]</p>
+[% } %]
+<p>The other tables bid to win IMPs, not matchpoints.</p>
 [% } else { %]
 <p class="standing">The other tables are playing it…</p>
 [% } %]

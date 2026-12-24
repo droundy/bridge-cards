@@ -99,6 +99,17 @@
         finished = { game: done.dataset.game, seat: done.dataset.seat };
         sessionStorage.setItem(kept, JSON.stringify(finished));
         offer_robots();
+        score_finished();
+    }
+    // The running score over the hands of the table, a blob that only the
+    // robot reads, kept for the tab.  The other tables' results show it, and
+    // nothing else does, since a table of friends may not want a score on
+    // show.
+    const running_key = 'running ' + location.pathname;
+    // Scores the finished hand against the other tables as soon as it is
+    // done, for the running score; the robot counts no hand twice.
+    function score_finished() {
+        if (finished) { show_robots(); }
     }
     function show_comparison(html) {
         document.getElementById('compare').innerHTML = html;
@@ -114,13 +125,16 @@
         robots = null;
         offer_robots('The other tables could not play that hand.');
     }
-    function ask_robots() {
-        comparing = true;
-        show_comparison('<p>The other tables are playing it&hellip;</p>');
+    function compare_worker() {
         if (!robots) {
             robots = new Worker('/compare-worker.js', { type: 'module' });
+            robots.postMessage({ running: sessionStorage.getItem(running_key) || '' });
             robots.onerror = robots_failed;
             robots.onmessage = function (event) {
+                if (event.data.running !== undefined) {
+                    sessionStorage.setItem(running_key, event.data.running);
+                    return;
+                }
                 // An answer about an older hand is of no interest now.
                 if (!comparing || event.data.game !== finished.game) { return; }
                 if (event.data.error) { return robots_failed(event.data.error); }
@@ -128,10 +142,15 @@
                     '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
             };
         }
+        return robots;
+    }
+    function ask_robots() {
+        comparing = true;
+        show_comparison('<p>The other tables are playing it&hellip;</p>');
         show_robots();
     }
     function show_robots(row, step) {
-        robots.postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
+        compare_worker().postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
     // Whether it was the player's turn in the table as last drawn.
     var was_my_turn = false;
@@ -289,6 +308,9 @@
     <script>
         if (finished) { offer_robots(); }
         note_finished_hand();
+        // A hand that was finished before the page was reloaded may not have
+        // been scored yet.
+        score_finished();
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
         if (sessionStorage.getItem(robots_key) === 'yes') { start_robots(); }

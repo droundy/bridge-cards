@@ -57,8 +57,8 @@ fn a_passed_out_table_has_no_play_to_step_through() {
     let game = finished(7, &[Bid::Pass; 4]);
     let comparison = Comparison::new(game, Seat::North).unwrap();
     assert_eq!(None, comparison.rows[0].contract());
-    assert!(comparison.html(Some(0), None).contains("Passed out"));
-    assert!(!comparison.html(Some(0), None).contains("Step through"));
+    assert!(comparison.html(Some(0), None, "").contains("Passed out"));
+    assert!(!comparison.html(Some(0), None, "").contains("Step through"));
 }
 
 #[test]
@@ -86,25 +86,25 @@ fn it_reads_the_pages_json_and_steps_through_the_play() {
     let mut comparison = Comparison::of(&json, &seat).unwrap();
     comparison.another_table();
 
-    let html = comparison.html(None, None);
+    let html = comparison.html(None, None, "");
     assert!(html.contains("Your table"), "{html}");
     assert!(html.contains("E–W"));
     assert!(html.contains("Step through the play"));
     // Nothing here may send an action to the server.
     assert!(!html.contains("send_message"));
 
-    let start = comparison.html(Some(1), Some(0));
+    let start = comparison.html(Some(1), Some(0), "");
     assert!(start.contains("Next card"));
     for name in ["North", "South"] {
         let class = format!("class=\"hand {}", name.to_lowercase());
         assert!(start.contains(&class), "{start}");
         assert!(start.contains(&format!(">{name}</span>")), "{start}");
     }
-    let end = comparison.html(Some(1), Some(1000));
+    let end = comparison.html(Some(1), Some(1000), "");
     assert!(end.contains("show_robots(1, 51)"), "{end}");
     assert!(!end.contains("send_message"));
     // A row that is not there, as after a stale click, is the last one.
-    comparison.html(Some(99), Some(3));
+    comparison.html(Some(99), Some(3), "");
 }
 
 /// The tables of people come one at a time, the same for everyone, and
@@ -123,7 +123,7 @@ fn tables_of_people_come_one_at_a_time() {
         assert!(again.another_table());
     }
     assert_eq!(1 + people::TABLES, south.rows.len());
-    assert_eq!(south.html(Some(1), None), again.html(Some(1), None));
+    assert_eq!(south.html(Some(1), None, ""), again.html(Some(1), None, ""));
     for sides in [[Seat::North, Seat::South], [Seat::East, Seat::West]] {
         let mut names: Vec<String> = Vec::new();
         for row in &south.rows[1..] {
@@ -134,6 +134,34 @@ fn tables_of_people_come_one_at_a_time() {
         names.dedup();
         assert_eq!(2 * people::TABLES, names.len());
     }
+    // The running score counts the hand once, and says nothing of one hand
+    // alone.  A second hand makes two.
+    let one = south.scored("");
+    assert_eq!(one, south.scored(&one));
+    assert!(!south.html(None, None, &one).contains("Over"));
+    let mut next = Comparison::new(finished(5, &one_notrump()), Seat::South).unwrap();
+    assert_eq!(one, next.scored(&one), "a hand is scored once its tables have played");
+    while next.another_table() {}
+    let two = next.scored(&one);
+    assert!(next.html(None, None, &two).contains("Over 2 hands here"));
+}
+
+#[test]
+fn the_running_score_adds_up_the_hands_once_each() {
+    use running::Running;
+    assert_eq!(Running::of(""), Running::default());
+    assert_eq!(Running::of("not a blob"), Running::default());
+    let mut running = Running::default();
+    // 7 of 12 matchpoints and 1 IMP lost, then 12 of 12 and 6 IMPs won.
+    running.add(1, &people::Standing::of(140, &[-50, 110, 120, 140, 330, 430]).unwrap());
+    assert_eq!(running.text(), None, "one hand's standing says it all");
+    running.add(2, &people::Standing::of(420, &[170; 6]).unwrap());
+    running.add(2, &people::Standing::of(420, &[170; 6]).unwrap());
+    assert_eq!(Running::of(&serde_json::to_string(&running).unwrap()), running);
+    assert_eq!(
+        running.text().as_deref(),
+        Some("Over 2 hands here, you score 79% of the matchpoints against the other tables, and win 5 IMPs against their averages.")
+    );
 }
 
 #[test]
@@ -176,4 +204,26 @@ fn every_row_is_scored_by_the_boards_vulnerability() {
             }
         }
     }
+}
+
+#[test]
+fn the_standing_counts_matchpoints_and_imps_against_the_average() {
+    let standing = |mine, others: &[i32]| people::Standing::of(mine, others).map(|standing| standing.text());
+    assert_eq!(standing(420, &[]), None);
+    // Beat one of one: all the matchpoints, and 420 more than 170 is 6 IMPs.
+    assert_eq!(
+        standing(420, &[170]).as_deref(),
+        Some("You beat 1 of 1 other table, for 100% of the matchpoints, and win 6 IMPs against their average.")
+    );
+    // A tie is one matchpoint of two, and level with the average.
+    assert_eq!(
+        standing(420, &[420]).as_deref(),
+        Some("You beat 0 and tied 1 of 1 other table, for 50% of the matchpoints, and break even against their average.")
+    );
+    // 3 beaten and 1 tied of 6 is 7 of 12 matchpoints.  The average is
+    // 180, so 140 is 40 below it, which is 1 IMP.
+    assert_eq!(
+        standing(140, &[-50, 110, 120, 140, 330, 430]).as_deref(),
+        Some("You beat 3 and tied 1 of 6 other tables, for 58% of the matchpoints, and lose 1 IMP against their average.")
+    );
 }
