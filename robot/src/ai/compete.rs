@@ -636,6 +636,8 @@ impl Situation {
         }
         .filter(|ask| calls.contains(&ask.bid));
         let rivals: Vec<Bid> = match (ask, cue) {
+            // Partner's sign-off is passed, which is always weighed.
+            (_, Some(cue)) if cue.signed_off => Vec::new(),
             (_, Some(cue)) => vec![game_in(Some(cue.trumps))],
             (Some(_), None) => super::legal_bids(history).into_iter().filter(|&b| (up_to_game(b) || is_slam(b)) && !calls.contains(&b)).collect(),
             (None, _) => Vec::new(),
@@ -702,9 +704,10 @@ impl Situation {
         self.ask_by(call).is_some()
     }
 
-    /// The game that either partner compares with asking or bidding slam.
+    /// The game that either partner compares with asking or bidding slam,
+    /// or once partner has signed off there, passing it.
     pub(crate) fn cue_signoff(&self) -> Option<Bid> {
-        self.cue.map(|cue| game_in(Some(cue.trumps)))
+        self.cue.map(|cue| if cue.signed_off { Bid::Pass } else { game_in(Some(cue.trumps)) })
     }
 
     /// A cue commits us to game. Start only if we would choose slam over
@@ -1019,7 +1022,10 @@ impl Situation {
         let calls: Vec<Bid> = self.calls.iter().chain(&self.rivals).copied()
             .filter(|&call| controls || !is_slam(call)).collect();
         let mut weighed = self.weigh_halves(&calls, mine, partners, without, worked);
-        if let (Some(ask), true) = (self.ask, controls && self.knows_a_fit(mine)) {
+        // Over partner's sign-off there is no cue left to find a missing
+        // control with, and the answer to the ask shows it.
+        let may_ask = controls || self.cue.is_some_and(|cue| cue.signed_off);
+        if let (Some(ask), true) = (self.ask, may_ask && self.knows_a_fit(mine)) {
             weighed.push(self.weigh_ask(ask, mine, partners, without, worked));
         }
         weighed
@@ -2095,7 +2101,7 @@ impl Situation {
         if let Some((least, most)) = self.band(call, deal_again) {
             (min.hcp, max.hcp) = (least, most);
         }
-        if let Some(cue) = self.cue.filter(|_| call == ASK || is_slam(call)) {
+        if let Some(cue) = self.cue.filter(|cue| (call == ASK && !cue.signed_off) || is_slam(call)) {
             cue.require_unshown(&mut min);
         }
         (min, max)

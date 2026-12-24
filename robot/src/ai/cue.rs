@@ -12,6 +12,7 @@ const CUE: &str = "Cue bid";
 const RETURN: &str = "Return cue";
 const SLAM: &str = "Slam after a cue bid";
 const PASS: &str = "Pass after the cue auction";
+const SIGNOFF: &str = "Sign-off after a cue bid";
 const SLAM_INTEREST: u8 = 16;
 const JACOBY_REBID: &str = "Rebid after Jacoby 2NT";
 
@@ -174,6 +175,9 @@ pub(super) struct Exchange {
     /// Whether the exchange started after opener's booklet rebid over
     /// Jacoby 2NT.
     pub(super) after_rebid: bool,
+    /// Whether partner has signed off in game, which the hand to call can
+    /// pass, or overrule by asking or bidding slam.
+    pub(super) signed_off: bool,
     next: usize,
     shown: [bool; 3],
     skipped: [bool; 3],
@@ -187,6 +191,7 @@ impl Exchange {
             calls,
             len,
             after_rebid: matches!(raise, Raise::AfterJacoby(_)),
+            signed_off: false,
             next: 0,
             shown: [false; 3],
             skipped: [false; 3],
@@ -290,25 +295,36 @@ pub(super) fn starting_fit(table: &Convention, history: &[Bid]) -> Option<Suit> 
     rest.is_empty().then_some(state.trumps)
 }
 
-/// The active control exchange after one or more cues and a pass.  Each
-/// call of it has to be one that `table` reads as a cue, not merely a bid
-/// that a cue could be: another entry, such as a game try, may make the same
-/// bid without promising the control.
+/// The active control exchange after one or more cues and a pass, or after
+/// those and partner's sign-off in game and a pass ([`Exchange::signed_off`]).
+/// Each call of it has to be one that `table` reads as a cue, not merely a
+/// bid that a cue could be: another entry, such as a game try, may make the
+/// same bid without promising the control.
 pub(super) fn active(table: &Convention, history: &[Bid]) -> Option<Exchange> {
     let (mut state, mut rest) = start(table, history)?;
     if rest.is_empty() {
         return None;
     }
+    let read_as = |rest: &[Bid], what: fn(&Convention) -> bool| {
+        table.refine(&history[..=history.len() - rest.len()]).is_some_and(|bid| what(&bid))
+    };
     while let [call, Bid::Pass, more @ ..] = rest {
-        let index = state.calls[..state.len].iter().position(|&(cue, _)| cue == *call)?;
-        let made = history.len() - rest.len();
-        if index < state.next || !table.refine(&history[..=made]).is_some_and(|bid| bid.is_cue()) {
+        let Some(index) = state.calls[..state.len].iter().position(|&(cue, _)| cue == *call) else {
+            break;
+        };
+        if index < state.next || !read_as(rest, Convention::is_cue) {
             return None;
         }
         state = state.advance(index);
         rest = more;
     }
-    rest.is_empty().then_some(state)
+    match rest {
+        [] => Some(state),
+        [_, Bid::Pass] if read_as(rest, Convention::is_cue_signoff) => {
+            Some(Exchange { signed_off: true, ..state })
+        }
+        _ => None,
+    }
 }
 
 /// Each possible prefix of the exchange, excluding the auction before the
@@ -355,16 +371,22 @@ impl Convention {
         matches!(self, Convention::Simple { the_name: PASS, .. })
     }
 
-    /// The slam in the agreed suit comes before the sign-off.
+    fn is_cue_signoff(&self) -> bool {
+        matches!(self, Convention::Simple { the_name: SIGNOFF, .. })
+    }
+
+    /// The slam in the agreed suit comes before the sign-off, and before
+    /// passing partner's sign-off.
     pub(super) fn add_judged_cue_slams(
         &mut self,
         ask: Option<super::compete::asking::Scheme>,
         raises: Raises,
     ) {
         let auctions = starts(raises).into_iter().flat_map(|(trumps, raise)| {
-            replies(trumps, raise)
-                .into_iter()
-                .map(move |(prefix, _)| format!("{prefix} 6{trumps:?}$"))
+            let game = game_in(Some(trumps)).level().unwrap();
+            replies(trumps, raise).into_iter().flat_map(move |(prefix, _)| {
+                [format!("{prefix} 6{trumps:?}$"), format!("{prefix} {game}{trumps:?} P 6{trumps:?}$")]
+            })
         });
         self.add(Convention::Judged {
             the_name: SLAM,
@@ -404,11 +426,13 @@ impl Convention {
             "A return cue covers partner's skipped suits and shows its own suit. Skipping \
              denies control. Signing off in game denies a lone unshown control \
              that can still be cued. Either hand can bid slam when every side control is \
-             accounted for. Partner passes the sign-off or slam.",
+             accounted for. Partner passes the slam, and passes the sign-off \
+             unless slam is worth bidding all the same.",
         );
         if asks {
             reply += "With the side controls accounted for, the judgement can ask for \
-                 aces or key cards with 4NT.";
+                 aces or key cards with 4NT. Over partner's sign-off it can ask even \
+                 without them, since the answer tells it what is missing.";
         }
         explanation.push(reply);
         explanation.push(
@@ -442,12 +466,13 @@ impl Convention {
                     max,
                 );
             }
-            let game = game_in(Some(trumps)).level().unwrap();
+            // Passing partner's sign-off comes after the judgement's slams
+            // ([`Convention::add_cue_replies`]).
             self.add_passable(
                 PASS,
                 replies(trumps, raise)
                     .into_iter()
-                    .map(|(prefix, _)| format!("{prefix} [{game}6]{trumps:?} P P$")),
+                    .map(|(prefix, _)| format!("{prefix} 6{trumps:?} P P$")),
                 "",
                 HandValuation::MAX,
             );
@@ -514,7 +539,8 @@ impl Convention {
         });
     }
 
-    /// Return cues and sign-offs, after the judgement can ask or bid slam.
+    /// Return cues and sign-offs, and passes of a sign-off, after the
+    /// judgement can ask or bid slam.
     pub(super) fn add_cue_replies(&mut self, raises: Raises) {
         for (trumps, raise) in starts(raises) {
             let game = game_in(Some(trumps)).level().unwrap();
@@ -523,13 +549,16 @@ impl Convention {
                     let (min, max) = state.cue_bounds(index);
                     self.add_control_cue(RETURN, &prefix, state.calls[index].0, min, max);
                 }
-                self.add_passable(
-                    "Sign-off after a cue bid",
-                    [format!("{prefix} {game}{trumps:?}$")],
-                    "To play",
-                    state.signoff_max(),
-                );
+                self.add_passable(SIGNOFF, [format!("{prefix} {game}{trumps:?}$")], "To play", state.signoff_max());
             }
+            self.add_passable(
+                PASS,
+                replies(trumps, raise)
+                    .into_iter()
+                    .map(|(prefix, _)| format!("{prefix} {game}{trumps:?} P P$")),
+                "",
+                HandValuation::MAX,
+            );
         }
     }
 }
@@ -728,8 +757,14 @@ mod tests {
             let (min, _) = slam.bounds();
             assert_eq!(min.first_round_control[Diamonds], 1);
             assert_eq!(min.first_round_control[Spades], 1);
+            // Over the sign-off opener may pass or ask, since the answer
+            // shows what is missing.  (Opposite this hand, with neither of
+            // the top diamonds, the placing after the answer still bids six,
+            // one of the few slams that the double-dummy count of seeded
+            // deals finds going down.)
             let signoff = [cue.as_slice(), &[Suit(4, Hearts), Pass]].concat();
-            assert_eq!(bid(&signoff, opener), Pass, "{}", system.name());
+            let over = bid(&signoff, opener);
+            assert!(matches!(over, Pass | NT(4)), "{}: {over:?}", system.name());
 
             assert_eq!(table.situation(&cue).unwrap().ask_by(crate::Bid::NT(4)).unwrap().trumps, Some(Hearts));
             let strong = "S A54 H AKJ9 D AK5 C QJ3";
@@ -867,5 +902,43 @@ mod tests {
             }
         }
     }
-}
 
+    /// A deal from abridgegame.com, where opener signed off over
+    /// responder's diamond cue, holding the club ace but not the control of
+    /// hearts that a return cue would have shown.  Responder, with a void in
+    /// diamonds and three of the four top cards in trumps and hearts, used
+    /// to pass the sign-off in game with thirteen tricks cold: now it asks.
+    #[test]
+    fn the_cue_bidder_may_overrule_a_sign_off() {
+        let north = Hand::from("S AK65 H A108652 D C Q54".parse::<Cards>().unwrap());
+        let south = Hand::from("S QJ1098 H 4 D Q10 C AKJ93".parse::<Cards>().unwrap());
+        let signed_off = [Pass, Suit(1, Spades), Pass, NT(2), Pass, Suit(3, Hearts), Pass, Suit(4, Diamonds), Pass, Suit(4, Spades), Pass];
+        for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+            let table = system.convention();
+            // East deals, and East and West pass throughout.
+            let mut auction = vec![Pass];
+            while auction.len() < 4 || auction[auction.len() - 3..] != [Pass, Pass, Pass] {
+                let hand = match auction.len() % 4 {
+                    1 => &south,
+                    3 => &north,
+                    _ => {
+                        auction.push(Pass);
+                        continue;
+                    }
+                };
+                auction.push(table.bid_for(&auction, hand));
+            }
+            let name = system.name();
+            assert!(auction.starts_with(&signed_off), "{name}: {auction:?}");
+            let exchange = super::active(&table, &signed_off).unwrap();
+            assert!(exchange.signed_off, "{name}");
+            let over = table.bid_for(&signed_off, &north);
+            assert_ne!(over, Pass, "{name}: {auction:?}");
+            let contract = auction.iter().rev().find(|bid| bid.is_contract()).copied();
+            assert!(matches!(contract, Some(Suit(6 | 7, Spades))), "{name}: {auction:?}");
+            // With nothing outside its top trumps and the void, it passes.
+            let weaker = Hand::from("S AK65 H 1098652 D C 543".parse::<Cards>().unwrap());
+            assert_eq!(table.bid_for(&signed_off, &weaker), Pass, "{name}");
+        }
+    }
+}
