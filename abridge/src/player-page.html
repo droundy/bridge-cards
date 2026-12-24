@@ -65,8 +65,30 @@
             reconnecting = true;
             setTimeout(connect, 2000);
         } else {
-            location.reload();
+            reload_when_reachable();
         }
+    }
+    // Reloads the page once the player is looking and the server answers.
+    // A phone closes the socket of a tab it put to sleep, and reloading as
+    // soon as it wakes, before its network is back, shows the browser's own
+    // "connection timed out" page instead of the table.
+    function reload_when_reachable() {
+        if (document.hidden) {
+            document.addEventListener('visibilitychange', reload_when_reachable, { once: true });
+            return;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(function () { controller.abort(); }, 5000);
+        fetch('/style.css', { method: 'HEAD', cache: 'no-store', signal: controller.signal })
+            .then(function (response) {
+                clearTimeout(timer);
+                if (!response.ok) { throw response.status; }
+                location.reload();
+            })
+            .catch(function () {
+                clearTimeout(timer);
+                setTimeout(reload_when_reachable, 2000);
+            });
     }
     function connect() {
         ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
