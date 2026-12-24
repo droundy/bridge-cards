@@ -246,9 +246,10 @@
             start_robots();
         }
     }
-    // Starts the robots with `cast`, or with a new one.
+    // Starts the robots with `cast`, or with a new one if it is none, or is
+    // not a number, as the 'yes' that tabs kept before there were casts.
     function start_robots(cast) {
-        cast = cast || String(Math.floor(Math.random() * 4294967296));
+        if (!/^[0-9]+$/.test(cast || '')) { cast = String(Math.floor(Math.random() * 4294967296)); }
         var address = ws_protocol + location.host + location.pathname + '/robot/ws?cast=' + cast;
         robot_player = new Worker('/robot-worker.js?' + encodeURIComponent(address), { type: 'module' });
         robot_player.onmessage = function (event) { stop_robots(event.data.ended); };
