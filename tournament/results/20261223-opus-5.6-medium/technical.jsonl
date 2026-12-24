@@ -33,3 +33,39 @@
 {"board":"b007","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798071602}
 {"board":"b008","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798071602}
 {"board":"b007","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798071602}
+{"board":"b009","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798091488}
+{"board":"b009","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798091488}
+{"board":"b009","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798091488}
+{"board":"b010","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798091488}
+{"board":"b010","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798091489}
+{"board":"b010","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798091489}
+{"board":"b009","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798091489}
+{"board":"b010","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798091490}
+{"board":"b009","detail":"act exit 1: table not after 5 any more","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798091505}
+{"board":"b010","detail":"act exit 1: wrong --after number, retried","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798091638}
+{"board":"b012","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798091668}
+{"board":"b012","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798091669}
+{"board":"b012","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798091669}
+{"board":"b012","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798091669}
+{"board":"b011","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798091669}
+{"board":"b011","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798091670}
+{"board":"b011","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798091671}
+{"board":"b011","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798091671}
+{"board":"b014","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798108459}
+{"board":"b013","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798108459}
+{"board":"b014","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798108459}
+{"board":"b013","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798108459}
+{"board":"b014","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798108459}
+{"board":"b014","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798108460}
+{"board":"b013","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798108460}
+{"board":"b013","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798108461}
+{"board":"b016","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798108704}
+{"board":"b016","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798108704}
+{"board":"b015","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798108705}
+{"board":"b016","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798108705}
+{"board":"b016","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798108706}
+{"board":"b015","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798108706}
+{"board":"b015","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798108707}
+{"board":"b015","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798108707}
+{"board":"b015","detail":"act exit 1, wrong --after","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798108756}
+{"board":"b015","detail":"act exit 1, card from wrong hand","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798108938}

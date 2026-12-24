@@ -50,6 +50,9 @@ Opus 5.6 players are subagents of an Opus 5.6 session, 8 at a time (2 boards). M
 | 20261223-opus-5.6-xhigh | 1–8 | none | 35 | 2,751k (without the 3 stopped players) | 530 (the same) | 44% / 77% → 79% / 81% (boards 1–4), 2% / 84% → 31% / 88% (boards 5–8) | 15 timed-out waits; 3 restarts on board 3, after the login expired; the meters include a coding session on the same account |
 | 20261223-opus-5.6-medium | 1–8 | none | 32 | 2,299k | 497 | 31% / 88% → 64% / 92% | 3 failed commands (each a stale `--after`); two players wrote a helper script under the same name in the shared scratchpad, with no harm to either table |
 | 20261223-opus-5.6-low | 1–8 | none | 32 | 2,329k | 494 | 5% / 1% → 63% / 9% | after the reset of 24 December, by a fresh session; the meters include the Sonnet session that ran at the same time; 3 failed commands (each a wrong `--after`) |
+| 20261223-opus-5.6-medium | 9–16 | none | 32 | 2,401k | 532 | 63% / 9% → 93% / 13% (boards 9–12), 11% / 15% → 47% / 20% (boards 13–16) | 4 failed commands; from board 11 on the players of these boards were also told to put their board, side and seat in the file name of a helper script, because on boards 9 and 10 two players had written the same `g.sh`: one saw a hand at the other's table, where it had no seat, and its one move there was refused, so neither table was harmed |
+| 20261223-opus-5.6-high | 9–16 | none | 32 | 2,506k | 560 | 47% / 20% → 90% / 26% (boards 9–14), 2% / 27% → 21% / 30% (boards 15–16) | the players of these boards were also told to put their board, side and seat in the file name of a helper script; 3 failed commands (each a wrong `--after`); East of b014-ew chose cards with a double-dummy solver that it wrote |
+| 20261223-opus-5.6-xhigh | 9–14 | none | 24 | 2,227k | 538 | 21% / 30% → 59% / 35% (boards 9–12), 70% / 36% → 97% / 40% (boards 13–14) | the players of these boards were also told to put their board, side and seat in the file name of a helper script; 28 timed-out waits; 10 of the 24 players used a double-dummy solver on deals of the unseen cards, see below |
 
 The meters cannot compare these runs, because of that coding session, so this counts the tokens in the players' transcripts (each API message once, the stopped players included):
 
@@ -59,6 +62,17 @@ The meters cannot compare these runs, because of that coding session, so this co
 | 20261223-opus-5.6-low | 173k | 1,502k | 32.9M |
 | 20261223-opus-5.6-high | 273k | 1,568k | 36.3M |
 | 20261223-opus-5.6-xhigh | 640k | 2,291k | 42.2M |
+| 20261223-opus-5.6-medium, boards 9–16 | 240k | 1,780k | 35.4M |
+| 20261223-opus-5.6-high, boards 9–16 | 336k | 1,885k | 38.5M |
+| 20261223-opus-5.6-xhigh, boards 9–14 | 494k | 2,171k | 42.5M |
+
+The meters of boards 9 on may include the Sonnet session, which used the same account.
+
+**Solvers and the robots' source.** The players' prompt does not say whether a player may write programs to choose calls or cards, or read this repository.
+At `xhigh` 10 of the 24 players of boards 9 to 14 dealt the unseen cards at random and solved the deals double dummy, with a solver of their own or this repository's `bridge-solver`: b009-ns north, b010-ns south, b010-ew west, b011-ns north, b011-ew east, b012-ns south, b012-ew west, b013-ew west (for one bid only), b014-ns north and b014-ns south.
+At `high` one of 32 did on boards 9 to 16 (b014-ew east), and at `medium` none.
+North of b014-ns at `xhigh` also read the robots' rules for opening leads (`robot/src/ai/opening_lead.rs`) and placed East's hearts by them.
+No player was found to have read a table file or a seed, though some deleted their programs. So the `xhigh` score is partly that of Opus with a solver.
 
 ## Sonnet 5.6, boards 1 to 8 (commit 1be5611)
 
