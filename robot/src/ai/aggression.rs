@@ -182,7 +182,7 @@ impl Convention {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{holes, BiddingSystem};
+    use super::super::{datagen, holes, BiddingSystem};
     use super::*;
 
     /// However a bidder counts its hand, it does not pass partner's forcing
@@ -196,6 +196,20 @@ mod tests {
                 let passes: Vec<&String> = holes.iter().filter(|h| h.contains("passes a forcing bid")).collect();
                 assert!(passes.is_empty(), "{system:?} {suits}/{notrump}: {passes:#?}");
             }
+        }
+    }
+
+    /// A bidder with no aggression bids as the system's own table does, on
+    /// the tournament's boards, so that a persona's runs show nothing but
+    /// its aggression and its card play.
+    #[test]
+    fn no_aggression_bids_the_system() {
+        let table = BiddingSystem::Sayc.table();
+        let without = table.with_aggression(Aggression::default());
+        let seeds = include_str!("../../../tournament/boards-v1.txt").lines().filter_map(|line| line.trim().parse().ok());
+        for seed in seeds {
+            let (hands, dealer) = datagen::deal(seed);
+            assert_eq!(datagen::table_auction(table, hands, dealer), datagen::table_auction(&without, hands, dealer), "seed {seed}");
         }
     }
 }
