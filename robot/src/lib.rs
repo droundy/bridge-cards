@@ -34,9 +34,8 @@ pub enum Action {
     ToggleCountForMe,
     /// Choose the bidding system, before the first bid.
     SetSystem(BiddingSystem),
-    /// Choose which persona the robot at a seat is, by name, or, with none,
-    /// let it be whoever the robots' cast has there.
-    ChoosePersona(Seat, Option<String>),
+    /// Choose which persona the robot at a seat is, by name.
+    ChoosePersona(Seat, String),
 }
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}

@@ -775,7 +775,7 @@ table {
 }
 
 /* Who the robot at a seat is chosen from: every persona's picture, with
-   their name under it, and Anyone. */
+   their name under it. */
 #persona-dialog {
     width: min(34rem, calc(100vw - 2rem));
     max-height: calc(100vh - 2rem);
@@ -802,18 +802,10 @@ table {
     line-height: 1.2;
 }
 
-#persona-dialog .choices img,
-#persona-dialog .choices .dice {
+#persona-dialog .choices img {
     width: 5rem;
     height: 5rem;
     border-radius: 0.4rem;
-}
-
-#persona-dialog .choices .dice {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 3rem;
 }
 
 #persona-dialog .choices button[aria-pressed="true"] {

@@ -232,27 +232,27 @@ fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     changed
 }
 
-/// Makes the robot at `seat` the persona called `name`, or whoever the cast
-/// has there if it is none, from now on.  A robot that is that persona
-/// already, at another seat, takes the one at `seat` in its place, so that
-/// the two change seats.
-fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: Option<&str>) {
-    let Ok(chosen) = name.map(robot::Persona::named).transpose() else {
+/// Makes the robot at `seat` the persona called `name` from now on, if
+/// there is a persona of that name.  A seat that has that persona already,
+/// whether a robot is there or it was chosen for a seat that a player has
+/// taken since, takes the one at `seat` in its place, so that the two change
+/// seats and nobody is chosen twice.
+fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: &str) {
+    let Ok(chosen) = robot::Persona::named(name) else {
         return;
     };
     let persona_at = |g: &GameState<WsSender>, seat: Seat| match &g.names[seat] {
         PlayerName::Robot(name) => robot::Persona::named(name).ok(),
         _ => None,
     };
-    if let Some(chosen) = chosen {
-        let leaving = persona_at(g, seat);
-        for other in Seat::ALL.into_iter().filter(|&other| other != seat) {
-            if persona_at(g, other).is_some_and(|there| std::ptr::eq(there, chosen)) {
-                g.chosen_personas[other] = leaving;
-            }
+    let leaving = persona_at(g, seat);
+    for other in Seat::ALL.into_iter().filter(|&other| other != seat) {
+        let has = |persona: Option<&robot::Persona>| persona.is_some_and(|there| std::ptr::eq(there, chosen));
+        if has(persona_at(g, other)) || has(g.chosen_personas[other]) {
+            g.chosen_personas[other] = leaving;
         }
     }
-    g.chosen_personas[seat] = chosen;
+    g.chosen_personas[seat] = Some(chosen);
 }
 
 async fn ws_connected(
@@ -414,7 +414,7 @@ async fn ws_connected(
                     }
                     Action::ChoosePersona(seat, name) => {
                         if myseat.is_some() && g.names[seat].is_robot() {
-                            choose_persona(&mut g, seat, name.as_deref());
+                            choose_persona(&mut g, seat, &name);
                         }
                     }
                     Action::Redeal => {

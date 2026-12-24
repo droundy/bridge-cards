@@ -396,7 +396,7 @@
     // The robot at a seat is chosen, by clicking its picture, from every
     // persona in a dialog that the table's redrawing does not touch, filled
     // from the choices that the server drew in the page, in the look that the
-    // player chose.  "Anyone" leaves it to the robots' cast.
+    // player chose.
     function choose_persona(tile, seat) {
         var dialog = document.getElementById('persona-dialog');
         var list = dialog.querySelector('.choices');
@@ -404,7 +404,7 @@
         for (var button of list.querySelectorAll('button')) {
             button.setAttribute('aria-pressed', button.dataset.persona === tile.dataset.persona);
             button.onclick = function () {
-                send_message(JSON.stringify({ "ChoosePersona": [seat, this.dataset.persona || null] }));
+                send_message(JSON.stringify({ "ChoosePersona": [seat, this.dataset.persona] }));
                 dialog.close();
             };
         }
