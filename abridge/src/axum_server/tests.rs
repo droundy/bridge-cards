@@ -1023,6 +1023,33 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     assert_eq!(4, page.matches("class=\"seattile ").count(), "{page}");
 }
 
+/// The settings hold the table's: its system, which can be changed until the
+/// first bid, and counting, which the table itself no longer shows.
+#[tokio::test]
+async fn the_settings_hold_the_system_and_counting() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let (_, body) = get(addr, "/t/south").await;
+    assert!(body.contains("id=\"settings-dialog\""), "{body}");
+    let template = |page: &str| {
+        let start = page.find("<template id=\"table-settings-template\">").expect("no table settings");
+        page[start..start + page[start..].find("</template>").unwrap()].to_string()
+    };
+    let settings = template(&body);
+    assert_eq!(3, settings.matches("SetSystem").count(), "{settings}");
+    assert!(settings.contains("ToggleCountForMe"), "{settings}");
+    // Outside the settings there is only the system's name and the way to them.
+    let (before, after) = body.split_once("<template id=\"table-settings-template\">").unwrap();
+    assert!(!before.contains("SetSystem") && !after.split_once("</template>").unwrap().1.contains("SetSystem"));
+    assert!(!before.contains("ToggleCountForMe") && !after.split_once("</template>").unwrap().1.contains("ToggleCountForMe"));
+    assert!(before.contains("onclick=\"open_settings()\">change</button>"), "{before}");
+    // Once the bidding has started the system is only named.
+    game.write().await.bids = vec![Bid::Pass];
+    let (_, body) = get(addr, "/t/south").await;
+    assert!(!template(&body).contains("SetSystem"), "{body}");
+    assert!(!body.contains(">change</button>"), "{body}");
+}
+
 /// The page says, for the script that tells the player, whether it is their
 /// turn and to do what.
 #[tokio::test]

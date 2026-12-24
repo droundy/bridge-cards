@@ -84,7 +84,7 @@ After starting the server, open `http://localhost:8087/random`.
 
 **The server renders HTML; the browser renders nothing itself.** Each table is a `GameState<WsSender>` kept in a `DashMap` (`TableMap` in `abridge/src/lib.rs`).
 On every change, `send_player_updates` renders the `Player` template for each connected seat and sends the full HTML over that seat's websocket.
-`player-page.html` replaces `#main` with whatever arrives.
+`player-page.html` replaces `#main` with whatever arrives. The settings window (⚙, `#settings-dialog`) is outside `#main`, so it stays open across redraws: what is the player's own (picture, how the robots look, the bell, notifications) is kept in `localStorage`, and the table's (its system, Count for me) are written by the server into each page as `<template id="table-settings-template">`, which the page copies into the window.
 Clickable elements come from `impl DisplayAs<HTML> for Action`, which outputs an `onclick="send_message('<json Action>')"` attribute.
 Clicks send JSON `Action`s back, and `ws_connected` validates and applies them.
 A player changes their own name in a `<dialog>` outside `#main` (which a redraw would replace halfway through typing), and the server keeps names trimmed and at most `MAX_NAME` characters (`clean_name`), whether they come from an `Action::Name` or the cookie.

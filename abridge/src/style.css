@@ -151,7 +151,8 @@ a.button {
     opacity: 1;
 }
 
-#name-dialog {
+#name-dialog,
+#settings-dialog {
     box-sizing: border-box;
     width: min(22rem, calc(100vw - 2rem));
     padding: 1.2rem;
@@ -162,7 +163,8 @@ a.button {
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
 }
 
-#name-dialog::backdrop {
+#name-dialog::backdrop,
+#settings-dialog::backdrop {
     background: rgba(0, 0, 0, 0.55);
 }
 
@@ -189,7 +191,62 @@ a.button {
     outline-offset: 1px;
 }
 
-#name-dialog .buttons {
+#settings-dialog {
+    width: min(30rem, calc(100vw - 2rem));
+}
+
+#settings-dialog h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1.2rem;
+}
+
+#settings-dialog h3 {
+    margin: 1rem 0 0.4rem;
+    font-size: 1rem;
+}
+
+#settings-dialog .setting,
+#settings-dialog .check,
+#settings-dialog .systems {
+    display: block;
+    margin: 0.5rem 0;
+}
+
+#settings-dialog .my-photo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    width: 5rem;
+    aspect-ratio: 1;
+    margin: 0.3rem 0.5rem 0.3rem 0;
+    vertical-align: middle;
+    border-radius: 0.4rem;
+    background: #3c4043;
+    color: #9aa0a6;
+}
+
+#settings-dialog .my-photo img,
+#settings-dialog .my-photo video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#settings-dialog #photo-settings button,
+#settings-dialog #photo-settings input {
+    margin-right: 0.3rem;
+    vertical-align: middle;
+}
+
+/* The way to the settings from the bidding system's name. */
+.systems .change {
+    padding: 0 0.3rem;
+    font-size: smaller;
+}
+
+#name-dialog .buttons,
+#settings-dialog .buttons {
     display: flex;
     justify-content: flex-end;
     gap: 0.6rem;
@@ -400,7 +457,7 @@ button:disabled {
        middle of the window. */
     .robots,
     .redeal,
-    .avatar-theme {
+    .settings-button {
         float: none;
         position: absolute;
         top: 0;
@@ -414,7 +471,7 @@ button:disabled {
         right: 5.5em;
     }
 
-    .avatar-theme {
+    .settings-button {
         right: 11em;
     }
 
@@ -434,10 +491,10 @@ button:disabled {
     float: right;
 }
 
-/* The menu of how the robots look. */
-.avatar-theme {
+/* What opens the settings. */
+.settings-button {
     float: right;
-    width: 5em;
+    width: 2.5em;
 }
 
 .robots {

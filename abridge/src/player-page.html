@@ -35,6 +35,7 @@
         console.log('got html data');
         document.getElementById('main').innerHTML = event.data;
         show_avatars();
+        show_table_settings();
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
@@ -185,8 +186,10 @@
         var board = document.querySelector('#main .board');
         var kind = board && board.dataset.myTurn;
         if (may_say && kind && !was_my_turn) {
-            bell.currentTime = 0;
-            bell.play().catch(function (e) { console.log('bell:', e); });
+            if (turn_bell_wanted()) {
+                bell.currentTime = 0;
+                bell.play().catch(function (e) { console.log('bell:', e); });
+            }
             if (notices_wanted() && away()) {
                 try {
                     var notice = new Notification('Your turn to ' + kind, {
@@ -216,7 +219,23 @@
         window.addEventListener(name, mark_title);
     });
     function notices_wanted() {
-        return 'Notification' in window && Notification.permission === 'granted';
+        return 'Notification' in window && Notification.permission === 'granted' &&
+            localStorage.getItem('turn notices') !== 'off';
+    }
+    function turn_bell_wanted() {
+        return localStorage.getItem('turn bell') !== 'off';
+    }
+    function choose_turn_bell(on) {
+        localStorage.setItem('turn bell', on ? 'on' : 'off');
+    }
+    // Notifications need the browser's leave as well as the player's, which
+    // is asked for when they turn them on, if it has not been answered.
+    function choose_notices(on) {
+        localStorage.setItem('turn notices', on ? 'on' : 'off');
+        if (on && 'Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().then(show_settings, show_settings);
+        }
+        show_settings();
     }
     // The browser is asked, once, about notifications, at the player's first
     // click or key press, since it will not ask on its own, and a page that
@@ -299,6 +318,32 @@
             picture.src = '/avatars/' + avatar_theme() + '/' + picture.dataset.persona + '.webp';
         }
     }
+    // The settings that are kept in this browser, as they are now.
+    function show_settings() {
+        document.getElementById('settings-name').textContent = my_name();
+        document.getElementById('avatar-theme').value = avatar_theme();
+        document.getElementById('turn-bell').checked = turn_bell_wanted();
+        const notices = document.getElementById('turn-notices');
+        const blocked = !('Notification' in window) || Notification.permission === 'denied';
+        notices.checked = notices_wanted();
+        notices.disabled = blocked;
+        document.getElementById('notices-blocked').textContent =
+            blocked ? '(this browser does not let this site notify you)' : '';
+    }
+    // The table's settings, which the server writes in each page it sends,
+    // and which are put in the dialog, which is outside what it replaces.
+    function show_table_settings() {
+        const template = document.getElementById('table-settings-template');
+        if (template) {
+            document.getElementById('table-settings').replaceChildren(template.content.cloneNode(true));
+        }
+    }
+    function open_settings() {
+        show_settings();
+        show_table_settings();
+        video.photo_settings(document.getElementById('photo-settings'));
+        document.getElementById('settings-dialog').showModal();
+    }
     function choose_avatar_theme(theme) {
         localStorage.setItem('avatar theme', theme);
         show_avatars();
@@ -311,13 +356,32 @@
         // The others are not redrawn for a name that has not changed.
         if (name !== my_name()) { send_message(JSON.stringify({ "Name": name })); }
         event.target.closest('dialog').close();
+        document.getElementById('settings-name').textContent = name;
     }
 </script>
 
 <body>
     <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
-    <select class="avatar-theme" id="avatar-theme" onchange="choose_avatar_theme(this.value)" title="How the robots look" aria-label="How the robots look">[% for theme in &crate::axum_server::AVATAR_THEMES { %]<option value="[% theme.slug %]">[% theme.name %]</option>[% } %]</select>
+    <button class="settings-button" onclick="open_settings()" title="Settings" aria-label="Settings">&#x2699;&#xFE0E;</button>
+    <dialog id="settings-dialog" onclose="video.close_photo_settings()">
+        <h2>Settings</h2>
+        <section>
+            <h3>Me</h3>
+            <div class="setting">My name <span id="settings-name"></span> <button type="button" onclick="edit_name()">Change</button></div>
+            <div class="setting">My picture, shown when my camera is off <div id="photo-settings"></div></div>
+            <label class="setting">Robots look like <select id="avatar-theme" onchange="choose_avatar_theme(this.value)">[% for theme in &crate::axum_server::AVATAR_THEMES { %]<option value="[% theme.slug %]">[% theme.name %]</option>[% } %]</select></label>
+            <label class="check"><input type="checkbox" id="turn-bell" onchange="choose_turn_bell(this.checked)"> Ring a bell when it is my turn</label>
+            <label class="check"><input type="checkbox" id="turn-notices" onchange="choose_notices(this.checked)"> Notify me when it is my turn and I am not looking <span id="notices-blocked"></span></label>
+        </section>
+        <section>
+            <h3>This table</h3>
+            <div id="table-settings"></div>
+        </section>
+        <div class="buttons">
+            <button type="button" onclick="this.closest('dialog').close()">Done</button>
+        </div>
+    </dialog>
     <dialog id="name-dialog">
         <form onsubmit="save_name(event)">
             <label>My name <input id="name-input" required maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false" oninput="this.setCustomValidity(this.value.trim() ? '' : 'Please enter a name.')"></label>
@@ -332,8 +396,8 @@
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
     <script>
-        document.getElementById('avatar-theme').value = avatar_theme();
         show_avatars();
+        show_table_settings();
         if (finished) { offer_robots(); }
         note_finished_hand();
         // A hand that was finished before the page was reloaded may not have
