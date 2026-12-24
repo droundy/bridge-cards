@@ -189,41 +189,45 @@ a.button {
     outline-offset: 1px;
 }
 
-/* The settings: a button at the top like the others, and what it opens
-   below it, which stays open while the page is redrawn. */
-.settings {
+/* The button for the settings, beside Redeal: an icon, in the page's own
+   colours like the other buttons. */
+.settings-button {
     float: right;
-    position: relative;
+    width: 2.5em;
+    padding: 1px 0;
+    line-height: 0;
+}
+
+/* As tall as the words on the buttons beside it. */
+.settings-button svg {
+    width: 1.15em;
+    height: 1.15em;
+    vertical-align: middle;
+}
+
+.settings-button[aria-expanded="true"] {
+    background: #3a6b3a;
+    color: white;
+}
+
+/* What it opens, below the buttons at the top, over the table.  The server
+   draws it in the page, and the page keeps it open while it is redrawn. */
+.settings {
+    position: absolute;
+    top: 1.9rem;
+    right: 0.3rem;
     z-index: 20;
 }
 
 .settings > summary {
-    list-style: none;
-    cursor: pointer;
-    width: 2.5em;
-    box-sizing: border-box;
-    padding: 0.1em 0;
-    text-align: center;
-    font-size: 0.6em;
-    color: ButtonText;
-    background: ButtonFace;
-    border: 1px solid ButtonBorder;
-    border-radius: 0.2em;
-}
-
-.settings > summary::-webkit-details-marker {
     display: none;
 }
 
 .settings > .panel {
-    position: absolute;
-    right: 0;
-    top: 100%;
     box-sizing: border-box;
-    width: min(30rem, calc(100vw - 1rem));
-    max-height: 85vh;
+    width: min(30rem, calc(100vw - 0.6rem));
+    max-height: calc(100vh - 2.5rem);
     overflow-y: auto;
-    margin-top: 0.2rem;
     padding: 0.4rem 1.2rem 0.8rem;
     font-size: 16px;
     border: 1px solid var(--dummy-background);
@@ -231,6 +235,12 @@ a.button {
     background: var(--background);
     color: var(--text);
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
+}
+
+.settings .done {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.8rem;
 }
 
 .settings h3 {
@@ -250,6 +260,22 @@ a.button {
     width: auto;
     padding: 0.1em 0.5em;
     white-space: nowrap;
+}
+
+/* Of the choices, the one that is chosen, which cannot be chosen again. */
+.settings .panel button:disabled {
+    opacity: 1;
+    color: white;
+    background: #3a6b3a;
+    border-color: #3a6b3a;
+}
+
+/* Links that can be read on the dark background too. */
+@media (prefers-color-scheme: dark) {
+    .systems a,
+    .settings a {
+        color: #8ab4f8;
+    }
 }
 
 .settings .setting,
@@ -508,7 +534,7 @@ button:disabled {
        middle of the window. */
     .robots,
     .redeal,
-    .settings {
+    .settings-button {
         float: none;
         position: absolute;
         top: 0;
@@ -522,7 +548,7 @@ button:disabled {
         right: 5.5em;
     }
 
-    .settings {
+    .settings-button {
         right: 11em;
     }
 
