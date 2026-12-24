@@ -102,31 +102,26 @@ impl Persona {
         Seat::ALL.map(|seat| everyone[seat as usize]).into()
     }
 
-    /// This persona as a robot that bids `system`, whatever they like best,
-    /// at each board's vulnerability, and plays the cards at `temperature` by
-    /// the luck of `seed`.
-    pub fn robot(&self, system: BiddingSystem, temperature: f64, seed: u64) -> BridgeAi {
-        BridgeAi::loose(system, self.aggression, temperature, seed)
+    /// This persona as the robot that makes the next call or play of `game`
+    /// in its system, playing the cards at `temperature`, or else at the
+    /// persona's own, with the luck of the deal, the place in it and
+    /// `replay`.  Every persona has the same luck there, so that they differ
+    /// by how they bid and play, and everyone who asks is shown the same.
+    pub fn robot_for(&self, game: &GameState<()>, temperature: Option<f64>, replay: u64) -> BridgeAi {
+        let mut hasher = deal_hasher(game);
+        (game.turn().map(|seat| seat as usize), game.played.len(), game.bids.len(), replay).hash(&mut hasher);
+        BridgeAi::loose(game.system, self.aggression, temperature.unwrap_or(self.temperature), hasher.finish())
     }
 
     /// The robot for the seat whose turn it is in `game`: the persona that
-    /// its name says, at the persona's own temperature, with the luck of the
-    /// deal, the seat and the cards played so far, so that everyone sees the
-    /// same; or the plain robot if the name is no persona's.
+    /// its name says ([`Persona::robot_for`]), or the plain robot if the name
+    /// is no persona's.
     pub(crate) fn robot_to_act(game: &GameState<()>) -> BridgeAi {
-        let seat = game.turn();
-        let persona = seat.and_then(|seat| match &game.names[seat] {
+        let persona = game.turn().and_then(|seat| match &game.names[seat] {
             crate::PlayerName::Robot(name) => Persona::named(name).ok(),
             _ => None,
         });
-        match (persona, seat) {
-            (Some(persona), Some(seat)) => {
-                let mut hasher = deal_hasher(game);
-                (seat as usize, game.played.len(), game.bids.len()).hash(&mut hasher);
-                persona.robot(game.system, persona.temperature, hasher.finish())
-            }
-            _ => BridgeAi::with_system(game.system),
-        }
+        persona.map_or_else(|| BridgeAi::with_system(game.system), |persona| persona.robot_for(game, None, 0))
     }
 }
 

@@ -47,7 +47,6 @@ use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
 use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PlayerName, Seat};
 use serde::{Deserialize, Serialize};
-use std::hash::{Hash, Hasher};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
 
@@ -340,10 +339,11 @@ impl Session {
     }
 
     /// Plays the hand to its end with `persona` in the seats of the people,
-    /// after [`Session::advance`] has come to the first of them.
-    fn play_out(&mut self, persona: &mut BridgeAi) {
+    /// after [`Session::advance`] has come to the first of them, at
+    /// `temperature` or the persona's own, with the luck of `replay`.
+    fn play_out(&mut self, persona: &Persona, temperature: Option<f64>, replay: u64) {
         while let Some(seat) = self.actor() {
-            let action = persona.play(&self.game);
+            let action = persona.robot_for(&self.game, temperature, replay).play(&self.game);
             self.record_legal(seat, action);
             self.advance();
         }
@@ -782,13 +782,7 @@ fn new_table(options: &Options) {
     session.header(true);
     session.advance();
     if let Some(persona) = options.persona {
-        // The luck of the deal, the side and the replay, the same for every
-        // persona, so that they differ by how they play and not by it.
-        let mut hasher = std::hash::DefaultHasher::new();
-        let north_south = session.table.humans.first().is_some_and(|seat| seat.is_north_south());
-        (session.table.seed, north_south, options.replay).hash(&mut hasher);
-        let temperature = options.temperature.unwrap_or(Persona::TEMPERATURE);
-        session.play_out(&mut persona.robot(session.table.system, temperature, hasher.finish()));
+        session.play_out(persona, options.temperature, options.replay);
     }
     save(file, &session.table);
     session.show_anyone();
