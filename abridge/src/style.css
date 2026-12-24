@@ -10,6 +10,8 @@
     --danger: #ea4335;
     --danger-hover: #c5221f;
     --primary: #1a73e8;
+    /* What is chosen or turned on: a setting, or the robots. */
+    --chosen: #3a6b3a;
 
     --spades: black;
     --hearts: red;
@@ -132,10 +134,6 @@ a.button {
     font-size: small;
 }
 
-.name button {
-    width: 5em;
-}
-
 /* My own name, which opens the dialog to change it. */
 .name.me {
     cursor: pointer;
@@ -189,6 +187,160 @@ a.button {
     outline-offset: 1px;
 }
 
+/* The settings, Redeal and Robots, at the top on the right. */
+.top-buttons {
+    float: right;
+    display: flex;
+}
+
+/* The button for the settings, beside Redeal: an icon, in the page's own
+   colours like the other buttons. */
+.settings-button {
+    padding: 1px 0.6em;
+    line-height: 0;
+}
+
+/* As tall as the words on the buttons beside it. */
+.settings-button svg {
+    width: 1.15em;
+    height: 1.15em;
+    vertical-align: middle;
+}
+
+.settings-button[aria-expanded="true"] {
+    background: var(--chosen);
+    color: white;
+}
+
+/* What it opens, below the buttons at the top, over the table.  The server
+   draws it in the page, and the page keeps it open while it is redrawn. */
+.settings {
+    position: absolute;
+    top: 1.9rem;
+    right: 0.3rem;
+    z-index: 20;
+}
+
+.settings > summary {
+    display: none;
+}
+
+.settings > .panel {
+    box-sizing: border-box;
+    width: min(30rem, calc(100vw - 0.6rem));
+    max-height: calc(100vh - 2.5rem);
+    overflow-y: auto;
+    padding: 0.4rem 1.2rem 0.8rem;
+    font-size: 16px;
+    border: 1px solid var(--dummy-background);
+    border-radius: 0.8rem;
+    background: var(--background);
+    color: var(--text);
+    box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
+}
+
+.settings .done {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.8rem;
+}
+
+.settings h3 {
+    margin: 0.8rem 0 0.4rem;
+    font-size: 1.1em;
+}
+
+/* Everything in the settings is the same size. */
+.settings .panel label,
+.settings .panel button,
+.settings .panel .systems a {
+    font-size: inherit;
+}
+
+/* Of the choices, the one that is chosen: a system, which cannot be chosen
+   again, or the look of the robots. */
+.settings .panel button:disabled,
+.settings .panel button[aria-pressed="true"] {
+    opacity: 1;
+    color: white;
+    background: var(--chosen);
+    border-color: var(--chosen);
+}
+
+/* Each theme is shown by a picture of the same persona in it, on a row of
+   their own under the words that wraps together, and the one that is chosen
+   is framed in green. */
+.settings .panel .themes .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.3rem;
+}
+
+.settings .panel .themes button {
+    margin: 0;
+    padding: 2px;
+    line-height: 0;
+}
+
+.settings .panel .themes img {
+    width: 3rem;
+    height: 3rem;
+    border-radius: 0.3rem;
+}
+
+/* Links that can be read on the dark background too. */
+@media (prefers-color-scheme: dark) {
+    .systems a {
+        color: #8ab4f8;
+    }
+}
+
+.settings .setting,
+.settings .check,
+.settings .systems {
+    display: block;
+    margin: 0.5rem 0;
+}
+
+.settings .my-photo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    width: 5rem;
+    aspect-ratio: 1;
+    margin: 0.3rem 0.5rem 0.3rem 0;
+    vertical-align: middle;
+    border-radius: 0.4rem;
+    background: #3c4043;
+    color: #9aa0a6;
+}
+
+.settings .my-photo img,
+.settings .my-photo video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.settings #photo-settings button,
+.settings #photo-settings input {
+    margin-right: 0.3rem;
+    vertical-align: middle;
+}
+
+/* The bidding system's name, which is the way to its booklet. */
+.systems a.system {
+    font-size: inherit;
+}
+
+/* The way to the settings from the bidding system's name. */
+.systems .change {
+    padding: 0 0.3rem;
+    font-size: smaller;
+}
+
 #name-dialog .buttons {
     display: flex;
     justify-content: flex-end;
@@ -196,9 +348,7 @@ a.button {
     margin-top: 1.2rem;
 }
 
-/* The buttons are as wide as their words, not the page's usual button. */
 #name-dialog button {
-    width: auto;
     min-width: 4.5em;
     padding: 0.35em 1em;
 }
@@ -271,7 +421,11 @@ a.button {
     text-shadow: 0 0 0 var(--clubs), 1px 1px 1px var(--hover1), -1px -1px 1px var(--hover1), 1px -1px 1px var(--hover1), -1px 1px 1px var(--hover1), 0em 0em 5px var(--hover2), 0px 0px 10px var(--hover3);
 }
 
+/* A button is as wide as its words, on one line.  The bid buttons are a
+   grid of their own (`.bidboard`), and the buttons of the video call are
+   round. */
 button {
+    white-space: nowrap;
     color: var(--text);
     background-image: linear-gradient(var(--background), var(--dummy-background));
     border-style: solid;
@@ -282,8 +436,7 @@ button {
     border-width: 1px;
     border-radius: 3px;
     /* box-shadow: rgba(255,255,255,.6) 0 1px 0 inset; */
-    box-sizing: border-box;  
-    width: 3em;
+    box-sizing: border-box;
     margin: 0.25em;
     margin-bottom: 0;
     margin-top: 0;
@@ -322,7 +475,12 @@ button:hover {
     font-size: small;
 } */
 
-button.pass {
+/* Five bids to a row, and a pass as wide as the row. */
+.bidboard button {
+    width: 3em;
+}
+
+.bidboard button.pass {
     width: 10em;
 }
 
@@ -398,19 +556,11 @@ button:disabled {
 
     /* Floats would make the board narrower, and so push the middle off the
        middle of the window. */
-    .robots,
-    .redeal {
+    .top-buttons {
         float: none;
         position: absolute;
         top: 0;
-    }
-
-    .robots {
         right: 0;
-    }
-
-    .redeal {
-        right: 5.5em;
     }
 
     .advice {
@@ -420,23 +570,13 @@ button:disabled {
     }
 }
 
-.redeal {
-    float: right;
-    width: 5em;
-}
-
 .leave {
     float: right;
 }
 
-.robots {
-    float: right;
-    width: 5em;
-}
-
 /* While this page has the robots playing for the empty seats. */
 .robots[aria-pressed="true"] {
-    background: #3a6b3a;
+    background: var(--chosen);
     color: white;
 }
 
@@ -623,6 +763,17 @@ table {
     height: 60%;
 }
 
+/* A persona's picture fills the tile, as a photo does, under the name. */
+.seattile .avatar.persona {
+    inset: 0;
+}
+
+.seattile .avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 .seattile video:not([hidden]) ~ .avatar {
     display: none;
 }
@@ -674,6 +825,8 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
     text-align: left;
     color: white;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+    /* Over the picture, which comes after it. */
+    z-index: 1;
 }
 
 .seattile .shot .name .emoji {
@@ -691,6 +844,7 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
     text-align: center;
     color: white;
     background: rgba(0, 0, 0, 0.45);
+    z-index: 2;
 }
 
 .seattile .caption:empty {
@@ -923,10 +1077,6 @@ body:has(#video-bar button) {
     clear: both;
     text-align: center;
     font-size: small;
-}
-
-#compare button {
-    width: auto;
 }
 
 .results {

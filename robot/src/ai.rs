@@ -131,7 +131,8 @@ impl BridgeAi {
 pub fn choose_play(serialized_game: &str) -> Option<String> {
     crate::utils::set_panic_hook();
     let game = serde_json::from_str::<GameState<()>>(serialized_game).ok()?;
-    let mut ai = BridgeAi::with_system(game.system);
+    // The persona that the seat to act is named for, if it is one.
+    let mut ai = crate::Persona::robot_to_act(&game);
     serde_json::to_string(&ai.play(&game)).ok()
 }
 

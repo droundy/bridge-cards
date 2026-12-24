@@ -737,29 +737,185 @@ var video = (function () {
         controls.append(join_button);
     }
 
-    // Keeps what my camera shows now, as zoomed, as the picture of me that is
-    // shown when my camera is off, and tells the others.
-    function take_photo() {
-        const video = mine && mine.picture;
-        if (!video || !video.videoWidth) { return; }
+    // What `source`, a video or a picture, shows now, zoomed by `z` into its
+    // middle, as a small square JPEG that the others accept as a picture of
+    // me, or null if it shows nothing yet.
+    function capture(source, z) {
+        const width = source && (source.videoWidth || source.naturalWidth);
+        const height = source && (source.videoHeight || source.naturalHeight);
+        if (!width || !height) { return null; }
         const SIZE = 128;
-        const side = Math.min(video.videoWidth, video.videoHeight) / zoom;
+        const side = Math.min(width, height) / z;
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = SIZE;
-        canvas.getContext('2d').drawImage(video,
-            (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side,
+        canvas.getContext('2d').drawImage(source,
+            (width - side) / 2, (height - side) / 2, side, side,
             0, 0, SIZE, SIZE);
-        photo = valid_photo(canvas.toDataURL('image/jpeg', 0.8));
-        if (!photo) { return; }
-        localStorage.setItem('video photo', photo);
-        tell({ Photo: photo });
+        return valid_photo(canvas.toDataURL('image/jpeg', 0.8));
+    }
+
+    // Keeps `p` as the picture of me that is shown when my camera is off, or
+    // none if it is null, and tells the others.
+    function set_photo(p) {
+        photo = p;
+        if (p) {
+            localStorage.setItem('video photo', p);
+        } else {
+            localStorage.removeItem('video photo');
+        }
+        tell({ Photo: p });
+        if (!preview) { show_photo_settings(); }
         render();
+    }
+
+    // Keeps what my camera shows now, as zoomed, as the picture of me.
+    function take_photo() {
+        const p = capture(mine && mine.picture, zoom);
+        if (!p) { return; }
+        set_photo(p);
         // A flash on the tile, so that it can be seen that a picture was taken.
         if (mine.figure) {
             mine.figure.classList.remove('snap');
             void mine.figure.offsetWidth;
             mine.figure.classList.add('snap');
         }
+    }
+
+    // The camera, opened only to show what a new picture of me would be, in
+    // the settings, and closed again as soon as one is kept or not.
+    let preview = null;
+    // How many times the camera has been asked for or closed, so that a
+    // camera that opens after the settings were closed, or after it was asked
+    // for again, is closed at once.
+    let preview_asked = 0;
+
+    function stop_preview() {
+        preview_asked += 1;
+        if (preview) {
+            preview.getTracks().forEach(t => t.stop());
+            preview = null;
+        }
+    }
+
+    // The settings for the picture of me, kept here and put in each page the
+    // server draws, where it leaves room for them, so that a preview of the
+    // camera carries on while the page is redrawn.
+    const photo_box = document.createElement('div');
+    show_photo_settings();
+
+    function place_photo_settings() {
+        const place = document.getElementById('photo-settings');
+        if (!place || place.contains(photo_box)) { return; }
+        place.append(photo_box);
+        // A video stops when it is taken out of the page.
+        for (const video of photo_box.querySelectorAll('video')) { video.play().catch(() => {}); }
+    }
+
+    // Shows in the settings the picture of me that is kept, if there is one,
+    // and buttons to take a new one, to upload one or to drop it.
+    function show_photo_settings() {
+        const box = photo_box;
+        stop_preview();
+        const shown = document.createElement('div');
+        shown.className = 'my-photo';
+        if (photo) {
+            const picture = document.createElement('img');
+            picture.src = photo;
+            picture.alt = 'My picture';
+            shown.append(picture);
+        } else {
+            shown.textContent = 'None';
+        }
+        box.replaceChildren(shown);
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            box.append(button(photo ? 'Take a new one' : 'Take one', preview_photo));
+        }
+        box.append(button('Upload one', upload_photo));
+        if (photo) {
+            box.append(button('Remove', () => set_photo(null)));
+        }
+    }
+
+    // Shows in the settings what the camera sees, to zoom in on and keep.
+    async function preview_photo() {
+        const box = photo_box;
+        stop_preview();
+        const asked = preview_asked;
+        let opened;
+        try {
+            opened = await navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: SIDE }, height: { ideal: SIDE }, aspectRatio: { ideal: 1 } },
+            });
+        } catch (e) {
+            if (asked !== preview_asked) { return; }
+            show_photo_settings();
+            box.append(document.createTextNode(' The camera could not be opened.'));
+            return;
+        }
+        if (asked !== preview_asked) {
+            opened.getTracks().forEach(t => t.stop());
+            return;
+        }
+        preview = opened;
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.autoplay = true;
+        video.srcObject = opened;
+        zoom_to_keep(video);
+    }
+
+    // Asks for a picture from this device, and shows it in the settings to
+    // zoom in on and keep, as one from the camera is.
+    function upload_photo() {
+        stop_preview();
+        const asked = preview_asked;
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/*';
+        input.onchange = () => {
+            const file = input.files && input.files[0];
+            if (!file || asked !== preview_asked) { return; }
+            const url = URL.createObjectURL(file);
+            const picture = document.createElement('img');
+            picture.alt = 'The picture';
+            picture.onload = () => {
+                URL.revokeObjectURL(url);
+                if (asked === preview_asked) { zoom_to_keep(picture); }
+            };
+            picture.onerror = () => {
+                URL.revokeObjectURL(url);
+                if (asked !== preview_asked) { return; }
+                show_photo_settings();
+                photo_box.append(document.createTextNode(' That is not a picture that can be shown.'));
+            };
+            picture.src = url;
+        };
+        input.click();
+    }
+
+    // Shows `source`, the camera's video or an uploaded picture, in the
+    // settings with a slider to zoom in on its middle, and buttons to keep
+    // what it shows as the picture of me or not.
+    function zoom_to_keep(source) {
+        let z = zoom;
+        source.style.transform = 'scale(' + z + ')';
+        const frame = document.createElement('div');
+        frame.className = 'my-photo';
+        frame.append(source);
+        const slider = zoom_slider();
+        slider.value = z;
+        slider.oninput = slider.onchange = () => {
+            z = clamp_zoom(slider.value);
+            source.style.transform = 'scale(' + z + ')';
+        };
+        photo_box.replaceChildren(frame, slider,
+            button('Keep', () => {
+                const p = capture(source, z);
+                if (p) { set_photo(p); }
+                show_photo_settings();
+            }),
+            button('Cancel', show_photo_settings));
     }
 
     // How far in to zoom on my picture, for the others and for me.
@@ -878,7 +1034,7 @@ var video = (function () {
         prune(asking, call => wanted.has(call));
     }
 
-    document.addEventListener('DOMContentLoaded', render);
+    document.addEventListener('DOMContentLoaded', () => { place_photo_settings(); render(); });
     // Closing the tab leaves the call.
     window.addEventListener('pagehide', () => { if (stream) { leave(); } });
 
@@ -887,7 +1043,7 @@ var video = (function () {
         attach: send => { send_message = send; },
         receive: receive,
         // The table has been drawn anew.
-        updated: render,
+        updated: () => { place_photo_settings(); render(); },
         // Whether the page is in a call, which reloading it would end.
         active: () => !!stream,
         // The socket has opened, the first time or after being lost.  The
@@ -897,7 +1053,12 @@ var video = (function () {
         reconnected: () => { if (stream) { ask_to_join(); } },
         // The socket is lost.  The connections carry on without it.
         disconnected: () => { me = null; peers = []; render(); },
-        stop: stop,
+        // The table is gone: the call ends, and the camera opened for a new
+        // picture of me is closed.
+        stop: () => { stop(); show_photo_settings(); },
+        // The settings are closed, which turns off the camera if it was opened
+        // for a new picture of me.
+        close_photo_settings: show_photo_settings,
         // An icon by name, as an SVG, for the page of tiles in css-test.
         icon: icon,
     };

@@ -2,8 +2,9 @@
 //! `--domain` obtained and renewed by `rustls-acme`.
 
 use super::relay::{self, Relay, RelayConfig};
+use crate::preferences::Preferences;
 use super::{
-    clean_name, clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
+    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
     TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
@@ -194,6 +195,7 @@ fn router(app: AppState) -> Router {
         .route("/compare-worker.js", get(compare_worker_js))
         .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
+        .route("/avatars/{theme}/{file}", get(avatar))
         .route("/booklet/{system}", get(booklet))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
@@ -294,6 +296,95 @@ async fn video_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
+/// A set of pictures of the personas, one of which each player chooses for
+/// how the robots look to them.
+pub(crate) struct AvatarTheme {
+    /// What its folder and its addresses call it.
+    pub(crate) slug: &'static str,
+    /// What the player chooses it by.
+    pub(crate) name: &'static str,
+    /// The picture of each persona, by its file name
+    /// (`robot::Persona::file_name`).
+    pub(crate) avatars: [(&'static str, &'static [u8]); PERSONAS],
+}
+
+/// How many personas there are, each with a picture in every theme.
+const PERSONAS: usize = 13;
+
+impl AvatarTheme {
+    /// The theme that `slug` names, if there is one.
+    pub(crate) fn named(slug: &str) -> Option<&'static AvatarTheme> {
+        AVATAR_THEMES.iter().find(|t| t.slug == slug)
+    }
+}
+
+/// The pictures of every persona in the folder `avatars/{theme}`.
+macro_rules! avatars {
+    ($theme:literal) => {
+        [
+            ("breezy_bea", include_bytes!(concat!("avatars/", $theme, "/breezy_bea.webp")).as_slice()),
+            ("careful_clara", include_bytes!(concat!("avatars/", $theme, "/careful_clara.webp")).as_slice()),
+            ("daring_dana", include_bytes!(concat!("avatars/", $theme, "/daring_dana.webp")).as_slice()),
+            ("frugal_fred", include_bytes!(concat!("avatars/", $theme, "/frugal_fred.webp")).as_slice()),
+            ("hopeful_hank", include_bytes!(concat!("avatars/", $theme, "/hopeful_hank.webp")).as_slice()),
+            ("notrump_nate", include_bytes!(concat!("avatars/", $theme, "/notrump_nate.webp")).as_slice()),
+            ("perfect_percy", include_bytes!(concat!("avatars/", $theme, "/perfect_percy.webp")).as_slice()),
+            ("reckless_rex", include_bytes!(concat!("avatars/", $theme, "/reckless_rex.webp")).as_slice()),
+            ("steady_stella", include_bytes!(concat!("avatars/", $theme, "/steady_stella.webp")).as_slice()),
+            ("suit_shy_sid", include_bytes!(concat!("avatars/", $theme, "/suit_shy_sid.webp")).as_slice()),
+            ("timid_tim", include_bytes!(concat!("avatars/", $theme, "/timid_tim.webp")).as_slice()),
+            ("trumpeting_trudy", include_bytes!(concat!("avatars/", $theme, "/trumpeting_trudy.webp")).as_slice()),
+            ("wary_wanda", include_bytes!(concat!("avatars/", $theme, "/wary_wanda.webp")).as_slice()),
+        ]
+    };
+}
+
+/// The themes the players can choose from, the first being the one that they
+/// see until they choose.
+pub(crate) static AVATAR_THEMES: [AvatarTheme; 5] = [
+    AvatarTheme {
+        slug: "people",
+        name: "People",
+        avatars: avatars!("people"),
+    },
+    AvatarTheme {
+        slug: "cats",
+        name: "Cats",
+        avatars: avatars!("cats"),
+    },
+    AvatarTheme {
+        slug: "chibi",
+        name: "Chibi cats",
+        avatars: avatars!("chibi"),
+    },
+    AvatarTheme {
+        slug: "beasts",
+        name: "Fabulous beasts",
+        avatars: avatars!("beasts"),
+    },
+    AvatarTheme {
+        slug: "fairies",
+        name: "Fairies",
+        avatars: avatars!("fairies"),
+    },
+];
+
+/// The picture of a persona in `theme`, `file` being its file name and
+/// ".webp".
+async fn avatar(Path((theme, file)): Path<(String, String)>, request: HeaderMap) -> Response {
+    static TAGS: [[OnceLock<String>; PERSONAS]; AVATAR_THEMES.len()] =
+        [const { [const { OnceLock::new() }; PERSONAS] }; AVATAR_THEMES.len()];
+    let name = file.strip_suffix(".webp");
+    let Some(t) = AVATAR_THEMES.iter().position(|t| t.slug == theme) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let avatars = &AVATAR_THEMES[t].avatars;
+    match avatars.iter().position(|&(avatar, _)| Some(avatar) == name) {
+        Some(i) => built_in(&request, "image/webp", avatars[i].1, &TAGS[t][i]),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn robot_worker_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
     let file = include_bytes!("robot-worker.js");
@@ -340,9 +431,15 @@ async fn table_seat(
     let game = Arc::clone(&app.tables.entry(table));
     let mut g = game.write().await;
     g.touch();
-    g.names[seat] = PlayerName::Human(cookie_name(&jar).unwrap_or_else(random_name));
+    let preferences = Preferences::from_cookies(&jar);
+    g.names[seat] = PlayerName::Human(preferences.name.clone().unwrap_or_else(random_name));
     // Render while `g` is held, since the page borrows from it.
-    Ok(Page(PlayerPage(Player { seat, game: &g })).into_response())
+    let page = PlayerPage(Player {
+        seat,
+        game: &g,
+        preferences: &preferences,
+    });
+    Ok(Page(page).into_response())
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {
@@ -370,11 +467,6 @@ async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String
     }
 }
 
-/// The name a player's cookie gives them, if it gives one.
-fn cookie_name(jar: &CookieJar) -> Option<String> {
-    jar.get("name").and_then(|c| clean_name(c.value()))
-}
-
 async fn table_sock(
     State(app): State<AppState>,
     Path((table, seat)): Path<(String, String)>,
@@ -383,21 +475,26 @@ async fn table_sock(
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
-    let name = cookie_name(&jar);
+    let preferences = Preferences::from_cookies(&jar);
     Ok(ws.on_upgrade(move |socket| {
-        ws_connected(Some(seat), name, socket, game, app.table_updates, app.relay)
+        ws_connected(Some(seat), preferences, None, socket, game, app.table_updates, app.relay)
     }))
 }
 
+/// The robot tab's websocket.  Its query, `cast=N`, says which personas its
+/// robots are, and is the same until the robots are turned off; without one
+/// they are drawn at random.
 async fn table_robot_sock(
     State(app): State<AppState>,
     Path((table, seat)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
     let game = Arc::clone(&app.tables.entry(table));
+    let cast = query.as_deref().and_then(|query| query.strip_prefix("cast=")?.parse().ok()).unwrap_or_else(rand::random);
     Ok(ws.on_upgrade(move |socket| {
-        ws_connected(None, None, socket, game, app.table_updates, app.relay)
+        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.table_updates, app.relay)
     }))
 }
 
