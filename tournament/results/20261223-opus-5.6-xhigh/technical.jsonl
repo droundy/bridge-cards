@@ -100,3 +100,23 @@
 {"board":"b014","detail":"","kind":"timeout","seat":"north","side":"ns","unix_seconds":1798132949}
 {"board":"b014","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798133096}
 {"board":"b014","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798133219}
+{"board":"b016","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798144484}
+{"board":"b015","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798144485}
+{"board":"b016","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798144485}
+{"board":"b015","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798144485}
+{"board":"b016","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798144485}
+{"board":"b015","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798144485}
+{"board":"b015","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798144485}
+{"board":"b016","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798144485}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798144587}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798144678}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798144770}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798144862}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798144954}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798145045}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798145138}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798145229}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798145319}
+{"board":"b015","detail":"text-game --help: unknown flag","kind":"command-error","seat":"north","side":"ns","unix_seconds":1798145587}
+{"board":"b016","detail":"","kind":"timeout","seat":"south","side":"ns","unix_seconds":1798145612}
+{"board":"b016","detail":"","kind":"timeout","seat":"north","side":"ns","unix_seconds":1798145810}

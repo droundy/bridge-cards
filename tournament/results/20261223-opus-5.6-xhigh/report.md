@@ -1,6 +1,6 @@
 # opus-5.6-xhigh
 
-28 of 128 tables finished. System sayc, advice none, run by claude-code, commit 1be5611.
+32 of 128 tables finished. System sayc, advice none, run by claude-code, commit 1be5611.
 
 | board | side | players | robots | IMPs |
 |---|---|---|---|---|
@@ -32,12 +32,16 @@
 | b013 | ew | 5D W 11t +600 | 4S S 10t -620 | +15 |
 | b014 | ns | 2NT N 8t +120 | 2H E 7t +50 | +2 |
 | b014 | ew | 2H E 9t +140 | 2H E 7t -50 | +5 |
+| b015 | ns | 1NT N 9t +150 | 2D N 9t +110 | +1 |
+| b015 | ew | 2H W 6t -100 | 2D N 9t -110 | +0 |
+| b016 | ns | 3NT W 8t +100 | 3NT W 8t +100 | +0 |
+| b016 | ew | 3NT W 9t +600 | 3NT W 8t -100 | +12 |
 
-**Total +124 IMPs** for the team over 14 deals (28 tables): +8.86 a deal, standard error 1.58.
+**Total +137 IMPs** for the team over 16 deals (32 tables): +8.56 a deal, standard error 1.48.
 
-**Matchpoints against the robots 76.8%**, standard error 5.54: 1 for each table that scores more than the robots there, and ½ for the same.
+**Matchpoints against the robots 78.1%**, standard error 5.04: 1 for each table that scores more than the robots there, and ½ for the same.
 
-- North-South: +76 IMPs over 14 tables
-- East-West: +48 IMPs over 14 tables
+- North-South: +77 IMPs over 16 tables
+- East-West: +60 IMPs over 16 tables
 
-Technical events recorded: 59 player starts (3 restarts of an already-started seat), 43 timed-out waits, and 0 failed commands.
+Technical events recorded: 67 player starts (3 restarts of an already-started seat), 54 timed-out waits, and 1 failed commands.
