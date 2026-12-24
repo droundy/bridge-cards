@@ -331,7 +331,7 @@ macro_rules! avatars {
 
 /// The themes the players can choose from, the first being the one that they
 /// see until they choose.
-pub(crate) static AVATAR_THEMES: [AvatarTheme; 4] = [
+pub(crate) static AVATAR_THEMES: [AvatarTheme; 5] = [
     AvatarTheme {
         slug: "people",
         name: "People",
@@ -351,6 +351,11 @@ pub(crate) static AVATAR_THEMES: [AvatarTheme; 4] = [
         slug: "beasts",
         name: "Fabulous beasts",
         avatars: avatars!("beasts"),
+    },
+    AvatarTheme {
+        slug: "fairies",
+        name: "Fairies",
+        avatars: avatars!("fairies"),
     },
 ];
 
