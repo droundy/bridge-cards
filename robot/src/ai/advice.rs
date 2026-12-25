@@ -1243,8 +1243,9 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     // A slam or an ask after a cue bid is weighed against signing off in
     // game, and anything else against passing, which the pass line tells.
     let ask = situation.ask_by(call);
+    // Over partner's sign-off, passing it is the pass line.
     let signoff = situation.cue_signoff()
-        .filter(|_| ask.is_some() || compete::is_slam(call))
+        .filter(|&game| game != Bid::Pass && (ask.is_some() || compete::is_slam(call)))
         .and_then(|game| weighed.iter().find(|w| w.call == game));
     // A slam is weighed against the contract below it in its strain, as the
     // judgement weighs it: a small slam against the game, a grand slam
