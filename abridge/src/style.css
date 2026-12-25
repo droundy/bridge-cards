@@ -225,7 +225,8 @@ a.button {
     display: none;
 }
 
-.settings > .panel {
+.settings > .panel,
+.persona-picker > .panel {
     box-sizing: border-box;
     width: min(30rem, calc(100vw - 0.6rem));
     max-height: calc(100vh - 2.5rem);
@@ -258,9 +259,10 @@ a.button {
 }
 
 /* Of the choices, the one that is chosen: a system, which cannot be chosen
-   again, or the look of the robots. */
+   again, the look of the robots, or who a robot is. */
 .settings .panel button:disabled,
-.settings .panel button[aria-pressed="true"] {
+.settings .panel button[aria-pressed="true"],
+.persona-picker .choices button[aria-pressed="true"] {
     opacity: 1;
     color: white;
     background: var(--chosen);
@@ -774,6 +776,61 @@ table {
     object-fit: cover;
 }
 
+/* A robot's tile is the summary that opens the panel to choose who it is,
+   which its name does too when the pictures are hidden. */
+.persona-picker > summary {
+    display: block;
+    list-style: none;
+    cursor: pointer;
+}
+
+.persona-picker > summary::-webkit-details-marker {
+    display: none;
+}
+
+/* The panel is in the middle of the window, over the table, with every
+   persona's picture and their name under it. */
+.persona-picker > .panel {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: 30;
+    transform: translate(-50%, -50%);
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
+    padding: 0.4rem 1.2rem 1.2rem;
+    text-align: left;
+}
+
+.persona-picker .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    gap: 0.5rem;
+}
+
+.persona-picker .choices button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0.3rem;
+    font-size: small;
+    line-height: 1.2;
+}
+
+.persona-picker .choices img {
+    width: 5rem;
+    height: 5rem;
+    border-radius: 0.4rem;
+}
+
+.persona-picker .buttons {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 1rem;
+}
+
 .seattile video:not([hidden]) ~ .avatar {
     display: none;
 }
@@ -956,7 +1013,9 @@ body:has(#video-bar button) {
     padding-bottom: 4.5rem;
 }
 
-.seattile button,
+/* The call's buttons, round, in a tile and in the bar; not those of a
+   robot's tile's persona picker, which are a dialog's. */
+.seattile button:not(.persona-picker *),
 #video-bar button {
     display: inline-flex;
     align-items: center;
@@ -988,7 +1047,7 @@ body:has(#video-bar button) {
     height: 24px;
 }
 
-.seattile button:hover,
+.seattile button:not(.persona-picker *):hover,
 #video-bar button:hover {
     background: #5f6368;
 }
@@ -1025,7 +1084,7 @@ body:has(#video-bar button) {
     justify-content: center;
 }
 
-.seattile button:not(:has(svg)) {
+.seattile button:not(:has(svg)):not(.persona-picker *) {
     width: auto;
     height: auto;
     min-height: 1.6rem;

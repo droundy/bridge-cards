@@ -34,6 +34,10 @@ pub enum Action {
     ToggleCountForMe,
     /// Choose the bidding system, before the first bid.
     SetSystem(BiddingSystem),
+    /// Choose which persona the robot at a seat is, by name.  The page writes
+    /// this one itself (`choose_persona` in abridge's `player-page.html`),
+    /// since one list of choices serves every seat.
+    ChoosePersona(Seat, String),
 }
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}
@@ -268,6 +272,14 @@ impl PlayerName {
         matches!(self, PlayerName::Robot(_))
     }
 
+    /// The persona that a robot is, when its name is one's.
+    pub fn persona(&self) -> Option<&'static Persona> {
+        match self {
+            PlayerName::Robot(name) => Persona::named(name).ok(),
+            _ => None,
+        }
+    }
+
     /// The name of a human player.
     pub fn human_name(&self) -> Option<&str> {
         match self {
@@ -339,6 +351,13 @@ pub struct GameState<C> {
     /// ends in a contract that nobody bid; `None` when they all do.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub known_calls: Option<usize>,
+    /// The persona at each seat, once the players have chosen one for any
+    /// seat, starting from the robots' cast: the robot at a seat is that
+    /// persona whenever a robot sits there, until they choose again, through
+    /// a new cast.  The robots play as the seats' names say, so they are not
+    /// told.
+    #[serde(skip)]
+    pub chosen_personas: Option<Seated<&'static Persona>>,
 }
 
 /// The number of the first board.
@@ -400,6 +419,7 @@ impl<C> GameState<C> {
             system: BiddingSystem::default(),
             hands_called_by: None,
             known_calls: None,
+            chosen_personas: None,
         }
     }
 
@@ -460,6 +480,7 @@ impl<C> GameState<C> {
             system: self.system,
             hands_called_by: self.hands_called_by,
             known_calls: self.known_calls,
+            chosen_personas: self.chosen_personas,
         }
     }
 
@@ -611,6 +632,7 @@ impl<C> GameState<C> {
         let connections = std::mem::take(&mut self.connections);
         let count_for_me = self.count_for_me;
         let system = self.system;
+        let chosen_personas = self.chosen_personas;
         // The questions keep counting, so that an answer about the old deal
         // is not taken for one about the new.
         let robot_asked = self.robot_asked;
@@ -623,6 +645,7 @@ impl<C> GameState<C> {
             count_for_me,
             system,
             robot_asked,
+            chosen_personas,
             ..GameState::new()
         }
     }

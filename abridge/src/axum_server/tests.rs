@@ -712,6 +712,69 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     panic!("South is {:?}", game.read().await.names[Seat::South]);
 }
 
+/// A player chooses who each robot is, from every persona.  One already at
+/// another seat changes places with the one chosen over, the seating outlasts
+/// the robots being turned off and on, and the four are never the same.
+/// Neither the robot tab nor anyone can choose for a player's seat.
+#[tokio::test]
+async fn a_player_chooses_who_the_robots_are() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let robot = connect(addr, "t/south/robot/ws?cast=7").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let cast = robot::Persona::cast(7);
+    let name = |persona: &robot::Persona| PlayerName::Robot(persona.name().to_string());
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
+    // Each robot's tile, picture and name, opens a choice of every persona.
+    send(&mut south, &Action::ToggleCountForMe).await;
+    let page = recv(&mut south).await.into_text().unwrap().to_string();
+    assert_eq!(3, page.matches("<details id=\"persona-").count(), "{page}");
+    assert_eq!(3 * robot::Persona::everyone().count(), page.matches("&quot;ChoosePersona&quot;").count(), "{page}");
+    // Each robot's persona is pressed among its choices, as the look of
+    // the robots is in the settings.
+    assert_eq!(3 + 1, page.matches("aria-pressed=\"true\"><img").count(), "{page}");
+    // West is chosen to be North's persona, so the two change places.
+    let choose = |seat: Seat, persona: &robot::Persona| Action::ChoosePersona(seat, persona.name().to_string());
+    send(&mut south, &choose(Seat::West, cast[Seat::North])).await;
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::North]) && g.names[Seat::North] == name(cast[Seat::West])).await, "{:?}", game.read().await.names);
+    // Someone who was not at the table can be chosen too.
+    let outsider = robot::Persona::everyone().find(|&p| Seat::ALL.iter().all(|&seat| cast[seat] != p)).unwrap();
+    send(&mut south, &choose(Seat::East, outsider)).await;
+    assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider)).await, "{:?}", game.read().await.names);
+    // A player's seat is not the robots' to have, nor is a name anyone's
+    // that is no persona's.
+    send(&mut south, &choose(Seat::South, outsider)).await;
+    send_text(&mut south, r#"{"ChoosePersona":["East","Nobody At All"]}"#).await;
+    recv(&mut south).await;
+    // The seating outlasts the robots, and a new cast.
+    drop(robot);
+    assert!(eventually(&game, |g| !g.names[Seat::West].is_robot()).await);
+    // (A robot tab is sent nothing until a robot is to act, which South may be.)
+    let (mut robot, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/robot/ws?cast=8")).await.unwrap();
+    assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider) && g.names[Seat::West] == name(cast[Seat::North]) && g.names[Seat::North] == name(cast[Seat::West])).await, "{:?}", game.read().await.names);
+    assert!(matches!(game.read().await.names[Seat::South], PlayerName::Human(_)));
+    // The robot tab chooses nothing.
+    let asked = game.read().await.robot_asked;
+    send_text(&mut robot, &format!(r#"{{"asked":{asked},"action":{}}}"#, serde_json::to_string(&choose(Seat::East, cast[Seat::South])).unwrap())).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(game.read().await.names[Seat::East], name(outsider));
+    // A seat that a player has taken since keeps its persona in the seating,
+    // so choosing it for another seat changes the two over, and it does not
+    // sit twice when the player leaves.
+    let mut east = connect(addr, "t/east/ws").await;
+    assert!(eventually(&game, |g| matches!(g.names[Seat::East], PlayerName::Human(_))).await);
+    send(&mut south, &choose(Seat::West, outsider)).await;
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(outsider)).await, "{:?}", game.read().await.names);
+    east.close(None).await.unwrap();
+    assert!(eventually(&game, |g| g.names[Seat::East].is_robot()).await, "{:?}", game.read().await.names);
+    let g = game.read().await;
+    assert_eq!(g.names[Seat::West], name(outsider));
+    let mut names: Vec<_> = Seat::ALL.iter().map(|&seat| format!("{:?}", g.names[seat])).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(4, names.len(), "{names:?}");
+}
+
 #[tokio::test]
 async fn every_persona_has_a_picture() {
     let (addr, _app) = serve().await;

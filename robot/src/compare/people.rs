@@ -115,13 +115,19 @@ impl Persona {
     /// its name says ([`Persona::robot_for`]), or the plain robot if the name
     /// is no persona's.
     pub(crate) fn robot_to_act(game: &GameState<()>) -> BridgeAi {
-        let persona = game.turn().and_then(|seat| match &game.names[seat] {
-            crate::PlayerName::Robot(name) => Persona::named(name).ok(),
-            _ => None,
-        });
+        let persona = game.turn().and_then(|seat| game.names[seat].persona());
         persona.map_or_else(|| BridgeAi::with_system(game.system), |persona| persona.robot_for(game, None, 0))
     }
 }
+
+/// Personas are the same when their names are, as there is one of each.
+impl PartialEq for Persona {
+    fn eq(&self, other: &Persona) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for Persona {}
 
 /// The system that a table of `players` bids: the one that the four of them
 /// together like best.  They all bid the same one, since a bidder reads

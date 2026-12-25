@@ -324,7 +324,20 @@
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
             toggle_settings(false);
+            close_persona_pickers();
         }
+    });
+    // A robot's persona is chosen in a panel that the server draws in its
+    // tile.  It closes, as the settings do, at a click elsewhere or Escape,
+    // and also once a choice in it is made, or Cancel.
+    function close_persona_pickers(except) {
+        for (var picker of document.querySelectorAll('details.persona-picker[open]')) {
+            if (picker !== except) { picker.open = false; }
+        }
+    }
+    document.addEventListener('click', function (event) {
+        var picker = event.target.closest && event.target.closest('details.persona-picker');
+        close_persona_pickers(event.target.closest('.panel button') ? null : picker);
     });
     // The browser is asked, once, about notifications, at the player's first
     // click or key press, since it will not ask on its own, and a page that
