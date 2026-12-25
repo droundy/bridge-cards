@@ -21,24 +21,58 @@
     // that way when the page is replaced.
     var open_sections = {};
     document.addEventListener('toggle', function (event) {
+        // Opened by the player, not opened again after the page was redrawn.
+        var opened = event.target.open && !open_sections[event.target.id];
         if (event.target.id) {
             open_sections[event.target.id] = event.target.open;
         }
+        if (event.target.id === 'settings') {
+            if (opened) { pick_sample(); }
+            document.getElementById('settings-button').setAttribute('aria-expanded', event.target.open);
+            // A camera opened for a new picture of me is closed with them.
+            if (!event.target.open) { video.close_photo_settings(); }
+        }
     }, true);
+    // The persona whose picture stands for each look of the robots in the
+    // settings, the same in all of them, picked again each time the
+    // settings are opened and kept while the page is redrawn.
+    var sample = null;
+    function show_sample() {
+        if (!sample) { return; }
+        for (var img of document.querySelectorAll('#settings .themes img')) {
+            img.src = img.getAttribute('src').replace(/[^\/]+\.webp$/, sample + '.webp');
+        }
+    }
+    function pick_sample() {
+        var themes = document.querySelector('#settings .themes');
+        var img = themes && themes.querySelector('img');
+        if (!img) { return; }
+        var shown = img.getAttribute('src').match(/([^\/]+)\.webp$/)[1];
+        var others = themes.dataset.personas.split(' ').filter(function (p) { return p !== shown; });
+        sample = others[Math.floor(Math.random() * others.length)];
+        show_sample();
+    }
     function got_message(event) {
         // The server sends the page as HTML, and what it has to say about
         // video as JSON.
         if (event.data.startsWith('{')) {
-            video.receive(JSON.parse(event.data));
+            const message = JSON.parse(event.data);
+            if ('preferences' in message) {
+                keep_preferences(message.preferences);
+            } else {
+                video.receive(message);
+            }
             return;
         }
         console.log('got html data');
         document.getElementById('main').innerHTML = event.data;
+        show_notices_blocked();
         for (let section of document.querySelectorAll('details[id]')) {
             section.open = open_sections[section.id] || false;
         }
         note_finished_hand();
         video.updated();
+        show_sample();
         note_turn(true);
     }
     function lost_connection(event) {
@@ -54,8 +88,30 @@
             reconnecting = true;
             setTimeout(connect, 2000);
         } else {
-            location.reload();
+            reload_when_reachable();
         }
+    }
+    // Reloads the page once the player is looking and the server answers.
+    // A phone closes the socket of a tab it put to sleep, and reloading as
+    // soon as it wakes, before its network is back, shows the browser's own
+    // "connection timed out" page instead of the table.
+    function reload_when_reachable() {
+        if (document.hidden) {
+            document.addEventListener('visibilitychange', reload_when_reachable, { once: true });
+            return;
+        }
+        const controller = new AbortController();
+        const timer = setTimeout(function () { controller.abort(); }, 5000);
+        fetch('/style.css', { method: 'HEAD', cache: 'no-store', signal: controller.signal })
+            .then(function (response) {
+                clearTimeout(timer);
+                if (!response.ok) { throw response.status; }
+                location.reload();
+            })
+            .catch(function () {
+                clearTimeout(timer);
+                setTimeout(reload_when_reachable, 2000);
+            });
     }
     function connect() {
         ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
@@ -184,8 +240,10 @@
         var board = document.querySelector('#main .board');
         var kind = board && board.dataset.myTurn;
         if (may_say && kind && !was_my_turn) {
-            bell.currentTime = 0;
-            bell.play().catch(function (e) { console.log('bell:', e); });
+            if (preferred('bell')) {
+                bell.currentTime = 0;
+                bell.play().catch(function (e) { console.log('bell:', e); });
+            }
             if (notices_wanted() && away()) {
                 try {
                     var notice = new Notification('Your turn to ' + kind, {
@@ -214,9 +272,73 @@
     ['visibilitychange', 'focus', 'blur'].forEach(function (name) {
         window.addEventListener(name, mark_title);
     });
-    function notices_wanted() {
-        return 'Notification' in window && Notification.permission === 'granted';
+    // What the player has chosen, as the server drew the page with it.
+    function preferred(what) {
+        var board = document.querySelector('#main .board');
+        return !!board && board.hasAttribute('data-' + what);
     }
+    function notices_wanted() {
+        return 'Notification' in window && Notification.permission === 'granted' &&
+            preferred('notices');
+    }
+    // Keeps the player's preferences, as the server wrote them, in the
+    // cookie that it reads them from.
+    function keep_preferences(cookie) {
+        document.cookie = 'preferences=' + cookie + '; SameSite=Strict; Max-Age=22896000; path=/';
+    }
+    // Notifications need the browser's leave as well as the player's, which
+    // is asked for as they turn them on, while the click lets it ask.
+    document.addEventListener('click', function (event) {
+        var box = event.target.closest && event.target.closest('.asks-notices');
+        if (box && box.checked && 'Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission().then(show_notices_blocked, show_notices_blocked);
+        }
+    });
+    // Says in the settings if the browser will not let the page notify.
+    function show_notices_blocked() {
+        var blocked = !('Notification' in window) || Notification.permission === 'denied';
+        for (var note of document.querySelectorAll('.notices-blocked')) {
+            note.textContent = blocked ? '(blocked by this browser)' : '';
+        }
+    }
+    // Opens or closes the settings, or turns them over if `open` is not
+    // given.  The page keeps them open across redrawing.
+    function toggle_settings(open) {
+        var settings = document.getElementById('settings');
+        if (settings) {
+            settings.open = open === undefined ? !settings.open : open;
+            if (settings.open) { settings.scrollIntoView({ block: 'nearest' }); }
+        }
+    }
+    function open_settings() { toggle_settings(true); }
+    // A click elsewhere, or Escape, closes them, but not one in the dialog
+    // for my name that they open, nor one on what the click itself took out
+    // of the page, as the photo settings' buttons are.
+    document.addEventListener('click', function (event) {
+        var settings = document.getElementById('settings');
+        if (settings && settings.open && event.target.isConnected && !settings.contains(event.target) &&
+            !event.target.closest('#settings-button, dialog, .systems .change')) {
+            toggle_settings(false);
+        }
+    });
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
+            toggle_settings(false);
+            close_persona_pickers();
+        }
+    });
+    // A robot's persona is chosen in a panel that the server draws in its
+    // tile.  It closes, as the settings do, at a click elsewhere or Escape,
+    // and also once a choice in it is made, or Cancel.
+    function close_persona_pickers(except) {
+        for (var picker of document.querySelectorAll('details.persona-picker[open]')) {
+            if (picker !== except) { picker.open = false; }
+        }
+    }
+    document.addEventListener('click', function (event) {
+        var picker = event.target.closest && event.target.closest('details.persona-picker');
+        close_persona_pickers(event.target.closest('.panel button') ? null : picker);
+    });
     // The browser is asked, once, about notifications, at the player's first
     // click or key press, since it will not ask on its own, and a page that
     // asks as soon as it loads is not trusted.  What it answers is what they
@@ -224,7 +346,7 @@
     function ask_for_notices() {
         stop_waiting_for_gesture(ask_for_notices);
         if ('Notification' in window && Notification.permission === 'default' &&
-            localStorage.getItem('asked about notices') !== 'yes') {
+            preferred('notices') && localStorage.getItem('asked about notices') !== 'yes') {
             localStorage.setItem('asked about notices', 'yes');
             Notification.requestPermission();
         }
@@ -234,7 +356,10 @@
     // that has them.  They run in a worker, with a websocket of their own.
     var robot_player = null;
     // The page is reloaded when its websocket is lost, which must not stop
-    // the robots, so the tab remembers, by table, that it has them.
+    // the robots, so the tab remembers, by table, that it has them, and their
+    // cast, which says which persona sits in each seat they play: the same
+    // ones come back after a reload, and turning the robots off and on again
+    // draws others.
     var robots_key = 'robots ' + location.pathname;
     function toggle_robots() {
         if (robot_player) {
@@ -243,12 +368,15 @@
             start_robots();
         }
     }
-    function start_robots() {
-        var address = ws_protocol + location.host + location.pathname + '/robot/ws';
+    // Starts the robots with `cast`, or with a new one if it is none, or is
+    // not a number, as the 'yes' that tabs kept before there were casts.
+    function start_robots(cast) {
+        if (!/^[0-9]+$/.test(cast || '')) { cast = String(Math.floor(Math.random() * 4294967296)); }
+        var address = ws_protocol + location.host + location.pathname + '/robot/ws?cast=' + cast;
         robot_player = new Worker('/robot-worker.js?' + encodeURIComponent(address), { type: 'module' });
         robot_player.onmessage = function (event) { stop_robots(event.data.ended); };
         robot_player.onerror = function () { stop_robots('The robots could not be loaded.'); };
-        sessionStorage.setItem(robots_key, 'yes');
+        sessionStorage.setItem(robots_key, cast);
         show_robots_button();
     }
     // Ends the robots, with the reason if they could not go on.
@@ -282,7 +410,6 @@
         event.preventDefault();
         // The browser has already refused a blank name.
         var name = document.getElementById('name-input').value.trim();
-        document.cookie = "name=" + name + "; SameSite=Strict; Max-Age=22896000; path=/";
         // The others are not redrawn for a name that has not changed.
         if (name !== my_name()) { send_message(JSON.stringify({ "Name": name })); }
         event.target.closest('dialog').close();
@@ -290,8 +417,13 @@
 </script>
 
 <body>
-    <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
+    <!-- The buttons at the top, as wide as their words, in a row. -->
+    <div class="top-buttons">
+    <!-- Material Symbols "settings". -->
+    <button class="settings-button" id="settings-button" onclick="toggle_settings()" title="Settings" aria-label="Settings" aria-controls="settings" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22 23 48.5 38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z"/></svg></button>
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
+    <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
+    </div>
     <dialog id="name-dialog">
         <form onsubmit="save_name(event)">
             <label>My name <input id="name-input" required maxlength="[% crate::MAX_NAME %]" autocomplete="off" spellcheck="false" oninput="this.setCustomValidity(this.value.trim() ? '' : 'Please enter a name.')"></label>
@@ -306,6 +438,7 @@
     <main id="main">[% self.0 %]</main>
     <section id="compare"></section>
     <script>
+        show_notices_blocked();
         if (finished) { offer_robots(); }
         note_finished_hand();
         // A hand that was finished before the page was reloaded may not have
@@ -313,7 +446,7 @@
         score_finished();
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
-        if (sessionStorage.getItem(robots_key) === 'yes') { start_robots(); }
+        if (sessionStorage.getItem(robots_key)) { start_robots(sessionStorage.getItem(robots_key)); }
     </script>
 </body>
 

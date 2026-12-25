@@ -1,5 +1,13 @@
 [% use Seat::*; %]
-<div class="board"[% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
+<details id="settings" class="settings"><summary>Settings</summary><div class="panel">
+<h3>Me</h3>
+<div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
+<div class="setting">My picture, shown when my camera is off <div id="photo-settings"></div></div>
+<div class="setting themes" data-personas="[% self.persona_files() %]">Robots look like<div class="choices">[% let sample = self.theme_sample(); for theme in &crate::axum_server::AVATAR_THEMES { %]
+    <button [% Preference::Robots(theme.slug.to_string()) %] title="[% theme.name %]" aria-label="[% theme.name %]" aria-pressed="[% if theme.slug == self.preferences.theme().slug { %]true[% } else { %]false[% } %]"><img src="/avatars/[% theme.slug %]/[% sample %].webp" alt="" loading="lazy"></button>[% } %]</div></div>
+<label class="check"><input type="checkbox" [% Preference::Bell(!self.preferences.bell) %][% if self.preferences.bell { %] checked[% } %]> Ring a bell on my turn</label>
+<label class="check"><input type="checkbox" class="asks-notices" [% Preference::Notices(!self.preferences.notices) %][% if self.preferences.notices { %] checked[% } %]> Notify me on my turn when I am away <span class="notices-blocked"></span></label>
+<h3>This table</h3>
 <div class="systems">Bidding system:
 [% for system in robot::BiddingSystem::ALL {
     if self.game.bids.is_empty() { %]
@@ -10,6 +18,11 @@
 } %]
 <a href="/booklet/[% self.game.system.slug() %]" target="booklet">booklet</a>
 </div>
+<label class="check" title="Show the points in the hands I can see. The others see that I am counting."><input type="checkbox" [% Action::ToggleCountForMe %][% if self.game.count_for_me[self.seat] { %] checked[% } %]> Count for me</label>
+<div class="done"><button onclick="toggle_settings(false)">Done</button></div>
+</div></details>
+<div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
+<div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
 <div class="vulnerability">[% self.game.vulnerability().text() %]</div>
 [% robot::AuctionTable(self.game) %]
 </div><div class="play">
@@ -124,7 +137,6 @@
     </div> [%
 }
 %]
-<input type="checkbox" [% Action::ToggleCountForMe %] id="countforme" name="countforme"[% if self.game.count_for_me[self.seat] { %] checked[% } %]><label for="countforme">Count for me</label><br>
 </div>[%
 if self.game.bidder() == Some(self.seat) {
     if let Some(advice) = self.game.bidding_advice(self.seat) {

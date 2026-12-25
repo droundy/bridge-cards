@@ -1,5 +1,5 @@
 use super::*;
-use crate::{close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
+use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
 use robot::{Action, Bid, GameState};
@@ -414,6 +414,10 @@ async fn send(client: &mut Client, action: &Action) {
         .unwrap();
 }
 
+async fn send_text(client: &mut Client, text: &str) {
+    client.send(tungstenite::Message::text(text.to_string())).await.unwrap();
+}
+
 // In the tests below, every action sends South an update once the server has
 // handled it, so South's `recv` waits for that.
 
@@ -661,6 +665,139 @@ async fn a_seat_whose_page_never_connected_is_shown_as_a_robot() {
         g.names[Seat::West]
     );
     assert!(matches!(g.names[Seat::South], PlayerName::Human(_)));
+}
+
+/// The robots' seats are named for the personas of the robot tab's cast, and
+/// a seat that a player leaves gets its persona back.
+#[tokio::test]
+async fn robot_seats_are_named_for_the_personas_of_the_cast() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let _robot = connect(addr, "t/south/robot/ws?cast=7").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    send(&mut south, &Action::ToggleCountForMe).await;
+    let cast = robot::Persona::cast(7);
+    // Each robot's tile shows its persona's picture, once the robot tab has
+    // named the seats, which it may do after South's first page.  (The page
+    // writes the slashes of addresses as `&#x2f;`.)
+    let pictures: Vec<String> = [Seat::West, Seat::North, Seat::East].map(|seat| format!("people&#x2f;{}.webp", cast[seat].file_name())).to_vec();
+    let mut page = String::new();
+    for _ in 0..10 {
+        page = recv(&mut south).await.into_text().unwrap().to_string();
+        if pictures.iter().all(|picture| page.contains(picture)) {
+            break;
+        }
+        send(&mut south, &Action::ToggleCountForMe).await;
+    }
+    assert!(pictures.iter().all(|picture| page.contains(picture)), "not all of {pictures:?} in {page}");
+    let persona = |seat: Seat| PlayerName::Robot(cast[seat].name().to_string());
+    {
+        let g = game.read().await;
+        for seat in [Seat::West, Seat::North, Seat::East] {
+            assert_eq!(persona(seat), g.names[seat]);
+        }
+        assert!(matches!(g.names[Seat::South], PlayerName::Human(_)));
+    }
+    drop(south);
+    let mut north = connect(addr, "t/north/ws").await;
+    // South's seat is the robot's again once its websocket has closed.
+    for _ in 0..50 {
+        send(&mut north, &Action::ToggleCountForMe).await;
+        recv(&mut north).await;
+        if game.read().await.names[Seat::South] == persona(Seat::South) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("South is {:?}", game.read().await.names[Seat::South]);
+}
+
+/// A player chooses who each robot is, from every persona.  One already at
+/// another seat changes places with the one chosen over, the seating outlasts
+/// the robots being turned off and on, and the four are never the same.
+/// Neither the robot tab nor anyone can choose for a player's seat.
+#[tokio::test]
+async fn a_player_chooses_who_the_robots_are() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let robot = connect(addr, "t/south/robot/ws?cast=7").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let cast = robot::Persona::cast(7);
+    let name = |persona: &robot::Persona| PlayerName::Robot(persona.name().to_string());
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
+    // Each robot's tile, picture and name, opens a choice of every persona.
+    send(&mut south, &Action::ToggleCountForMe).await;
+    let page = recv(&mut south).await.into_text().unwrap().to_string();
+    assert_eq!(3, page.matches("<details id=\"persona-").count(), "{page}");
+    assert_eq!(3 * robot::Persona::everyone().count(), page.matches("&quot;ChoosePersona&quot;").count(), "{page}");
+    // Each robot's persona is pressed among its choices, as the look of
+    // the robots is in the settings.
+    assert_eq!(3 + 1, page.matches("aria-pressed=\"true\"><img").count(), "{page}");
+    // West is chosen to be North's persona, so the two change places.
+    let choose = |seat: Seat, persona: &robot::Persona| Action::ChoosePersona(seat, persona.name().to_string());
+    send(&mut south, &choose(Seat::West, cast[Seat::North])).await;
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::North]) && g.names[Seat::North] == name(cast[Seat::West])).await, "{:?}", game.read().await.names);
+    // Someone who was not at the table can be chosen too.
+    let outsider = robot::Persona::everyone().find(|&p| Seat::ALL.iter().all(|&seat| cast[seat] != p)).unwrap();
+    send(&mut south, &choose(Seat::East, outsider)).await;
+    assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider)).await, "{:?}", game.read().await.names);
+    // A player's seat is not the robots' to have, nor is a name anyone's
+    // that is no persona's.
+    send(&mut south, &choose(Seat::South, outsider)).await;
+    send_text(&mut south, r#"{"ChoosePersona":["East","Nobody At All"]}"#).await;
+    recv(&mut south).await;
+    // The seating outlasts the robots, and a new cast.
+    drop(robot);
+    assert!(eventually(&game, |g| !g.names[Seat::West].is_robot()).await);
+    // (A robot tab is sent nothing until a robot is to act, which South may be.)
+    let (mut robot, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/robot/ws?cast=8")).await.unwrap();
+    assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider) && g.names[Seat::West] == name(cast[Seat::North]) && g.names[Seat::North] == name(cast[Seat::West])).await, "{:?}", game.read().await.names);
+    assert!(matches!(game.read().await.names[Seat::South], PlayerName::Human(_)));
+    // The robot tab chooses nothing.
+    let asked = game.read().await.robot_asked;
+    send_text(&mut robot, &format!(r#"{{"asked":{asked},"action":{}}}"#, serde_json::to_string(&choose(Seat::East, cast[Seat::South])).unwrap())).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(game.read().await.names[Seat::East], name(outsider));
+    // A seat that a player has taken since keeps its persona in the seating,
+    // so choosing it for another seat changes the two over, and it does not
+    // sit twice when the player leaves.
+    let mut east = connect(addr, "t/east/ws").await;
+    assert!(eventually(&game, |g| matches!(g.names[Seat::East], PlayerName::Human(_))).await);
+    send(&mut south, &choose(Seat::West, outsider)).await;
+    assert!(eventually(&game, |g| g.names[Seat::West] == name(outsider)).await, "{:?}", game.read().await.names);
+    east.close(None).await.unwrap();
+    assert!(eventually(&game, |g| g.names[Seat::East].is_robot()).await, "{:?}", game.read().await.names);
+    let g = game.read().await;
+    assert_eq!(g.names[Seat::West], name(outsider));
+    let mut names: Vec<_> = Seat::ALL.iter().map(|&seat| format!("{:?}", g.names[seat])).collect();
+    names.sort();
+    names.dedup();
+    assert_eq!(4, names.len(), "{names:?}");
+}
+
+#[tokio::test]
+async fn every_persona_has_a_picture() {
+    let (addr, _app) = serve().await;
+    // The head of the response to a GET of `path`, which has a picture after it.
+    let head = |path: String| async move {
+        let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
+        tcp.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut tcp, &mut response).await.unwrap();
+        let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        (String::from_utf8(response[..end].to_vec()).unwrap(), response.len() - end - 4)
+    };
+    for theme in &AVATAR_THEMES {
+        for persona in robot::Persona::everyone() {
+            let (head, size) = head(format!("/avatars/{}/{}.webp", theme.slug, persona.file_name())).await;
+            assert!(head.starts_with("HTTP/1.1 200") && head.contains("image/webp") && size > 1000, "{} {}: {head}", theme.slug, persona.name());
+        }
+        assert_eq!(robot::Persona::everyone().count(), theme.avatars.len());
+    }
+    for nobody in ["/avatars/people/nobody.webp", "/avatars/dogs/timid_tim.webp", "/avatars/timid_tim.webp"] {
+        let (head, _) = get(addr, nobody).await;
+        assert!(head.starts_with("HTTP/1.1 404"), "{nobody}: {head}");
+    }
 }
 
 #[tokio::test]
@@ -923,14 +1060,26 @@ async fn setting_up_video_is_not_a_move_in_the_game() {
 }
 
 /// Each seat has a tile in its hand that the page's script puts a picture
-/// in, once the player is in the call.
+/// in, whether or not the player is in the call.
 #[tokio::test]
-async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
+async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     let (addr, _app) = serve().await;
     let (_, body) = get(addr, "/t/south").await;
-    // Everyone has a tile of their own to join from, and nobody else's.
+    // Everyone has a tile of their own to join from, and one for each seat.
     assert!(body.contains("class=\"seattile mine\""), "{body}");
-    assert_eq!(1, body.matches("class=\"seattile ").count());
+    assert_eq!(4, body.matches("class=\"seattile ").count());
+    // The player chooses how the robots look from every theme there is.
+    for theme in &AVATAR_THEMES {
+        let choose = format!("{{&quot;Preference&quot;:{{&quot;Robots&quot;:&quot;{}&quot;}}}}", theme.slug);
+        assert!(body.contains(&choose), "no {choose} in {body}");
+        // Each shows one persona's picture in it, named for the theme.
+        assert!(body.contains(&format!("aria-label=\"{}\"", theme.name)), "{body}");
+        assert!(body.contains(&format!("src=\"/avatars/{}/", theme.slug)), "{body}");
+    }
+    // The one that is chosen is pressed, and the pictures wait until the
+    // settings are opened.
+    assert_eq!(1, body.matches("aria-pressed=\"true\"><img").count(), "{body}");
+    assert_eq!(AVATAR_THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;
@@ -942,15 +1091,79 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat_once_in_the_call() {
     in_call(&mut north).await;
     join(&mut north, "north's secret").await;
     page_with(&mut south, "seattile peer\" data-seat=\"north\"").await;
-    // Not being in the call, North sees only their own tile.
+    page_with(&mut north, "seattile peer\" data-seat=\"south\"").await;
+    // Not being in the call, North sees South as not in it either.
     ask(&mut north, serde_json::json!("Leave")).await;
-    for _ in 0..20 {
-        let page = page_with(&mut north, "class=\"seattile mine\"").await;
-        if page.matches("class=\"seattile ").count() == 1 {
-            return;
+    let page = page_with(&mut north, "seattile absent\" data-seat=\"south\"").await;
+    assert_eq!(4, page.matches("class=\"seattile ").count(), "{page}");
+}
+
+/// The settings hold the table's: its system, which can be changed until the
+/// first bid, and counting, which the table itself no longer shows.
+#[tokio::test]
+async fn the_settings_hold_the_system_and_counting() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    // The settings, and the rest of the page.
+    let split = |page: &str| {
+        let start = page.find("<details id=\"settings\"").expect("no settings");
+        let end = start + page[start..].find("</details>").unwrap();
+        (page[start..end].to_string(), format!("{}{}", &page[..start], &page[end..]))
+    };
+    let (_, body) = get(addr, "/t/south").await;
+    let (settings, rest) = split(&body);
+    assert_eq!(3, settings.matches("SetSystem").count(), "{settings}");
+    assert!(settings.contains("ToggleCountForMe"), "{settings}");
+    // Outside the settings there is only the system's name and the way to them.
+    assert!(!rest.contains("SetSystem") && !rest.contains("ToggleCountForMe"), "{rest}");
+    assert!(rest.contains("onclick=\"open_settings()\">change</button>"), "{rest}");
+    // Once the bidding has started the system is only named.
+    game.write().await.bids = vec![Bid::Pass];
+    let (_, body) = get(addr, "/t/south").await;
+    let (settings, rest) = split(&body);
+    assert!(!settings.contains("SetSystem"), "{settings}");
+    assert!(!rest.contains(">change</button>"), "{rest}");
+}
+
+/// A player's preferences come from their cookie, are drawn into their page,
+/// and are changed one at a time over the websocket, which sends back the
+/// cookie that keeps them, as it does when they change their name.
+#[tokio::test]
+async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
+    use tungstenite::client::IntoClientRequest;
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    // The page as first sent.
+    let (_, body) = get_with(addr, "/t/south", "Cookie: preferences=robots=cats&bell=false\r\n").await;
+    assert!(!body.contains("data-bell") && body.contains("data-notices"), "{body}");
+    // The robots' pictures are in the theme chosen.
+    let _robot = connect(addr, "t/south/robot/ws?cast=3").await;
+    let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
+    request.headers_mut().insert("Cookie", "preferences=robots=cats&bell=false".parse().unwrap());
+    let (mut south, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let west = format!("cats&#x2f;{}.webp", robot::Persona::cast(3)[Seat::West].file_name());
+    let page = page_with(&mut south, &west).await;
+    assert!(!page.contains("people&#x2f;"), "{page}");
+    // A change is kept and sent back, and the page is drawn with it.
+    let keeps = |text: &str| -> Option<String> {
+        let message: serde_json::Value = serde_json::from_str(text).ok()?;
+        Some(message["preferences"].as_str()?.to_string())
+    };
+    let next_kept = async |client: &mut Client| loop {
+        if let Some(cookie) = keeps(recv(client).await.to_text().unwrap()) {
+            return cookie;
         }
-    }
-    panic!("North was left seeing everyone's tile");
+    };
+    send_text(&mut south, r#"{"Preference":{"Bell":true}}"#).await;
+    assert_eq!("robots=cats&bell=true&notices=true", next_kept(&mut south).await);
+    page_with(&mut south, "data-bell").await;
+    send_text(&mut south, r#"{"Preference":{"Robots":"people"}}"#).await;
+    assert_eq!("robots=people&bell=true&notices=true", next_kept(&mut south).await);
+    page_with(&mut south, "people&#x2f;").await;
+    // As is a new name.
+    send(&mut south, &Action::Name("Ada Lovelace".to_string())).await;
+    assert_eq!("name=Ada+Lovelace&robots=people&bell=true&notices=true", next_kept(&mut south).await);
+    assert_eq!(PlayerName::Human("Ada Lovelace".to_string()), game.read().await.names[Seat::South]);
 }
 
 /// The page says, for the script that tells the player, whether it is their
@@ -971,7 +1184,7 @@ async fn the_page_says_when_it_is_your_turn() {
 }
 
 #[tokio::test]
-async fn a_photo_is_passed_on_and_not_kept_and_gives_a_tile_to_pages_not_in_the_call() {
+async fn a_photo_is_passed_on_and_not_kept() {
     const PHOTO: &str = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
     // The next photo passed on to `client`.
     async fn photo_message(client: &mut Client) -> serde_json::Value {
@@ -986,24 +1199,12 @@ async fn a_photo_is_passed_on_and_not_kept_and_gives_a_tile_to_pages_not_in_the_
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;
     join(&mut south, "south's secret").await;
-    // North is not in the call, and is passed the picture, and its page gets
-    // a tile for South, who is not in a call with it.
+    // North is not in the call, and is passed the picture, for the tile that
+    // its page has for South.
     ask(&mut south, serde_json::json!({ "Photo": PHOTO })).await;
-    let (mut passed, mut tile) = (false, false);
-    while !(passed && tile) {
-        let message = recv(&mut north).await;
-        let text = message.to_text().unwrap();
-        if text.starts_with('{') {
-            let message: serde_json::Value = serde_json::from_str(text).unwrap();
-            if message["video"] == "photo" {
-                assert_eq!("south", message["seat"]);
-                assert_eq!(PHOTO, message["photo"]);
-                passed = true;
-            }
-        } else {
-            tile = text.contains("data-seat=\"south\"") && text.contains("absent");
-        }
-    }
+    let message = photo_message(&mut north).await;
+    assert_eq!("south", message["seat"]);
+    assert_eq!(PHOTO, message["photo"]);
     // Someone who arrives later is not sent it, but South is asked to send it again.
     let mut east = connect(addr, "t/east/ws").await;
     loop {
