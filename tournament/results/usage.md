@@ -68,10 +68,11 @@ The meters cannot compare these runs, because of that coding session, so this co
 
 The meters of boards 9 on may include the Sonnet session, which used the same account.
 
-**Solvers and the robots' source.** The players' prompt does not say whether a player may write programs to choose calls or cards, or read this repository.
+**Solvers and the robots' source.** The players' prompt does not say whether a player may write programs to choose calls or cards, or read this repository. On 24 December David decided that solvers are allowed and that reading this project's source is not (see `PLAN.md`); the tables played before that stand.
 At `xhigh` 14 of the 32 players of boards 9 to 16 dealt the unseen cards at random and solved the deals double dummy, with a solver of their own or this repository's `bridge-solver`: b009-ns north, b010-ns south, b010-ew west, b011-ns north, b011-ew east, b012-ns south, b012-ew west, b013-ew west (for one bid only), b014-ns north, b014-ns south, b015-ns north, b015-ew west, b016-ns north and b016-ew west.
 At `high` one of 32 did on boards 9 to 16 (b014-ew east), and at `medium` none.
 North of b014-ns at `xhigh` also read the robots' rules for opening leads (`robot/src/ai/opening_lead.rs`) and placed East's hearts by them, and North of b015-ns looked up the takeout double in `robot/src/ai/sayc.rs`.
+Five read the source of `bridge-solver` and of the card types, to build their solver on them: b011-ns north (who also searched `robot/src/ai/datagen.rs` for how it calls the solver), b011-ew east, b012-ns south, b014-ns north and b016-ns north. So six of the 32 read some of the source at `xhigh`, and none at `medium` or `high`, nor at `low` on boards 1 to 8. The transcripts of the other levels' boards 1 to 8 were not searched for this.
 No player was found to have read a table file or a seed, though some deleted their programs. So the `xhigh` score is partly that of Opus with a solver.
 
 ## Sonnet 5.6, boards 1 to 8 (commit 1be5611)
