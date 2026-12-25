@@ -118,11 +118,6 @@ impl Situation {
         self.invitation().map(|i| Invitation { game, ..i })
     }
 
-    /// Whether bidding `call` here invites partner to game, or to 6NT.
-    pub(crate) fn invites(&self, call: Bid) -> bool {
-        self.invitation_by(call).is_some()
-    }
-
     /// In response to partner's judged bid, the invitation that it made, if
     /// it was one.
     pub(crate) fn invited(&self) -> Option<Invitation> {

@@ -341,11 +341,11 @@ impl Convention {
     /// This meaning, but for a bid of the judgement's read from the auction's
     /// deals alone, even where no hand in them makes it
     /// (`compete::Situation::making_hands`).
-    fn deals_only(self) -> Convention {
-        match self {
-            Convention::Judging { the_name, the_description, forcing, call, situation, .. } => Convention::Judging { the_name, the_description, forcing, call, situation, deal_again: false },
-            meaning => meaning,
+    fn deals_only(mut self) -> Convention {
+        if let Convention::Judging { deal_again, .. } = &mut self {
+            *deal_again = false;
         }
+        self
     }
 
     /// The bounds that the meaning of a call in a table states of the hand
@@ -465,7 +465,7 @@ impl Convention {
 
     /// The invitation that the last bid of `bids` makes, where the judgement
     /// reads it as one.
-    fn invitation_by(&self, bids: &[Bid]) -> Option<compete::Invitation> {
+    pub(super) fn invitation_by(&self, bids: &[Bid]) -> Option<compete::Invitation> {
         match self.refine(bids)? {
             Convention::Judging { call, situation, .. } => situation.invitation_by(call),
             _ => None,

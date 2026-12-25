@@ -1539,7 +1539,7 @@ impl Convention {
             Convention::Explore { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, the_description, call, situation, .. } => {
+            Convention::Judging { the_name, the_description, forcing, call, situation, .. } => {
                 // The judgement is how the robot chooses, not a convention a
                 // player knows by name, so only an invitation and a penalty
                 // double have a heading.
@@ -1558,7 +1558,7 @@ impl Convention {
                 } else if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
                 } else if situation.ask_by(*call).is_some() {
-                    "Partner must answer. Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet."
+                    "Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet."
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
@@ -1573,12 +1573,13 @@ impl Convention {
                 if *the_name == JUDGEMENT {
                     format_as!(HTML, suit_ranges(&min, &max) "" what "" band)
                 } else {
-                    let described = if the_description.as_str().is_empty() { "" } else { "<br/>" };
+                    let described = !the_description.as_str().is_empty();
                     format_as!(HTML,
                         "<strong>" the_name "</strong><br/>"
                         suit_ranges(&min, &max) ""
-                        the_description "" FormattedString::<HTML>::from_formatted(described) ""
-                        what "" band
+                        if described { the_description "<br/>" }
+                        what "" band ""
+                        forcing
                     )
                 }
             }

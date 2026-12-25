@@ -139,26 +139,20 @@ fn judged(table: &Convention, asked: Option<Ask>, bids: &[Bid]) -> Option<Meanin
         let (name, said, fits) = ask.in_booklet(ask.step_of(bid)?)?;
         return Some(Meaning { name, said: said.to_string(), forcing: Forcing::Passable, fits, judged: false });
     }
-    // Few calls are in the auctions of such a convention, which is cheaper to
-    // find out than what the judgement weighs a call by.
-    let says_where = |entry: &Convention| entry.auctions().is_some_and(|auctions| !auctions.say_only_the_last_call());
-    if table.judged_options().any(|(_, entry)| says_where(entry) && entry.matches(bids)) {
-        if let Some((_, entry)) = table.judged_option(bids).filter(|(_, entry)| says_where(entry)) {
-            return Some(Meaning { judged: true, ..Meaning::of_entry(entry) });
-        }
+    let say_where = table.judged_options().filter(|(_, entry)| entry.auctions().is_some_and(|auctions| !auctions.say_only_the_last_call()));
+    if let Some((_, entry)) = compete::option(table, say_where, bids) {
+        return Some(Meaning { judged: true, ..Meaning::of_entry(entry) });
     }
     if from_opening(history).len() != 2 {
         return None;
     }
-    let trumps = cue::natural_raise(bids)?;
-    let Some(Convention::Judging { situation, .. }) = table.refine(bids) else {
-        return None;
-    };
+    cue::natural_raise(bids)?;
+    let game = table.invitation_by(bids)?.game;
     // SAYC calls only the raise to three a limit raise.
     let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
-    situation.invites(bid).then(|| Meaning {
+    Some(Meaning {
         name,
-        said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
+        said: format_as!(HTML, "Invites " game).into_string(),
         forcing: Forcing::Passable,
         fits: Vec::new(),
         judged: true,
@@ -187,18 +181,7 @@ pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
             continue;
         }
         let described = described(table, &history, &mut others);
-        // Follow the judgement's asks to their answers, and direct major
-        // raises, including the invitations that are answered by a cue bid.
-        // Other natural invitations need no page.
-        let has_continuation = |&&(i, bid): &&(usize, Bid)| {
-            i.checked_sub(table.entries().len()).is_none_or(|i| others[i].forcing == Forcing::Forcing)
-                || cue::natural_raise(&followed_by(&history, bid)).is_some()
-        };
-        let mut calls: Vec<Bid> = described
-            .iter()
-            .filter(has_continuation)
-            .map(|&(_, bid)| bid)
-            .collect();
+        let mut calls: Vec<Bid> = described.iter().map(|&(_, bid)| bid).collect();
         calls.sort();
         calls.dedup();
         if !assumed && !calls.contains(&Bid::Pass) {

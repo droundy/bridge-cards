@@ -184,13 +184,7 @@ fn invites(table: &Convention) -> Vec<Invite> {
     // What each auction invites to, and whether it counts short suits, and the
     // count that partner needs.
     let found = |bids: &[Bid]| {
-        let Some(Convention::Judging {
-            call, situation, ..
-        }) = table.refine(bids)
-        else {
-            return None;
-        };
-        let invitation = situation.invitation_by(call)?;
+        let invitation = table.invitation_by(bids)?;
         let count = super::points_formula::in_eighths(invitation.threshold);
         Some((invitation.game, invitation.strain.is_some(), count))
     };

@@ -184,8 +184,8 @@ Its "Possible contracts" view (`advice/contracts.rs`) gives the judgement's chan
 Everything the advice knows about the other hands is in `Shown`, the place for a better estimate later.
 
 **The bidding booklet is written from the same tables.** `robot::Booklet` (`robot/src/ai/booklet.rs`, with the template `booklet.html` beside it and the modules `walk`, `notation` and `page` under `booklet/`) is one HTML page for a `BiddingSystem`, for learning the system and for looking up an auction.
-Nothing is simulated: `walk` follows the table from the first call through every call that a `Simple` or `Rule` entry describes, and a player the table has nothing for passes.
-What a call means is a `Meaning`, from an entry or from the judgement (`walk::judged`).
+Nothing is simulated: `walk` follows the table from the first call through every call that a `Simple` or `Rule` entry or the judgement (`walk::judged`) describes, and a player the table has nothing for passes.
+What a call means is a `Meaning`, from either.
 There is a chapter for each kind of opening bid and a page for each stage of the auction after it (`Stage`: responses, opener's rebid and so on), because a page for each auction made a file far too big.
 A page is a table with a `Row` for the calls that mean the same and show the same hand, and auctions that differ only in their suits are written once with letters, as in "1X – 1Y – 2Y" (`Slot`, `write`, `written`, `merged`).
 The hands are put into words by the advice's `describe`.

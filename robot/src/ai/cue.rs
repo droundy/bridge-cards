@@ -369,7 +369,8 @@ pub(super) fn asks(scheme: Scheme, raises: Raises) -> impl Iterator<Item = Judge
     by_need(asks).into_iter().map(move |(min, auctions)| Asking::Cued(scheme).option(auctions, min))
 }
 
-/// The auctions that need the same of a hand, together.
+/// The auctions that need the same of a hand, together, so that a table has
+/// an option for each need and not for each of its hundreds of auctions.
 fn by_need(auctions: impl Iterator<Item = (String, HandValuation)>) -> Vec<(HandValuation, Vec<String>)> {
     let mut found: Vec<(HandValuation, Vec<String>)> = Vec::new();
     for (auction, min) in auctions {
