@@ -2,8 +2,11 @@
 //! feature over partner's weak two.  The schemes that partner answers by,
 //! the answers, and the suit that an ask counts key cards in.
 //!
+//! Each ask is a convention that the judgement owns ([`Scored::Ask`]), with
+//! its auctions and how it finds its trumps ([`Trumps`]).
+//!
 //! An ask for aces is 4NT, or where the table plays it, Gerber's 4C over
-//! partner's natural 1NT or 2NT ([`ask_after`]).  Its answers are the four
+//! partner's natural 1NT or 2NT ([`options`]).  Its answers are the four
 //! calls above it, each a step that shows a count of the scheme's cards (and
 //! for key cards, in two steps, whether partner holds the queen of trumps).
 //! A step shows more than one count, which the asker's own cards tell apart:
@@ -14,8 +17,9 @@
 //! minimum, and with a maximum bids another suit in which it holds the ace
 //! or king, or with none, 3NT.
 
-use super::super::{Convention, Explanation, Fit};
+use super::super::{cue, Convention, Explanation, Fit};
 use super::super::datagen::game_in;
+use super::{Judgeable, Scored};
 use crate::Bid;
 use bridge_deck::{HandValuation, Suit};
 use wording::{and, or, Text};
@@ -37,7 +41,7 @@ pub enum Scheme {
 
 /// What an ask asks partner for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Asked {
+pub enum Asked {
     /// A count of aces or key cards, answered by the scheme.
     Cards(Scheme),
     /// A feature over a weak two: with a minimum ([`MINIMUM_WEAK_TWO`]),
@@ -346,57 +350,94 @@ impl Ask {
     }
 }
 
-/// The ask that the judgement of `table` may make after `history`, if its
-/// table asks ([`Convention::slam_ask`]): in a cue auction, 4NT in its
-/// trumps; the ask for a feature over partner's weak two
-/// ([`feature_ask`]); where the table plays it, Gerber's
-/// 4C directly over partner's 1NT or 2NT that shows a balanced hand, for
-/// aces whatever the table's scheme; otherwise 4NT, in the suit that our
-/// side has agreed ([`agreed_suit`]).  With none agreed, when neither
-/// partner has bid notrump (after which 4NT is natural), plain Blackwood
-/// asks all the same, in no suit, and key cards are asked for in partner's
-/// last suit, if partner's last call was one.
-pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
-    if let Some(cue) = super::super::cue::active(table, history) {
-        return table.slam_ask().map(|scheme| Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: Some(cue.trumps), needs_a_fit: false });
-    }
-    if let Some(ask) = feature_ask(table, history) {
-        return Some(ask);
-    }
-    let scheme = table.slam_ask()?;
-    let n = history.len();
-    let agreed = agreed_suit(history);
-    let over_notrump = n >= 2
-        && matches!(history[n - 2], Bid::NT(1) | Bid::NT(2))
-        && history[n - 1] == Bid::Pass
-        && table.plays_gerber()
-        && table.refine(&history[..n - 1]).is_some_and(|m| m.bounds().0.length.iter().all(|&l| l >= 2));
-    if over_notrump {
-        return Some(Ask { bid: GERBER, asked: Asked::Cards(Scheme::Aces), trumps: agreed, needs_a_fit: false });
-    }
-    if agreed.is_some() {
-        return Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps: agreed, needs_a_fit: false });
-    }
-    let notrump = (0..n).filter(|i| (n - i).is_multiple_of(2)).any(|i| matches!(history[i], Bid::NT(_)));
-    let trumps = match (scheme, n.checked_sub(2).map(|i| history[i])) {
-        _ if notrump => return None,
-        (Scheme::Aces, _) => None,
-        (_, Some(Bid::Suit(_, suit))) => Some(suit),
-        _ => return None,
-    };
-    Some(Ask { bid: ASK, asked: Asked::Cards(scheme), trumps, needs_a_fit: true })
+/// Which suit an ask of the judgement's takes for trumps, and so after which
+/// calls it is made, of those that its entry's auctions match: what the
+/// notation of auctions cannot say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trumps {
+    /// The trumps of a cue auction, in one ([`cue::active`]).
+    Cued(Suit),
+    /// The suit of partner's preempt, directly over it.
+    Preempted(Suit),
+    /// Over partner's notrump that shows a balanced hand: the suit that our
+    /// side has agreed, if any.
+    OverNotrump,
+    /// The suit that our side has agreed ([`agreed_suit`]).
+    Agreed,
+    /// With none agreed, when neither partner has bid notrump (after which
+    /// 4NT is natural), and only with a known fit
+    /// (`Situation::knows_a_fit`): no suit for aces, and for key cards
+    /// partner's last suit, if partner's last call was one.
+    Unagreed,
 }
 
-/// The ask for a feature, 2NT, directly over partner's weak two, after a
-/// pass or a double, where the table plays it
-/// ([`Convention::plays_feature_ask`]).
-fn feature_ask(table: &Convention, history: &[Bid]) -> Option<Ask> {
-    let n = history.len();
-    let (Bid::Suit(2, suit), Bid::Pass | Bid::Double) = (*history.get(n.checked_sub(2)?)?, history[n - 1]) else {
-        return None;
-    };
-    (table.plays_feature_ask() && table.refine(&history[..n - 1]).is_some_and(|m| m.is_preempt()))
-        .then_some(Ask { bid: FEATURE, asked: Asked::Feature, trumps: Some(suit), needs_a_fit: false })
+impl Trumps {
+    /// The ask of `asked` by `bid` after `history`, if it is made there.
+    pub(super) fn ask(self, asked: Asked, bid: Bid, table: &Convention, history: &[Bid]) -> Option<Ask> {
+        let ask = |trumps| Ask { bid, asked, trumps, needs_a_fit: matches!(self, Trumps::Unagreed) };
+        let partners = || history.split_last().map_or(&[][..], |(_, before)| before);
+        match self {
+            Trumps::Cued(trumps) => cue::active(table, history).is_some_and(|cue| cue.trumps == trumps).then(|| ask(Some(trumps))),
+            Trumps::Preempted(suit) => table.refine(partners()).is_some_and(|m| m.is_preempt()).then(|| ask(Some(suit))),
+            Trumps::OverNotrump => table
+                .refine(partners())
+                .is_some_and(|m| m.bounds().0.length.iter().all(|&l| l >= 2))
+                .then(|| ask(agreed_suit(history))),
+            Trumps::Agreed => agreed_suit(history).map(|trumps| ask(Some(trumps))),
+            Trumps::Unagreed => {
+                let n = history.len();
+                if (0..n).any(|i| (n - i).is_multiple_of(2) && matches!(history[i], Bid::NT(_))) {
+                    return None;
+                }
+                match (asked, partners().last()) {
+                    (Asked::Cards(Scheme::Aces), _) => Some(ask(None)),
+                    (_, Some(&Bid::Suit(_, suit))) => Some(ask(Some(suit))),
+                    _ => None,
+                }
+            }
+        }
+    }
+}
+
+/// The ask that the judgement of `table` may make after `history`, if any:
+/// the first of its asks ([`options`]) that is made there.
+pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
+    let mut bids = history.to_vec();
+    bids.push(Bid::Pass);
+    table.judged_options().find_map(|(scored, entry)| {
+        let &Scored::Ask { bid, asked, trumps } = scored else { return None };
+        *bids.last_mut().unwrap() = bid;
+        if entry.matches(&bids) { trumps.ask(asked, bid, table, history) } else { None }
+    })
+}
+
+/// An ask of the judgement's for `asked` by `bid`, in `auctions`, with a hand
+/// of at least `min`.
+pub(crate) fn option(asked: Asked, trumps: Trumps, bid: Bid, auctions: &[String], min: HandValuation) -> Judgeable {
+    let name = Ask { bid, asked, trumps: None, needs_a_fit: false }.name();
+    (Scored::Ask { bid, asked, trumps }, Convention::judgeable(name, auctions, min))
+}
+
+/// The judgement's asks in no cue auction, in the order that they are looked
+/// for ([`ask_after`]): if `feature`, the ask for one directly over partner's
+/// weak two, as the SAYC booklet has it; and if the table asks by `scheme`,
+/// if `gerber`, Gerber's 4C directly over partner's 1NT or 2NT, for aces
+/// whatever the scheme, and 4NT, with a suit agreed or without.
+pub(crate) fn options(scheme: Option<Scheme>, gerber: bool, feature: bool) -> Vec<Judgeable> {
+    let any = HandValuation::MIN;
+    let mut options = Vec::new();
+    if feature {
+        options.extend([Suit::Diamonds, Suit::Hearts, Suit::Spades].map(|suit| {
+            option(Asked::Feature, Trumps::Preempted(suit), FEATURE, &[format!("^(P )?(P )?2{suit:?} [PX] 2N$")], any)
+        }));
+    }
+    if let Some(scheme) = scheme {
+        if gerber {
+            options.push(option(Asked::Cards(Scheme::Aces), Trumps::OverNotrump, GERBER, &["[12]N P 4C$".to_string()], any));
+        }
+        options.extend([Trumps::Agreed, Trumps::Unagreed].map(|trumps| option(Asked::Cards(scheme), trumps, ASK, &["4N$".to_string()], any)));
+    }
+    options
 }
 
 /// What a table says of the ask for a feature over a weak two.

@@ -167,7 +167,7 @@ fn it_does_not_pass_a_forcing_bid() {
     assert!(table.check_forcing(&bids[..3]) >= crate::ai::Forcing::Forcing);
     let mut passed = bids.clone();
     passed.push(Bid::Pass);
-    assert!(!weighs(&table, &passed));
+    assert!(!weighs(&table, &passed, Scored::Contract));
     assert!(!matches!(table.refine(&passed), Some(Convention::Judging { .. })));
     let situation = table.situation(&bids).unwrap();
     assert!(situation.calls.iter().any(|&call| call != Bid::Pass), "{:?}", situation.calls);
@@ -204,7 +204,7 @@ fn it_judges_the_bids_after_our_redouble() {
         // Over their escape, and to opener after the redouble.
         for auction in ["1S X XX 2H 3S", "1S X XX 2H P", "1S X XX 2H 4S", "1S X XX P 2S"] {
             let bids = calls(auction);
-            assert!(weighs(&table, &bids), "{system:?} {auction}");
+            assert!(weighs(&table, &bids, Scored::Contract), "{system:?} {auction}");
             let meaning = table.refine(&bids);
             assert!(!matches!(meaning, None | Some(Convention::Forced { .. })), "{system:?} {auction}");
         }
@@ -219,7 +219,7 @@ fn it_judges_the_bids_after_a_double() {
         // A raise over a double, and a game after partner's takeout double.
         for auction in ["1S 2H 2S X 3S", "1S X P 4H", "1H 2S X P 6H"] {
             let bids = calls(auction);
-            assert!(weighs(&table, &bids), "{system:?} {auction}");
+            assert!(weighs(&table, &bids, Scored::Contract), "{system:?} {auction}");
             let meaning = table.refine(&bids);
             assert!(!matches!(meaning, None | Some(Convention::Forced { .. })), "{system:?} {auction}");
         }
@@ -1762,6 +1762,53 @@ fn which_count_predicts_a_judged_bid() {
     }
 }
 
+/// The forced notrump fits every hand, so in SAYC and 2/1 it comes after the
+/// judgement's own bids, or the robots would bid it rather than judge.
+#[test]
+fn the_forced_notrump_comes_after_the_judgement() {
+    for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+        let table = system.convention();
+        let last = |is: fn(&Convention) -> bool| table.entries().iter().rposition(is).unwrap();
+        let judged = last(|e| matches!(e, Convention::Judged { .. }));
+        let forced = last(|e| matches!(e, Convention::Forced { .. }));
+        assert!(judged < forced, "{system:?}");
+    }
+}
+
+/// The judgement weighs each call by the first of its conventions that
+/// applies, which names it and says what it asks of the hand.
+#[test]
+fn each_call_is_weighed_by_one_of_the_judgements_conventions() {
+    let table = BiddingSystem::Sayc.convention();
+    let needs = |controls: &[Suit]| {
+        let mut min = HandValuation::MIN;
+        controls.iter().for_each(|&suit| min.first_round_control[suit] = 1);
+        min
+    };
+    use Suit::*;
+    for (auction, expected) in [
+        ("1N P 4C", Some(("Gerber", needs(&[])))),
+        // Over notrump 4NT is natural, and with a suit agreed it asks.
+        ("1N P 4N", Some((crate::ai::JUDGEMENT, needs(&[])))),
+        ("1S P 3S P 4N", Some(("Blackwood", needs(&[])))),
+        ("2S P 2N", Some(("Feature ask", needs(&[])))),
+        ("2S X 2N", Some(("Feature ask", needs(&[])))),
+        // After a cue bid the ask and the slam need the controls that nobody
+        // has shown, but over a sign-off the ask can find them out.
+        ("1S P 3S P 4C P 4N", Some(("Blackwood", needs(&[Diamonds, Hearts])))),
+        ("1S P 3S P 4C P 6S", Some(("Slam after a cue bid", needs(&[Diamonds, Hearts])))),
+        ("1S P 3S P 4C P 4S P 4N", Some(("Blackwood", needs(&[])))),
+        ("1S P 3S P 4C P 4S P 6S", Some(("Slam after a cue bid", needs(&[Diamonds, Hearts])))),
+        ("1S P 3S P 4C P 6H", None),
+        // Only a game or more is doubled for penalty.
+        ("1S P 4S X", Some(("Penalty double", needs(&[])))),
+        ("1S P 2S P P X", None),
+    ] {
+        let option = table.judged_option(&calls(auction)).map(|(_, entry)| (entry.the_name(), entry.bounds().0));
+        assert_eq!(option, expected, "{auction}");
+    }
+}
+
 /// Prints the seeds of `FIND_DEALS` (default 3,000) seeded Sheets deals whose
 /// auction is `FIND_AUCTION`, as `bids_string` writes it.
 #[test]
@@ -1786,7 +1833,7 @@ fn it_weighs_a_penalty_double_of_their_part_score_after_a_redouble() {
     // our 2C to 2S; we hold strong spades behind the opener.
     let hand = Hand::from("S KQJ9 H A32 D K32 C Q32".parse::<Cards>().unwrap());
     let situation = table.situation(&calls("1S X XX 2C 2S P P")).unwrap();
-    assert!(situation.weighs_a_double());
+    assert!(situation.calls.contains(&Bid::Double));
     let weighed = situation.weigh(&hand);
     let double = weighed.iter().find(|w| w.call == Bid::Double).expect("no double weighed");
     assert!(double.score > 0.0, "{weighed:?}");

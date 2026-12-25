@@ -1,5 +1,7 @@
 //! First-round control bids after uncontested raises of a suit opening.
 
+use super::compete::asking::{self, Asked, Scheme, Trumps};
+use super::compete::{Judgeable, Scored};
 use super::datagen::game_in;
 use super::sayc::is_major;
 use super::{Auctions, Convention, Explanation, Forcing};
@@ -227,16 +229,14 @@ impl Exchange {
             .filter_map(|((_, suit), shown)| (!shown).then_some(suit))
     }
 
-    /// What an asker or slam bidder must cover personally.
-    pub(super) fn require_unshown(self, bounds: &mut HandValuation) {
+    /// The least that a hand holds to cover every control that nobody has
+    /// shown, as an asker or slam bidder must.
+    fn covering_unshown(self) -> HandValuation {
+        let mut min = HandValuation::MIN;
         for suit in self.unshown() {
-            bounds.first_round_control[suit] = 1;
+            min.first_round_control[suit] = 1;
         }
-    }
-
-    pub(super) fn covers_unshown(self, hand: &HandValuation) -> bool {
-        self.unshown()
-            .all(|suit| hand.first_round_control[suit] == 1)
+        min
     }
 
     /// Signing off denies the last unshown control when its cue is still
@@ -348,6 +348,28 @@ fn replies(trumps: Suit, raise: Raise) -> Vec<(String, Exchange)> {
     out
 }
 
+/// Each exchange that `raises` can start, after one or more cues: the calls
+/// before the next one, without and with partner's sign-off in game, as
+/// auction patterns, and what has been shown.
+fn exchanges(raises: Raises) -> impl Iterator<Item = (String, String, Exchange)> {
+    starts(raises).into_iter().flat_map(|(trumps, raise)| replies(trumps, raise)).map(|(prefix, state)| {
+        let signed_off = format!("{prefix} {} P", token(game_in(Some(state.trumps))));
+        (prefix, signed_off, state)
+    })
+}
+
+/// The judgement's asks for aces or key cards by `scheme` in a cue auction,
+/// in its trumps.  The asker holds every control that nobody has shown, but
+/// over partner's sign-off there is no cue left to find a missing one with,
+/// and the answer to the ask shows it.
+pub(super) fn asks(scheme: Scheme, raises: Raises) -> impl Iterator<Item = Judgeable> {
+    exchanges(raises).flat_map(move |(prefix, signed_off, state)| {
+        [(prefix, state.covering_unshown()), (signed_off, HandValuation::MIN)].map(|(calls, min)| {
+            asking::option(Asked::Cards(scheme), Trumps::Cued(state.trumps), asking::ASK, &[format!("{calls} 4N$")], min)
+        })
+    })
+}
+
 impl Convention {
     pub(super) fn is_cue(&self) -> bool {
         matches!(
@@ -357,11 +379,6 @@ impl Convention {
                 ..
             }
         )
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_judged_cue_slam(&self) -> bool {
-        matches!(self, Convention::Judged { the_name: SLAM, .. })
     }
 
     pub(super) fn is_jacoby_rebid(&self) -> bool {
@@ -376,26 +393,15 @@ impl Convention {
         matches!(self, Convention::Simple { the_name: SIGNOFF, .. })
     }
 
-    /// The slam in the agreed suit comes before the sign-off, and before
-    /// passing partner's sign-off.
-    pub(super) fn add_judged_cue_slams(
-        &mut self,
-        ask: Option<super::compete::asking::Scheme>,
-        raises: Raises,
-    ) {
-        let auctions = starts(raises).into_iter().flat_map(|(trumps, raise)| {
-            let game = game_in(Some(trumps)).level().unwrap();
-            replies(trumps, raise).into_iter().flat_map(move |(prefix, _)| {
-                [format!("{prefix} 6{trumps:?}$"), format!("{prefix} {game}{trumps:?} P 6{trumps:?}$")]
-            })
+    /// The slam in the agreed suit, which the judgement bids when it helps.
+    /// It comes before the sign-off, and before passing partner's sign-off.
+    /// It needs every control that nobody has shown, even over the sign-off.
+    pub(super) fn add_judged_cue_slams(&mut self, raises: Raises) {
+        let slams = exchanges(raises).map(|(prefix, signed_off, state)| {
+            let slam = [prefix, signed_off].map(|calls| format!("{calls} 6{:?}$", state.trumps));
+            (Scored::AfterCues, Convention::judgeable(SLAM, &slam, state.covering_unshown()))
         });
-        self.add(Convention::Judged {
-            the_name: SLAM,
-            auctions: Auctions::new(auctions).unwrap(),
-            caution: super::compete::CAUTION,
-            told: false,
-            ask,
-        });
+        self.add_judged(SLAM, slams.collect());
     }
 
     /// Opener shows the cheapest first-round control below game in trumps.

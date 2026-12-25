@@ -257,11 +257,8 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     // weak two, its slams after a cue bid and the replies to cue bids, then
     // the bids that explore in a game force, and the judgement's bids,
     // which place the contract.
-    if let Some(scheme) = ask {
-        s.0.add_judged_ask(scheme, true);
-    }
-    s.0.add_feature_ask();
-    s.0.add_judged_cue_slams(ask, raises);
+    s.0.add_judged_asks(ask, true, true, raises);
+    s.0.add_judged_cue_slams(raises);
     s.0.add_cue_replies(raises);
     s.0.explain(super::explore::explanation());
     s.0.add(Convention::Explore {
@@ -270,10 +267,9 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     });
     let explore = std::mem::replace(&mut s.1, Convention::new(""));
     s.0.append(explore);
-    s.add_block(|t| {
-        t.add_judged_bids(ask);
-        t.add_forced_notrump();
-    });
+    s.0.add_judged_bids(ask.is_some());
+    // It fits every hand, so it comes after the judgement's bids.
+    s.0.add_forced_notrump();
     // These come after everything, even the judged bids, because they are
     // last resorts: the robot bids the first entry that fits, and these fit
     // every hand, so anywhere earlier in the table they would hide the bids
