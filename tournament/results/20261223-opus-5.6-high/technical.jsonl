@@ -103,3 +103,39 @@
 {"board":"b023","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798162875}
 {"board":"b024","detail":"act: wrong --after number","kind":"command-error","seat":"north","side":"ns","unix_seconds":1798162912}
 {"board":"b023","detail":"act with stale --after number, nonzero exit; retried","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798162975}
+{"board":"b025","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798207086}
+{"board":"b025","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798207086}
+{"board":"b025","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798207086}
+{"board":"b026","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798207087}
+{"board":"b026","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798207087}
+{"board":"b026","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798207087}
+{"board":"b026","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798207088}
+{"board":"b025","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798207088}
+{"board":"b027","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798207981}
+{"board":"b027","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798207981}
+{"board":"b028","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798207981}
+{"board":"b028","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798207982}
+{"board":"b028","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798207982}
+{"board":"b028","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798207982}
+{"board":"b027","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798207982}
+{"board":"b027","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798207982}
+{"board":"b028","detail":"act exit 1: wrong --after number","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798208085}
+{"board":"b029","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798209397}
+{"board":"b030","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798209397}
+{"board":"b030","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798209397}
+{"board":"b029","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798209397}
+{"board":"b030","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798209397}
+{"board":"b029","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798209397}
+{"board":"b030","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798209398}
+{"board":"b029","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798209399}
+{"board":"b030","detail":"act run without a move by mistake","kind":"command-error","seat":"east","side":"ew","unix_seconds":1798209526}
+{"board":"b032","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798224384}
+{"board":"b032","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798224384}
+{"board":"b031","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798224384}
+{"board":"b032","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798224384}
+{"board":"b031","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798224384}
+{"board":"b032","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798224384}
+{"board":"b031","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798224384}
+{"board":"b031","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798224384}
+{"board":"b032","detail":"text-game act exit 1 (card from the wrong hand)","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798224467}
+{"board":"b031","detail":"act exit 1: wrong --after number","kind":"command-error","seat":"north","side":"ns","unix_seconds":1798224485}

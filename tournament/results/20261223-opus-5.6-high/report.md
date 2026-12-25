@@ -1,6 +1,6 @@
 # opus-5.6-high
 
-48 of 128 tables finished. System sayc, advice none, run by claude-code, commit 1be5611.
+64 of 128 tables finished. System sayc, advice none, run by claude-code, commit 1be5611.
 
 | board | side | players | robots | IMPs |
 |---|---|---|---|---|
@@ -52,12 +52,28 @@
 | b023 | ew | 3NT N 7t +200 | 3NT N 6t +300 | -3 |
 | b024 | ns | 2D N 8t +90 | passed out | +3 |
 | b024 | ew | 1NT E 8t +120 | passed out | +3 |
+| b025 | ns | 2DX W 6t +500 | 2C E 8t -90 | +11 |
+| b025 | ew | 2D W 6t -200 | 2C E 8t +90 | -7 |
+| b026 | ns | 4S S 8t -200 | 4S S 8t -200 | +0 |
+| b026 | ew | 4SX S 7t +800 | 4S S 8t +200 | +12 |
+| b027 | ns | 4NT W 10t -430 | 4NT W 10t -430 | +0 |
+| b027 | ew | 3NT E 12t +490 | 4NT W 10t +430 | +2 |
+| b028 | ns | 2H S 9t +140 | 2H S 9t +140 | +0 |
+| b028 | ew | 3S W 9t +140 | 2H S 9t -140 | +7 |
+| b029 | ns | 2S N 10t +170 | 2S N 10t +170 | +0 |
+| b029 | ew | 3H E 7t -200 | 2S N 10t -170 | -1 |
+| b030 | ns | 3C W 8t +50 | 3C W 11t -150 | +5 |
+| b030 | ew | 3NT E 10t +430 | 3C W 11t +150 | +7 |
+| b031 | ns | 4DX E 7t +500 | 3NT N 12t +690 | -5 |
+| b031 | ew | 3NT N 8t +100 | 3NT N 12t -690 | +13 |
+| b032 | ns | 3NT S 6t -150 | 3NT S 6t -150 | +0 |
+| b032 | ew | 3NT S 6t +150 | 3NT S 6t +150 | +0 |
 
-**Total +142 IMPs** for the team over 24 deals (48 tables): +5.92 a deal, standard error 1.29.
+**Total +186 IMPs** for the team over 32 deals (64 tables): +5.81 a deal, standard error 1.05.
 
-**Matchpoints against the robots 68.8%**, standard error 4.05: 1 for each table that scores more than the robots there, and ½ for the same.
+**Matchpoints against the robots 67.2%**, standard error 3.63: 1 for each table that scores more than the robots there, and ½ for the same.
 
-- North-South: +117 IMPs over 24 tables
-- East-West: +25 IMPs over 24 tables
+- North-South: +128 IMPs over 32 tables
+- East-West: +58 IMPs over 32 tables
 
-Technical events recorded: 96 player starts (0 restarts of an already-started seat), 0 timed-out waits, and 9 failed commands.
+Technical events recorded: 128 player starts (0 restarts of an already-started seat), 0 timed-out waits, and 13 failed commands.

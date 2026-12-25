@@ -1,11 +1,15 @@
-# Comparison on 24 deals (48 tables) that every run finished
+# Comparison on 32 deals (64 tables) that every run finished
 
 | seed | board | side | opus-5.6-medium | opus-5.6-high | opus-5.6-xhigh |
 |---|---|---|---|---|---|
+| 155464484 | b030 | ew | +7 | +7 | -5 |
+| 155464484 | b030 | ns | +0 | +5 | +5 |
 | 285321507 | b001 | ew | +0 | +0 | -2 |
 | 285321507 | b001 | ns | -4 | +2 | +2 |
 | 312228437 | b008 | ew | +10 | +10 | +10 |
 | 312228437 | b008 | ns | +2 | +0 | +0 |
+| 404287539 | b025 | ew | +1 | -7 | +1 |
+| 404287539 | b025 | ns | +9 | +11 | +7 |
 | 440779335 | b017 | ew | -4 | -4 | -4 |
 | 440779335 | b017 | ns | +5 | +5 | +6 |
 | 745482951 | b024 | ew | +4 | +3 | +3 |
@@ -14,18 +18,26 @@
 | 835680252 | b003 | ns | +8 | +8 | +8 |
 | 1175630218 | b007 | ew | -7 | +11 | +0 |
 | 1175630218 | b007 | ns | +5 | +5 | +5 |
+| 1179181451 | b027 | ew | -1 | +2 | -1 |
+| 1179181451 | b027 | ns | +0 | +0 | +0 |
 | 1209418354 | b020 | ew | +0 | +0 | +0 |
 | 1209418354 | b020 | ns | +0 | +0 | +0 |
 | 1273001181 | b016 | ew | +0 | +12 | +12 |
 | 1273001181 | b016 | ns | -12 | +0 | +0 |
 | 1846199732 | b009 | ew | -1 | -1 | -1 |
 | 1846199732 | b009 | ns | +17 | +17 | +17 |
+| 1861670298 | b029 | ew | -4 | -1 | +1 |
+| 1861670298 | b029 | ns | +0 | +0 | -1 |
 | 2194980509 | b006 | ew | +0 | +0 | +0 |
 | 2194980509 | b006 | ns | +8 | +8 | +8 |
 | 2645009509 | b005 | ew | +1 | +3 | +2 |
 | 2645009509 | b005 | ns | +0 | +0 | +0 |
 | 2706724950 | b015 | ew | -1 | +0 | +0 |
 | 2706724950 | b015 | ns | +0 | -5 | +1 |
+| 2713540870 | b028 | ew | +7 | +7 | +7 |
+| 2713540870 | b028 | ns | +0 | +0 | +0 |
+| 2810706030 | b026 | ew | +12 | +12 | +12 |
+| 2810706030 | b026 | ns | +0 | +0 | +7 |
 | 2978302615 | b010 | ew | -12 | +3 | +3 |
 | 2978302615 | b010 | ns | +12 | +12 | +12 |
 | 3001091697 | b021 | ew | -5 | -5 | -5 |
@@ -44,6 +56,10 @@
 | 3473182889 | b019 | ns | +7 | +8 | +1 |
 | 3488967561 | b023 | ew | -3 | -3 | -3 |
 | 3488967561 | b023 | ns | +0 | +10 | +3 |
+| 3663236888 | b032 | ew | +0 | +0 | +0 |
+| 3663236888 | b032 | ns | +0 | +0 | +0 |
+| 3751737781 | b031 | ew | +13 | +13 | +13 |
+| 3751737781 | b031 | ns | -3 | -5 | +3 |
 | 3799637082 | b022 | ew | +0 | +4 | +0 |
 | 3799637082 | b022 | ns | -5 | +7 | +7 |
 | 4047254039 | b002 | ew | +8 | +0 | +6 |
@@ -53,19 +69,19 @@
 
 Team IMPs against the robots per deal (NS + EW; standard error):
 
-- opus-5.6-medium: +1.62 (1.41)
-- opus-5.6-high: +5.92 (1.29)
-- opus-5.6-xhigh: +6.33 (1.20)
+- opus-5.6-medium: +2.50 (1.20)
+- opus-5.6-high: +5.81 (1.05)
+- opus-5.6-xhigh: +6.28 (1.11)
 
 Matchpoints among these runs and the robots, as if they had all played the boards at one club: at each table, the share of the other entries that scored less, with half for the same score (standard error across deals). They depend on who is compared.
 
-- opus-5.6-xhigh: 62.2% (3.92)
-- opus-5.6-high: 58.7% (3.46)
-- opus-5.6-medium: 43.4% (4.14)
-- robots: 35.8% (2.81)
+- opus-5.6-xhigh: 61.2% (3.48)
+- opus-5.6-high: 57.8% (2.99)
+- opus-5.6-medium: 45.1% (3.41)
+- robots: 35.9% (2.66)
 
 Difference of each pair on the same deals, after summing NS and EW:
 
-- opus-5.6-medium minus opus-5.6-high: -4.29 IMPs a deal (standard error 1.60), second is better
-- opus-5.6-medium minus opus-5.6-xhigh: -4.71 IMPs a deal (standard error 1.62), second is better
-- opus-5.6-high minus opus-5.6-xhigh: -0.42 IMPs a deal (standard error 1.16), no clear difference
+- opus-5.6-medium minus opus-5.6-high: -3.31 IMPs a deal (standard error 1.26), second is better
+- opus-5.6-medium minus opus-5.6-xhigh: -3.78 IMPs a deal (standard error 1.30), second is better
+- opus-5.6-high minus opus-5.6-xhigh: -0.47 IMPs a deal (standard error 1.01), no clear difference
