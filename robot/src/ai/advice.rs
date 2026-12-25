@@ -343,7 +343,7 @@ impl Convention {
     /// (`compete::Situation::making_hands`).
     fn deals_only(self) -> Convention {
         match self {
-            Convention::Judging { the_name, call, situation, .. } => Convention::Judging { the_name, call, situation, deal_again: false },
+            Convention::Judging { the_name, forcing, call, situation, .. } => Convention::Judging { the_name, forcing, call, situation, deal_again: false },
             meaning => meaning,
         }
     }
@@ -1286,7 +1286,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         });
         return Some(
             partner_holds(situation, hand, call)
-                + ask.bid
+                + ask.bid()
                 + asks
                 + ", where"
                 + comparison

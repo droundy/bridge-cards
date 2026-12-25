@@ -1,5 +1,7 @@
 //! First-round control bids after uncontested raises of a suit opening.
 
+use super::compete::asking::{Asking, Scheme};
+use super::compete::{Judgeable, Scored};
 use super::datagen::game_in;
 use super::sayc::is_major;
 use super::{Auctions, Convention, Explanation, Forcing};
@@ -227,16 +229,14 @@ impl Exchange {
             .filter_map(|((_, suit), shown)| (!shown).then_some(suit))
     }
 
-    /// What an asker or slam bidder must cover personally.
-    pub(super) fn require_unshown(self, bounds: &mut HandValuation) {
+    /// The least that a hand holds to cover every control that nobody has
+    /// shown, as an asker or slam bidder must.
+    fn covering_unshown(self) -> HandValuation {
+        let mut min = HandValuation::MIN;
         for suit in self.unshown() {
-            bounds.first_round_control[suit] = 1;
+            min.first_round_control[suit] = 1;
         }
-    }
-
-    pub(super) fn covers_unshown(self, hand: &HandValuation) -> bool {
-        self.unshown()
-            .all(|suit| hand.first_round_control[suit] == 1)
+        min
     }
 
     /// Signing off denies the last unshown control when its cue is still
@@ -348,6 +348,37 @@ fn replies(trumps: Suit, raise: Raise) -> Vec<(String, Exchange)> {
     out
 }
 
+/// Each exchange that `raises` can start, after one or more cues: the calls
+/// before the next one, without and with partner's sign-off in game, as
+/// auction patterns, and what has been shown.
+fn exchanges(raises: Raises) -> impl Iterator<Item = (String, String, Exchange)> {
+    starts(raises).into_iter().flat_map(|(trumps, raise)| replies(trumps, raise)).map(|(prefix, state)| {
+        let signed_off = format!("{prefix} {} P", token(game_in(Some(state.trumps))));
+        (prefix, signed_off, state)
+    })
+}
+
+/// The judgement's asks for aces or key cards by `scheme` in a cue auction,
+/// in its trumps.  The asker holds every control that nobody has shown, but
+/// over partner's sign-off there is no cue left to find a missing one with,
+/// and the answer to the ask shows it.
+pub(super) fn asks(scheme: Scheme, raises: Raises) -> impl Iterator<Item = Judgeable> {
+    exchanges(raises).flat_map(move |(prefix, signed_off, state)| {
+        [(prefix, state.covering_unshown()), (signed_off, HandValuation::MIN)].map(|(calls, min)| {
+            Asking::Cued(scheme).option([format!("{calls} 4N$")], min)
+        })
+    })
+}
+
+/// The slams in the agreed suit, which the judgement bids when they help.
+/// They need every control that nobody has shown, even over a sign-off.
+pub(super) fn slams(raises: Raises) -> impl Iterator<Item = Judgeable> {
+    exchanges(raises).map(|(prefix, signed_off, state)| {
+        let auctions = [prefix, signed_off].map(|calls| format!("{calls} 6{:?}$", state.trumps));
+        (Scored::AfterCues, Convention::judgeable(SLAM, auctions, state.covering_unshown(), Forcing::Passable))
+    })
+}
+
 impl Convention {
     pub(super) fn is_cue(&self) -> bool {
         matches!(
@@ -357,11 +388,6 @@ impl Convention {
                 ..
             }
         )
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_judged_cue_slam(&self) -> bool {
-        matches!(self, Convention::Judged { the_name: SLAM, .. })
     }
 
     pub(super) fn is_jacoby_rebid(&self) -> bool {
@@ -374,28 +400,6 @@ impl Convention {
 
     fn is_cue_signoff(&self) -> bool {
         matches!(self, Convention::Simple { the_name: SIGNOFF, .. })
-    }
-
-    /// The slam in the agreed suit comes before the sign-off, and before
-    /// passing partner's sign-off.
-    pub(super) fn add_judged_cue_slams(
-        &mut self,
-        ask: Option<super::compete::asking::Scheme>,
-        raises: Raises,
-    ) {
-        let auctions = starts(raises).into_iter().flat_map(|(trumps, raise)| {
-            let game = game_in(Some(trumps)).level().unwrap();
-            replies(trumps, raise).into_iter().flat_map(move |(prefix, _)| {
-                [format!("{prefix} 6{trumps:?}$"), format!("{prefix} {game}{trumps:?} P 6{trumps:?}$")]
-            })
-        });
-        self.add(Convention::Judged {
-            the_name: SLAM,
-            auctions: Auctions::new(auctions).unwrap(),
-            caution: super::compete::CAUTION,
-            told: false,
-            ask,
-        });
     }
 
     /// Opener shows the cheapest first-round control below game in trumps.
@@ -469,12 +473,12 @@ impl Convention {
             }
             // Partner's slam is passed, whether or not it came over a
             // sign-off.  Passing partner's sign-off comes after the
-            // judgement's slams ([`Convention::add_cue_replies`]).
-            let game = game_in(Some(trumps)).level().unwrap();
+            // judgement's slams ([`slams`], [`Convention::add_cue_replies`]).
+            let game = token(game_in(Some(trumps)));
             self.add_passable(
                 PASS,
                 replies(trumps, raise).into_iter().flat_map(|(prefix, _)| {
-                    [format!("{prefix} 6{trumps:?} P P$"), format!("{prefix} {game}{trumps:?} P 6{trumps:?} P P$")]
+                    [format!("{prefix} 6{trumps:?} P P$"), format!("{prefix} {game} P 6{trumps:?} P P$")]
                 }),
                 "",
                 HandValuation::MAX,
@@ -546,19 +550,19 @@ impl Convention {
     /// judgement can ask or bid slam.
     pub(super) fn add_cue_replies(&mut self, raises: Raises) {
         for (trumps, raise) in starts(raises) {
-            let game = game_in(Some(trumps)).level().unwrap();
+            let game = token(game_in(Some(trumps)));
             for (prefix, state) in replies(trumps, raise) {
                 for index in state.next..state.len {
                     let (min, max) = state.cue_bounds(index);
                     self.add_control_cue(RETURN, &prefix, state.calls[index].0, min, max);
                 }
-                self.add_passable(SIGNOFF, [format!("{prefix} {game}{trumps:?}$")], "To play", state.signoff_max());
+                self.add_passable(SIGNOFF, [format!("{prefix} {game}$")], "To play", state.signoff_max());
             }
             self.add_passable(
                 PASS,
                 replies(trumps, raise)
                     .into_iter()
-                    .map(|(prefix, _)| format!("{prefix} {game}{trumps:?} P P$")),
+                    .map(|(prefix, _)| format!("{prefix} {game} P P$")),
                 "",
                 HandValuation::MAX,
             );
