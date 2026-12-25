@@ -821,7 +821,7 @@ pub enum Convention {
     /// ([`compete::weighs`]).
     Judged {
         the_name: &'static str,
-        /// The conventions, each with how making its call is scored.  Of
+        /// The conventions, each with what its call is scored as.  Of
         /// several for the same call, the first that the judgement weighs is
         /// what it means.
         options: Vec<compete::Judgeable>,
@@ -836,7 +836,10 @@ pub enum Convention {
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
     Judging {
+        /// The name of the convention that the call is weighed by, and how
+        /// forcing it is.
         the_name: &'static str,
+        forcing: Forcing,
         call: Bid,
         situation: Arc<compete::Situation>,
         /// Whether a call that no hand in the auction's deals makes is read
@@ -1175,10 +1178,12 @@ impl Convention {
     }
     /// Do this entry's auctions include `bids`?
     fn matches(&self, bids: &[Bid]) -> bool {
-        match (self, self.auctions()) {
-            (Convention::Judged { options, .. }, _) => options.iter().any(|(_, entry)| entry.matches(bids)),
-            (_, Some(auctions)) => auctions.matches(bids),
-            (_, None) => self.applies(bids),
+        if let Convention::Judged { options, .. } = self {
+            return options.iter().any(|(_, entry)| entry.matches(bids));
+        }
+        match self.auctions() {
+            Some(auctions) => auctions.matches(bids),
+            None => self.applies(bids),
         }
     }
     /// The bounds that every way of fitting this bid lies within, which are
@@ -1354,10 +1359,7 @@ impl Convention {
     /// The convention of the judgement's that the last of `bids` is weighed
     /// by, if any is.
     pub(crate) fn judged_option(&self, bids: &[Bid]) -> Option<&compete::Judgeable> {
-        self.candidates(bids, &bids_string(bids)).into_iter().find_map(|i| match &self.entries()[i] {
-            Convention::Judged { options, .. } => compete::option(self, options, bids),
-            _ => None,
-        })
+        compete::option(self, self.judged_options(), bids)
     }
 
     /// Whether this table has a `Judged` entry, for the calls that it weighs.
@@ -1434,7 +1436,13 @@ impl Convention {
                     });
                 }
                 let (_, convention) = compete::option(self, options, bids)?;
-                Some(Convention::Judging { the_name: convention.the_name(), call, situation: self.situation(history)?, deal_again: true })
+                Some(Convention::Judging {
+                    the_name: convention.the_name(),
+                    forcing: convention.is_forcing(),
+                    call,
+                    situation: self.situation(history)?,
+                    deal_again: true,
+                })
             }
             Convention::Forced { auctions, .. } if auctions.matches(bids) => {
                 if in_table && (!is_default || self.partner_forcing(bids) == Forcing::Passable) {
@@ -1631,12 +1639,9 @@ impl Convention {
     /// forcing of them.
     fn is_forcing(&self) -> Forcing {
         match self {
-            Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } => *forcing,
+            Convention::Simple { forcing, .. } | Convention::Rule { forcing, .. } | Convention::Judging { forcing, .. } => *forcing,
             Convention::Judged { .. } => Forcing::Passable,
             Convention::Explore { .. } => Forcing::GameForcing,
-            // The judgement's ask: partner answers it.
-            Convention::Judging { call, situation, .. } if situation.ask_by(*call).is_some() => Forcing::Forcing,
-            Convention::Judging { .. } => Forcing::Passable,
             Convention::Forced { .. } => Forcing::Forced,
             Convention::Explored { .. } => Forcing::GameForcing,
             Convention::Ordered { .. } => Forcing::Passable,
@@ -1697,18 +1702,19 @@ impl Convention {
     /// The bids this entry can describe, as `bids_string` writes them, or
     /// `*` if it could be any.
     fn bids_described(&self) -> Vec<String> {
+        let patterns: Vec<&auction::Pattern> = match self {
+            Convention::Judged { options, .. } => options.iter().filter_map(|(_, entry)| entry.auctions()).flat_map(Auctions::patterns).collect(),
+            _ => match self.auctions() {
+                Some(auctions) => auctions.patterns().iter().collect(),
+                None => return vec!["*".to_string()],
+            },
+        };
         let mut bids = Vec::new();
-        match (self, self.auctions()) {
-            (Convention::Judged { options, .. }, _) => bids.extend(options.iter().flat_map(|(_, entry)| entry.bids_described())),
-            (_, Some(auctions)) => {
-                for pattern in auctions.patterns() {
-                    match pattern.last_bid() {
-                        Some(bid) => bids.push(bids_string(&[bid]).trim().to_string()),
-                        None => return vec!["*".to_string()],
-                    }
-                }
+        for pattern in patterns {
+            match pattern.last_bid() {
+                Some(bid) => bids.push(bids_string(&[bid]).trim().to_string()),
+                None => return vec!["*".to_string()],
             }
-            (_, None) => return vec!["*".to_string()],
         }
         bids.sort();
         bids.dedup();
@@ -2320,17 +2326,16 @@ impl Convention {
               go down less often.",
             ],
         ));
-        let natural: Vec<String> = std::iter::once("P$".to_string())
+        let natural = std::iter::once("P$".to_string())
             .chain((1..=7).flat_map(|level| ["C", "D", "H", "S"].map(|suit| format!("{level}{suit}$"))))
             .chain([1, 2, 3, 6, 7].map(|level| format!("{level}N$")))
-            .chain(asks.then(|| "4N$".to_string()))
-            .collect();
+            .chain(asks.then(|| "4N$".to_string()));
         let any = HandValuation::MIN;
         self.add_judged(
             JUDGEMENT,
             vec![
-                (compete::Scored::Contract, Convention::judgeable(JUDGEMENT, &natural, any)),
-                (compete::Scored::PenaltyDouble, Convention::judgeable("Penalty double", &["X$".to_string()], any)),
+                (compete::Scored::Contract, Convention::judgeable(JUDGEMENT, natural, any, Forcing::Passable)),
+                (compete::Scored::PenaltyDouble, Convention::judgeable("Penalty double", ["X$"], any, Forcing::Passable)),
             ],
         );
         self.explain(compete::defence_explanation());
@@ -2343,24 +2348,25 @@ impl Convention {
 
     /// An entry for the judgement to own ([`Convention::Judged`]), for a hand
     /// of at least `min`.
-    fn judgeable(the_name: &'static str, auctions: &[String], min: HandValuation) -> Convention {
+    fn judgeable(the_name: &'static str, auctions: impl IntoIterator<Item = impl AsRef<str>>, min: HandValuation, forcing: Forcing) -> Convention {
         Convention::Simple {
             the_name,
             auctions: Auctions::new(auctions).unwrap(),
             the_description: format_as!(HTML, ""),
             max: HandValuation::MAX,
             min,
-            forcing: Forcing::Passable,
+            forcing,
         }
     }
 
-    /// The judgement's asks, to put before its cue slams, the exploring bids
-    /// and its own bids: for aces or key cards, if partner answers by
-    /// `scheme`, after a cue auction that `raises` start and elsewhere
-    /// (`compete::asking::options`), with Gerber if `gerber`; and if
-    /// `feature`, for a feature over a weak two.  It asks where it would
-    /// rather ask than make any natural call (`compete::Situation::decide`).
-    fn add_judged_asks(&mut self, scheme: Option<compete::asking::Scheme>, gerber: bool, feature: bool, raises: cue::Raises) {
+    /// The judgement's asks and its slams in the cue auctions that `raises`
+    /// start (`cue::slams`), to put before the sign-offs in those auctions,
+    /// the exploring bids and its natural bids.  It asks for aces or key
+    /// cards, if partner answers by `scheme`, in a cue auction and elsewhere
+    /// (`cue::asks`, `compete::asking::options`), with Gerber if `gerber`;
+    /// and if `feature`, for a feature over a weak two: where it would rather
+    /// ask than make any natural call (`compete::Situation::decide`).
+    fn add_judged_conventions(&mut self, scheme: Option<compete::asking::Scheme>, gerber: bool, feature: bool, raises: cue::Raises) {
         if let Some(scheme) = scheme {
             self.explain(compete::asking::explanation(scheme, gerber));
         }
@@ -2369,7 +2375,8 @@ impl Convention {
         }
         let mut options: Vec<compete::Judgeable> = scheme.into_iter().flat_map(|scheme| cue::asks(scheme, raises)).collect();
         options.extend(compete::asking::options(scheme, gerber, feature));
-        self.add_judged("Asks", options);
+        options.extend(cue::slams(raises));
+        self.add_judged("Asks and slams after a cue bid", options);
     }
 
     /// Whether this is an opening preempt, a weak two or three, whose raise
@@ -3313,8 +3320,7 @@ impl Convention {
         let mut sheets = sheets.most_forcing_then_highest();
         let raises = cue::Raises { minors: cue::MinorRaises::Inverted, jacoby: cue::JacobyRebids::Cues };
         sheets.add_cue_bids(ask.is_some(), raises);
-        sheets.add_judged_asks(ask, false, false, raises);
-        sheets.add_judged_cue_slams(raises);
+        sheets.add_judged_conventions(ask, false, false, raises);
         sheets.add_cue_replies(raises);
         sheets.add_judged_bids(ask.is_some());
         sheets

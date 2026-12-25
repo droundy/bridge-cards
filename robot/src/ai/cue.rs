@@ -1,6 +1,6 @@
 //! First-round control bids after uncontested raises of a suit opening.
 
-use super::compete::asking::{self, Asked, Scheme, Trumps};
+use super::compete::asking::{Asking, Scheme};
 use super::compete::{Judgeable, Scored};
 use super::datagen::game_in;
 use super::sayc::is_major;
@@ -365,8 +365,17 @@ fn exchanges(raises: Raises) -> impl Iterator<Item = (String, String, Exchange)>
 pub(super) fn asks(scheme: Scheme, raises: Raises) -> impl Iterator<Item = Judgeable> {
     exchanges(raises).flat_map(move |(prefix, signed_off, state)| {
         [(prefix, state.covering_unshown()), (signed_off, HandValuation::MIN)].map(|(calls, min)| {
-            asking::option(Asked::Cards(scheme), Trumps::Cued(state.trumps), asking::ASK, &[format!("{calls} 4N$")], min)
+            Asking::Cued(scheme).option([format!("{calls} 4N$")], min)
         })
+    })
+}
+
+/// The slams in the agreed suit, which the judgement bids when they help.
+/// They need every control that nobody has shown, even over a sign-off.
+pub(super) fn slams(raises: Raises) -> impl Iterator<Item = Judgeable> {
+    exchanges(raises).map(|(prefix, signed_off, state)| {
+        let auctions = [prefix, signed_off].map(|calls| format!("{calls} 6{:?}$", state.trumps));
+        (Scored::AfterCues, Convention::judgeable(SLAM, auctions, state.covering_unshown(), Forcing::Passable))
     })
 }
 
@@ -391,17 +400,6 @@ impl Convention {
 
     fn is_cue_signoff(&self) -> bool {
         matches!(self, Convention::Simple { the_name: SIGNOFF, .. })
-    }
-
-    /// The slam in the agreed suit, which the judgement bids when it helps.
-    /// It comes before the sign-off, and before passing partner's sign-off.
-    /// It needs every control that nobody has shown, even over the sign-off.
-    pub(super) fn add_judged_cue_slams(&mut self, raises: Raises) {
-        let slams = exchanges(raises).map(|(prefix, signed_off, state)| {
-            let slam = [prefix, signed_off].map(|calls| format!("{calls} 6{:?}$", state.trumps));
-            (Scored::AfterCues, Convention::judgeable(SLAM, &slam, state.covering_unshown()))
-        });
-        self.add_judged(SLAM, slams.collect());
     }
 
     /// Opener shows the cheapest first-round control below game in trumps.
@@ -475,12 +473,12 @@ impl Convention {
             }
             // Partner's slam is passed, whether or not it came over a
             // sign-off.  Passing partner's sign-off comes after the
-            // judgement's slams ([`Convention::add_cue_replies`]).
-            let game = game_in(Some(trumps)).level().unwrap();
+            // judgement's slams ([`slams`], [`Convention::add_cue_replies`]).
+            let game = token(game_in(Some(trumps)));
             self.add_passable(
                 PASS,
                 replies(trumps, raise).into_iter().flat_map(|(prefix, _)| {
-                    [format!("{prefix} 6{trumps:?} P P$"), format!("{prefix} {game}{trumps:?} P 6{trumps:?} P P$")]
+                    [format!("{prefix} 6{trumps:?} P P$"), format!("{prefix} {game} P 6{trumps:?} P P$")]
                 }),
                 "",
                 HandValuation::MAX,
@@ -552,19 +550,19 @@ impl Convention {
     /// judgement can ask or bid slam.
     pub(super) fn add_cue_replies(&mut self, raises: Raises) {
         for (trumps, raise) in starts(raises) {
-            let game = game_in(Some(trumps)).level().unwrap();
+            let game = token(game_in(Some(trumps)));
             for (prefix, state) in replies(trumps, raise) {
                 for index in state.next..state.len {
                     let (min, max) = state.cue_bounds(index);
                     self.add_control_cue(RETURN, &prefix, state.calls[index].0, min, max);
                 }
-                self.add_passable(SIGNOFF, [format!("{prefix} {game}{trumps:?}$")], "To play", state.signoff_max());
+                self.add_passable(SIGNOFF, [format!("{prefix} {game}$")], "To play", state.signoff_max());
             }
             self.add_passable(
                 PASS,
                 replies(trumps, raise)
                     .into_iter()
-                    .map(|(prefix, _)| format!("{prefix} {game}{trumps:?} P P$")),
+                    .map(|(prefix, _)| format!("{prefix} {game} P P$")),
                 "",
                 HandValuation::MAX,
             );

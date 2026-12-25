@@ -257,8 +257,7 @@ fn standard_american(name: &'static str, two_over_one: bool, ask: Option<Scheme>
     // weak two, its slams after a cue bid and the replies to cue bids, then
     // the bids that explore in a game force, and the judgement's bids,
     // which place the contract.
-    s.0.add_judged_asks(ask, true, true, raises);
-    s.0.add_judged_cue_slams(raises);
+    s.0.add_judged_conventions(ask, true, true, raises);
     s.0.add_cue_replies(raises);
     s.0.explain(super::explore::explanation());
     s.0.add(Convention::Explore {

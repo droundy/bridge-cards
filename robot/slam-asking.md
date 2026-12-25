@@ -46,8 +46,9 @@ system, with the answers in a scheme that each system chooses.
 
 ## How it is built
 
-- **The scheme is the table's.** `Convention::Judged` carries `ask`, an
-  `Option<Scheme>`, and `Convention::slam_ask` reads it. The constructors
+- **The scheme is the table's.** Each ask is a convention that the
+  judgement owns (`Convention::Judged`'s `options`), and says its scheme
+  (`compete::asking::Asking`). The constructors
   `sheets_with`, `sayc_with` and `two_over_one_with` take it; `sheets()`,
   `sayc()` and `two_over_one()` pass each system's own, so `GameState.system`
   is unchanged. A table built with `None` never asks, which is what the
@@ -99,7 +100,7 @@ the contract rules do, with their own Blackwood (step 5).
 ## Uncontested SAYC and 2/1 (December 18, 2026)
 
 In a table whose judgement asks, the judgement's 4NT comes just before the
-contract rules' entry (`add_judged_ask`), and the rules give way to it.
+contract rules' entry (now `add_judged_conventions`), and the rules give way to it.
 The judgement asks only if asking is the best of everything it weighs,
 including the natural bids that other entries describe (`rivals`).
 Otherwise it decides among its own calls, as before. The rules no longer ask

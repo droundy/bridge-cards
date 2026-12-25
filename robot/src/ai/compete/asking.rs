@@ -2,8 +2,7 @@
 //! feature over partner's weak two.  The schemes that partner answers by,
 //! the answers, and the suit that an ask counts key cards in.
 //!
-//! Each ask is a convention that the judgement owns ([`Scored::Ask`]), with
-//! its auctions and how it finds its trumps ([`Trumps`]).
+//! Each ask is a convention that the judgement owns ([`Asking`]).
 //!
 //! An ask for aces is 4NT, or where the table plays it, Gerber's 4C over
 //! partner's natural 1NT or 2NT ([`options`]).  Its answers are the four
@@ -17,7 +16,7 @@
 //! minimum, and with a maximum bids another suit in which it holds the ace
 //! or king, or with none, 3NT.
 
-use super::super::{cue, Convention, Explanation, Fit};
+use super::super::{cue, earlier_auctions, Convention, Explanation, Fit, Forcing};
 use super::super::datagen::game_in;
 use super::{Judgeable, Scored};
 use crate::Bid;
@@ -41,7 +40,7 @@ pub enum Scheme {
 
 /// What an ask asks partner for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asked {
+enum Asked {
     /// A count of aces or key cards, answered by the scheme.
     Cards(Scheme),
     /// A feature over a weak two: with a minimum ([`MINIMUM_WEAK_TWO`]),
@@ -215,28 +214,122 @@ fn key_suit(trumps: Option<Suit>) -> Suit {
     trumps.expect("key cards are counted only in an agreed suit")
 }
 
-/// An ask that the judgement may make ([`ask_after`]): the bid that asks,
-/// what it asks for, and the suit that it takes for trumps, if any (over a
-/// weak two, its suit), with whether the judgement asks only when it knows
-/// of a fit (`Situation::knows_a_fit`), as with 4NT and no suit agreed.
+/// The asks that the judgement makes.  Each is one of its conventions
+/// ([`Scored::Ask`]), whose auctions say where it may be made, but for what
+/// the notation of auctions cannot say: how the suit that it takes for
+/// trumps is found ([`Asking::ask`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asking {
+    /// 4NT in a cue auction ([`cue::active`]), in its trumps.
+    Cued(Scheme),
+    /// 2NT directly over partner's weak two, for a feature.
+    Feature,
+    /// Gerber's 4C over partner's notrump that shows a balanced hand, for
+    /// aces: in the suit that our side has agreed, if any.
+    Gerber,
+    /// 4NT in the suit that our side has agreed ([`agreed_suit`]).
+    Agreed(Scheme),
+    /// 4NT with none agreed, when neither partner has bid notrump (after
+    /// which it is natural), and only with a known fit
+    /// (`Situation::knows_a_fit`): in no suit for aces, and for key cards in
+    /// partner's last suit, if partner's last call was one.
+    Unagreed(Scheme),
+}
+
+impl Asking {
+    /// The bid that asks.
+    fn bid(self) -> Bid {
+        match self {
+            Asking::Feature => FEATURE,
+            Asking::Gerber => GERBER,
+            Asking::Cued(_) | Asking::Agreed(_) | Asking::Unagreed(_) => ASK,
+        }
+    }
+
+    /// What it asks for.
+    fn asked(self) -> Asked {
+        match self {
+            Asking::Feature => Asked::Feature,
+            Asking::Gerber => Asked::Cards(Scheme::Aces),
+            Asking::Cued(scheme) | Asking::Agreed(scheme) | Asking::Unagreed(scheme) => Asked::Cards(scheme),
+        }
+    }
+
+    /// Its name.
+    fn name(self) -> &'static str {
+        match (self, self.asked()) {
+            (Asking::Gerber, _) => "Gerber",
+            (_, Asked::Cards(scheme)) => scheme.name(),
+            (_, Asked::Feature) => "Feature ask",
+        }
+    }
+
+    /// This ask after `history`, which its convention's auctions match, if
+    /// it is made there.
+    fn ask(self, table: &Convention, history: &[Bid]) -> Option<Ask> {
+        let partners = history.split_last().map_or(&[][..], |(_, before)| before);
+        let partners_suit = || match partners.last() {
+            Some(&Bid::Suit(_, suit)) => Some(suit),
+            _ => None,
+        };
+        let trumps = match self {
+            Asking::Cued(_) => Some(cue::active(table, history)?.trumps),
+            Asking::Feature => partners_suit().filter(|_| table.refine(partners).is_some_and(|m| m.is_preempt())),
+            Asking::Gerber => {
+                let balanced = table.refine(partners)?.bounds().0.length.iter().all(|&l| l >= 2);
+                return balanced.then(|| Ask { asking: self, trumps: agreed_suit(history) });
+            }
+            Asking::Agreed(_) => agreed_suit(history),
+            Asking::Unagreed(scheme) => {
+                let ours = earlier_auctions(history, 1).chain(earlier_auctions(history, 3));
+                if ours.into_iter().any(|calls| matches!(calls.last(), Some(Bid::NT(_)))) {
+                    return None;
+                }
+                if scheme == Scheme::Aces {
+                    return Some(Ask { asking: self, trumps: None });
+                }
+                partners_suit()
+            }
+        };
+        trumps.map(|suit| Ask { asking: self, trumps: Some(suit) })
+    }
+
+    /// This ask as a convention of the judgement's, in `auctions`, with a
+    /// hand of at least `min`.
+    pub(crate) fn option(self, auctions: impl IntoIterator<Item = impl AsRef<str>>, min: HandValuation) -> Judgeable {
+        (Scored::Ask(self), Convention::judgeable(self.name(), auctions, min, Forcing::Forcing))
+    }
+}
+
+/// An ask that the judgement may make ([`ask_after`]), and the suit that it
+/// takes for trumps, if any (over a weak two, its suit).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ask {
-    pub(crate) bid: Bid,
-    pub(crate) asked: Asked,
+    pub(crate) asking: Asking,
     pub(crate) trumps: Option<Suit>,
-    pub(crate) needs_a_fit: bool,
 }
 
 impl Ask {
+    /// The bid that asks.
+    pub(crate) fn bid(self) -> Bid {
+        self.asking.bid()
+    }
+
+    /// Whether the judgement asks only when it knows of a fit
+    /// (`Situation::knows_a_fit`), as with 4NT and no suit agreed.
+    pub(crate) fn needs_a_fit(self) -> bool {
+        matches!(self.asking, Asking::Unagreed(_))
+    }
+
     /// Whether this is Gerber's 4C.
     pub(crate) fn is_gerber(self) -> bool {
-        self.bid == GERBER
+        self.asking == Asking::Gerber
     }
 
     /// How many answers the ask has: four for aces or key cards, and five
     /// for a feature.
     pub(crate) fn steps(self) -> usize {
-        match self.asked {
+        match self.asking.asked() {
             Asked::Cards(_) => 4,
             Asked::Feature => FEATURE_ANSWERS.len(),
         }
@@ -245,8 +338,8 @@ impl Ask {
     /// The answer `step`: for aces or key cards, a call above the ask, and
     /// for a feature, [`FEATURE_ANSWERS`].
     pub(crate) fn answer(self, step: usize) -> Bid {
-        match self.asked {
-            Asked::Cards(_) => Bid::from_index(self.bid.index() + 1 + step),
+        match self.asking.asked() {
+            Asked::Cards(_) => Bid::from_index(self.bid().index() + 1 + step),
             Asked::Feature => FEATURE_ANSWERS[step],
         }
     }
@@ -263,17 +356,17 @@ impl Ask {
 
     /// Whether this is the ask for a feature over a weak two.
     pub(crate) fn is_feature(self) -> bool {
-        self.asked == Asked::Feature
+        self.asking == Asking::Feature
     }
 
     /// Whether the ask counts key cards, in the suit taken for trumps.
     pub(crate) fn counts_key_cards(self) -> bool {
-        matches!(self.asked, Asked::Cards(Scheme::KeyCards1430 | Scheme::KeyCards0314))
+        matches!(self.asking.asked(), Asked::Cards(Scheme::KeyCards1430 | Scheme::KeyCards0314))
     }
 
     /// What the ask asks for, in words: aces, key cards or a feature.
     pub(crate) fn what(self) -> &'static str {
-        match self.asked {
+        match self.asking.asked() {
             Asked::Cards(scheme) => scheme_cards(scheme),
             Asked::Feature => "a feature",
         }
@@ -287,7 +380,7 @@ impl Ask {
 
     /// The step with which `hand` answers.
     pub(crate) fn step(self, hand: &HandValuation) -> usize {
-        match self.asked {
+        match self.asking.asked() {
             Asked::Cards(scheme) => scheme.step(hand, self.trumps),
             Asked::Feature => feature_step(hand, self.suit()),
         }
@@ -295,11 +388,7 @@ impl Ask {
 
     /// The name of the ask.
     pub(crate) fn name(self) -> &'static str {
-        match self.asked {
-            _ if self.is_gerber() => "Gerber",
-            Asked::Cards(scheme) => scheme.name(),
-            Asked::Feature => "Feature ask",
-        }
+        self.asking.name()
     }
 
     /// The contracts that the asker may place after an answer, below the
@@ -335,7 +424,7 @@ impl Ask {
 
     /// What answering with `step` shows, in words.
     pub(crate) fn describe(self, step: usize) -> String {
-        match self.asked {
+        match self.asking.asked() {
             Asked::Cards(scheme) => scheme.describe(step, self.trumps),
             Asked::Feature => describe_feature(step, self.suit()),
         }
@@ -343,99 +432,43 @@ impl Ask {
 
     /// The hands that answer with `step`, as fits for a table's entry.
     pub(crate) fn fits(self, step: usize) -> Vec<Fit> {
-        match self.asked {
+        match self.asking.asked() {
             Asked::Cards(scheme) => scheme.fits(step, self.trumps),
             Asked::Feature => feature_fits(step, self.suit()),
         }
     }
 }
 
-/// Which suit an ask of the judgement's takes for trumps, and so after which
-/// calls it is made, of those that its entry's auctions match: what the
-/// notation of auctions cannot say.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Trumps {
-    /// The trumps of a cue auction, in one ([`cue::active`]).
-    Cued(Suit),
-    /// The suit of partner's preempt, directly over it.
-    Preempted(Suit),
-    /// Over partner's notrump that shows a balanced hand: the suit that our
-    /// side has agreed, if any.
-    OverNotrump,
-    /// The suit that our side has agreed ([`agreed_suit`]).
-    Agreed,
-    /// With none agreed, when neither partner has bid notrump (after which
-    /// 4NT is natural), and only with a known fit
-    /// (`Situation::knows_a_fit`): no suit for aces, and for key cards
-    /// partner's last suit, if partner's last call was one.
-    Unagreed,
-}
-
-impl Trumps {
-    /// The ask of `asked` by `bid` after `history`, if it is made there.
-    pub(super) fn ask(self, asked: Asked, bid: Bid, table: &Convention, history: &[Bid]) -> Option<Ask> {
-        let ask = |trumps| Ask { bid, asked, trumps, needs_a_fit: matches!(self, Trumps::Unagreed) };
-        let partners = || history.split_last().map_or(&[][..], |(_, before)| before);
-        match self {
-            Trumps::Cued(trumps) => cue::active(table, history).is_some_and(|cue| cue.trumps == trumps).then(|| ask(Some(trumps))),
-            Trumps::Preempted(suit) => table.refine(partners()).is_some_and(|m| m.is_preempt()).then(|| ask(Some(suit))),
-            Trumps::OverNotrump => table
-                .refine(partners())
-                .is_some_and(|m| m.bounds().0.length.iter().all(|&l| l >= 2))
-                .then(|| ask(agreed_suit(history))),
-            Trumps::Agreed => agreed_suit(history).map(|trumps| ask(Some(trumps))),
-            Trumps::Unagreed => {
-                let n = history.len();
-                if (0..n).any(|i| (n - i).is_multiple_of(2) && matches!(history[i], Bid::NT(_))) {
-                    return None;
-                }
-                match (asked, partners().last()) {
-                    (Asked::Cards(Scheme::Aces), _) => Some(ask(None)),
-                    (_, Some(&Bid::Suit(_, suit))) => Some(ask(Some(suit))),
-                    _ => None,
-                }
-            }
-        }
-    }
-}
-
 /// The ask that the judgement of `table` may make after `history`, if any:
-/// the first of its asks ([`options`]) that is made there.
+/// the first of its conventions that ask ([`options`], and [`cue::asks`]) to
+/// be made there.
 pub(crate) fn ask_after(table: &Convention, history: &[Bid]) -> Option<Ask> {
     let mut bids = history.to_vec();
     bids.push(Bid::Pass);
     table.judged_options().find_map(|(scored, entry)| {
-        let &Scored::Ask { bid, asked, trumps } = scored else { return None };
-        *bids.last_mut().unwrap() = bid;
-        if entry.matches(&bids) { trumps.ask(asked, bid, table, history) } else { None }
+        let &Scored::Ask(asking) = scored else { return None };
+        *bids.last_mut().unwrap() = asking.bid();
+        let ask = if entry.matches(&bids) { asking.ask(table, history) } else { None };
+        debug_assert!(ask.is_none() || may_ask(&bids), "may_ask does not know of {ask:?}");
+        ask
     })
 }
 
-/// An ask of the judgement's for `asked` by `bid`, in `auctions`, with a hand
-/// of at least `min`.
-pub(crate) fn option(asked: Asked, trumps: Trumps, bid: Bid, auctions: &[String], min: HandValuation) -> Judgeable {
-    let name = Ask { bid, asked, trumps: None, needs_a_fit: false }.name();
-    (Scored::Ask { bid, asked, trumps }, Convention::judgeable(name, auctions, min))
-}
-
 /// The judgement's asks in no cue auction, in the order that they are looked
-/// for ([`ask_after`]): if `feature`, the ask for one directly over partner's
-/// weak two, as the SAYC booklet has it; and if the table asks by `scheme`,
-/// if `gerber`, Gerber's 4C directly over partner's 1NT or 2NT, for aces
-/// whatever the scheme, and 4NT, with a suit agreed or without.
+/// for ([`ask_after`]): if `feature`, the ask for one, as the SAYC booklet
+/// has it; and if the table asks by `scheme`, if `gerber`, Gerber's directly
+/// over partner's 1NT or 2NT, and 4NT, with a suit agreed or without.
 pub(crate) fn options(scheme: Option<Scheme>, gerber: bool, feature: bool) -> Vec<Judgeable> {
     let any = HandValuation::MIN;
     let mut options = Vec::new();
     if feature {
-        options.extend([Suit::Diamonds, Suit::Hearts, Suit::Spades].map(|suit| {
-            option(Asked::Feature, Trumps::Preempted(suit), FEATURE, &[format!("^(P )?(P )?2{suit:?} [PX] 2N$")], any)
-        }));
+        options.push(Asking::Feature.option(["^(P )?(P )?2[DHS] [PX] 2N$"], any));
     }
     if let Some(scheme) = scheme {
         if gerber {
-            options.push(option(Asked::Cards(Scheme::Aces), Trumps::OverNotrump, GERBER, &["[12]N P 4C$".to_string()], any));
+            options.push(Asking::Gerber.option(["[12]N P 4C$"], any));
         }
-        options.extend([Trumps::Agreed, Trumps::Unagreed].map(|trumps| option(Asked::Cards(scheme), trumps, ASK, &["4N$".to_string()], any)));
+        options.extend([Asking::Agreed(scheme), Asking::Unagreed(scheme)].map(|asking| asking.option(["4N$"], any)));
     }
     options
 }
@@ -466,8 +499,8 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
         Scheme::Aces => "aces",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards, the four aces and the king of the agreed suit,",
     };
-    let steps = |ask: Bid, scheme: Scheme| {
-        let ask = Ask { bid: ask, asked: Asked::Cards(scheme), trumps: None, needs_a_fit: false };
+    let steps = |asking: Asking, scheme: Scheme| {
+        let ask = Ask { asking, trumps: None };
         and(ask.answers().enumerate().map(move |(step, answer)| {
             let shown = scheme.shown(step);
             let counts = or(shown.iter().filter(|&&(n, _)| n <= scheme.cards()).map(|(n, _)| n.to_string()));
@@ -496,13 +529,13 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
             Text::from("Directly over partner's 1NT or 2NT that shows a balanced hand,")
                 + GERBER
                 + "asks for aces instead, by Gerber, and 4NT is natural. Partner answers"
-                + steps(GERBER, Scheme::Aces)
+                + steps(Asking::Gerber, Scheme::Aces)
                 + ".",
         );
     }
     paragraphs.push(
         Text::from("Partner answers 4NT in steps:")
-            + steps(ASK, scheme)
+            + steps(Asking::Agreed(scheme), scheme)
             + format!(". Where a step may mean either of two counts, the asker's own {} tell which.", scheme_cards(scheme)),
     );
     let unagreed = match scheme {

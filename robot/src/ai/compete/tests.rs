@@ -1806,6 +1806,10 @@ fn each_call_is_weighed_by_one_of_the_judgements_conventions() {
     ] {
         let option = table.judged_option(&calls(auction)).map(|(_, entry)| (entry.the_name(), entry.bounds().0));
         assert_eq!(option, expected, "{auction}");
+        // Partner may pass anything but an ask.
+        let asks = expected.is_some_and(|(name, _)| ["Blackwood", "Gerber", "Feature ask"].contains(&name));
+        let forcing = table.refine(&calls(auction)).map_or(Forcing::Passable, |meaning| meaning.is_forcing());
+        assert_eq!(forcing == Forcing::Forcing, asks, "{auction}");
     }
 }
 
