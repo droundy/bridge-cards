@@ -66,3 +66,40 @@
 {"board":"b016","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798126458}
 {"board":"b015","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798126458}
 {"board":"b015","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798126459}
+{"board":"b017","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146989}
+{"board":"b017","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146989}
+{"board":"b018","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146989}
+{"board":"b018","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146990}
+{"board":"b018","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146990}
+{"board":"b017","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146990}
+{"board":"b017","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146991}
+{"board":"b018","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146993}
+{"board":"b019","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798147220}
+{"board":"b020","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798147220}
+{"board":"b020","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798147220}
+{"board":"b019","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798147220}
+{"board":"b019","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798147221}
+{"board":"b020","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798147221}
+{"board":"b020","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798147221}
+{"board":"b019","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798147223}
+{"board":"b019","detail":"act, exit 1: wrong --after number","kind":"command-error","seat":"east","side":"ew","unix_seconds":1798147392}
+{"board":"b021","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798162458}
+{"board":"b021","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798162458}
+{"board":"b022","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798162459}
+{"board":"b022","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798162459}
+{"board":"b022","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798162459}
+{"board":"b021","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798162459}
+{"board":"b022","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798162459}
+{"board":"b021","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798162459}
+{"board":"b021","detail":"act exit","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798162495}
+{"board":"b021","detail":"act: wrong --after number, rejected","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798162512}
+{"board":"b023","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798162874}
+{"board":"b023","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798162874}
+{"board":"b024","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798162874}
+{"board":"b024","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798162874}
+{"board":"b024","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798162874}
+{"board":"b024","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798162874}
+{"board":"b023","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798162874}
+{"board":"b023","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798162875}
+{"board":"b024","detail":"act: wrong --after number","kind":"command-error","seat":"north","side":"ns","unix_seconds":1798162912}
+{"board":"b023","detail":"act with stale --after number, nonzero exit; retried","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798162975}

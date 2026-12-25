@@ -69,3 +69,43 @@
 {"board":"b015","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798108707}
 {"board":"b015","detail":"act exit 1, wrong --after","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798108756}
 {"board":"b015","detail":"act exit 1, card from wrong hand","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798108938}
+{"board":"b017","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798145898}
+{"board":"b018","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798145898}
+{"board":"b018","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798145898}
+{"board":"b017","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798145899}
+{"board":"b018","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798145899}
+{"board":"b017","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798145901}
+{"board":"b017","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798145901}
+{"board":"b018","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798145901}
+{"board":"b017","detail":"act exit 1: wrong --after number","kind":"command-error","seat":"west","side":"ew","unix_seconds":1798145986}
+{"board":"b017","detail":"act exit 1, wrong --after number","kind":"command-error","seat":"north","side":"ns","unix_seconds":1798146005}
+{"board":"b018","detail":"","kind":"timeout","seat":"east","side":"ew","unix_seconds":1798146139}
+{"board":"b018","detail":"","kind":"timeout","seat":"east","side":"ew","unix_seconds":1798146231}
+{"board":"b020","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146391}
+{"board":"b020","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146392}
+{"board":"b019","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146392}
+{"board":"b019","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146392}
+{"board":"b020","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146392}
+{"board":"b019","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146392}
+{"board":"b019","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146393}
+{"board":"b020","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146393}
+{"board":"b019","detail":"act exit nonzero: wrong --after number","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798146462}
+{"board":"b021","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146586}
+{"board":"b021","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146588}
+{"board":"b022","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146588}
+{"board":"b021","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146588}
+{"board":"b022","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146588}
+{"board":"b022","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146588}
+{"board":"b021","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146589}
+{"board":"b022","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146589}
+{"board":"b021","detail":"act exit 1, wrong --after number","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798146670}
+{"board":"b022","detail":"act exit nonzero: wrong --after number, retried","kind":"command-error","seat":"south","side":"ns","unix_seconds":1798146746}
+{"board":"b024","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146813}
+{"board":"b023","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146813}
+{"board":"b023","detail":"","kind":"start","seat":"east","side":"ew","unix_seconds":1798146813}
+{"board":"b024","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146813}
+{"board":"b023","detail":"","kind":"start","seat":"south","side":"ns","unix_seconds":1798146813}
+{"board":"b024","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146813}
+{"board":"b024","detail":"","kind":"start","seat":"north","side":"ns","unix_seconds":1798146815}
+{"board":"b023","detail":"","kind":"start","seat":"west","side":"ew","unix_seconds":1798146815}
+{"board":"b023","detail":"act exit 1, wrong --after number","kind":"command-error","seat":"east","side":"ew","unix_seconds":1798146959}

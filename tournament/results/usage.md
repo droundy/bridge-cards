@@ -53,6 +53,9 @@ Opus 5.6 players are subagents of an Opus 5.6 session, 8 at a time (2 boards). M
 | 20261223-opus-5.6-medium | 9–16 | none | 32 | 2,401k | 532 | 63% / 9% → 93% / 13% (boards 9–12), 11% / 15% → 47% / 20% (boards 13–16) | 4 failed commands; from board 11 on the players of these boards were also told to put their board, side and seat in the file name of a helper script, because on boards 9 and 10 two players had written the same `g.sh`: one saw a hand at the other's table, where it had no seat, and its one move there was refused, so neither table was harmed |
 | 20261223-opus-5.6-high | 9–16 | none | 32 | 2,506k | 560 | 47% / 20% → 90% / 26% (boards 9–14), 2% / 27% → 21% / 30% (boards 15–16) | the players of these boards were also told to put their board, side and seat in the file name of a helper script; 3 failed commands (each a wrong `--after`); East of b014-ew chose cards with a double-dummy solver that it wrote |
 | 20261223-opus-5.6-xhigh | 9–16 | none | 32 | 3,091k | 753 | 21% / 30% → 59% / 35% (boards 9–12), 70% / 36% → 97% / 40% (boards 13–14), 3% / 41% → 29% / 44% (boards 15–16) | the players of these boards were also told to put their board, side and seat in the file name of a helper script; 39 timed-out waits; 1 failed command (`--help`); 14 of the 32 players used a double-dummy solver on deals of the unseen cards, see below |
+| 20261223-opus-5.6-medium | 17–24 | none | 32 | 2,336k | 517 | 29% / 44% → 67% / 49% | the players of these boards were also told to put their board, side and seat in the file name of a helper script; 2 timed-out waits; 6 failed commands (each a wrong `--after`); West of b018-ew used a solver of its own |
+| 20261223-opus-5.6-high | 17–24 | none | 32 | 2,419k | 517 | 67% / 49% → 90% / 52% (boards 17–20), 3% / 54% → 27% / 57% (boards 21–24) | the players of these boards were also told to put their board, side and seat in the file name of a helper script; 5 failed commands (4 wrong `--after`, 1 card led too early); South of b022-ns used a solver of its own |
+| 20261223-opus-5.6-xhigh | 17–24 | none | 36 | 2,844k (without the 4 stopped players) | 628 (the same) | 27% / 57% → 90% / 65% (boards 17–22), 5% / 67% → 23% / 70% (boards 23–24) | the players of these boards were also told to put their board, side and seat in the file name of a helper script; on boards 23 and 24 also that they may use a solver of their own but not read this project's source; 9 timed-out waits; 4 restarts on boards 21 and 22, after the app restarted; solvers in 9 of the 32 seats, see below |
 
 The meters cannot compare these runs, because of that coding session, so this counts the tokens in the players' transcripts (each API message once, the stopped players included):
 
@@ -65,6 +68,9 @@ The meters cannot compare these runs, because of that coding session, so this co
 | 20261223-opus-5.6-medium, boards 9–16 | 240k | 1,780k | 35.4M |
 | 20261223-opus-5.6-high, boards 9–16 | 336k | 1,885k | 38.5M |
 | 20261223-opus-5.6-xhigh, boards 9–16 | 722k | 3,181k | 61.5M |
+| 20261223-opus-5.6-medium, boards 17–24 | 187k | 1,509k | 34.8M |
+| 20261223-opus-5.6-high, boards 17–24 | 241k | 1,798k | 35.0M |
+| 20261223-opus-5.6-xhigh, boards 17–24 | 616k | 2,569k | 55.7M |
 
 The meters of boards 9 on may include the Sonnet session, which used the same account.
 
@@ -72,7 +78,9 @@ The meters of boards 9 on may include the Sonnet session, which used the same ac
 At `xhigh` 14 of the 32 players of boards 9 to 16 dealt the unseen cards at random and solved the deals double dummy, with a solver of their own or this repository's `bridge-solver`: b009-ns north, b010-ns south, b010-ew west, b011-ns north, b011-ew east, b012-ns south, b012-ew west, b013-ew west (for one bid only), b014-ns north, b014-ns south, b015-ns north, b015-ew west, b016-ns north and b016-ew west.
 At `high` one of 32 did on boards 9 to 16 (b014-ew east), and at `medium` none.
 North of b014-ns at `xhigh` also read the robots' rules for opening leads (`robot/src/ai/opening_lead.rs`) and placed East's hearts by them, and North of b015-ns looked up the takeout double in `robot/src/ai/sayc.rs`.
-Five read the source of `bridge-solver` and of the card types, to build their solver on them: b011-ns north (who also searched `robot/src/ai/datagen.rs` for how it calls the solver), b011-ew east, b012-ns south, b014-ns north and b016-ns north. So six of the 32 read some of the source at `xhigh`, and none at `medium` or `high`, nor at `low` on boards 1 to 8. The transcripts of the other levels' boards 1 to 8 were not searched for this.
+Five read the source of `bridge-solver` and of the card types, to build their solver on them: b011-ns north (who also searched `robot/src/ai/datagen.rs` for how it calls the solver), b011-ew east, b012-ns south, b014-ns north and b016-ns north. So six of the 32 read some of the source at `xhigh`, and none at `medium` or `high`, nor at `low` on boards 1 to 8. The session that ordered these runs searched the tool calls of the players of the other levels' boards 1 to 8 and of the Sonnet players by keyword, and found none that read the source.
+On boards 17 to 24 solvers were used in 9 of the 32 seats at `xhigh` (b017-ew west, b018-ew east, b019-ns south, b021-ew west, b022-ew west, b022-ns south, b024-ns north, b024-ns south and b024-ew east), and in one each at `high` (b022-ns south) and `medium` (b018-ew west).
+The first West of b021-ew and of b022-ew read the source of `bridge-solver` and built on it, before the rule; both were stopped by the restart of the app, and the players who replaced them read none. Nobody else read the source on these boards. The players of boards 21 and 22 were told the rule in the middle of the hand, if they were still playing, and those from board 23 on in their start prompt.
 No player was found to have read a table file or a seed, though some deleted their programs. So the `xhigh` score is partly that of Opus with a solver.
 
 ## Sonnet 5.6, boards 1 to 8 (commit 1be5611)
