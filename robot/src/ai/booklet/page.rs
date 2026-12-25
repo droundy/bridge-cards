@@ -95,6 +95,9 @@ pub(super) struct Row {
     /// The hands that fit, one text for each way of fitting, or none when
     /// any hand fits.
     pub(super) hands: Vec<Text>,
+    /// Whether the judgement makes the call, with those hands that expect
+    /// to gain by it.
+    pub(super) judged: bool,
 }
 
 impl Row {
@@ -198,6 +201,7 @@ impl Row {
                 true => vec![Text::from("no hand: this is never bid")],
                 false => hands(&features, &called),
             },
+            judged: meaning.judged,
         }
     }
 }
@@ -214,6 +218,7 @@ impl Row {
         self.name == other.name
             && self.description == other.description
             && self.forcing == other.forcing
+            && self.judged == other.judged
             && hands(self) == hands(other)
     }
 }

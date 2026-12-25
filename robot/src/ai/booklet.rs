@@ -91,9 +91,6 @@ struct Invite {
 pub struct Booklet {
     system: BiddingSystem,
     parts: Vec<Part>,
-    /// Whether the pages of responses show raises that the judgement makes
-    /// to invite game.
-    invitations: bool,
     /// What the table says about how it bids.
     explanations: Vec<Explanation>,
     /// What partner needs to go on from an invitation that the judgement
@@ -111,8 +108,8 @@ impl Booklet {
     /// The booklet on `system`.
     pub fn new(system: BiddingSystem) -> Self {
         let table = system.convention();
-        let (nodes, ruled) = walk(&table);
-        let meanings = Meanings::new(&table, ruled, &nodes);
+        let (nodes, others) = walk(&table);
+        let meanings = Meanings::new(&table, others, &nodes);
         let openings = Openings::new(&meanings, &nodes);
         let mut stages: BTreeMap<Stage, Vec<&Node>> = BTreeMap::new();
         for node in &nodes {
@@ -139,7 +136,6 @@ impl Booklet {
         Booklet {
             system,
             parts,
-            invitations: meanings.invites,
             explanations: table.explanations().to_vec(),
             invites: invites(&table),
             points: table.judges().then(Sheet::new),
@@ -411,6 +407,35 @@ mod tests {
         let strong = row(responses, "Strong response");
         assert!(strong.contains("game forcing"), "{strong}");
         page(html, "opened-2c-opener-rebid");
+    }
+
+    /// The judgement's conventions that belong to certain auctions are on
+    /// the pages like any other, and say that the judgement decides.
+    #[test]
+    fn the_judgements_asks_are_on_the_pages() {
+        for system in [BiddingSystem::Sayc, BiddingSystem::TwoOverOne] {
+            let html = html(system);
+            let gerber = row(page(html, "opened-1n-responses"), "Gerber");
+            assert!(gerber.starts_with("1NT – 4♣\n"), "{gerber}");
+            assert!(gerber.contains("forcing") && gerber.contains("Asks for aces: 4♦ 0 or 4"), "{gerber}");
+            assert!(gerber.contains("any hand that expects to gain by it"), "{gerber}");
+            let feature = row(page(html, "opened-2d-responses"), "Feature ask");
+            assert!(feature.starts_with("2X – 2NT\n"), "{feature}");
+            let answers = page(html, "opened-2d-opener-rebid");
+            for (name, bid, shows) in [
+                ("Minimum", "3X", "at most 8 high card points"),
+                ("Feature", "3Y", "9+ high card points"),
+                ("No feature", "3NT", "9+ high card points"),
+            ] {
+                let answer = row(answers, name);
+                assert!(answer.starts_with(&format!("2X – 2NT – {bid}\n")), "{answer}");
+                assert!(answer.contains(shows) && !answer.contains("expects to gain"), "{answer}");
+            }
+            // 4NT may come in any auction, so it is left to the explanation.
+            assert!(!html.contains("<td class=\"meaning\">Blackwood") && !html.contains("<td class=\"meaning\">Key-card"), "{}", system.name());
+        }
+        // Sheets has neither, and its 2NT over a weak two is an entry.
+        assert!(!html(BiddingSystem::Sheets).contains("<td class=\"meaning\">Gerber"));
     }
 
     #[test]

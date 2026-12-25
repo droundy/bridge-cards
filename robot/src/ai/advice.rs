@@ -343,7 +343,7 @@ impl Convention {
     /// (`compete::Situation::making_hands`).
     fn deals_only(self) -> Convention {
         match self {
-            Convention::Judging { the_name, forcing, call, situation, .. } => Convention::Judging { the_name, forcing, call, situation, deal_again: false },
+            Convention::Judging { the_name, the_description, forcing, call, situation, .. } => Convention::Judging { the_name, the_description, forcing, call, situation, deal_again: false },
             meaning => meaning,
         }
     }
@@ -603,26 +603,11 @@ impl Candidate {
 
     /// The bid's name, and its description if it has one.
     fn title(&self) -> Text {
-        match &self.meaning {
-            Convention::Simple {
-                the_name,
-                the_description,
-                ..
-            }
-            | Convention::Rule {
-                the_name,
-                the_description,
-                ..
-            } => {
-                let d = the_description.as_str();
-                let name = Text::from(*the_name);
-                if d.is_empty() || d == *the_name {
-                    name
-                } else {
-                    name + " (" + Raw(the_description.clone()) + ")"
-                }
-            }
-            c => Text::from(c.the_name()),
+        let (name, said) = (self.meaning.the_name(), self.meaning.said());
+        if said.as_str().is_empty() || said.as_str() == name {
+            Text::from(name)
+        } else {
+            Text::from(name) + " (" + Raw(said) + ")"
         }
     }
 
@@ -1265,11 +1250,11 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     // The ask is no contract: what it is worth is the contract placed after
     // each answer, against the hands of partner's that give it.
     if let Some(ask) = ask {
-        let what = match ask.trumps {
-            Some(trumps) if ask.counts_key_cards() => format!("asks for {} in {} ({})", ask.what(), trumps.name(), ask.name()),
-            _ => format!("asks for {} ({})", ask.what(), ask.name()),
+        let trumps = match ask.trumps {
+            Some(trumps) if ask.counts_key_cards() => Text::from(" (counting key cards in") + trumps.name() + ")",
+            _ => Text::new(),
         };
-        let asks = Text::from(what) + "; placed after the answer, the contract makes about" + percent(w.chance) + "," + verdict;
+        let asks = Text::from("the contract placed after the answer") + trumps + "makes about" + percent(w.chance) + "," + verdict;
         if !full {
             return Some(asks);
         }
@@ -1286,6 +1271,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
         });
         return Some(
             partner_holds(situation, hand, call)
+                + "With"
                 + ask.bid()
                 + asks
                 + ", where"
@@ -2041,7 +2027,10 @@ fn advice_says_what_the_ask_is_worth() {
     let bids: Vec<Bid> = "1C P 1S P 1N P 3N P 4S P".split_whitespace().map(|c| super::datagen::parse_call(c).unwrap()).collect();
     let text = advice_text(Convention::sheets(), &bids, "S A9532 H 3 D AK5 C A1054");
     assert!(text.contains("Suggested: 4NT"), "{text}");
-    assert!(text.contains("4NT asks for key cards in spades (Key-card Blackwood 1430); placed after the answer, the contract makes about"), "{text}");
+    // What the ask asks for is what its entry says, and is said once.
+    assert!(text.contains("Suggested: 4NT Key-card Blackwood 1430 (Asks for key cards: 5♣ 1 or 4, 5♦ 0 or 3,"), "{text}");
+    assert_eq!(1, text.matches("Blackwood").count(), "{text}");
+    assert!(text.contains("With 4NT the contract placed after the answer (counting key cards in spades) makes about"), "{text}");
     assert!(text.contains("After each answer you would place the contract"), "{text}");
     assert!(!text.contains("for 4NT, whose threshold"), "{text}");
 }
