@@ -241,6 +241,26 @@ fn a_cast_seats_four_different_personas_the_same_each_time() {
     assert!((0..100).any(|seed| Seat::ALL.iter().any(|&seat| Persona::cast(seed)[seat].name() == "Perfect Percy")));
 }
 
+/// Every play of a hand has luck of its own, though a seat plays at the same
+/// place in a trick on trick after trick, and the same play has the same.
+#[test]
+fn every_play_has_its_own_luck() {
+    let (hands, _) = deal(3);
+    let game = GameState { hands, original_hands: hands, ..GameState::on_board(crate::datagen::board_of_deal(3)) };
+    let mut game = deal_of(&game, game.system, &one_notrump());
+    let mut seeds = Vec::new();
+    while !game.hand_done {
+        seeds.push(people::place_seed(&game, 0));
+        assert_eq!(people::place_seed(&game, 0), seeds[seeds.len() - 1]);
+        let card = game.could_be_played().next().unwrap();
+        game.play(card);
+    }
+    assert_eq!(52, seeds.len());
+    seeds.sort();
+    seeds.dedup();
+    assert_eq!(52, seeds.len());
+}
+
 #[test]
 fn a_persona_is_found_by_its_whole_name_or_its_first() {
     assert_eq!("Daring Dana", Persona::named("dana").unwrap().name());

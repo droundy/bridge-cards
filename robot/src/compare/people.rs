@@ -108,9 +108,7 @@ impl Persona {
     /// `replay`.  Every persona has the same luck there, so that they differ
     /// by how they bid and play, and everyone who asks is shown the same.
     pub fn robot_for(&self, game: &GameState<()>, temperature: Option<f64>, replay: u64) -> BridgeAi {
-        let mut hasher = deal_hasher(game);
-        (game.turn().map(|seat| seat as usize), game.played.len(), game.bids.len(), replay).hash(&mut hasher);
-        BridgeAi::loose(game.system, self.aggression, temperature.unwrap_or(self.temperature), hasher.finish())
+        BridgeAi::loose(game.system, self.aggression, temperature.unwrap_or(self.temperature), place_seed(game, replay))
     }
 
     /// The robot for the seat whose turn it is in `game`: the persona that
@@ -135,6 +133,16 @@ fn vote(players: &Seated<&'static Persona>) -> BiddingSystem {
 }
 
 /// A hasher that has hashed the deal of `game`, which tells deals apart.
+/// The seed of a persona's luck at the next call or play of `game` in
+/// `replay`: the deal, the seat to act and how far the auction and the play
+/// have gone, counting the tricks that are over as well as the cards of this
+/// one, so that every call and play has luck of its own.
+pub(super) fn place_seed(game: &GameState<()>, replay: u64) -> u64 {
+    let mut hasher = deal_hasher(game);
+    (game.turn().map(|seat| seat as usize), game.tricks.len(), game.played.len(), game.bids.len(), replay).hash(&mut hasher);
+    hasher.finish()
+}
+
 pub(super) fn deal_hasher(game: &GameState<()>) -> std::hash::DefaultHasher {
     let mut hasher = std::hash::DefaultHasher::new();
     for seat in Seat::ALL {
