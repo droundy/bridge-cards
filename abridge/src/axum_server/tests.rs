@@ -726,11 +726,11 @@ async fn a_player_chooses_who_the_robots_are() {
     let name = |persona: &robot::Persona| PlayerName::Robot(persona.name().to_string());
     assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
     // South's page offers every persona, and the robots' pictures choose
-    // them.
+    // them, and so do their names, which are not hidden with the pictures.
     send(&mut south, &Action::ToggleCountForMe).await;
     let page = recv(&mut south).await.into_text().unwrap().to_string();
     assert_eq!(robot::Persona::everyone().count(), page.matches("<button data-persona=").count(), "{page}");
-    assert_eq!(3, page.matches("onclick=\"choose_persona(this, ").count(), "{page}");
+    assert_eq!(6, page.matches("onclick=\"choose_persona(this, ").count(), "{page}");
     // West is chosen to be North's persona, so the two change places.
     let choose = |seat: Seat, persona: &robot::Persona| Action::ChoosePersona(seat, persona.name().to_string());
     send(&mut south, &choose(Seat::West, cast[Seat::North])).await;

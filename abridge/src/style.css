@@ -134,8 +134,11 @@ a.button {
     font-size: small;
 }
 
-/* My own name, which opens the dialog to change it. */
-.name.me {
+/* My own name, which opens the dialog to change it, and a robot's, which
+   opens the one to choose who it is, as its picture does, which is hidden
+   with the video. */
+.name.me,
+.name.robot {
     cursor: pointer;
 }
 
