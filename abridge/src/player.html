@@ -144,4 +144,3 @@ if self.game.bidder() == Some(self.seat) {
     }
 } %]
 </div>
-<template id="persona-choices">[% for persona in robot::Persona::everyone() { %]<button data-persona="[% persona.name() %]"><img src="[% self.avatar(persona) %]" alt="" loading="lazy">[% persona.name() %]</button>[% } %]</template>

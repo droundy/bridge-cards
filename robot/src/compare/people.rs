@@ -97,24 +97,9 @@ impl Persona {
     /// started with `cast`: anyone, Percy too, and nobody twice.  A seat
     /// keeps its persona as long as the cast lasts.
     pub fn cast(cast: u64) -> Seated<&'static Persona> {
-        Persona::cast_choosing(cast, Seated::default())
-    }
-
-    /// The cast `cast`, but with the personas that were `chosen` for their
-    /// seats.  A seat whose persona in the cast was chosen for another seat
-    /// gets the next of the cast who is neither chosen nor seated, so that
-    /// the four are still different, unless the same one was chosen twice.
-    pub fn cast_choosing(cast: u64, chosen: Seated<Option<&'static Persona>>) -> Seated<&'static Persona> {
         let mut everyone: Vec<&'static Persona> = Persona::everyone().collect();
         everyone.shuffle(&mut StdRng::seed_from_u64(cast));
-        let is_chosen = |persona: &Persona| Seat::ALL.iter().any(|&seat| chosen[seat].is_some_and(|c| std::ptr::eq(c, persona)));
-        let mut spare = everyone[Seat::ALL.len()..].iter().copied().filter(|&persona| !is_chosen(persona));
-        Seat::ALL
-            .map(|seat| {
-                let drawn = everyone[seat as usize];
-                chosen[seat].unwrap_or_else(|| if is_chosen(drawn) { spare.next().expect("13 personas are more than 4 seats") } else { drawn })
-            })
-            .into()
+        Seat::ALL.map(|seat| everyone[seat as usize]).into()
     }
 
     /// This persona as the robot that makes the next call or play of `game`
@@ -132,13 +117,19 @@ impl Persona {
     /// its name says ([`Persona::robot_for`]), or the plain robot if the name
     /// is no persona's.
     pub(crate) fn robot_to_act(game: &GameState<()>) -> BridgeAi {
-        let persona = game.turn().and_then(|seat| match &game.names[seat] {
-            crate::PlayerName::Robot(name) => Persona::named(name).ok(),
-            _ => None,
-        });
+        let persona = game.turn().and_then(|seat| game.names[seat].persona());
         persona.map_or_else(|| BridgeAi::with_system(game.system), |persona| persona.robot_for(game, None, 0))
     }
 }
+
+/// Personas are the same when their names are, as there is one of each.
+impl PartialEq for Persona {
+    fn eq(&self, other: &Persona) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for Persona {}
 
 /// The system that a table of `players` bids: the one that the four of them
 /// together like best.  They all bid the same one, since a bidder reads

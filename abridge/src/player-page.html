@@ -324,7 +324,20 @@
     document.addEventListener('keydown', function (event) {
         if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
             toggle_settings(false);
+            close_persona_pickers();
         }
+    });
+    // A robot's persona is chosen in a panel that the server draws in its
+    // tile.  It closes, as the settings do, at a click elsewhere or Escape,
+    // and also once a choice in it is made, or Cancel.
+    function close_persona_pickers(except) {
+        for (var picker of document.querySelectorAll('details.persona-picker[open]')) {
+            if (picker !== except) { picker.open = false; }
+        }
+    }
+    document.addEventListener('click', function (event) {
+        var picker = event.target.closest && event.target.closest('details.persona-picker');
+        close_persona_pickers(event.target.closest('.panel button') ? null : picker);
     });
     // The browser is asked, once, about notifications, at the player's first
     // click or key press, since it will not ask on its own, and a page that
@@ -393,24 +406,6 @@
         document.getElementById('name-dialog').showModal();
         input.select();
     }
-    // The robot at a seat is chosen, by clicking its picture, from every
-    // persona in a dialog that the table's redrawing does not touch, filled
-    // from the choices that the server drew in the page, in the look that the
-    // player chose.
-    function choose_persona(tile, seat) {
-        var dialog = document.getElementById('persona-dialog');
-        var list = dialog.querySelector('.choices');
-        list.replaceChildren(document.getElementById('persona-choices').content.cloneNode(true));
-        for (var button of list.querySelectorAll('button')) {
-            button.setAttribute('aria-pressed', button.dataset.persona === tile.dataset.persona);
-            button.onclick = function () {
-                send_message(JSON.stringify({ "ChoosePersona": [seat, this.dataset.persona] }));
-                dialog.close();
-            };
-        }
-        document.getElementById('persona-title').textContent = 'Who plays ' + seat + '?';
-        dialog.showModal();
-    }
     function save_name(event) {
         event.preventDefault();
         // The browser has already refused a blank name.
@@ -437,11 +432,6 @@
                 <button type="submit">Save</button>
             </div>
         </form>
-    </dialog>
-    <dialog id="persona-dialog" aria-labelledby="persona-title">
-        <h3 id="persona-title"></h3>
-        <div class="choices"></div>
-        <div class="buttons"><button type="button" onclick="this.closest('dialog').close()">Cancel</button></div>
     </dialog>
     <section id="video" hidden></section>
     <div id="video-bar"></div>

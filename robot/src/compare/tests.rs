@@ -241,30 +241,6 @@ fn a_cast_seats_four_different_personas_the_same_each_time() {
     assert!((0..100).any(|seed| Seat::ALL.iter().any(|&seat| Persona::cast(seed)[seat].name() == "Perfect Percy")));
 }
 
-/// Each chosen persona sits where it was chosen, the others where the cast
-/// has them, and a seat whose persona was chosen for another gets someone
-/// else, so that the four are still different.
-#[test]
-fn chosen_personas_sit_where_they_were_chosen() {
-    let cast = Persona::cast(7);
-    let mut chosen = Seated::<Option<&'static Persona>>::default();
-    // West is chosen to be North's persona, and South someone not at the table.
-    let outsider = Persona::everyone().find(|&p| Seat::ALL.iter().all(|&seat| !std::ptr::eq(cast[seat], p))).unwrap();
-    chosen[Seat::West] = Some(cast[Seat::North]);
-    chosen[Seat::South] = Some(outsider);
-    let seated = Persona::cast_choosing(7, chosen);
-    assert_eq!(seated[Seat::West].name(), cast[Seat::North].name());
-    assert_eq!(seated[Seat::South].name(), outsider.name());
-    assert_eq!(seated[Seat::East].name(), cast[Seat::East].name());
-    let mut names: Vec<&str> = Seat::ALL.map(|seat| seated[seat].name()).to_vec();
-    names.sort();
-    names.dedup();
-    assert_eq!(4, names.len(), "{names:?}");
-    // With nothing chosen, it is the cast.
-    let unchosen = Persona::cast_choosing(7, Seated::default());
-    assert_eq!(Seat::ALL.map(|seat| unchosen[seat].name()), Seat::ALL.map(|seat| cast[seat].name()));
-}
-
 #[test]
 fn a_persona_is_found_by_its_whole_name_or_its_first() {
     assert_eq!("Daring Dana", Persona::named("dana").unwrap().name());
