@@ -1945,3 +1945,66 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 .hint-panel details > summary::-webkit-details-marker {
     display: none;
 }
+
+/* The counts for Count for me (HCP and the rest, and "Counting") go under
+   the tile, as narrow as it, beside the cards of my hand and partner's and
+   above those of a hand at the side. */
+.play > #top,
+.play > #bottom {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    column-gap: 0.4rem;
+    align-items: start;
+}
+
+.play > #top:not(:has(> .cards *)),
+.play > #bottom:not(:has(> .cards *)) {
+    grid-template-columns: auto;
+    justify-content: center;
+}
+
+#top > .seattile,
+#bottom > .seattile {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+#top > .counts,
+#bottom > .counts {
+    grid-column: 1;
+    grid-row: 2;
+}
+
+#top > .cards,
+#bottom > .cards {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+}
+
+.middle > .hand > .counts {
+    order: 1;
+}
+
+.middle > .hand > .cards {
+    order: 2;
+}
+
+.play .hand > .counts {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 68px;
+    text-align: center;
+    line-height: 1.15;
+}
+
+.play .hand > .counts:empty {
+    display: none;
+}
+
+.play .hand > .counts > .alert {
+    font-size: 10px;
+    margin: 0;
+    padding: 0;
+}
