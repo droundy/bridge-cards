@@ -2,6 +2,7 @@
 //! each call of them means, and the page each is on.
 
 use crate::ai::advice::{describe, Feature};
+use crate::ai::compete::{self, asking::Ask};
 use crate::ai::cue;
 use crate::ai::sayc::is_major;
 use crate::ai::{bids_string, legal_bids, Convention, Fit, Forcing, ShapeRule};
@@ -37,30 +38,25 @@ pub(super) struct Meaning {
     pub(super) forcing: Forcing,
     /// The ways a hand can fit.
     pub(super) fits: Vec<Fit>,
+    /// Whether the judgement makes the call, with those hands that expect
+    /// to gain by it.
+    pub(super) judged: bool,
 }
 
 impl Meaning {
     /// What an entry of a table means.
     pub(super) fn of_entry(entry: &Convention) -> Self {
-        let (said, fits) = match entry {
-            Convention::Simple {
-                the_description,
-                min,
-                max,
-                ..
-            } => (the_description.as_str(), vec![Fit::new(*min, *max)]),
-            Convention::Rule {
-                the_description,
-                fits,
-                ..
-            } => (the_description.as_str(), fits.clone()),
-            _ => ("", Vec::new()),
+        let fits = match entry {
+            Convention::Simple { min, max, .. } => vec![Fit::new(*min, *max)],
+            Convention::Rule { fits, .. } => fits.clone(),
+            _ => Vec::new(),
         };
         Meaning {
             name: entry.the_name(),
-            said: said.to_string(),
+            said: entry.said().into_string(),
             forcing: entry.is_forcing(),
             fits,
+            judged: false,
         }
     }
     /// Whether no hand fits, which is how a table says never to make a bid.
@@ -80,16 +76,25 @@ impl Meaning {
 
 /// What says outright what a call after `history` shows, each with its
 /// call: the entries of `table` by their place in it, in its order, and then
-/// the judgement's direct major raises that invite game.  Each of those goes
-/// on the end of `invitations` and is numbered from the end of the table.
-/// That leaves out the `Forced`, `Explore` and `Judged` entries, which are
-/// defaults for any auction.
+/// what the judgement makes of the calls that none of those describes
+/// ([`judged`]).  Each of those goes on the end of `others` and is numbered
+/// from the end of the table.  That leaves out the `Forced` and `Explore`
+/// entries, and the judgement's natural bids and other conventions that may
+/// come in any auction.
 pub(super) fn described(
     table: &Convention,
     history: &[Bid],
-    invitations: &mut Vec<Meaning>,
+    others: &mut Vec<Meaning>,
 ) -> Vec<(usize, Bid)> {
     let entries = table.entries();
+    // The explanation shows how the same control exchange works in a minor
+    // without repeating all its paths.  Likewise after opener's rebid over
+    // Jacoby 2NT the booklet shows responder's first cues, and the
+    // explanation the rest.
+    let cueing = cue::active(table, history);
+    let explained = cue::starting_fit(table, history).is_some_and(|trumps| !is_major(trumps))
+        || cueing.is_some_and(|cue| cue.after_rebid);
+    let asked = compete::answering(table, history);
     let mut bids = followed_by(history, Bid::Pass);
     let mut found = Vec::new();
     for bid in legal_bids(history) {
@@ -103,42 +108,55 @@ pub(super) fn described(
                 && !entry.is_cue_pass()
                 && entry.matches(&bids)
             {
-                // The explanation shows how the same control exchange
-                // works in a minor without repeating all its paths.
-                // Likewise after opener's rebid over Jacoby 2NT the booklet
-                // shows responder's first cues, and the explanation the rest.
-                if entry.is_cue()
-                    && (cue::starting_fit(table, history).is_some_and(|trumps| !is_major(trumps))
-                        || cue::active(table, history).is_some_and(|cue| cue.after_rebid))
-                {
+                if entry.is_cue() && explained {
                     continue;
                 }
                 found.push((i, bid));
             }
         }
-        if found.len() > before || from_opening(history).len() != 2 {
+        // The explanation says too when a cue auction ends in an ask or a slam.
+        if found.len() > before || cueing.is_some() {
             continue;
         }
-        let invitation = cue::natural_raise(&bids).and_then(|trumps| {
-            let Some(Convention::Judging { situation, .. }) = table.refine(&bids) else {
-                return None;
-            };
-            // SAYC calls only the raise to three a limit raise.
-            let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
-            situation.invites(bid).then(|| Meaning {
-                name,
-                said: format_as!(HTML, "Invites " Bid::Suit(4, trumps)).into_string(),
-                forcing: Forcing::Passable,
-                fits: Vec::new(),
-            })
-        });
-        if let Some(invitation) = invitation {
-            found.push((entries.len() + invitations.len(), bid));
-            invitations.push(invitation);
+        if let Some(other) = judged(table, asked, &bids) {
+            found.push((entries.len() + others.len(), bid));
+            others.push(other);
         }
     }
     found.sort_by_key(|&(i, _)| i);
     found
+}
+
+/// What the judgement makes of the last of `bids`, if a page shows it: an
+/// answer to partner's ask, unless the ask's own row says its answers, a
+/// convention of the judgement's whose auctions say where it may be made,
+/// such as an ask over partner's weak two but not 4NT in any agreed suit, or
+/// a direct major raise that invites game.
+/// `asked` is partner's ask, if it is to be answered.
+fn judged(table: &Convention, asked: Option<Ask>, bids: &[Bid]) -> Option<Meaning> {
+    let (&bid, history) = bids.split_last()?;
+    if let Some(ask) = asked {
+        let (name, said, fits) = ask.in_booklet(ask.step_of(bid)?)?;
+        return Some(Meaning { name, said: said.to_string(), forcing: Forcing::Passable, fits, judged: false });
+    }
+    let say_where = table.judged_options().filter(|(_, entry)| entry.auctions().is_some_and(|auctions| !auctions.say_only_the_last_call()));
+    if let Some((_, entry)) = compete::option(table, say_where, bids) {
+        return Some(Meaning { judged: true, ..Meaning::of_entry(entry) });
+    }
+    if from_opening(history).len() != 2 {
+        return None;
+    }
+    cue::natural_raise(bids)?;
+    let game = table.invitation_by(bids)?.game;
+    // SAYC calls only the raise to three a limit raise.
+    let name = if bid.level() == Some(2) { "Single raise" } else { "Limit raise" };
+    Some(Meaning {
+        name,
+        said: format_as!(HTML, "Invites " game).into_string(),
+        forcing: Forcing::Passable,
+        fits: Vec::new(),
+        judged: true,
+    })
 }
 
 /// An auction that the start of the auction leads to by calls the table
@@ -149,11 +167,11 @@ pub(super) struct Node {
     pub(super) described: Vec<(usize, Bid)>,
 }
 
-/// Every such auction, and the invitations in them that the judgement makes
-/// of bids no entry describes.
+/// Every such auction, and what the judgement makes of the bids in them
+/// that no entry describes ([`judged`]).
 pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
     let mut nodes = Vec::new();
-    let mut invitations = Vec::new();
+    let mut others: Vec<Meaning> = Vec::new();
     let mut seen = HashSet::new();
     // Each auction to look at, and whether its last call is a pass that no
     // entry describes.
@@ -162,18 +180,8 @@ pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
         if is_over(&history) || !seen.insert(bids_string(&history)) {
             continue;
         }
-        let described = described(table, &history, &mut invitations);
-        // Follow direct major raises, including the invitations that are
-        // answered by a cue bid. Other natural invitations need no page.
-        let has_continuation = |&&(i, bid): &&(usize, Bid)| {
-            i < table.entries().len()
-                || cue::natural_raise(&followed_by(&history, bid)).is_some()
-        };
-        let mut calls: Vec<Bid> = described
-            .iter()
-            .filter(has_continuation)
-            .map(|&(_, bid)| bid)
-            .collect();
+        let described = described(table, &history, &mut others);
+        let mut calls: Vec<Bid> = described.iter().map(|&(_, bid)| bid).collect();
         calls.sort();
         calls.dedup();
         if !assumed && !calls.contains(&Bid::Pass) {
@@ -184,7 +192,7 @@ pub(super) fn walk(table: &Convention) -> (Vec<Node>, Vec<Meaning>) {
         }
         nodes.push(Node { history, described });
     }
-    (nodes, invitations)
+    (nodes, others)
 }
 
 /// The opening bids, in groups that share their pages: the bids of one level
@@ -295,12 +303,11 @@ impl Stage {
 
 /// What the calls of a table's auctions mean: for each call that something
 /// describes, the first entry that does.  The entries are the table's own,
-/// and after them the judgement's invitations (see [`described`]).
+/// and after them what the judgement makes of other calls (see
+/// [`described`]).
 pub(super) struct Meanings {
-    /// What each entry means, and then each invitation.
+    /// What each entry means, and then each call of the judgement's.
     pub(super) entries: Vec<Meaning>,
-    /// Whether there are any invitations.
-    pub(super) invites: bool,
     /// The entry for the last call of each auction, by `bids_string`.
     pub(super) first: HashMap<String, usize>,
     /// For each entry, the first entry with the same name that says the
@@ -309,7 +316,7 @@ pub(super) struct Meanings {
 }
 
 impl Meanings {
-    pub(super) fn new(table: &Convention, invitations: Vec<Meaning>, nodes: &[Node]) -> Self {
+    pub(super) fn new(table: &Convention, others: Vec<Meaning>, nodes: &[Node]) -> Self {
         let mut first = HashMap::new();
         for node in nodes {
             for &(i, bid) in &node.described {
@@ -317,9 +324,8 @@ impl Meanings {
                 first.entry(auction).or_insert(i);
             }
         }
-        let invites = !invitations.is_empty();
         let mut entries: Vec<Meaning> = table.entries().iter().map(Meaning::of_entry).collect();
-        entries.extend(invitations);
+        entries.extend(others);
         let mut named: HashMap<(&str, &str), usize> = HashMap::new();
         let alike = entries
             .iter()
@@ -328,7 +334,6 @@ impl Meanings {
             .collect();
         Meanings {
             entries,
-            invites,
             first,
             alike,
         }

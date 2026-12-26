@@ -170,6 +170,10 @@ impl Auctions {
     pub fn matches(&self, bids: &[Bid]) -> bool {
         self.0.iter().any(|pattern| pattern.matches(bids))
     }
+    /// Do these say nothing of an auction but its last call?
+    pub fn say_only_the_last_call(&self) -> bool {
+        self.0.iter().all(|pattern| pattern.lead == Lead::Anywhere && pattern.steps.len() == 1)
+    }
     /// The patterns, with a group of alternatives written out as one for each.
     pub fn patterns(&self) -> &[Pattern] {
         &self.0

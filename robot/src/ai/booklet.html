@@ -154,16 +154,16 @@ has. Fewer losers is a stronger hand.</dd>
   if row.forcing == Forcing::Forcing { %] <span class="forcing">forcing</span>[% }
   if row.forcing == Forcing::GameForcing { %] <span class="forcing">game forcing</span>[% }
   if let Some(d) = &row.description { %]<span class="says">[% d %]</span>[% } %]</td>
-<td>[% if row.hands.is_empty() { %]any hand[% } for (j, hand) in row.hands.iter().enumerate() { if j > 0 { %]<br><span class="alt">or</span> [% } hand } %]</td>
+<td>[% if row.hands.is_empty() { %]any hand[% if row.judged { %] <a class="alt" href="#natural">that expects to gain by it</a>[% } } for (j, hand) in row.hands.iter().enumerate() { if j > 0 { %]<br><span class="alt">or</span> [% } hand } %]</td>
 </tr>[% } %]
 </tbody>
 </table>
 </section>
 [% } } %]
 <h2 id="natural">Bids that no page describes</h2>
-<p>The system has no entry for these bids, and this is what it says of them.[% if self.invitations { %]
-The pages of responses do show the raises that invite game, and later in the auction
-invitations are left to the judgement.[% } %]</p>
+<p>No page describes these bids, because they may come in any auction, and this is what the
+system says of them. Where a line of a page shows a hand that expects to gain by the bid, that is
+weighed as this chapter says.</p>
 [% for explanation in self.explanations.iter() { %]<h3>[% explanation.title %]</h3>
 [% for paragraph in explanation.paragraphs.iter() { %]<p>[% paragraph %]</p>
 [% } } %][% if !self.invites.is_empty() { %]<h2 id="invitations">Invitations</h2>

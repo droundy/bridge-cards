@@ -89,15 +89,6 @@ fn describe_feature(step: usize, suit: Suit) -> String {
 }
 
 impl Scheme {
-    /// How many cards the scheme counts: the four aces, or with the king of
-    /// trumps five key cards.
-    pub(crate) fn cards(self) -> u8 {
-        match self {
-            Scheme::Aces => 4,
-            Scheme::KeyCards1430 | Scheme::KeyCards0314 => 5,
-        }
-    }
-
     /// The scheme's cards in `hand`, with `trumps` as trumps.  Key cards
     /// are counted only in an agreed suit ([`ask_after`]).
     pub(crate) fn held(self, hand: &HandValuation, trumps: Option<Suit>) -> u8 {
@@ -132,7 +123,7 @@ impl Scheme {
 
     /// What answering with `step` shows, in words, with `trumps` agreed.
     pub(crate) fn describe(self, step: usize, trumps: Option<Suit>) -> String {
-        let counts: Vec<String> = self.shown(step).iter().filter(|&&(n, _)| n <= self.cards()).map(|(n, _)| n.to_string()).collect();
+        let counts: Vec<String> = self.shown(step).iter().map(|(n, _)| n.to_string()).collect();
         let what = match self {
             Scheme::Aces => "aces".to_string(),
             _ => format!("key cards (the aces and the king of {})", key_suit(trumps).name()),
@@ -163,7 +154,6 @@ impl Scheme {
     pub(crate) fn fits(self, step: usize, trumps: Option<Suit>) -> Vec<Fit> {
         self.shown(step)
             .into_iter()
-            .filter(|&(n, _)| n <= self.cards())
             .map(|(n, queen)| {
                 let (mut min, mut max) = (HandValuation::MIN, HandValuation::MAX);
                 match self {
@@ -183,10 +173,15 @@ impl Scheme {
     }
 }
 
+/// The least that a weak two better than a minimum holds.
+fn maximum_weak_two() -> HandValuation {
+    HandValuation::MIN.with_hcp(MINIMUM_WEAK_TWO + 1)
+}
+
 /// The hands that answer the ask for a feature over a weak two in `suit`
 /// with `step`, as fits for a table's entry.
 fn feature_fits(step: usize, suit: Suit) -> Vec<Fit> {
-    let maximum = HandValuation::MIN.with_hcp(MINIMUM_WEAK_TWO + 1);
+    let maximum = maximum_weak_two();
     // No ace or king in the other suits below `below`.
     let none_below = |below: Option<Suit>| {
         let mut max = HandValuation::MAX;
@@ -294,10 +289,35 @@ impl Asking {
         trumps.map(|suit| Ask { asking: self, trumps: Some(suit) })
     }
 
+    /// What it asks for, with the answers where they are always the same.
+    fn description(self) -> Text {
+        match self.asked() {
+            Asked::Cards(scheme) => Text::from(format!("Asks for {}:", scheme_cards(scheme))) + self.steps(),
+            Asked::Feature => Text::from("Asks for an ace or king outside the suit opened"),
+        }
+    }
+
+    /// Partner's answers to an ask for aces or key cards, each with what it
+    /// shows.
+    fn steps(self) -> Text {
+        let Asked::Cards(scheme) = self.asked() else { return Text::new() };
+        let ask = Ask { asking: self, trumps: None };
+        and(ask.answers().enumerate().map(|(step, answer)| {
+            let shown = scheme.shown(step);
+            let counts = or(shown.iter().map(|(n, _)| n.to_string()));
+            let queen = match shown[0].1 {
+                Some(true) => "with the queen of trumps",
+                Some(false) => "without the queen of trumps",
+                None => "",
+            };
+            Text::from(answer) + counts + queen
+        }))
+    }
+
     /// This ask as a convention of the judgement's, in `auctions`, with a
     /// hand of at least `min`.
     pub(crate) fn option(self, auctions: impl IntoIterator<Item = impl AsRef<str>>, min: HandValuation) -> Judgeable {
-        (Scored::Ask(self), Convention::judgeable(self.name(), auctions, min, Forcing::Forcing))
+        (Scored::Ask(self), Convention::judgeable(self.name(), self.description(), auctions, min, Forcing::Forcing))
     }
 }
 
@@ -364,14 +384,6 @@ impl Ask {
         matches!(self.asking.asked(), Asked::Cards(Scheme::KeyCards1430 | Scheme::KeyCards0314))
     }
 
-    /// What the ask asks for, in words: aces, key cards or a feature.
-    pub(crate) fn what(self) -> &'static str {
-        match self.asking.asked() {
-            Asked::Cards(scheme) => scheme_cards(scheme),
-            Asked::Feature => "a feature",
-        }
-    }
-
     /// The suit taken for trumps, which an ask for key cards or a feature
     /// always has.
     fn suit(self) -> Suit {
@@ -420,6 +432,23 @@ impl Ask {
     pub(crate) fn continuations(self, step: usize) -> Vec<Bid> {
         let answer = self.answer(step);
         self.placements().into_iter().filter(|&call| call >= answer).collect()
+    }
+
+    /// What a page of the booklet says of answering with `step`: its name,
+    /// what more there is to say, and the hands that do.  `None` where the
+    /// ask itself says its answers ([`Asking::description`]).  A feature is
+    /// said in words, since as fits ([`Ask::fits`]) it denies each ace and
+    /// king of the cheaper suits.
+    pub(crate) fn in_booklet(self, step: usize) -> Option<(&'static str, &'static str, Vec<Fit>)> {
+        if !self.is_feature() {
+            return None;
+        }
+        let maximum = || vec![Fit::new(maximum_weak_two(), HandValuation::MAX)];
+        Some(match self.answer(step) {
+            Bid::Suit(_, suit) if suit == self.suit() => ("Minimum", "", self.fits(step)),
+            Bid::Suit(..) => ("Feature", "The ace or king of the suit bid, the cheapest such suit", maximum()),
+            _ => ("No feature", "No ace or king outside the suit opened", maximum()),
+        })
     }
 
     /// What answering with `step` shows, in words.
@@ -499,19 +528,6 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
         Scheme::Aces => "aces",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards, the four aces and the king of the agreed suit,",
     };
-    let steps = |asking: Asking, scheme: Scheme| {
-        let ask = Ask { asking, trumps: None };
-        and(ask.answers().enumerate().map(move |(step, answer)| {
-            let shown = scheme.shown(step);
-            let counts = or(shown.iter().filter(|&&(n, _)| n <= scheme.cards()).map(|(n, _)| n.to_string()));
-            let queen = match shown[0].1 {
-                Some(true) => "with the queen of trumps",
-                Some(false) => "without the queen of trumps",
-                None => "",
-            };
-            Text::from(answer) + counts + queen
-        }))
-    };
     let unagreed = match scheme {
         Scheme::Aces => " With no suit agreed, 4NT asks for aces all the same, unless either of you has bid notrump, when it is natural.",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => " With no suit agreed, unless either of you has bid notrump, when it is natural, 4NT asks for key cards in partner's last suit.",
@@ -529,13 +545,13 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
             Text::from("Directly over partner's 1NT or 2NT that shows a balanced hand,")
                 + GERBER
                 + "asks for aces instead, by Gerber, and 4NT is natural. Partner answers"
-                + steps(Asking::Gerber, Scheme::Aces)
+                + Asking::Gerber.steps()
                 + ".",
         );
     }
     paragraphs.push(
         Text::from("Partner answers 4NT in steps:")
-            + steps(Asking::Agreed(scheme), scheme)
+            + Asking::Agreed(scheme).steps()
             + format!(". Where a step may mean either of two counts, the asker's own {} tell which.", scheme_cards(scheme)),
     );
     let unagreed = match scheme {
@@ -555,7 +571,7 @@ pub(crate) fn explanation(scheme: Scheme, gerber: bool) -> Explanation {
 }
 
 /// What the ask of `scheme` counts, in words.
-pub(crate) fn scheme_cards(scheme: Scheme) -> &'static str {
+fn scheme_cards(scheme: Scheme) -> &'static str {
     match scheme {
         Scheme::Aces => "aces",
         Scheme::KeyCards1430 | Scheme::KeyCards0314 => "key cards",

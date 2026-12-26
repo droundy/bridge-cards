@@ -363,20 +363,33 @@ fn exchanges(raises: Raises) -> impl Iterator<Item = (String, String, Exchange)>
 /// over partner's sign-off there is no cue left to find a missing one with,
 /// and the answer to the ask shows it.
 pub(super) fn asks(scheme: Scheme, raises: Raises) -> impl Iterator<Item = Judgeable> {
-    exchanges(raises).flat_map(move |(prefix, signed_off, state)| {
-        [(prefix, state.covering_unshown()), (signed_off, HandValuation::MIN)].map(|(calls, min)| {
-            Asking::Cued(scheme).option([format!("{calls} 4N$")], min)
-        })
-    })
+    let asks = exchanges(raises).flat_map(|(prefix, signed_off, state)| {
+        [(format!("{prefix} 4N$"), state.covering_unshown()), (format!("{signed_off} 4N$"), HandValuation::MIN)]
+    });
+    by_need(asks).into_iter().map(move |(min, auctions)| Asking::Cued(scheme).option(auctions, min))
+}
+
+/// The auctions that need the same of a hand, together, so that a table has
+/// an option for each need and not for each of its hundreds of auctions.
+fn by_need(auctions: impl Iterator<Item = (String, HandValuation)>) -> Vec<(HandValuation, Vec<String>)> {
+    let mut found: Vec<(HandValuation, Vec<String>)> = Vec::new();
+    for (auction, min) in auctions {
+        match found.iter_mut().find(|(need, _)| *need == min) {
+            Some((_, auctions)) => auctions.push(auction),
+            None => found.push((min, vec![auction])),
+        }
+    }
+    found
 }
 
 /// The slams in the agreed suit, which the judgement bids when they help.
 /// They need every control that nobody has shown, even over a sign-off.
 pub(super) fn slams(raises: Raises) -> impl Iterator<Item = Judgeable> {
-    exchanges(raises).map(|(prefix, signed_off, state)| {
-        let auctions = [prefix, signed_off].map(|calls| format!("{calls} 6{:?}$", state.trumps));
-        (Scored::AfterCues, Convention::judgeable(SLAM, auctions, state.covering_unshown(), Forcing::Passable))
-    })
+    let slams = exchanges(raises).flat_map(|(prefix, signed_off, state)| {
+        [prefix, signed_off].map(|calls| (format!("{calls} 6{:?}$", state.trumps), state.covering_unshown()))
+    });
+    let description = "With every first-round control that nobody has shown";
+    by_need(slams).into_iter().map(move |(min, auctions)| (Scored::AfterCues, Convention::judgeable(SLAM, description, auctions, min, Forcing::Passable)))
 }
 
 impl Convention {

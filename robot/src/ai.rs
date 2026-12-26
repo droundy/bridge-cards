@@ -836,9 +836,10 @@ pub enum Convention {
     /// What the competitive judgement makes of a call: the hands with which
     /// it makes that call in the `situation` of the auction.
     Judging {
-        /// The name of the convention that the call is weighed by, and how
-        /// forcing it is.
+        /// The name of the convention that the call is weighed by, what it
+        /// says of itself, and how forcing it is.
         the_name: &'static str,
+        the_description: FormattedString<HTML>,
         forcing: Forcing,
         call: Bid,
         situation: Arc<compete::Situation>,
@@ -1438,6 +1439,7 @@ impl Convention {
                 let (_, convention) = compete::option(self, options, bids)?;
                 Some(Convention::Judging {
                     the_name: convention.the_name(),
+                    the_description: convention.said(),
                     forcing: convention.is_forcing(),
                     call,
                     situation: self.situation(history)?,
@@ -1537,7 +1539,7 @@ impl Convention {
             Convention::Explore { the_name, .. } | Convention::Judged { the_name, .. } => {
                 format_as!(HTML, "<strong>" the_name "</strong>")
             }
-            Convention::Judging { the_name, call, situation, .. } => {
+            Convention::Judging { the_name, the_description, forcing, call, situation, .. } => {
                 // The judgement is how the robot chooses, not a convention a
                 // player knows by name, so only an invitation and a penalty
                 // double have a heading.
@@ -1549,19 +1551,14 @@ impl Convention {
                         invitation.asks()
                     );
                 }
-                let asked;
                 let what = if *call == Bid::Pass && situation.standing_is_ours() {
                     "Passing scores best: playing partner's contract, by the chances of the points sheet."
                 } else if *call == Bid::Pass && situation.forces_them() {
                     "Passing scores best, by the chances of the points sheet: their bid forces their partner to bid again."
                 } else if *call == Bid::Pass {
                     "Passing scores best: defending their contract, by the chances of the points sheet."
-                } else if let Some(ask) = situation.ask_by(*call) {
-                    asked = format!(
-                        "Asks partner for {}, and forces. Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet.",
-                        ask.what()
-                    );
-                    &asked
+                } else if situation.ask_by(*call).is_some() {
+                    "Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet."
                 } else {
                     "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
                 };
@@ -1576,10 +1573,13 @@ impl Convention {
                 if *the_name == JUDGEMENT {
                     format_as!(HTML, suit_ranges(&min, &max) "" what "" band)
                 } else {
+                    let described = !the_description.as_str().is_empty();
                     format_as!(HTML,
                         "<strong>" the_name "</strong><br/>"
                         suit_ranges(&min, &max) ""
-                        what "" band
+                        if described { the_description "<br/>" }
+                        what "" band ""
+                        forcing
                     )
                 }
             }
@@ -1605,6 +1605,13 @@ impl Convention {
                     .collect::<Vec<_>>()
                     .join(OR),
             ),
+        }
+    }
+    /// What the convention says of itself beyond its name, if anything.
+    pub(crate) fn said(&self) -> FormattedString<HTML> {
+        match self {
+            Convention::Simple { the_description, .. } | Convention::Rule { the_description, .. } | Convention::Judging { the_description, .. } => the_description.clone(),
+            _ => format_as!(HTML, ""),
         }
     }
     /// Name of the convention, as plain text.
@@ -2334,8 +2341,8 @@ impl Convention {
         self.add_judged(
             JUDGEMENT,
             vec![
-                (compete::Scored::Contract, Convention::judgeable(JUDGEMENT, natural, any, Forcing::Passable)),
-                (compete::Scored::PenaltyDouble, Convention::judgeable("Penalty double", ["X$"], any, Forcing::Passable)),
+                (compete::Scored::Contract, Convention::judgeable(JUDGEMENT, "", natural, any, Forcing::Passable)),
+                (compete::Scored::PenaltyDouble, Convention::judgeable("Penalty double", "", ["X$"], any, Forcing::Passable)),
             ],
         );
         self.explain(compete::defence_explanation());
@@ -2348,11 +2355,11 @@ impl Convention {
 
     /// An entry for the judgement to own ([`Convention::Judged`]), for a hand
     /// of at least `min`.
-    fn judgeable(the_name: &'static str, auctions: impl IntoIterator<Item = impl AsRef<str>>, min: HandValuation, forcing: Forcing) -> Convention {
+    fn judgeable(the_name: &'static str, description: impl DisplayAs<HTML>, auctions: impl IntoIterator<Item = impl AsRef<str>>, min: HandValuation, forcing: Forcing) -> Convention {
         Convention::Simple {
             the_name,
             auctions: Auctions::new(auctions).unwrap(),
-            the_description: format_as!(HTML, ""),
+            the_description: format_as!(HTML, description),
             max: HandValuation::MAX,
             min,
             forcing,
@@ -5108,7 +5115,7 @@ fn sayc_asks_for_a_feature_over_a_weak_two() {
         }
         let table = system.convention();
         let ask = table.refine(&asked[..3]).unwrap().description().into_string();
-        assert!(ask.contains("feature"), "{system:?}: {ask}");
+        assert!(ask.contains("Feature ask") && ask.contains("an ace or king outside the suit opened"), "{system:?}: {ask}");
         let shown = table.refine(&[Suit(2, Hearts), Pass, NT(2), Pass, Suit(3, Spades)]).unwrap().description().into_string();
         assert!(shown.contains("spades"), "{system:?}: {shown}");
         // A hand that may make a slam opposite a maximum asks; one that

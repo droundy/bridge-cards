@@ -304,7 +304,7 @@ fn it_responds_to_a_judged_bid_by_passing_or_raising_it() {
 #[test]
 fn only_a_raise_of_partners_contract_invites() {
     let table = BiddingSystem::Sayc.convention();
-    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().invites(parse_call(call).unwrap());
+    let invites = |auction: &str, call: &str| table.situation(&calls(auction)).unwrap().invitation_by(parse_call(call).unwrap()).is_some();
     assert!(invites("1S P 2S P", "3S"));
     // A game leaves nothing to invite.
     assert!(!invites("1S P 2S P", "4S"));
