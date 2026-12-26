@@ -217,7 +217,11 @@ async fn style_css() -> impl IntoResponse {
 /// The booklet on the bidding system that `system` names.  It is written from
 /// the system's table the first time someone asks for it, and kept.  Writing
 /// it takes about a second, so that is done off the threads that serve pages.
-async fn booklet(Path(system): Path<String>) -> Result<Html<&'static str>, NotFound> {
+/// It is shown in the colours the player chose, light or dark, if they chose.
+async fn booklet(
+    Path(system): Path<String>,
+    jar: CookieJar,
+) -> Result<Html<std::borrow::Cow<'static, str>>, NotFound> {
     const SYSTEMS: [robot::BiddingSystem; robot::BiddingSystem::ALL.len()] =
         robot::BiddingSystem::ALL;
     static PAGES: [OnceLock<String>; SYSTEMS.len()] = [const { OnceLock::new() }; SYSTEMS.len()];
@@ -230,8 +234,15 @@ async fn booklet(Path(system): Path<String>) -> Result<Html<&'static str>, NotFo
             .get_or_init(|| format_as!(HTML, robot::Booklet::new(SYSTEMS[which])).into_string())
             .as_str()
     };
-    let page = tokio::task::spawn_blocking(write).await;
-    Ok(Html(page.expect("the booklet could not be written")))
+    let page = tokio::task::spawn_blocking(write)
+        .await
+        .expect("the booklet could not be written");
+    let scheme = Preferences::from_cookies(&jar).scheme;
+    if scheme == crate::preferences::Scheme::System {
+        return Ok(Html(page.into()));
+    }
+    let marked = format!(r#"<html lang="en" data-scheme="{}">"#, scheme.slug());
+    Ok(Html(page.replacen(r#"<html lang="en">"#, &marked, 1).into()))
 }
 
 async fn audio() -> impl IntoResponse {

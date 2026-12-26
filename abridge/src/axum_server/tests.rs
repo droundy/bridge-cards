@@ -108,6 +108,12 @@ async fn serves_the_pages() {
             "{path} has no opening bids"
         );
     }
+    // In the colours the player chose, if they chose.
+    let path = format!("/booklet/{}", robot::BiddingSystem::ALL[0].slug());
+    let (_, body) = get(addr, &path).await;
+    assert!(body.contains("<html lang=\"en\">"), "{path}");
+    let (_, body) = get_with(addr, &path, "Cookie: preferences=scheme=Dark\r\n").await;
+    assert!(body.contains("<html lang=\"en\" data-scheme=\"dark\">"), "{path}");
     let (head, _) = get(addr, "/booklet/no-such-system").await;
     assert!(head.starts_with("HTTP/1.1 404"), "{head}");
 

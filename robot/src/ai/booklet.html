@@ -5,14 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>[% self.system.name() %] bidding booklet</title>
 <style>
-:root { --text: #222; --background: #fff; --faint: #777; --line: #ddd; --shade: #f4f3ef;
-        --link: #05c; --mark: #fff3bf; --forcing: #a40;
-        --clubs: #181; --diamonds: #c60; --hearts: #c00; --spades: #222; }
-@media (prefers-color-scheme: dark) {
-  :root { --text: #eee; --background: #1e1a18; --faint: #aaa; --line: #443f3b; --shade: #2a2522;
-          --link: #8bf; --mark: #4a4020; --forcing: #fa5;
-          --clubs: #7d7; --diamonds: #fa5; --hearts: #f66; --spades: #eee; }
-}
+:root { color-scheme: light dark;
+        --text: light-dark(#222, #eee); --background: light-dark(#fff, #1e1a18);
+        --faint: light-dark(#777, #aaa); --line: light-dark(#ddd, #443f3b);
+        --shade: light-dark(#f4f3ef, #2a2522); --link: light-dark(#05c, #8bf);
+        --mark: light-dark(#fff3bf, #4a4020); --forcing: light-dark(#a40, #fa5);
+        --clubs: light-dark(#181, #7d7); --diamonds: light-dark(#c60, #fa5);
+        --hearts: light-dark(#c00, #f66); --spades: light-dark(#222, #eee); }
+/* Light or dark as the reader's device is set, unless the server marks the
+   page with what the player chose at the table. */
+:root[data-scheme="light"] { color-scheme: light; }
+:root[data-scheme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html { scroll-padding-top: 0.5em; }
 body { font-family: sans-serif; line-height: 1.4; color: var(--text);
