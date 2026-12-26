@@ -154,6 +154,16 @@
             }
         } %]
     </div>[%
+} else if self.game.count_for_me[self.seat] {
+    // Every trick so far, a column each, with a row for each seat from the
+    // player's left round to the player: the leader's card marked, the
+    // winner's highlighted.
+    %]<table class="trickstrip">[%
+    for seat in [left, top, right, me] {
+        %]<tr>[% for (card, led, won) in self.game.past_plays(seat) {
+            %]<td class="[% if led { %]led [% } %][% if won { %]won[% } %]">[% card %]</td>[%
+        } %]</tr>[%
+    } %]</table>[%
 } else if !self.game.count_for_me[self.seat] {
     // What the players have said, in the space of the calls.  The server
     // keeps none of it: the page fills it from what the tab has kept, and

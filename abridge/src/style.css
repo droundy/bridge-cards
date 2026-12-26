@@ -1568,10 +1568,11 @@ body {
     aspect-ratio: 1;
 }
 
-/* An opponent's dummy is a line of cards down its side, under its tile,
-   each suit's sign beside its first card, so that its column stays as
-   narrow as the tile. */
-.middle > .hand.dummy > .cards {
+/* A hand at a side, an opponent's dummy or the cards an opponent has
+   played, is a line of cards down its side, under its tile, each suit's
+   sign beside its first card, so that its column stays as narrow as the
+   tile. */
+.middle > .hand > .cards {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1579,24 +1580,24 @@ body {
     line-height: 1.2;
 }
 
-.middle > .hand.dummy > .cards > br {
+.middle > .hand > .cards > br {
     display: none;
 }
 
-.middle > .hand.dummy > .cards > span {
+.middle > .hand > .cards > span {
     display: flex;
     flex-direction: column;
     align-items: center;
     position: relative;
 }
 
-.middle > .hand.dummy > .cards > span > .cardinhand {
+.middle > .hand > .cards > span > .cardinhand {
     font-size: 15px;
     padding: 0;
     margin: 0;
 }
 
-.middle > .hand.dummy > .cards > span > .cardinhand:first-child {
+.middle > .hand > .cards > span > .cardinhand:first-child {
     position: absolute;
     right: 100%;
     top: 0;
@@ -1756,4 +1757,31 @@ body:has(#main .chat) #chat-form {
     flex: 1;
     min-width: 0;
     font-size: 16px;
+}
+
+/* The strip of tricks, under the hand while Count for me is on: a column
+   for each trick, a row for each seat, the leader's card underlined and
+   the winner's framed in yellow. */
+.play > .trickstrip {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    align-self: start;
+    font-size: 12px;
+    text-align: center;
+}
+
+.trickstrip td {
+    padding: 2px 0;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.trickstrip td.led {
+    text-decoration: underline;
+}
+
+.trickstrip td.won {
+    box-shadow: inset 0 0 0 1.5px #e0c040;
+    border-radius: 3px;
 }

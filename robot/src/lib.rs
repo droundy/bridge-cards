@@ -848,6 +848,15 @@ impl<C> GameState<C> {
         self.start_play();
     }
 
+    /// The card that `seat` played to each finished trick, in order, with
+    /// whether it led that trick and whether it won it.
+    pub fn past_plays(&self, seat: Seat) -> impl Iterator<Item = (Card, bool, bool)> + '_ {
+        self.tricks.iter().map(move |&(lead, cards)| {
+            let winner = lead + bridge_solver::winner_so_far(&cards, self.trump());
+            (cards[seat - lead], seat == lead, seat == winner)
+        })
+    }
+
     /// The card of the current trick that lies in front of `seat`.
     fn card_in_front_of(&self, seat: Seat) -> Option<Card> {
         self.played.get(seat - self.lead?).copied()
