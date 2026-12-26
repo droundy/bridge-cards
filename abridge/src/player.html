@@ -27,7 +27,7 @@
 <div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
 <div class="vulnerability">[% self.game.vulnerability().text() %]</div>
-[% if let Some(contract) = self.game.contract() {
+[% if let Some(contract) = self.game.contract().filter(|_| self.game.bidder().is_none()) {
     // The contract, and the tricks taken by the player's side and the
     // other.
     let (us, them) = if self.seat.is_north_south() {
@@ -117,7 +117,15 @@
     // The rows of calls start at the lowest level with a legal call, so
     // that they fit on a phone.
     let lowest = BIDS.iter().filter(|&&b| self.game.bid_is_legal(self.seat, b)).filter_map(|b| b.level()).min().unwrap_or(8);
-    %] <div class="bidboard">
+    // The rows share the space of the calls: a row for each level shown,
+    // the slams' rows lower while there are many, and one for Pass, X and
+    // XX.  So the fewer calls are left, the larger their buttons.
+    let below_slam = 6usize.saturating_sub(lowest);
+    let slams = 8usize.saturating_sub(lowest.max(6));
+    let slam_row = if below_slam >= 4 { "0.6fr" } else { "1fr" };
+    let rows = format!("repeat({below_slam}, 1fr) repeat({slams}, {slam_row}) 1fr");
+    let rows = rows.replace("repeat(0, 1fr) ", "").replace(&format!("repeat(0, {slam_row}) "), "");
+    %] <div class="bidboard" style="grid-template-rows: [% rows %]; --rows: [% below_slam + slams + 1 %]">
         [% for &b in BIDS.iter() {
         if b.level().is_some_and(|l| l < lowest) {
             continue;

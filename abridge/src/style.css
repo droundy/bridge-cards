@@ -2008,3 +2008,17 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     margin: 0;
     padding: 0;
 }
+
+/* The buttons fill the rows that the template gives the calls, up to a
+   comfortable height each when only a few calls are left. */
+.play > .bidboard {
+    height: min(100%, calc(var(--rows) * 48px));
+    align-content: stretch;
+}
+
+.play > .bidboard button,
+.play > .bidboard button[data-slam] {
+    height: auto;
+    min-height: 0;
+    font-size: clamp(12px, calc(250px / var(--rows) * 0.5), 20px);
+}
