@@ -207,3 +207,11 @@ dummy is a line of cards down its side under its tile (step 5 done, but a
 full 13-card side dummy only just fits at 375 × 812, and would overflow on
 a shorter phone).  The tricks' count (NS/EW) still sits under my hand
 until step 6 moves it to the bar.
+
+Then: the bar shows the contract, declarer and "Us n · Them n" (step 6
+done, except the result at the end).  Four-row hands shrink their cards
+with their width as the longest suit grows (a 13-card suit fits at 18 px
+on a 375 px phone).  Left: step 7 (the strip of tricks, chat, the last
+trick on a tap), step 8 (vulnerability frames, the turn's glow), Robots
+in plain sight while seats are empty, names over the auction's columns, and
+a side dummy on a short phone.
