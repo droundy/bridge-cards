@@ -27,6 +27,9 @@ pub(crate) struct Preferences {
     /// Whether they are notified when it becomes their turn and they are not
     /// looking, if their browser lets the page.
     pub(crate) notices: bool,
+    /// Whether the suits are red and black, as on cards, rather than in four
+    /// colours.
+    pub(crate) red_black: bool,
 }
 
 impl Default for Preferences {
@@ -36,6 +39,7 @@ impl Default for Preferences {
             robots: AVATAR_THEMES[0].slug.to_string(),
             bell: true,
             notices: true,
+            red_black: false,
         }
     }
 }
@@ -48,6 +52,7 @@ pub(crate) enum Preference {
     Robots(String),
     Bell(bool),
     Notices(bool),
+    RedBlack(bool),
 }
 
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(&Message { preference: self.clone() }).unwrap() r#"')""#)]
@@ -103,6 +108,7 @@ impl Preferences {
             }
             Preference::Bell(bell) => self.bell = bell,
             Preference::Notices(notices) => self.notices = notices,
+            Preference::RedBlack(red_black) => self.red_black = red_black,
         }
     }
 
@@ -132,6 +138,7 @@ mod tests {
         let mut preferences = Preferences { name: Some("Eat; me, 100% \\ \"ok\"".to_string()), ..Preferences::default() };
         preferences.change(Preference::Robots("cats".to_string()));
         preferences.change(Preference::Bell(false));
+        preferences.change(Preference::RedBlack(true));
         let cookie = preferences.cookie();
         assert!(!cookie.contains([' ', ';', ',', '"', '\\']), "{cookie}");
         assert_eq!(preferences, Preferences::from_cookies(&jar(&[(COOKIE, cookie)])));
