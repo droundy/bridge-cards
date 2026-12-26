@@ -28,7 +28,7 @@ figcaption li { margin-bottom: 4px; }
     grid-template-columns: minmax(0, 1fr);
     /* My own row has the same height in the auction and the play, so that
        nothing above it moves. */
-    grid-template-rows: 44px 112px 1fr 290px;
+    grid-template-rows: 44px 112px 1fr 340px;
 }
 
 /* The bar along the top: settings, the status, the menu. */
@@ -77,10 +77,10 @@ figcaption li { margin-bottom: 4px; }
 /* Cards: a white face with the rank over the suit. */
 .card {
     width: 38px; height: 54px; border-radius: 6px; background: #fff; box-shadow: 0 1px 3px #0006;
-    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
-    font-weight: 700; font-size: 17px; line-height: 1;
+    display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+    padding: 4px 0 0 4px; font-weight: 700; font-size: 16px; line-height: 1;
 }
-.card i { font-style: normal; font-size: 18px; }
+.card i { font-style: normal; font-size: 16px; }
 .s { color: var(--spades); } .h { color: var(--hearts); } .d { color: var(--diamonds); } .c { color: var(--clubs); }
 
 /* The trick, each card in front of its player. */
@@ -99,36 +99,43 @@ figcaption li { margin-bottom: 4px; }
 .me .tile { width: 54px; height: 54px; border-radius: 10px; }
 .me .seat { width: 58px; }
 .hand { display: flex; justify-content: center; padding-top: 10px; }
-.hand .card { margin-left: -15px; }
+.hand .card { margin-left: -16px; }
 .hand .card:first-child { margin-left: 0; }
-.hand .card.gap { margin-left: -9px; }
-/* In the play the hand has the room that the calls had: bigger cards, at
-   the bottom of the same row, and my picture bigger too. */
-.me.playing { align-content: end; }
-.me.playing .tile { width: 64px; height: 64px; }
-.me.playing { grid-template-columns: 68px minmax(0, 1fr); }
-.me.playing .seat { width: 68px; }
-.hand.playing .card { width: 50px; height: 72px; font-size: 22px; margin-left: -22px; }
-.hand.playing .card i { font-size: 24px; }
-.hand.playing .card:first-child { margin-left: 0; }
-.hand.playing .card.gap { margin-left: -12px; }
-.hand.playing .card { opacity: 0.45; }
-.hand.playing .card.ok { opacity: 1; transform: translateY(-8px); box-shadow: 0 0 0 2px var(--turn), 0 2px 5px #0006; }
+.hand .card.gap { margin-left: -10px; }
 
-/* The calls: a row of levels, a row of strains and the other calls. */
-.calls { grid-column: 1 / -1; min-width: 0; display: grid; gap: 6px; padding: 4px 2px 0; }
-.calls .row { display: grid; gap: 5px; }
-.levels { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-.strains { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.others { grid-template-columns: 1.4fr 1fr 1fr 1.1fr; }
-.calls .row:last-child { grid-template-columns: minmax(0, 1fr); }
-.calls button { height: 40px; border-radius: 10px; border: 1px solid #ccc; background: #f6f6f6; font-size: 18px; font-weight: 600; color: var(--text); }
-.calls button:disabled { opacity: 0.3; }
-.calls button.on { background: var(--chosen); color: #fff; border-color: var(--chosen); }
-.calls button.on .s, .calls button.on .h, .calls button.on .d, .calls button.on .c { color: #fff; }
-.calls button.pass { background: #e8f0e8; }
+/* Every call, a row for each level from the lowest that can still be bid,
+   the slams half as tall, and Pass, X, XX and the hint under them. */
+.calls { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 6px 2px 0; }
+.calls button { height: 33px; border-radius: 9px; border: 1px solid #ccc; background: #f6f6f6; font-size: 17px; font-weight: 600; color: var(--text); padding: 0; }
+.calls button.slam { height: 24px; font-size: 14px; }
+.calls button:disabled { opacity: 0.25; }
+.calls .others { grid-column: 1 / -1; display: grid; grid-template-columns: 1.5fr 1fr 1fr 1.2fr; gap: 4px; margin-top: 2px; }
+.calls .others button { height: 40px; }
+.calls button.pass { background: #e3efe3; }
 .calls button.hint { font-size: 15px; background: #fff7d6; }
-.calls .bid { background: var(--chosen); color: #fff; border: none; grid-column: 1 / -1; height: 44px; font-size: 17px; }
+
+/* In the play: every trick so far in a strip under the hand, a column each, a row for
+   each seat in the order of the auction's columns; the leader's card has a
+   dot and the winner's is yellow. */
+.me.playing { grid-template-columns: 104px minmax(0, 1fr); align-content: start; row-gap: 10px; }
+.tricks { grid-column: 1 / -1; order: 1; display: grid; grid-template-columns: 30px repeat(13, minmax(0, 1fr)); gap: 2px 2px; font-size: 12px; font-weight: 600; background: #f3f1ec; border-radius: 10px; padding: 6px 6px 5px 4px; }
+.tricks .who { color: var(--muted); font-weight: 400; font-size: 11px; line-height: 26px; }
+.tricks .num { color: var(--muted); font-weight: 400; font-size: 10px; text-align: center; }
+.tricks .p { height: 26px; line-height: 26px; font-size: 13px; text-align: center; border-radius: 4px; background: #fff; white-space: nowrap; position: relative; }
+.tricks .p.won { background: #ffe58a; }
+.tricks .p.led::before { content: ""; position: absolute; left: 1px; top: 1px; width: 4px; height: 4px; border-radius: 50%; background: #555; }
+.tricks .p.none { background: transparent; border: 1px dashed #d6d2c8; }
+.tricks .p.now { background: transparent; border: 2px dashed var(--turn); }
+.tricks .num.now { color: var(--text); font-weight: 700; }
+.me.playing .seat { width: 104px; }
+.me.playing .tile { width: 96px; height: 96px; border-radius: 14px; }
+.hand.playing { justify-content: flex-start; padding-left: 4px; align-self: center; }
+.hand.playing .card { width: 54px; height: 78px; font-size: 21px; margin-left: -34px; }
+.hand.playing .card i { font-size: 21px; }
+.hand.playing .card:first-child { margin-left: 0; }
+.hand.playing .card.gap { margin-left: -26px; }
+.hand.playing .card { opacity: 0.5; }
+.hand.playing .card.ok { opacity: 1; transform: translateY(-10px); box-shadow: 0 0 0 2px var(--turn), 0 2px 5px #0006; }
 
 /* The buttons that open the call controls when in a video call. */
 .callfab { position: absolute; right: 12px; top: 54px; border-radius: 18px; background: #000c; color: #fff; font-size: 12px; padding: 5px 10px; }
@@ -170,20 +177,18 @@ figcaption li { margin-bottom: 4px; }
             <div class="card d gap">7<i>♦</i></div><div class="card d">2<i>♦</i></div>
         </div>
         <div class="calls">
-            <div class="row levels"><button disabled>1</button><button disabled>2</button><button>3</button><button class="on">4</button><button>5</button><button>6</button><button>7</button></div>
-            <div class="row strains"><button><span class="c">♣</span></button><button><span class="d">♦</span></button><button class="on"><span class="h">♥</span></button><button><span class="s">♠</span></button><button>NT</button></div>
-            <div class="row others"><button class="pass">Pass</button><button>X</button><button disabled>XX</button><button class="hint">💡 Hint</button></div>
-            <div class="row"><button class="bid">Bid 4<span>♥</span> — game, 13+ points with 4 hearts</button></div>
+            <button disabled>2<span class="c">♣</span></button><button disabled>2<span class="d">♦</span></button><button disabled>2<span class="h">♥</span></button><button>2<span class="s">♠</span></button><button>2NT</button><button>3<span class="c">♣</span></button><button>3<span class="d">♦</span></button><button>3<span class="h">♥</span></button><button>3<span class="s">♠</span></button><button>3NT</button><button>4<span class="c">♣</span></button><button>4<span class="d">♦</span></button><button>4<span class="h">♥</span></button><button>4<span class="s">♠</span></button><button>4NT</button><button>5<span class="c">♣</span></button><button>5<span class="d">♦</span></button><button>5<span class="h">♥</span></button><button>5<span class="s">♠</span></button><button>5NT</button><button class="slam">6<span class="c">♣</span></button><button class="slam">6<span class="d">♦</span></button><button class="slam">6<span class="h">♥</span></button><button class="slam">6<span class="s">♠</span></button><button class="slam">6NT</button><button class="slam">7<span class="c">♣</span></button><button class="slam">7<span class="d">♦</span></button><button class="slam">7<span class="h">♥</span></button><button class="slam">7<span class="s">♠</span></button><button class="slam">7NT</button>
+            <div class="others"><button class="pass">Pass</button><button disabled>X</button><button disabled>XX</button><button class="hint">💡 Hint</button></div>
         </div>
     </div>
 </div>
 <figcaption><b>The auction, at your turn.</b>
 <ul>
 <li>The auction fills the green square, in columns in the order of the seats, partner second. The dashed box is the call to come.</li>
-<li>A call is made in two taps, a level and then a strain, and then confirmed with a button that says what it means. The calls that aren't legal are greyed out. That takes 4 rows rather than the 8 of today's 38 buttons.</li>
-<li>Hint opens the bidding advice in a sheet over the green square, so nothing else moves.</li>
-<li>A red frame on a tile means that side is vulnerable, as on a real board.</li>
-<li>Your camera is the small tile by your hand, and the yellow ring shows whose turn it is. Bea's tile is her live video.</li>
+<li>Every call is on screen and takes one tap. Rows below the lowest call that can still be bid are dropped, so after 2♥ the rows start at 2. The slams are half as tall. The calls that aren't legal are greyed out.</li>
+<li>At the opening, when all seven rows are needed, they still fit: the room comes out of the space around the green square, which stays the same size.</li>
+<li>Press and hold a call to see what it means, there or in the auction. Hint opens the bidding advice in a sheet over the green square.</li>
+<li>A red frame on a tile means that side is vulnerable. The yellow ring shows whose turn it is. Bea's tile is her live video, and your camera is the tile by your hand.</li>
 </ul></figcaption>
 </figure>
 
@@ -198,7 +203,7 @@ figcaption li { margin-bottom: 4px; }
         <div class="seat"><div class="tile video vul"><span class="live"></span><span class="mic">🎙</span></div><div class="name">Bea · dummy</div></div>
         <div class="dummy">
             <span class="s">♠</span><span class="h">♥</span><span class="d">♦</span><span class="c">♣</span>
-            <span>K 7 2</span><span>A J 9 5</span><span>A K 10 6</span><span>Q 4</span>
+            <span>7 2</span><span>A J</span><span>K 10 6</span><span>Q</span>
         </div>
     </div>
     <div class="middle">
@@ -212,10 +217,11 @@ figcaption li { margin-bottom: 4px; }
         <div class="seat"><div class="tile vul" style="background-image:url(../src/avatars/elves/timid_tim.webp)"></div><div class="name">Timid Tim</div></div>
     </div>
     <div class="me playing">
+        <div class="tricks"><div class="num"></div><div class="num">1</div><div class="num">2</div><div class="num">3</div><div class="num">4</div><div class="num now">5</div><div class="num">6</div><div class="num">7</div><div class="num">8</div><div class="num">9</div><div class="num">10</div><div class="num">11</div><div class="num">12</div><div class="num">13</div><div class="who">Bea</div><div class="p won">A<span class="d">♦</span></div><div class="p led">5<span class="h">♥</span></div><div class="p">9<span class="h">♥</span></div><div class="p">4<span class="c">♣</span></div><div class="p">K<span class="s">♠</span></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="who">Dana</div><div class="p led">Q<span class="d">♦</span></div><div class="p">4<span class="h">♥</span></div><div class="p">7<span class="h">♥</span></div><div class="p won">A<span class="c">♣</span></div><div class="p led">Q<span class="s">♠</span></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="who">Tim</div><div class="p">3<span class="d">♦</span></div><div class="p">2<span class="h">♥</span></div><div class="p">10<span class="h">♥</span></div><div class="p">3<span class="c">♣</span></div><div class="p">5<span class="s">♠</span></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="who">You</div><div class="p">2<span class="d">♦</span></div><div class="p won">K<span class="h">♥</span></div><div class="p led won">Q<span class="h">♥</span></div><div class="p led">7<span class="c">♣</span></div><div class="p now"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div><div class="p none"></div></div>
         <div class="seat turn"><div class="tile video vul"><span class="live"></span></div><div class="name">You</div></div>
         <div class="hand playing">
             <div class="card s ok">A<i>♠</i></div><div class="card s ok">9<i>♠</i></div><div class="card s ok">4<i>♠</i></div>
-            <div class="card h gap">K<i>♥</i></div><div class="card h">Q<i>♥</i></div><div class="card h">8<i>♥</i></div><div class="card h">6<i>♥</i></div>
+            <div class="card h gap">8<i>♥</i></div><div class="card h">6<i>♥</i></div><div class="card h">3<i>♥</i></div>
             <div class="card c gap">K<i>♣</i></div><div class="card c">J<i>♣</i></div>
             <div class="card d gap">7<i>♦</i></div>
         </div>
@@ -224,11 +230,10 @@ figcaption li { margin-bottom: 4px; }
 <figcaption><b>The play, with you as declarer.</b>
 <ul>
 <li>The bar says the contract, who is declaring, and the tricks for each side, which today's page never shows. Tap it to see the auction again.</li>
-<li>The dummy is set out by suit beside Bea's tile, where the space was empty during the auction. When an opponent is the dummy, it goes in the same place, across the top, beside their own tile.</li>
-<li>Each card of the trick is in front of its player. Tap the square to see the last trick.</li>
-<li>The cards you may play stand up; the others are faded. When it is the dummy's turn, its cards are marked instead.</li>
-<li>Your row keeps the height it had during the auction, so nothing above it moves. Without the calls, your cards use that room and are bigger.</li>
-<li>Video stays in the same tiles throughout. A call's controls (mute, camera, leave) would be one small button on your own tile, opening a strip.</li>
+<li>Your hand stays where it was during the auction. Below it, where the calls were, a strip holds every trick so far, a column each, with the seats in the same order as the auction. A dot marks who led, yellow marks who won, and the dashed box is the card to come. The thirteen columns are always there, so the strip never grows. Tapping a trick could show it large in the green square.</li>
+<li>The dummy is set out by suit beside Bea's tile, where the space was empty during the auction. When an opponent is the dummy, it goes in the same place, beside their tile.</li>
+<li>Your row keeps the height it had during the auction, so nothing above it moves. Your cards are bigger now. The cards you may play stand up; the others are faded.</li>
+<li>Your own video gets bigger during the play, which is quieter than the auction.</li>
 </ul></figcaption>
 </figure>
 
