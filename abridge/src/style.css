@@ -1188,6 +1188,13 @@ body:has(#main) {
     padding: 0 0.3rem;
 }
 
+/* The strip of tricks takes only the four lines it needs, leaving the rest
+   to the table and the hands at its sides, which hold all thirteen cards
+   once the hand is done. */
+.board > .play:has(> .trickstrip) {
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+
 .play > #top {
     justify-self: center;
 }

@@ -131,10 +131,11 @@
             }
         } %]
     </div>[%
-} else if self.game.count_for_me[self.seat] {
+} else if self.game.count_for_me[self.seat] || self.game.hand_done {
     // Every trick so far, a column each, with a row for each seat from the
     // player's left round to the player: the leader's card marked, the
-    // winner's highlighted.
+    // winner's highlighted.  Count for me shows it while the hand is played,
+    // and everyone sees it once the hand is done.
     %]<table class="trickstrip">[%
     for seat in [left, top, right, me] {
         %]<tr[% if Some(seat) == self.game.dummy() { %] class="dummy"[% } %]><th>[% self.game.label(seat, me) %]</th>[% for (card, led, won) in self.game.past_plays(seat) {
