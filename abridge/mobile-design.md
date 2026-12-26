@@ -127,3 +127,36 @@ Things the page never shows:
   375 px, or should that dummy go across the top, with partner's tile
   moving aside?
 - Landscape: probably the same grid, with the calls and hint to the right.
+
+## Decisions from the mockups (Dec 26)
+
+`abridge/css-test/mobile-mockup.html` draws the auction, declaring and
+defending on a 375 × 740 phone, in abridge's own style (hands as a line for
+each suit, the trick as text on the green table, no pictures of cards).
+
+- **Seats are fixed.** I am always at the bottom of my own screen, partner at
+  the top, the opponents at the sides.  The tiles and the table never move or
+  change size; only the dummy going down changes anything.
+- **Video tiles** are the same size for everyone, dummy or not.  An opponent
+  dummy's tile moves to the top of its column, at full size.
+- **My row** has the same height in the auction and the play.  It holds
+  my hand (four suit rows), then the calls during the auction and the strip
+  of tricks (or chat) during the play.
+- **The calls** are every call at once, one tap each, starting from the
+  lowest level that can still be bid, with the slams half as tall, then
+  Pass, X, XX and Hint.  Press and hold a call for its meaning.
+- **Partner's dummy** is set out like my hand, in four rows, beside partner's
+  tile, since I play both.  **An opponent's dummy** is one line of cards down
+  that opponent's own column, under their tile, with its played cards
+  dropped.
+- **The space the calls held during the play** has the strip of every trick so far
+  when Count for me is on.  When it is off, it has chat instead, and tapping
+  the table shows the last trick.
+- **Chat**: the last messages and a row of one-tap phrases.  When the
+  keyboard comes up to type, everything squishes to fit what is left of the
+  screen; there is no separate sheet.  On the server a message is an
+  `Action`, trimmed and capped like a name.  The table keeps the last 20 or
+  so in `GameState`, so that they survive redraws, and each seat is limited
+  as the video signals are.
+- **Card themes**: today's text cards stay the default.  A theme of
+  rectangular cards can come later, as a preference.
