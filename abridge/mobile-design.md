@@ -169,11 +169,11 @@ responsive CSS) comes later.  Steps, each its own commit on `mobile-design`:
 1. **Done:** each player sees their own seat at the bottom (`player.html`
    names the hands `top`, `left`, `right` and `bottom` from `self.seat`, and
    `TrickCards` takes the seat at the bottom).
-2. A grid for the page (`style.css`): bar 44 px, partner's row, the middle
+2. **Done** (8f0c2d7, 9f4e4a1): a grid for the page (`style.css`, the "phone layout" section at its end): bar 44 px, partner's row, the middle
    row (left tile, the table as a square, right tile), my row of fixed
    height; `100dvh`, no scrolling; the top buttons (⚙, Redeal, Robots) go
    into the bar, Redeal and Robots behind ☰.
-3. The auction on the table: `AuctionTable` drawn in the middle square
+3. **Mostly done**: the auction is on the table in columns from the player's left (`robot::AuctionFrom`), behind a tap in the bar once it is over, and the advice behind Hint.  Still to do: player names over the columns, and a mark for the call to come.  Original plan: the auction on the table: `AuctionTable` drawn in the middle square
    during the auction, its columns starting from the player's left, and the
    board's other lines (system, vulnerability) moved into the bar.
 4. My hand in four suit rows at the top of my row.  Under it, during the
@@ -189,3 +189,8 @@ responsive CSS) comes later.  Steps, each its own commit on `mobile-design`:
    in `GameState`, limited per seat), and tapping the table for the last
    trick.
 8. Vulnerability as red frames on the tiles; the turn as the tile's glow.
+
+Seen in a browser at 375 × 812 and 375 × 667: nothing scrolls, and the space
+for the calls keeps its height when it is empty.  The calls' hidden hover
+tooltips hang below the screen (harmless, gone with step 4).  Robots is now
+behind ☰, though the design wants it in plain sight while seats are empty.
