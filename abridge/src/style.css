@@ -1785,3 +1785,21 @@ body:has(#main .chat) #chat-form {
     box-shadow: inset 0 0 0 1.5px #e0c040;
     border-radius: 3px;
 }
+
+/* On a phone, each tile says who is vulnerable, by a red frame, and whose
+   turn it is, by a glow, in place of a glow round the whole hand, which
+   moved the eye about as hands came and went. */
+.play .hand.turn {
+    box-shadow: none;
+}
+
+.play .hand.vulnerable > .seattile .shot {
+    outline: 2px solid #d33;
+    outline-offset: 1px;
+    border-radius: 0.3rem;
+}
+
+.play .hand.turn > .seattile .shot {
+    box-shadow: 0 0 0 3px var(--turn1), 0 0 12px 4px var(--turn2);
+    border-radius: 0.3rem;
+}

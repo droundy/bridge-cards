@@ -51,31 +51,31 @@
 </div><div class="play">
 [% if self.game.hand_done { %]
 <template class="finished-hand" data-seat="[% serde_json::to_string(&self.seat).unwrap() %]" data-game="[% serde_json::to_string(&self.game.without_connections()).unwrap() %]"></template>
-<div class="hand[% if Some(top) == self.game.dummy() { %] dummy[% } %]" id="top">
+<div class="hand[% if Some(top) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(top) { %] vulnerable[% } %]" id="top">
     [% self.tile(top) %]
     [% let h = self.game.original_hands[top]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(top, h) %]</span>
 </div></div>
 <div class="middle">
-<div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %]" id="left">
+<div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(left) { %] vulnerable[% } %]" id="left">
     [% self.tile(left) %]
     [% let h = self.game.original_hands[left]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(left, h) %]</span>
 </div></div>
     <div class="table"></div>
-    <div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %]" id="right">
+    <div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(right) { %] vulnerable[% } %]" id="right">
     [% self.tile(right) %]
     [% let h = self.game.original_hands[right]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(right, h) %]</span>
 </div></div>
 </div>
-<div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %]" id="bottom">
+<div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(me) { %] vulnerable[% } %]" id="bottom">
     [% self.tile(me) %]
     [% let h = self.game.original_hands[me]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(me, h) %]</span>
 </div></div>
 [% } else { %]
-<div class="hand[% if Some(top) == self.game.dummy() { %] dummy[% } %][% if Some(top) == self.game.hand_playing() { %] turn[% } %]" id="top">
+<div class="hand[% if Some(top) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(top) { %] vulnerable[% } %][% if Some(top) == self.game.bidder().or(self.game.hand_playing()) { %] turn[% } %]" id="top">
     [% self.tile(top) %]
     [% if self.game.count_for_me[top] { %]<span class="alert">Counting</span>[% } %]
     [% let pc = self.game.playable_cards(top, self.seat); pc %]
@@ -84,7 +84,7 @@
      } %]
 </div></div>
 <div class="middle">
-<div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %][% if Some(left) == self.game.hand_playing() { %] turn[% } %]" id="left">
+<div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(left) { %] vulnerable[% } %][% if Some(left) == self.game.bidder().or(self.game.hand_playing()) { %] turn[% } %]" id="left">
     [% self.tile(left) %]
     [% if self.game.count_for_me[left] { %]<span class="alert">Counting</span>[% } %]
     [% let pc = self.game.playable_cards(left, self.seat); pc %]
@@ -101,7 +101,7 @@
      } %]
 </div>
 
-<div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %][% if Some(right) == self.game.hand_playing() { %] turn[% } %]" id="right">
+<div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(right) { %] vulnerable[% } %][% if Some(right) == self.game.bidder().or(self.game.hand_playing()) { %] turn[% } %]" id="right">
     [% self.tile(right) %]
     [% if self.game.count_for_me[right] { %]<span class="alert">Counting</span>[% } %]
     [% let pc = self.game.playable_cards(right, self.seat); pc %]
@@ -110,7 +110,7 @@
      } %]
 </div></div>
 </div>
-<div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %][% if Some(me) == self.game.hand_playing() { %] turn[% } %]" id="bottom">
+<div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %][% if self.game.vulnerability().is_vulnerable(me) { %] vulnerable[% } %][% if Some(me) == self.game.bidder().or(self.game.hand_playing()) { %] turn[% } %]" id="bottom">
     [% self.tile(me) %]
     [% if self.game.count_for_me[me] { %]<span class="alert">Counting</span>[% } %]
     [% let pc = self.game.playable_cards(me, self.seat); pc %]
