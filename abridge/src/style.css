@@ -1601,3 +1601,47 @@ body {
     right: 100%;
     top: 0;
 }
+
+/* My hand and partner's, in four rows beside the tile, always keep each
+   suit on one line, even all thirteen cards of a suit: the cards shrink
+   with the width they have, and more as the longest suit grows.  A suit's
+   sign and n cards take about 1.1 em each. */
+.play > #top,
+.play > #bottom {
+    width: 100%;
+    box-sizing: border-box;
+    justify-self: stretch;
+    justify-content: center;
+}
+
+#top > .cards,
+#bottom > .cards {
+    flex: 1 1 0;
+    min-width: 0;
+    container-type: inline-size;
+}
+
+#top > .cards > span,
+#bottom > .cards > span {
+    white-space: nowrap;
+}
+
+#top > .cards .cardinhand,
+#bottom > .cards .cardinhand {
+    font-size: min(24px, 100cqi / 9);
+}
+
+#top > .cards:has(> span > .cardinhand:nth-child(9)) .cardinhand,
+#bottom > .cards:has(> span > .cardinhand:nth-child(9)) .cardinhand {
+    font-size: min(24px, 100cqi / 11.5);
+}
+
+#top > .cards:has(> span > .cardinhand:nth-child(11)) .cardinhand,
+#bottom > .cards:has(> span > .cardinhand:nth-child(11)) .cardinhand {
+    font-size: min(24px, 100cqi / 13.5);
+}
+
+#top > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand,
+#bottom > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand {
+    font-size: min(24px, 100cqi / 15.6);
+}
