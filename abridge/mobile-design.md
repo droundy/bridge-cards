@@ -219,3 +219,9 @@ a side dummy on a short phone.
 Then (9efbc80): names over the auction's columns, the result and score in
 the bar at the end (not yet seen in a browser), and Robots in the bar while
 a seat is empty.  Next: step 7.
+
+Step 7, Dec 26 (0f20131, 690fe41): chat when Count for me is off (the
+server only relays it; each tab keeps the last 50 in sessionStorage), and
+the strip of tricks when it is on.  Not done: the last trick on a tap; the
+chat box overlaps the video bar during a call; a player choosing a call
+cannot see the chat.  Left: step 8.
