@@ -379,6 +379,14 @@ a.button {
     box-shadow: 0.1em 0.2em 0.25em var(--dummy-background);
 }
 
+/* For a player who chose red and black suits, as on cards, diamonds are the
+   colour of hearts and clubs the colour of spades, here and in the panel
+   that compares the hand, which is outside the board. */
+:root:has(.board[data-red-black]) {
+    --diamonds: var(--hearts);
+    --clubs: var(--spades);
+}
+
 .spades {
     color: var(--spades);
 }

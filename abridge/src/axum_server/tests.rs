@@ -1136,6 +1136,7 @@ async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
     // The page as first sent.
     let (_, body) = get_with(addr, "/t/south", "Cookie: preferences=robots=cats&bell=false\r\n").await;
     assert!(!body.contains("data-bell") && body.contains("data-notices"), "{body}");
+    assert!(!body.contains("data-red-black"), "{body}");
     // The robots' pictures are in the theme chosen.
     let _robot = connect(addr, "t/south/robot/ws?cast=3").await;
     let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
@@ -1155,14 +1156,18 @@ async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
         }
     };
     send_text(&mut south, r#"{"Preference":{"Bell":true}}"#).await;
-    assert_eq!("robots=cats&bell=true&notices=true", next_kept(&mut south).await);
+    assert_eq!("robots=cats&bell=true&notices=true&red_black=false", next_kept(&mut south).await);
     page_with(&mut south, "data-bell").await;
     send_text(&mut south, r#"{"Preference":{"Robots":"people"}}"#).await;
-    assert_eq!("robots=people&bell=true&notices=true", next_kept(&mut south).await);
+    assert_eq!("robots=people&bell=true&notices=true&red_black=false", next_kept(&mut south).await);
     page_with(&mut south, "people&#x2f;").await;
+    // Red and black suits mark the board, for the style sheet.
+    send_text(&mut south, r#"{"Preference":{"RedBlack":true}}"#).await;
+    assert_eq!("robots=people&bell=true&notices=true&red_black=true", next_kept(&mut south).await);
+    page_with(&mut south, "data-red-black").await;
     // As is a new name.
     send(&mut south, &Action::Name("Ada Lovelace".to_string())).await;
-    assert_eq!("name=Ada+Lovelace&robots=people&bell=true&notices=true", next_kept(&mut south).await);
+    assert_eq!("name=Ada+Lovelace&robots=people&bell=true&notices=true&red_black=true", next_kept(&mut south).await);
     assert_eq!(PlayerName::Human("Ada Lovelace".to_string()), game.read().await.names[Seat::South]);
 }
 
