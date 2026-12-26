@@ -14,7 +14,6 @@ use crate::{
 };
 use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
-use std::cmp::Ordering;
 use wasm_bindgen::prelude::*;
 
 /// One way that the deal went.
@@ -168,11 +167,10 @@ impl<'a> Panel<'a> {
 /// How `contract` came out, as players write it: "=" when it just made, and
 /// otherwise the tricks over or under.
 fn made(contract: &Contract) -> String {
-    let needed = 6 + contract.bid.level().expect("a contract has a level");
-    match contract.tricks.cmp(&needed) {
-        Ordering::Equal => "=".into(),
-        Ordering::Greater => format!("+{}", contract.tricks - needed),
-        Ordering::Less => format!("−{}", needed - contract.tricks),
+    match contract.over_tricks() {
+        0 => "=".into(),
+        over if over > 0 => format!("+{over}"),
+        under => format!("−{}", -under),
     }
 }
 

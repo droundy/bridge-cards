@@ -1105,7 +1105,7 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
 }
 
 /// The settings hold the table's: its system, which can be changed until the
-/// first bid, and counting, which the table itself no longer shows.
+/// first bid, and counting, which the table itself does not offer.
 #[tokio::test]
 async fn the_settings_hold_the_system_and_counting() {
     let (addr, app) = serve().await;
@@ -1120,15 +1120,13 @@ async fn the_settings_hold_the_system_and_counting() {
     let (settings, rest) = split(&body);
     assert_eq!(3, settings.matches("SetSystem").count(), "{settings}");
     assert!(settings.contains("ToggleCountForMe"), "{settings}");
-    // Outside the settings there is only the system's name and the way to them.
+    // Outside the settings neither is offered.
     assert!(!rest.contains("SetSystem") && !rest.contains("ToggleCountForMe"), "{rest}");
-    assert!(rest.contains("onclick=\"open_settings()\">change</button>"), "{rest}");
     // Once the bidding has started the system is only named.
     game.write().await.bids = vec![Bid::Pass];
     let (_, body) = get(addr, "/t/south").await;
-    let (settings, rest) = split(&body);
+    let (settings, _) = split(&body);
     assert!(!settings.contains("SetSystem"), "{settings}");
-    assert!(!rest.contains(">change</button>"), "{rest}");
 }
 
 /// A player's preferences come from their cookie, are drawn into their page,

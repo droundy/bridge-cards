@@ -85,14 +85,18 @@
     function kept_chat() {
         return JSON.parse(sessionStorage.getItem(chat_key) || '[]');
     }
+    // A message as it is shown: who said it, in bold, and what they said.
+    function chat_words(message) {
+        const name = document.createElement('b');
+        name.textContent = message.name;
+        return [name, ' ' + message.text];
+    }
     function show_chat() {
         const box = document.querySelector('#main .chat .messages');
         if (!box) { return; }
         box.replaceChildren(...kept_chat().reverse().map((message) => {
             const line = document.createElement('p');
-            const name = document.createElement('b');
-            name.textContent = message.name;
-            line.append(name, ' ' + message.text);
+            line.append(...chat_words(message));
             return line;
         }));
     }
@@ -105,9 +109,7 @@
         // seconds over the top of the page.
         if (!document.querySelector('#main .chat')) {
             const toast = document.getElementById('chat-toast');
-            const name = document.createElement('b');
-            name.textContent = message.name;
-            toast.replaceChildren(name, ' ' + message.text);
+            toast.replaceChildren(...chat_words(message));
             toast.hidden = false;
             clearTimeout(toast.timer);
             toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
@@ -352,14 +354,13 @@
             if (settings.open) { settings.scrollIntoView({ block: 'nearest' }); }
         }
     }
-    function open_settings() { toggle_settings(true); }
     // A click elsewhere, or Escape, closes them, but not one in the dialog
     // for my name that they open, nor one on what the click itself took out
     // of the page, as the photo settings' buttons are.
     document.addEventListener('click', function (event) {
         var settings = document.getElementById('settings');
         if (settings && settings.open && event.target.isConnected && !settings.contains(event.target) &&
-            !event.target.closest('#settings-button, dialog, .systems .change')) {
+            !event.target.closest('#settings-button, dialog')) {
             toggle_settings(false);
         }
     });
@@ -492,7 +493,7 @@
          has the chat. -->
     <div id="chat-toast" hidden onclick="this.hidden = true"></div>
     <form id="chat-form" autocomplete="off" onsubmit="event.preventDefault(); const text = this.elements.text; if (text.value.trim()) { send_message(JSON.stringify({Chat: text.value})); text.value = ''; }">
-    <input name="text" maxlength="200" placeholder="Say something" enterkeyhint="send" aria-label="Say something">
+    <input name="text" maxlength="[% robot::CHAT_LENGTH %]" placeholder="Say something" enterkeyhint="send" aria-label="Say something">
     <button>Send</button>
     </form>
     <section id="compare"></section>

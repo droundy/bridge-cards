@@ -289,6 +289,16 @@ impl PlayerName {
             _ => None,
         }
     }
+
+    /// A name short enough to head a column: a person's first word, or a
+    /// robot's name without the word that says how they bid ("Dana").
+    pub fn short_name(&self) -> Option<&str> {
+        match self {
+            PlayerName::Human(name) => name.split_whitespace().next(),
+            PlayerName::Robot(name) => Some(self.persona().map_or(name.as_str(), |persona| persona.first_name())),
+            PlayerName::None => None,
+        }
+    }
 }
 
 /// How long a message may be, in characters.
@@ -935,17 +945,15 @@ impl<C> GameState<C> {
         }
     }
 
-    pub fn most_recent_bid(&self, seat: Seat) -> Option<Bid> {
-        let mut my_bid = None;
-
-        let mut s = self.dealer;
-        for &bid in self.bids.iter() {
-            if s == seat {
-                my_bid = Some(bid);
-            }
-            s = s.next();
+    /// What a column or row for `seat` is headed with on the page of
+    /// `viewer`, which is turned to them: "You", the short name of whoever
+    /// sits there, or where the seat is.
+    pub fn label(&self, seat: Seat, viewer: Seat) -> &str {
+        if seat == viewer {
+            "You"
+        } else {
+            self.names[seat].short_name().unwrap_or(seat.place_from(viewer))
         }
-        my_bid
     }
 }
 
@@ -1030,6 +1038,12 @@ impl std::ops::Sub for Seat {
     }
 }
 impl Seat {
+    /// Where this seat sits on the page of `viewer`, which is turned to
+    /// them: "You", "Left", "Partner" or "Right".
+    pub fn place_from(self, viewer: Seat) -> &'static str {
+        ["You", "Left", "Partner", "Right"][(self as usize + 4 - viewer as usize) % 4]
+    }
+
     /// Every seat, in the order of their numbers.
     pub const ALL: [Seat; 4] = [Seat::South, Seat::West, Seat::North, Seat::East];
 
@@ -1068,6 +1082,12 @@ pub struct Contract {
 impl Contract {
     /// The score of the side of `seat`, with the declarer's side vulnerable
     /// or not as the board has it.
+    /// The tricks the declarer's side took beyond those the contract
+    /// needed, or how many it fell short as a negative number.
+    pub fn over_tricks(self) -> isize {
+        self.tricks as isize - (6 + self.bid.level().unwrap_or(0)) as isize
+    }
+
     pub fn score_for(self, seat: Seat) -> i32 {
         let (level, strain) = match self.bid {
             Bid::Suit(level, suit) => (level, Some(suit)),

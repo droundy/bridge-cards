@@ -94,13 +94,15 @@ const MAX_NAME: usize = 24;
 /// A name as a player may have it: without control characters or spaces at
 /// its ends, and no longer than `MAX_NAME`, or `None` if nothing is left.
 fn clean_name(name: &str) -> Option<String> {
-    let name: String = name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME)
-        .collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
+    clean_text(name, MAX_NAME)
+}
+
+/// Text that a player typed, without control characters or spaces at its
+/// ends, and no longer than `most` characters, or `None` if nothing is left.
+fn clean_text(text: &str, most: usize) -> Option<String> {
+    let text: String = text.trim().chars().filter(|c| !c.is_control()).take(most).collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 fn random_name() -> String {
@@ -440,16 +442,18 @@ async fn ws_connected(
                         }
                     }
                     Action::Chat(text) => {
-                        let text: String = text.trim().chars().take(robot::CHAT_LENGTH).collect();
                         // The server keeps no chat: it passes each message to
                         // every page at the table, which keeps it for the tab.
-                        if let Some(myseat) = myseat.filter(|_| !text.is_empty()) {
+                        // Nothing at the table changes, so no page is redrawn.
+                        if let (Some(myseat), Some(text)) = (myseat, clean_text(&text, robot::CHAT_LENGTH)) {
                             let name = g.names[myseat].human_name().unwrap_or(myseat.name()).to_string();
                             let message = serde_json::json!({ "chat": { "name": name, "text": text } }).to_string();
                             for connection in g.connections.iter().flatten() {
                                 connection.send(Message::Text(message.clone().into())).ok();
                             }
                         }
+                        g.touch();
+                        continue;
                     }
                     Action::Name(name) => {
                         if let (Some(myseat), Some(name)) = (myseat, clean_name(&name)) {
@@ -585,6 +589,10 @@ struct Player<'a> {
 impl<'a> DisplayAs<HTML> for Player<'a> {}
 
 impl<'a> Player<'a> {
+    fn hand(&self, seat: Seat, place: &'static str) -> Hand<'a, '_> {
+        Hand { player: self, seat, place }
+    }
+
     /// What is at the top of the hand of `seat`: the player's name, on a
     /// square tile for their picture, which every seat has, in or out of a
     /// call, so that the table looks the same either way.
@@ -689,6 +697,16 @@ impl SeatTile {
 }
 #[with_template("[%" "%]" "seat-tile.html")]
 impl DisplayAs<HTML> for SeatTile {}
+
+/// The hand of `seat` at its `place` on the table ("top", "left", "right"
+/// or "bottom"), as `player` sees it.
+struct Hand<'a, 'b> {
+    player: &'b Player<'a>,
+    seat: Seat,
+    place: &'static str,
+}
+#[with_template("[%" "%]" "hand.html")]
+impl<'a, 'b> DisplayAs<HTML> for Hand<'a, 'b> {}
 
 struct PlayerPage<'a>(Player<'a>);
 #[with_template("[%" "%]" "player-page.html")]

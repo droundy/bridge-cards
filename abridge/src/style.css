@@ -33,6 +33,13 @@
 
     --turn1: light-dark(lightskyblue, green);
     --turn2: light-dark(yellow, blue);
+
+    /* The phone layout's sizes: the bar along the top (and the chat's box
+       along the bottom), the space of the calls under the hand, and the
+       side of a seat's tile. */
+    --bar: 44px;
+    --calls: 250px;
+    --tile: 68px;
 }
 
 :root:has(.board[data-scheme="light"]) {
@@ -174,10 +181,19 @@ a.button {
     outline-offset: 1px;
 }
 
-/* The settings, Redeal and Robots, at the top on the right. */
+/* The bar along the top: the board's line (drawn in #main, so that the
+   server keeps it up to date), and the menu on the right, whose first item
+   is the settings. */
 .top-buttons {
-    float: right;
     display: flex;
+    flex: none;
+    height: var(--bar);
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    padding: 0 0.5rem;
+    border-bottom: 1px solid var(--dummy-background);
 }
 
 /* The button for the settings, beside Redeal: an icon, in the page's own
@@ -203,7 +219,7 @@ a.button {
    draws it in the page, and the page keeps it open while it is redrawn. */
 .settings {
     position: absolute;
-    top: 1.9rem;
+    top: var(--bar);
     right: 0.3rem;
     z-index: 20;
 }
@@ -315,17 +331,6 @@ a.button {
 .settings #photo-settings input {
     margin-right: 0.3rem;
     vertical-align: middle;
-}
-
-/* The bidding system's name, which is the way to its booklet. */
-.systems a.system {
-    font-size: inherit;
-}
-
-/* The way to the settings from the bidding system's name. */
-.systems .change {
-    padding: 0 0.3rem;
-    font-size: smaller;
 }
 
 #name-dialog .buttons {
@@ -467,22 +472,8 @@ button:hover {
     font-size: small;
 } */
 
-/* Five bids to a row, and a pass as wide as the row. */
-.bidboard button {
-    width: 3em;
-}
-
-.bidboard button.pass {
-    width: 10em;
-}
-
 button:disabled {
     opacity: 0.3;
-}
-
-.bidboard {
-    width: 10em;
-    margin: auto;
 }
 
 .advice {
@@ -510,56 +501,6 @@ button:disabled {
 .advice th {
     vertical-align: top;
     padding-right: 0.5em;
-}
-
-/* The board holds the auction (side), the hands and bid buttons (play) and
-   the advice.  The advice comes last in the page, so while the window is
-   narrow the three parts take no box of their own and the page flows as one
-   column, with the advice under the bid buttons. */
-.board,
-.side,
-.play {
-    display: contents;
-}
-
-/* In a wide window the auction goes on the left with the advice under it, so
-   that the advice has the whole of that side to itself and the hands and bid
-   buttons stay in the middle. */
-@media (min-width: 70em) {
-    .board {
-        display: grid;
-        grid-template-columns: 1fr max-content 1fr;
-        grid-template-rows: auto 1fr;
-        grid-template-areas:
-            "side play ."
-            "advice play .";
-        align-items: start;
-    }
-
-    .side {
-        display: flow-root;
-        grid-area: side;
-    }
-
-    .play {
-        display: block;
-        grid-area: play;
-    }
-
-    /* Floats would make the board narrower, and so push the middle off the
-       middle of the window. */
-    .top-buttons {
-        float: none;
-        position: absolute;
-        top: 0;
-        right: 0;
-    }
-
-    .advice {
-        grid-area: advice;
-        max-width: 40em;
-        margin: 0.5em 0.5em 0.5em 0.25rem;
-    }
 }
 
 .leave {
@@ -1174,34 +1115,19 @@ body:has(#video-bar button) {
    along the top.  Under it are partner's row, the middle row (the opponents
    at the sides of a square table) and my own row.  My row holds my hand,
    then the calls or the tricks, in a space of fixed height, so that nothing
-   above it moves. */
-html, body {
+   above it moves.  The home page, which shares this sheet, scrolls as
+   usual. */
+html:has(#main), body:has(#main) {
     height: 100%;
 }
 
-body {
+body:has(#main) {
     box-sizing: border-box;
     height: 100dvh;
     overflow: hidden;
     display: flex;
     flex-direction: column;
     font-size: 18px;
-}
-
-.top-buttons {
-    float: none;
-    flex: none;
-    height: 44px;
-    box-sizing: border-box;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.4rem;
-    padding: 0 0.5rem;
-    border-bottom: 1px solid var(--dummy-background);
-}
-
-.settings {
-    top: 44px;
 }
 
 #main {
@@ -1211,35 +1137,31 @@ body {
     position: relative;
 }
 
+/* The board is one row, the play: its line is in the bar. */
 .board {
     height: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-areas: none;
+    grid-template-rows: minmax(0, 1fr);
 }
 
-.board > .side,
-.board > .play {
-    display: block;
-    grid-area: auto;
-    min-height: 0;
-}
-
-/* Above the table, in one small line: who is vulnerable, and once the
-   auction is over, the auction behind a tap.  The system is in the
-   settings. */
+/* In the bar, left of the menu, in one or two small lines: who is
+   vulnerable, the contract and the tricks, and once the auction is over,
+   the auction behind a tap.  The system is in the settings. */
 .board > .side {
+    position: fixed;
+    top: 0;
+    left: 0.5rem;
+    right: 56px;
+    height: var(--bar);
+    z-index: 5;
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
-    align-items: baseline;
-    gap: 1em;
+    align-items: center;
+    align-content: center;
+    gap: 0 1em;
     font-size: 13px;
-    position: relative;
-}
-
-.side .systems {
-    display: none;
 }
 
 .side .vulnerability {
@@ -1259,9 +1181,10 @@ body {
 }
 
 .board > .play {
+    min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto 250px;
+    grid-template-rows: auto minmax(0, 1fr) auto var(--calls);
     padding: 0 0.3rem;
 }
 
@@ -1269,17 +1192,25 @@ body {
     justify-self: center;
 }
 
+/* The table keeps its square whatever it holds: the auction, or only the
+   four cards of a trick, which are placed on it and take no room.  It is
+   the largest square that leaves room for a tile on each side. */
 .play > .middle {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.3rem;
+    height: 100%;
     min-height: 0;
+    container-type: size;
 }
 
 .middle > .table {
-    width: auto;
+    position: relative;
+    box-sizing: border-box;
+    width: min(100cqh, 100cqw - 2 * var(--tile) - 24px);
     height: auto;
+    min-width: 0;
     aspect-ratio: 1;
     max-width: 100%;
     max-height: 100%;
@@ -1312,7 +1243,7 @@ body {
 /* Every tile the same size, my own included, so that the video is the
    same for everyone. */
 .play .seattile {
-    width: 68px;
+    width: var(--tile);
 }
 
 .play > #bottom {
@@ -1324,72 +1255,27 @@ body {
     font-size: 24px;
 }
 
-/* The calls, five to a row, with Pass, X and XX last. */
+/* The calls, five to a row, with Pass, X and XX last.  The buttons fill
+   the rows that the template gives the calls (the slams' lower while there
+   are many), up to a comfortable height each when only a few calls are
+   left. */
 .play > .bidboard {
-    width: auto;
     margin: 0;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 3px;
-    align-content: start;
+    height: min(100%, calc(var(--rows) * 48px));
 }
 
 .play > .bidboard button {
-    width: auto;
-    height: 28px;
     margin: 0;
     padding: 0;
-    font-size: 16px;
+    min-height: 0;
+    font-size: clamp(12px, calc(var(--calls) / var(--rows) * 0.5), 20px);
 }
 
 .play > .bidboard button.pass {
-    width: auto;
     grid-column: span 3;
-}
-
-/* The bidding advice opens over the table from a Hint button. */
-.board > .hint {
-    position: absolute;
-    right: 0.4rem;
-    bottom: 254px;
-    z-index: 10;
-    font-size: 14px;
-}
-
-.board > .hint > summary {
-    list-style: none;
-    cursor: pointer;
-    padding: 0.2em 0.6em;
-    border-radius: 0.8em;
-    background: #fff7d6;
-    color: black;
-}
-
-.board > .hint[open] > .advice,
-.board > .hint[open] > :not(summary) {
-    position: fixed;
-    left: 0.3rem;
-    right: 0.3rem;
-    bottom: 260px;
-    max-height: 55dvh;
-    overflow: auto;
-    margin: 0;
-    padding: 0.5em;
-    background: var(--background);
-    border-radius: 0.6em;
-    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
-}
-
-/* The bar: the settings on the left, the menu on the right, and between
-   them the board's line (who is vulnerable, the auction behind a tap),
-   which is drawn in #main, so that the server keeps it up to date. */
-.top-buttons {
-    justify-content: space-between;
-}
-
-.settings {
-    left: 0.3rem;
-    right: auto;
 }
 
 .menu {
@@ -1400,7 +1286,7 @@ body {
     list-style: none;
     cursor: pointer;
     font-size: 24px;
-    line-height: 44px;
+    line-height: var(--bar);
     padding: 0 0.3em;
 }
 
@@ -1424,30 +1310,6 @@ body {
     box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
 }
 
-.board > .side {
-    position: fixed;
-    top: 0;
-    left: 56px;
-    right: 56px;
-    height: 44px;
-    z-index: 5;
-    align-items: center;
-    flex-wrap: wrap;
-    align-content: center;
-    gap: 0 1em;
-}
-
-/* With its line in the bar, the board is one row: the play. */
-.board {
-    grid-template-rows: minmax(0, 1fr);
-}
-
-/* The settings are the first thing in the menu, so the bar holds only the
-   board's line and the menu. */
-.top-buttons {
-    justify-content: flex-end;
-}
-
 .menu .settings-button {
     display: flex;
     align-items: center;
@@ -1459,21 +1321,6 @@ body {
 .menu .settings-button svg {
     width: 1.1em;
     height: 1.1em;
-}
-
-.settings {
-    left: auto;
-    right: 0.3rem;
-}
-
-.board > .side {
-    left: 0.5rem;
-}
-
-/* The slams are rarely bid, so their rows are half height. */
-.play > .bidboard button[data-slam] {
-    height: 18px;
-    font-size: 12px;
 }
 
 /* A call's meaning, over the table: on a mouse's hover, or after pressing
@@ -1507,31 +1354,6 @@ body {
 
 .hastooltip.held .tooltip {
     visibility: visible;
-}
-
-/* The table keeps its square whatever it holds: the auction, or only the
-   four cards of a trick, which are placed on it and take no room. */
-.play > .middle {
-    height: 100%;
-}
-
-.middle > .table {
-    height: 100%;
-    width: auto;
-    min-width: 0;
-    box-sizing: border-box;
-}
-
-/* The table is the largest square that leaves room for a tile on each
-   side. */
-.play > .middle {
-    container-type: size;
-}
-
-.middle > .table {
-    width: min(100cqh, 100cqw - 160px);
-    height: auto;
-    aspect-ratio: 1;
 }
 
 /* A hand at a side, an opponent's dummy or the cards an opponent has
@@ -1632,7 +1454,7 @@ body {
 .play > .chat {
     min-height: 0;
     overflow: hidden;
-    padding-bottom: 44px;
+    padding-bottom: var(--bar);
     box-sizing: border-box;
 }
 
@@ -1659,54 +1481,7 @@ body:has(#main .chat) #chat-form {
     left: 0;
     right: 0;
     bottom: 0;
-    height: 44px;
-    box-sizing: border-box;
-    gap: 0.3rem;
-    padding: 0.3rem;
-    background: var(--background);
-    z-index: 15;
-}
-
-#chat-form input {
-    flex: 1;
-    min-width: 0;
-    font-size: 16px;
-}
-
-/* The chat, in the space of the calls, newest at the bottom, just above
-   the box to type in, which is fixed along the bottom of the screen.  When
-   the keyboard comes up the whole page shrinks to fit above it. */
-.play > .chat {
-    min-height: 0;
-    overflow: hidden;
-    padding-bottom: 44px;
-    box-sizing: border-box;
-}
-
-.chat > .messages {
-    height: 100%;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column-reverse;
-    font-size: 14px;
-}
-
-.chat > .messages p {
-    margin: 0.15em 0;
-    overflow-wrap: anywhere;
-}
-
-#chat-form {
-    display: none;
-}
-
-body:has(#main .chat) #chat-form {
-    display: flex;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 44px;
+    height: var(--bar);
     box-sizing: border-box;
     gap: 0.3rem;
     padding: 0.3rem;
@@ -1773,10 +1548,6 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 }
 
 /* The last trick, over the table while it has been tapped. */
-.middle > .table {
-    position: relative;
-}
-
 .table > .last-trick {
     display: none;
     position: absolute;
@@ -1858,31 +1629,6 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     position: static;
 }
 
-/* The hint opens over partner and the table, ending above my hand, so that
-   the hand and the calls stay in sight; ✕ or the Hint button closes it. */
-.board > .hint[open] > .advice,
-.board > .hint[open] > :not(summary) {
-    display: none;
-}
-
-.board > .hint[open] > .hint-panel {
-    display: block;
-    position: fixed;
-    top: 48px;
-    bottom: 430px;
-    left: 0.3rem;
-    right: 0.3rem;
-    min-height: 8em;
-    max-height: none;
-    overflow: auto;
-    margin: 0;
-    padding: 0.5em 2.2em 0.5em 0.6em;
-    background: var(--background);
-    border-radius: 0.6em;
-    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
-    z-index: 12;
-}
-
 .hint-panel > .advice {
     margin: 0;
     max-width: none;
@@ -1956,7 +1702,7 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     display: flex;
     flex-direction: column;
     align-items: center;
-    width: 68px;
+    width: var(--tile);
     text-align: center;
     line-height: 1.15;
 }
@@ -1971,26 +1717,12 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     padding: 0;
 }
 
-/* The buttons fill the rows that the template gives the calls, up to a
-   comfortable height each when only a few calls are left. */
-.play > .bidboard {
-    height: min(100%, calc(var(--rows) * 48px));
-    align-content: stretch;
-}
-
-.play > .bidboard button,
-.play > .bidboard button[data-slam] {
-    height: auto;
-    min-height: 0;
-    font-size: clamp(12px, calc(250px / var(--rows) * 0.5), 20px);
-}
-
 /* The comparison with other tables, which the menu offers once a hand has
    finished, is a sheet under the top bar, so that it takes no room from
    the table. */
 #compare {
     position: fixed;
-    top: 44px;
+    top: var(--bar);
     bottom: 0;
     left: 0;
     right: 0;
@@ -2012,7 +1744,9 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 }
 
 /* The hint is a light bulb at the start of the calls' last row, before
-   Pass (two columns wide), X and XX; its advice opens over the table. */
+   Pass (two columns wide), X and XX.  Its advice opens over partner and
+   the table, ending above my hand, so that the hand and the calls stay in
+   sight; ✕ or the bulb closes it. */
 .play > .bidboard > .hint {
     position: static;
     display: flex;
@@ -2030,7 +1764,7 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     border-radius: 0.3em;
     background: #fff7d6;
     color: black;
-    font-size: clamp(12px, calc(250px / var(--rows) * 0.5), 20px);
+    font-size: clamp(12px, calc(var(--calls) / var(--rows) * 0.5), 20px);
 }
 
 .play > .bidboard > .hint > summary::-webkit-details-marker {
@@ -2044,8 +1778,9 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 .play > .bidboard > .hint[open] > .hint-panel {
     display: block;
     position: fixed;
-    top: 48px;
-    bottom: 430px;
+    top: calc(var(--bar) + 4px);
+    /* Above the calls and my hand's row. */
+    bottom: calc(var(--calls) + 180px);
     left: 0.3rem;
     right: 0.3rem;
     min-height: 8em;
