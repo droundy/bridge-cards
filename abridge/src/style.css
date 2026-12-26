@@ -1475,3 +1475,31 @@ body {
 .board {
     grid-template-rows: minmax(0, 1fr);
 }
+
+/* The settings are the first thing in the menu, so the bar holds only the
+   board's line and the menu. */
+.top-buttons {
+    justify-content: flex-end;
+}
+
+.menu .settings-button {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    line-height: normal;
+    padding: 1px 0.6em;
+}
+
+.menu .settings-button svg {
+    width: 1.1em;
+    height: 1.1em;
+}
+
+.settings {
+    left: auto;
+    right: 0.3rem;
+}
+
+.board > .side {
+    left: 0.5rem;
+}

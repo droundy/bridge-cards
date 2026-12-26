@@ -194,3 +194,7 @@ Seen in a browser at 375 × 812 and 375 × 667: nothing scrolls, and the space
 for the calls keeps its height when it is empty.  The calls' hidden hover
 tooltips hang below the screen (harmless, gone with step 4).  Robots is now
 behind ☰, though the design wants it in plain sight while seats are empty.
+
+Dec 26, later: the settings moved into ☰ with Redeal and Robots, so the bar
+holds only the board's line and the menu.  The board number is left off,
+as on the old page, and so is the system, which is in the settings.
