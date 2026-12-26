@@ -2022,3 +2022,105 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     min-height: 0;
     font-size: clamp(12px, calc(250px / var(--rows) * 0.5), 20px);
 }
+
+/* The comparison with other tables floats over the page, so that a
+   finished hand keeps the table's layout: the offer is a button near the
+   bottom, above the chat's box and the call's bar when they are there, and
+   the results a sheet under the top bar. */
+#compare {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0.5rem;
+    z-index: 14;
+    max-height: none;
+    overflow: visible;
+    pointer-events: none;
+}
+
+#compare p {
+    margin: 0.3em 0;
+}
+
+#compare button {
+    pointer-events: auto;
+}
+
+body:has(#main .chat) #compare:not(.sheet) {
+    bottom: 52px;
+}
+
+body:has(#video-bar button) #compare:not(.sheet) {
+    bottom: calc(4.5rem + 52px);
+}
+
+#compare.sheet {
+    top: 44px;
+    bottom: 0;
+    overflow: auto;
+    pointer-events: auto;
+    padding: 0.5em;
+    background: var(--background);
+    box-shadow: 0 -0.3em 1em rgba(0, 0, 0, 0.4);
+}
+
+#compare.sheet > .close {
+    position: sticky;
+    top: 0;
+    float: right;
+    z-index: 1;
+    font-size: 16px;
+}
+
+/* The hint is a light bulb at the start of the calls' last row, before
+   Pass (two columns wide), X and XX; its advice opens over the table. */
+.play > .bidboard > .hint {
+    position: static;
+    display: flex;
+    font-size: inherit;
+}
+
+.play > .bidboard > .hint > summary {
+    list-style: none;
+    cursor: pointer;
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 0.3em;
+    background: #fff7d6;
+    color: black;
+    font-size: clamp(12px, calc(250px / var(--rows) * 0.5), 20px);
+}
+
+.play > .bidboard > .hint > summary::-webkit-details-marker {
+    display: none;
+}
+
+.play > .bidboard:has(> .hint) button.pass {
+    grid-column: span 2;
+}
+
+.play > .bidboard > .hint[open] > .hint-panel {
+    display: block;
+    position: fixed;
+    top: 48px;
+    bottom: 430px;
+    left: 0.3rem;
+    right: 0.3rem;
+    min-height: 8em;
+    overflow: auto;
+    margin: 0;
+    padding: 0.5em 2.2em 0.5em 0.6em;
+    background: var(--background);
+    border-radius: 0.6em;
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+    z-index: 12;
+    font-size: small;
+    text-align: left;
+}
+
+.play > .bidboard > .hint:not([open]) > .hint-panel {
+    display: none;
+}

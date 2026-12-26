@@ -26,7 +26,15 @@
 </div></details>
 <div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
-<div class="vulnerability">[% self.game.vulnerability().text() %]</div>
+[% // Who is vulnerable, and who declares, from the player's side: the
+   // page is turned to each player, so the compass means nothing on it.
+   let vulnerability = self.game.vulnerability();
+   let vulnerable = match (vulnerability.is_vulnerable(self.seat), vulnerability.is_vulnerable(self.seat + 1)) {
+       (true, true) => "Both vulnerable",
+       (true, false) => "We're vulnerable",
+       (false, true) => "They're vulnerable",
+       (false, false) => "Nobody vulnerable",
+   }; %]<div class="vulnerability">[% vulnerable %]</div>
 [% if let Some(contract) = self.game.contract().filter(|_| self.game.bidder().is_none()) {
     // The contract, and the tricks taken by the player's side and the
     // other.
@@ -35,7 +43,7 @@
     } else {
         (self.game.ew_tricks, self.game.ns_tricks)
     };
-    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% contract.declarer.name() %]</div>[% if self.game.hand_done {
+    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% if contract.declarer.is_north_south() == self.seat.is_north_south() { %]us[% } else { %]them[% } %]</div>[% if self.game.hand_done {
         // The result, and the score for the player's side.
         let needed = contract.bid.level().unwrap_or(0) + 6;
         %]<div class="result">[% if contract.tricks >= needed { %]Made [% contract.tricks %][% } else { %]Down [% needed - contract.tricks %][% } %] · <b>[% format!("{:+}", contract.score_for(self.seat)) %]</b></div>[%
@@ -130,6 +138,13 @@
         if b.level().is_some_and(|l| l < lowest) {
             continue;
         }
+        if b == Bid::Pass {
+            // The bidding advice, from a light bulb at the start of the
+            // last row, opening over partner and the table.
+            if let Some(advice) = self.game.bidding_advice(self.seat) {
+                %]<details id="hint" class="hint" ontoggle="if (this.open) { this.querySelectorAll('details').forEach((d) => { d.open = true; }); }"><summary title="Hint" aria-label="Hint">💡</summary><div class="hint-panel"><button class="close" onclick="this.closest('details').open = false" aria-label="Hide the hint">✕</button>[% advice %]</div></details>[%
+            }
+        }
         %]<button[%
             if b.level().is_some_and(|l| l >= 6) {
                 %] data-slam[%
@@ -174,9 +189,5 @@
 }
 %]
 </div>[%
-if self.game.bidder() == Some(self.seat) {
-    if let Some(advice) = self.game.bidding_advice(self.seat) {
-        %]<details id="hint" class="hint" ontoggle="if (this.open) { this.querySelectorAll('details').forEach((d) => { d.open = true; }); }"><summary>💡 Hint</summary><div class="hint-panel"><button class="close" onclick="this.closest('details').open = false" aria-label="Hide the hint">✕</button>[% advice %]</div></details>[%
-    }
-} %]
+%]
 </div>

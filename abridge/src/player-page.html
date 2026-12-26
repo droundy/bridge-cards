@@ -205,8 +205,14 @@
     function score_finished() {
         if (finished) { show_robots(); }
     }
+    // The comparison with other tables floats over the page, taking no room
+    // from the table: the offer as a button near the bottom, the results
+    // as a sheet, which has a button of its own to close it.
     function show_comparison(html) {
-        document.getElementById('compare').innerHTML = html;
+        const compare = document.getElementById('compare');
+        const offer = html.includes('ask_robots()');
+        compare.classList.toggle('sheet', !offer);
+        compare.innerHTML = html;
     }
     function offer_robots(trouble) {
         comparing = false;
