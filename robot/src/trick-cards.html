@@ -1,4 +1,7 @@
-[% for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+[% // The cards in the order the table's spans place them: the top, the left,
+   // the right and the bottom, with the seat self.1 at the bottom.
+   let bottom = self.1;
+   for seat in [bottom + 2, bottom + 1, bottom + 3, bottom] {
     if let Some(card) = self.0.card_in_front_of(seat) {
         card
     } else {

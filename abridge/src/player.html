@@ -1,4 +1,6 @@
-[% use Seat::*; %]
+[% // Each player sees their own seat at the bottom, partner at the top and
+   // the opponents at the sides, the one who calls after them on the left.
+   let (top, left, right, me) = (self.seat + 2, self.seat + 1, self.seat + 3, self.seat); %]
 <details id="settings" class="settings"><summary>Settings</summary><div class="panel">
 <h3>Me</h3>
 <div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
@@ -29,54 +31,54 @@
 </div><div class="play">
 [% if self.game.hand_done { %]
 <template class="finished-hand" data-seat="[% serde_json::to_string(&self.seat).unwrap() %]" data-game="[% serde_json::to_string(&self.game.without_connections()).unwrap() %]"></template>
-<div class="hand[% if Some(North) == self.game.dummy() { %] dummy[% } %]" id="north">
-    [% self.tile(North) %]
-    [% let h = self.game.original_hands[North]; h %]
-    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(North, h) %]</span>
+<div class="hand[% if Some(top) == self.game.dummy() { %] dummy[% } %]" id="top">
+    [% self.tile(top) %]
+    [% let h = self.game.original_hands[top]; h %]
+    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(top, h) %]</span>
 </div></div>
 <table><tr>
-<td><div class="hand[% if Some(West) == self.game.dummy() { %] dummy[% } %]" id="west">
-    [% self.tile(West) %]
-    [% let h = self.game.original_hands[West]; h %]
-    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(West, h) %]</span>
+<td><div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %]" id="left">
+    [% self.tile(left) %]
+    [% let h = self.game.original_hands[left]; h %]
+    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(left, h) %]</span>
 </div></div></td>
     <td><div class="table"></div></td>
-    <td><div class="hand[% if Some(East) == self.game.dummy() { %] dummy[% } %]" id="east">
-    [% self.tile(East) %]
-    [% let h = self.game.original_hands[East]; h %]
-    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(East, h) %]</span>
+    <td><div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %]" id="right">
+    [% self.tile(right) %]
+    [% let h = self.game.original_hands[right]; h %]
+    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(right, h) %]</span>
 </div></div></td>
 </tr></table>
-<div class="hand[% if Some(South) == self.game.dummy() { %] dummy[% } %]" id="south">
-    [% self.tile(South) %]
-    [% let h = self.game.original_hands[South]; h %]
-    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(South, h) %]</span>
+<div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %]" id="bottom">
+    [% self.tile(me) %]
+    [% let h = self.game.original_hands[me]; h %]
+    <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(me, h) %]</span>
 </div></div>
 [% } else { %]
-<div class="hand[% if Some(North) == self.game.dummy() { %] dummy[% } %][% if Some(North) == self.game.hand_playing() { %] turn[% } %]" id="north">
-    [% self.tile(North) %]
-    [% if self.game.count_for_me[North] { %]<span class="alert">Counting</span>[% } %]
-    [% let pc = self.game.playable_cards(Seat::North, self.seat); pc %]
+<div class="hand[% if Some(top) == self.game.dummy() { %] dummy[% } %][% if Some(top) == self.game.hand_playing() { %] turn[% } %]" id="top">
+    [% self.tile(top) %]
+    [% if self.game.count_for_me[top] { %]<span class="alert">Counting</span>[% } %]
+    [% let pc = self.game.playable_cards(top, self.seat); pc %]
     [% if self.game.count_for_me[self.seat] && pc.hand.len() > 0 { %]
-        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(Seat::North, pc.cards()) %]</span>[%
+        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(top, pc.cards()) %]</span>[%
      } %]
 </div></div>
 <table>
     <tr><td>
-<div class="hand[% if Some(West) == self.game.dummy() { %] dummy[% } %][% if Some(West) == self.game.hand_playing() { %] turn[% } %]" id="west">
-    [% self.tile(West) %]
-    [% if self.game.count_for_me[West] { %]<span class="alert">Counting</span>[% } %]
-    [% let pc = self.game.playable_cards(Seat::West, self.seat); pc %]
+<div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %][% if Some(left) == self.game.hand_playing() { %] turn[% } %]" id="left">
+    [% self.tile(left) %]
+    [% if self.game.count_for_me[left] { %]<span class="alert">Counting</span>[% } %]
+    [% let pc = self.game.playable_cards(left, self.seat); pc %]
     [% if self.game.count_for_me[self.seat] && pc.hand.len() > 0 { %]
-        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(Seat::West, pc.cards()) %]</span>[%
+        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(left, pc.cards()) %]</span>[%
      } %]
 </div></div></td>
 <td>
 <div class="table">
     [% if self.game.lead.is_some() {
-        robot::TrickCards(self.game)
+        robot::TrickCards(self.game, self.seat)
      } else {
-        for seat in [Seat::North, Seat::West, Seat::East, Seat::South] {
+        for seat in [top, left, right, me] {
             if let Some(bid) = self.game.most_recent_bid(seat) {
                 %] <span>[% bid %]</span> [%
             } else {
@@ -86,22 +88,22 @@
      } %]
 </div></td>
 <td>
-<div class="hand[% if Some(East) == self.game.dummy() { %] dummy[% } %][% if Some(East) == self.game.hand_playing() { %] turn[% } %]" id="east">
-    [% self.tile(East) %]
-    [% if self.game.count_for_me[East] { %]<span class="alert">Counting</span>[% } %]
-    [% let pc = self.game.playable_cards(Seat::East, self.seat); pc %]
+<div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %][% if Some(right) == self.game.hand_playing() { %] turn[% } %]" id="right">
+    [% self.tile(right) %]
+    [% if self.game.count_for_me[right] { %]<span class="alert">Counting</span>[% } %]
+    [% let pc = self.game.playable_cards(right, self.seat); pc %]
     [% if self.game.count_for_me[self.seat] && pc.hand.len() > 0 { %]
-        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(Seat::East, pc.cards()) %]</span>[%
+        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(right, pc.cards()) %]</span>[%
      } %]
 </div></div></td>
 </tr>
 </table>
-<div class="hand[% if Some(South) == self.game.dummy() { %] dummy[% } %][% if Some(South) == self.game.hand_playing() { %] turn[% } %]" id="south">
-    [% self.tile(South) %]
-    [% if self.game.count_for_me[South] { %]<span class="alert">Counting</span>[% } %]
-    [% let pc = self.game.playable_cards(Seat::South, self.seat); pc %]
+<div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %][% if Some(me) == self.game.hand_playing() { %] turn[% } %]" id="bottom">
+    [% self.tile(me) %]
+    [% if self.game.count_for_me[me] { %]<span class="alert">Counting</span>[% } %]
+    [% let pc = self.game.playable_cards(me, self.seat); pc %]
     [% if self.game.count_for_me[self.seat] && pc.hand.len() > 0 { %]
-        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(Seat::South, pc.cards()) %]</span>[%
+        <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(me, pc.cards()) %]</span>[%
      } %]
 </div></div>
 [% } %]

@@ -1230,3 +1230,20 @@ async fn a_photo_is_passed_on_and_not_kept() {
         photo_message(&mut east).await["photo"]
     );
 }
+
+/// Each player sees their own hand at the bottom, partner at the top, and
+/// the opponents at the sides, the next to call on the left.
+#[tokio::test]
+async fn each_player_sits_at_the_bottom_of_their_own_page() {
+    let (addr, _app) = serve().await;
+    let (_, body) = get(addr, "/t/north").await;
+    let place = |id: &str| -> String {
+        let start = body.find(&format!("id=\"{id}\"")).unwrap_or_else(|| panic!("no {id} in {body}"));
+        let seat = body[start..].find("data-seat=\"").expect("a tile in each hand") + start + "data-seat=\"".len();
+        body[seat..seat + body[seat..].find('"').unwrap()].to_string()
+    };
+    assert_eq!("north", place("bottom"));
+    assert_eq!("south", place("top"));
+    assert_eq!("east", place("left"));
+    assert_eq!("west", place("right"));
+}

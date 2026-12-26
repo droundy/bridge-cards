@@ -44,7 +44,7 @@
     [% hand(Seat::North) %]
     <table><tr>
         <td>[% hand(Seat::West) %]</td>
-        <td><div class="table">[% TrickCards(&position) %]</div></td>
+        <td><div class="table">[% TrickCards(&position, Seat::South) %]</div></td>
         <td>[% hand(Seat::East) %]</td>
     </tr></table>
     [% hand(Seat::South) %]

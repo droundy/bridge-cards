@@ -942,8 +942,9 @@ pub struct AuctionTable<'a, C>(pub &'a GameState<C>);
 impl<'a, C> DisplayAs<HTML> for AuctionTable<'a, C> {}
 
 /// The cards of a game's current trick, each in front of its player, to go
-/// in an element of class `table`.
-pub struct TrickCards<'a, C>(pub &'a GameState<C>);
+/// in an element of class `table`, as seen by the seat that is drawn at the
+/// bottom, the second field.
+pub struct TrickCards<'a, C>(pub &'a GameState<C>, pub Seat);
 
 #[with_template("[%" "%]" "trick-cards.html")]
 impl<'a, C> DisplayAs<HTML> for TrickCards<'a, C> {}

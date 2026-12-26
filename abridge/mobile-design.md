@@ -160,3 +160,32 @@ each suit, the trick as text on the green table, no pictures of cards).
   as the video signals are.
 - **Card themes**: today's text cards stay the default.  A theme of
   rectangular cards can come later, as a preference.
+
+## Building it
+
+Phone mode is built as the only mode for now; switching (a preference or
+responsive CSS) comes later.  Steps, each its own commit on `mobile-design`:
+
+1. **Done:** each player sees their own seat at the bottom (`player.html`
+   names the hands `top`, `left`, `right` and `bottom` from `self.seat`, and
+   `TrickCards` takes the seat at the bottom).
+2. A grid for the page (`style.css`): bar 44 px, partner's row, the middle
+   row (left tile, the table as a square, right tile), my row of fixed
+   height; `100dvh`, no scrolling; the top buttons (⚙, Redeal, Robots) go
+   into the bar, Redeal and Robots behind ☰.
+3. The auction on the table: `AuctionTable` drawn in the middle square
+   during the auction, its columns starting from the player's left, and the
+   board's other lines (system, vulnerability) moved into the bar.
+4. My hand in four suit rows at the top of my row.  Under it, during the
+   auction, the calls as a 5-column grid from the lowest legal level, with
+   slams half height, and Pass, X, XX and Hint (the advice in a sheet).
+   Press and hold shows a call's meaning; `.tooltip` today needs hover.
+5. The dummies: partner's in four rows beside partner's tile, an opponent's
+   as a line down its column under its tile; tiles all one size.
+6. The status line in the bar: contract, declarer, tricks as us/them
+   (`ns_tricks`/`ew_tricks` by side), and the result at the end.
+7. The strip of tricks under my hand when Count for me is on (needs the
+   game's past tricks), chat when it is off (an `Action`, the last 20 kept
+   in `GameState`, limited per seat), and tapping the table for the last
+   trick.
+8. Vulnerability as red frames on the tiles; the turn as the tile's glow.

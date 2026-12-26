@@ -68,14 +68,14 @@ body {
     color: var(--text);
 }
 
-#north,
-#south,
+#top,
+#bottom,
 .replay .north,
 .replay .south {
     margin: auto;
 }
 
-#south {
+#bottom {
     clear: both;
 }
 
@@ -722,8 +722,8 @@ table {
     margin: 0;
 }
 
-#west:has(> .seattile),
-#east:has(> .seattile) {
+#left:has(> .seattile),
+#right:has(> .seattile) {
     flex-direction: column;
     align-items: center;
 }
