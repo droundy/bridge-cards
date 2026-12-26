@@ -27,7 +27,7 @@
 <div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
 <div class="vulnerability">[% self.game.vulnerability().text() %]</div>
-[% robot::AuctionTable(self.game) %]
+[% if self.game.bidder().is_none() { %]<details class="auction"><summary>Auction</summary>[% robot::AuctionFrom(self.game, self.seat) %]</details>[% } %]
 </div><div class="play">
 [% if self.game.hand_done { %]
 <template class="finished-hand" data-seat="[% serde_json::to_string(&self.seat).unwrap() %]" data-game="[% serde_json::to_string(&self.game.without_connections()).unwrap() %]"></template>
@@ -36,19 +36,19 @@
     [% let h = self.game.original_hands[top]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(top, h) %]</span>
 </div></div>
-<table><tr>
-<td><div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %]" id="left">
+<div class="middle">
+<div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %]" id="left">
     [% self.tile(left) %]
     [% let h = self.game.original_hands[left]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(left, h) %]</span>
-</div></div></td>
-    <td><div class="table"></div></td>
-    <td><div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %]" id="right">
+</div></div>
+    <div class="table"></div>
+    <div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %]" id="right">
     [% self.tile(right) %]
     [% let h = self.game.original_hands[right]; h %]
     <span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% self.game.shcp_text(right, h) %]</span>
-</div></div></td>
-</tr></table>
+</div></div>
+</div>
 <div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %]" id="bottom">
     [% self.tile(me) %]
     [% let h = self.game.original_hands[me]; h %]
@@ -63,8 +63,7 @@
         <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(top, pc.cards()) %]</span>[%
      } %]
 </div></div>
-<table>
-    <tr><td>
+<div class="middle">
 <div class="hand[% if Some(left) == self.game.dummy() { %] dummy[% } %][% if Some(left) == self.game.hand_playing() { %] turn[% } %]" id="left">
     [% self.tile(left) %]
     [% if self.game.count_for_me[left] { %]<span class="alert">Counting</span>[% } %]
@@ -72,22 +71,16 @@
     [% if self.game.count_for_me[self.seat] && pc.hand.len() > 0 { %]
         <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(left, pc.cards()) %]</span>[%
      } %]
-</div></div></td>
-<td>
+</div></div>
+
 <div class="table">
     [% if self.game.lead.is_some() {
         robot::TrickCards(self.game, self.seat)
      } else {
-        for seat in [top, left, right, me] {
-            if let Some(bid) = self.game.most_recent_bid(seat) {
-                %] <span>[% bid %]</span> [%
-            } else {
-                %] <span></span> [%
-            }
-        }
+        robot::AuctionFrom(self.game, self.seat)
      } %]
-</div></td>
-<td>
+</div>
+
 <div class="hand[% if Some(right) == self.game.dummy() { %] dummy[% } %][% if Some(right) == self.game.hand_playing() { %] turn[% } %]" id="right">
     [% self.tile(right) %]
     [% if self.game.count_for_me[right] { %]<span class="alert">Counting</span>[% } %]
@@ -95,9 +88,8 @@
     [% if self.game.count_for_me[self.seat] && pc.hand.len() > 0 { %]
         <span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% self.game.shcp_text(right, pc.cards()) %]</span>[%
      } %]
-</div></div></td>
-</tr>
-</table>
+</div></div>
+</div>
 <div class="hand[% if Some(me) == self.game.dummy() { %] dummy[% } %][% if Some(me) == self.game.hand_playing() { %] turn[% } %]" id="bottom">
     [% self.tile(me) %]
     [% if self.game.count_for_me[me] { %]<span class="alert">Counting</span>[% } %]
@@ -143,7 +135,7 @@
 </div>[%
 if self.game.bidder() == Some(self.seat) {
     if let Some(advice) = self.game.bidding_advice(self.seat) {
-        advice
+        %]<details id="hint" class="hint"><summary>💡 Hint</summary>[% advice %]</details>[%
     }
 } %]
 </div>

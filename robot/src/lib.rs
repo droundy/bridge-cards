@@ -941,6 +941,14 @@ pub struct AuctionTable<'a, C>(pub &'a GameState<C>);
 #[with_template("[%" "%]" "auction.html")]
 impl<'a, C> DisplayAs<HTML> for AuctionTable<'a, C> {}
 
+/// A game's auction as seen from a seat: a column for each seat, starting
+/// from the seat's left and ending with the seat itself, so that each
+/// player's calls stay in the same column whoever deals.
+pub struct AuctionFrom<'a, C>(pub &'a GameState<C>, pub Seat);
+
+#[with_template("[%" "%]" "auction-from.html")]
+impl<'a, C> DisplayAs<HTML> for AuctionFrom<'a, C> {}
+
 /// The cards of a game's current trick, each in front of its player, to go
 /// in an element of class `table`, as seen by the seat that is drawn at the
 /// bottom, the second field.
