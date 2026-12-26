@@ -4,7 +4,14 @@
    let skip = order.iter().position(|&s| s == self.0.dealer).unwrap_or(0);
    let cells: Vec<Option<usize>> = std::iter::repeat_n(None, skip).chain((0..self.0.bids.len()).map(Some)).collect(); %]
 <table class="bidhistory">
-    <tr>[% for seat in order { %]<th>[% seat.name() %]</th>[% } %]</tr>
+    <tr>[% for seat in order {
+        // The first word of the player's name, or the seat's letter.
+        let name = match &self.0.names[seat] {
+            PlayerName::Human(name) | PlayerName::Robot(name) => name.split_whitespace().next().unwrap_or(seat.name()),
+            PlayerName::None => seat.name(),
+        };
+        %]<th>[% name %]</th>[%
+    } %]</tr>
     [% for row in cells.chunks(4) {
         %]<tr>[% for &cell in row {
             if let Some(i) = cell {

@@ -1645,3 +1645,21 @@ body {
 #bottom > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand {
     font-size: min(24px, 100cqi / 15.6);
 }
+
+/* The auction's columns share the table equally, each headed by the first
+   word of a name, cut short where it is too long. */
+.middle > .table > .bidhistory {
+    table-layout: fixed;
+}
+
+.middle > .table > .bidhistory th {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+}
+
+.side .robots-now {
+    font-size: 13px;
+    padding: 0.1em 0.6em;
+}

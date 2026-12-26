@@ -35,7 +35,17 @@
     } else {
         (self.game.ew_tricks, self.game.ns_tricks)
     };
-    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% contract.declarer.name() %]</div><div class="tricks">Us [% us %] · Them [% them %]</div>[%
+    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% contract.declarer.name() %]</div>[% if self.game.hand_done {
+        // The result, and the score for the player's side.
+        let needed = contract.bid.level().unwrap_or(0) + 6;
+        %]<div class="result">[% if contract.tricks >= needed { %]Made [% contract.tricks %][% } else { %]Down [% needed - contract.tricks %][% } %] · <b>[% format!("{:+}", contract.score_for(self.seat)) %]</b></div>[%
+    } else {
+        %]<div class="tricks">Us [% us %] · Them [% them %]</div>[%
+    }
+} %]
+[% if self.game.names.iter().any(|name| *name == robot::PlayerName::None) {
+    // The robots, in plain sight while there is an empty seat.
+    %]<button class="robots-now" onclick="toggle_robots()">Robots</button>[%
 } %]
 [% if self.game.bidder().is_none() { %]<details class="auction"><summary>Auction</summary>[% robot::AuctionFrom(self.game, self.seat) %]</details>[% } %]
 </div><div class="play">
