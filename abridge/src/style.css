@@ -2124,3 +2124,20 @@ body:has(#video-bar button) #compare:not(.sheet) {
 .play > .bidboard > .hint:not([open]) > .hint-panel {
     display: none;
 }
+
+/* Each row of the strip of tricks is labelled with its player. */
+.trickstrip th {
+    width: 3.4em;
+    text-align: left;
+    font-weight: normal;
+    font-size: 11px;
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The dummy's row of the strip has the dummy's background. */
+.trickstrip tr.dummy {
+    background-color: var(--dummy-background);
+}

@@ -176,8 +176,14 @@
     // player's left round to the player: the leader's card marked, the
     // winner's highlighted.
     %]<table class="trickstrip">[%
-    for seat in [left, top, right, me] {
-        %]<tr>[% for (card, led, won) in self.game.past_plays(seat) {
+    for (seat, place) in [(left, "Left"), (top, "Partner"), (right, "Right"), (me, "You")] {
+        // Each row starts with the first word of its player's name.
+        let name = match &self.game.names[seat] {
+            _ if seat == me => "You",
+            robot::PlayerName::Human(name) | robot::PlayerName::Robot(name) => name.split_whitespace().next().unwrap_or(place),
+            robot::PlayerName::None => place,
+        };
+        %]<tr[% if Some(seat) == self.game.dummy() { %] class="dummy"[% } %]><th>[% name %]</th>[% for (card, led, won) in self.game.past_plays(seat) {
             %]<td class="[% if led { %]led [% } %][% if won { %]won[% } %]">[% card %]</td>[%
         } %]</tr>[%
     } %]</table>[%
