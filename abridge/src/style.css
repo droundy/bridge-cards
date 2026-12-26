@@ -1895,3 +1895,53 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 .middle > .hand > .cards > span > .cardinhand:only-child {
     position: static;
 }
+
+/* The hint opens over partner and the table, ending above my hand, so that
+   the hand and the calls stay in sight; ✕ or the Hint button closes it. */
+.board > .hint[open] > .advice,
+.board > .hint[open] > :not(summary) {
+    display: none;
+}
+
+.board > .hint[open] > .hint-panel {
+    display: block;
+    position: fixed;
+    top: 48px;
+    bottom: 430px;
+    left: 0.3rem;
+    right: 0.3rem;
+    min-height: 8em;
+    max-height: none;
+    overflow: auto;
+    margin: 0;
+    padding: 0.5em 2.2em 0.5em 0.6em;
+    background: var(--background);
+    border-radius: 0.6em;
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+    z-index: 12;
+}
+
+.hint-panel > .advice {
+    margin: 0;
+    max-width: none;
+}
+
+.hint-panel > .close {
+    position: sticky;
+    float: right;
+    top: 0;
+    margin-right: -1.8em;
+    padding: 0.1em 0.5em;
+    font-size: 16px;
+}
+
+/* Inside the hint the advice is always open, its title a plain heading. */
+.hint-panel details > summary {
+    list-style: none;
+    pointer-events: none;
+    font-weight: bold;
+}
+
+.hint-panel details > summary::-webkit-details-marker {
+    display: none;
+}

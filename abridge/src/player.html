@@ -180,7 +180,7 @@
 </div>[%
 if self.game.bidder() == Some(self.seat) {
     if let Some(advice) = self.game.bidding_advice(self.seat) {
-        %]<details id="hint" class="hint"><summary>💡 Hint</summary>[% advice %]</details>[%
+        %]<details id="hint" class="hint" ontoggle="if (this.open) { this.querySelectorAll('details').forEach((d) => { d.open = true; }); }"><summary>💡 Hint</summary><div class="hint-panel"><button class="close" onclick="this.closest('details').open = false" aria-label="Hide the hint">✕</button>[% advice %]</div></details>[%
     }
 } %]
 </div>
