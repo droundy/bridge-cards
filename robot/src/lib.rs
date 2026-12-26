@@ -991,6 +991,12 @@ pub struct PlayableHand {
 impl DisplayAs<HTML> for PlayableHand {}
 
 impl PlayableHand {
+    /// The hand without the cards already played, for a page that shows
+    /// those elsewhere; its counts are still of the cards it was dealt.
+    pub fn without_played(self) -> PlayableHand {
+        PlayableHand { played_already: Cards::EMPTY, ..self }
+    }
+
     /// The cards the hand was dealt, as far as the viewer counts them.
     pub fn cards(&self) -> Cards {
         self.hand + self.played_already

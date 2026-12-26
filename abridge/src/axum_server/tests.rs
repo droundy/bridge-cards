@@ -1255,3 +1255,27 @@ async fn each_player_sits_at_the_bottom_of_their_own_page() {
     assert_eq!("east", place("left"));
     assert_eq!("west", place("right"));
 }
+
+/// Count for me counts the cards each hand was dealt, but the table shows
+/// only the cards a hand still holds: the strip of tricks shows the rest.
+#[tokio::test]
+async fn played_cards_are_left_to_the_strip_of_tricks() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let dealt = {
+        let mut g = game.write().await;
+        g.count_for_me[Seat::South] = true;
+        g.bids = vec![Bid::Suit(1, Suit::Clubs), Bid::Pass, Bid::Pass, Bid::Pass];
+        g.start_play();
+        for _ in 0..4 {
+            let (turn, playing) = (g.turn().unwrap(), g.hand_playing().unwrap());
+            let card = g.playable_cards(playing, turn).playable.into_iter().next().unwrap();
+            g.play(card);
+        }
+        g.original_hands[Seat::South].high_card_points()
+    };
+    let (_, body) = get(addr, "/t/south").await;
+    assert!(!body.contains("playedalready"), "{body}");
+    assert_eq!(4, body.matches("<td class=\"").count(), "{body}");
+    assert!(body.contains(&format!("{dealt} HCP")), "{body}");
+}
