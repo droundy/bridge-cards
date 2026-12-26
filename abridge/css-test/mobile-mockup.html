@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup: the table on a phone</title>
+<style>
+:root {
+    --page: #e9e6df; --text: #222; --muted: #6b6b6b;
+    --felt: #2f6b4f; --felt-line: #3d7d5f;
+    --spades: #111; --hearts: #d21f1f; --diamonds: #dd8800; --clubs: #1d8a3a;
+    --turn: #ffd23f; --vul: #d93025; --chosen: #3a6b3a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: #cfcac0; font: 15px system-ui, sans-serif; color: var(--text); }
+h1 { font-size: 20px; margin: 0 0 4px; }
+.intro { margin: 0 0 20px; max-width: 60em; }
+.phones { display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-start; }
+figure { margin: 0; }
+figcaption { max-width: 375px; margin-top: 12px; font-size: 14px; line-height: 1.4; }
+figcaption li { margin-bottom: 4px; }
+
+/* A phone of 375 × 740 CSS pixels, a common small size; nothing scrolls. */
+.phone {
+    width: 395px; height: 760px; overflow: hidden; position: relative;
+    border-radius: 36px; border: 10px solid #111; background: var(--page);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    /* My own row has the same height in the auction and the play, so that
+       nothing above it moves. */
+    grid-template-rows: 44px 112px 1fr 290px;
+}
+
+/* The bar along the top: settings, the status, the menu. */
+.bar { display: flex; align-items: center; gap: 8px; padding: 0 10px; background: #fff; border-bottom: 1px solid #ddd; }
+.bar .icon { width: 32px; height: 32px; border-radius: 50%; border: none; background: #eee; font-size: 17px; }
+.bar .status { flex: 1; text-align: center; font-size: 14px; line-height: 1.15; }
+.bar .status b { font-size: 16px; }
+.bar .status small { color: var(--muted); }
+
+/* A seat: a square picture (video or persona) with the name under it. */
+.seat { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 76px; }
+.tile {
+    width: 68px; height: 68px; border-radius: 12px; overflow: hidden; position: relative;
+    background: #888 center / cover; box-shadow: 0 1px 3px #0005;
+    border: 3px solid transparent;
+}
+.tile.vul { border-color: var(--vul); }
+.turn .tile { box-shadow: 0 0 0 3px var(--turn), 0 0 14px 4px var(--turn); }
+.tile .live { position: absolute; left: 4px; bottom: 4px; width: 9px; height: 9px; border-radius: 50%; background: #3c3; box-shadow: 0 0 0 2px #fff; }
+.tile .mic { position: absolute; right: 3px; bottom: 3px; font-size: 11px; background: #000a; color: #fff; border-radius: 6px; padding: 0 3px; }
+.video { background: linear-gradient(160deg, #6a7f99, #39465a); }
+.video::after { content: ""; position: absolute; left: 50%; top: 58%; width: 34px; height: 34px; transform: translate(-50%, -50%);
+    border-radius: 50%; background: #c9a68a; box-shadow: 0 30px 0 8px #2e3a4e; }
+.name { font-size: 12px; max-width: 76px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.name .count { font-size: 10px; color: var(--muted); }
+
+/* The partner's row along the top. */
+.north { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 8px 0; }
+
+/* The middle: the opponents at the sides of a felt square of fixed size. */
+.middle { display: grid; grid-template-columns: 76px 1fr 76px; align-items: center; gap: 4px; padding: 0 4px; min-height: 0; }
+.felt {
+    aspect-ratio: 1; width: 100%; max-height: 100%; justify-self: center; align-self: center;
+    background: var(--felt); border-radius: 16px; position: relative; color: #fff;
+    box-shadow: inset 0 0 0 2px var(--felt-line);
+}
+
+/* The auction in the middle, as a grid in the order of the seats. */
+.auction { position: absolute; inset: 10px; display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: 26px; gap: 3px; align-content: start; font-size: 15px; }
+.auction .hd { font-size: 11px; color: #cfe6d9; text-align: center; align-self: end; }
+.auction .call { background: #fffffff0; color: var(--text); border-radius: 6px; text-align: center; line-height: 26px; font-weight: 600; }
+.auction .call.pass { background: #ffffff55; color: #fff; font-weight: 400; }
+.auction .call.next { background: none; border: 2px dashed var(--turn); color: var(--turn); line-height: 22px; }
+.auction .meaning { grid-column: 1 / -1; margin-top: 6px; font-size: 12px; line-height: 1.3; background: #0004; border-radius: 8px; padding: 6px 8px; height: auto; }
+
+/* Cards: a white face with the rank over the suit. */
+.card {
+    width: 38px; height: 54px; border-radius: 6px; background: #fff; box-shadow: 0 1px 3px #0006;
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 17px; line-height: 1;
+}
+.card i { font-style: normal; font-size: 18px; }
+.s { color: var(--spades); } .h { color: var(--hearts); } .d { color: var(--diamonds); } .c { color: var(--clubs); }
+
+/* The trick, each card in front of its player. */
+.trick .card { position: absolute; transform: translate(-50%, -50%); }
+.trick .at-n { left: 50%; top: 24%; } .trick .at-s { left: 50%; top: 76%; }
+.trick .at-w { left: 24%; top: 50%; } .trick .at-e { left: 76%; top: 50%; }
+.felt .hint { position: absolute; left: 0; right: 0; bottom: 6px; text-align: center; font-size: 11px; color: #cfe6d9; }
+
+/* The dummy, by suit, next to its player's tile. */
+.dummy { display: grid; grid-template-columns: repeat(4, auto); gap: 2px 10px; background: #fff; border-radius: 10px; padding: 5px 8px; box-shadow: 0 1px 3px #0003; font-size: 16px; font-weight: 600; }
+.dummy span { white-space: nowrap; }
+.dummy .play { background: #fff3c4; border-radius: 4px; padding: 0 2px; box-shadow: 0 0 0 1px var(--turn); }
+
+/* My own row: my picture beside my hand. */
+.me { padding: 6px 6px 10px; background: #fff; border-top: 1px solid #ddd; display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 6px; align-content: start; align-items: end; }
+.me .tile { width: 54px; height: 54px; border-radius: 10px; }
+.me .seat { width: 58px; }
+.hand { display: flex; justify-content: center; padding-top: 10px; }
+.hand .card { margin-left: -15px; }
+.hand .card:first-child { margin-left: 0; }
+.hand .card.gap { margin-left: -9px; }
+/* In the play the hand has the room that the calls had: bigger cards, at
+   the bottom of the same row, and my picture bigger too. */
+.me.playing { align-content: end; }
+.me.playing .tile { width: 64px; height: 64px; }
+.me.playing { grid-template-columns: 68px minmax(0, 1fr); }
+.me.playing .seat { width: 68px; }
+.hand.playing .card { width: 50px; height: 72px; font-size: 22px; margin-left: -22px; }
+.hand.playing .card i { font-size: 24px; }
+.hand.playing .card:first-child { margin-left: 0; }
+.hand.playing .card.gap { margin-left: -12px; }
+.hand.playing .card { opacity: 0.45; }
+.hand.playing .card.ok { opacity: 1; transform: translateY(-8px); box-shadow: 0 0 0 2px var(--turn), 0 2px 5px #0006; }
+
+/* The calls: a row of levels, a row of strains and the other calls. */
+.calls { grid-column: 1 / -1; min-width: 0; display: grid; gap: 6px; padding: 4px 2px 0; }
+.calls .row { display: grid; gap: 5px; }
+.levels { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.strains { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.others { grid-template-columns: 1.4fr 1fr 1fr 1.1fr; }
+.calls .row:last-child { grid-template-columns: minmax(0, 1fr); }
+.calls button { height: 40px; border-radius: 10px; border: 1px solid #ccc; background: #f6f6f6; font-size: 18px; font-weight: 600; color: var(--text); }
+.calls button:disabled { opacity: 0.3; }
+.calls button.on { background: var(--chosen); color: #fff; border-color: var(--chosen); }
+.calls button.on .s, .calls button.on .h, .calls button.on .d, .calls button.on .c { color: #fff; }
+.calls button.pass { background: #e8f0e8; }
+.calls button.hint { font-size: 15px; background: #fff7d6; }
+.calls .bid { background: var(--chosen); color: #fff; border: none; grid-column: 1 / -1; height: 44px; font-size: 17px; }
+
+/* The buttons that open the call controls when in a video call. */
+.callfab { position: absolute; right: 12px; top: 54px; border-radius: 18px; background: #000c; color: #fff; font-size: 12px; padding: 5px 10px; }
+</style>
+</head>
+<body>
+<h1>Mockup: the table on a phone</h1>
+<p class="intro">These are two phone screens of 375 × 740 pixels, a common small size, drawn to scale. Neither one scrolls. The pictures of the robots are the elves; Bea, sitting North, is in a video call with you. The tiles and the green square in the middle never change size or place. Only the dummy, once it is down, fills the space beside its player's tile, which is empty during the auction.</p>
+<div class="phones">
+
+<figure>
+<div class="phone">
+    <div class="bar">
+        <button class="icon" title="Settings">⚙</button>
+        <div class="status"><b>Board 7</b><br><small>Both vulnerable · SAYC</small></div>
+        <button class="icon" title="Menu">☰</button>
+    </div>
+    <div class="north">
+        <div class="seat"><div class="tile video vul"><span class="live"></span><span class="mic">🎙</span></div><div class="name">Bea</div></div>
+    </div>
+    <div class="middle">
+        <div class="seat"><div class="tile vul" style="background-image:url(../src/avatars/elves/daring_dana.webp)"></div><div class="name">Daring Dana</div></div>
+        <div class="felt">
+            <div class="auction">
+                <div class="hd">Dana</div><div class="hd">Bea</div><div class="hd">Tim</div><div class="hd">You</div>
+                <div></div><div class="call">1<span class="d">♦</span></div><div class="call pass">Pass</div><div class="call">1<span class="h">♥</span></div>
+                <div class="call pass">Pass</div><div class="call">2<span class="h">♥</span></div><div class="call pass">Pass</div><div class="call next">?</div>
+                <div class="meaning"><b>2<span style="color:#ffb3b3">♥</span></b> by Bea: 12–15 points, 4 hearts. Press and hold any call to see what it means.</div>
+            </div>
+        </div>
+        <div class="seat"><div class="tile vul" style="background-image:url(../src/avatars/elves/timid_tim.webp)"></div><div class="name">Timid Tim</div></div>
+    </div>
+    <div class="me">
+        <div class="seat turn"><div class="tile video vul"><span class="live"></span></div><div class="name">You <span class="count">13</span></div></div>
+        <div class="hand">
+            <div class="card s">A<i>♠</i></div><div class="card s">9<i>♠</i></div><div class="card s">4<i>♠</i></div>
+            <div class="card h gap">K<i>♥</i></div><div class="card h">Q<i>♥</i></div><div class="card h">8<i>♥</i></div><div class="card h">6<i>♥</i></div><div class="card h">3<i>♥</i></div>
+            <div class="card c gap">K<i>♣</i></div><div class="card c">J<i>♣</i></div><div class="card c">7<i>♣</i></div>
+            <div class="card d gap">7<i>♦</i></div><div class="card d">2<i>♦</i></div>
+        </div>
+        <div class="calls">
+            <div class="row levels"><button disabled>1</button><button disabled>2</button><button>3</button><button class="on">4</button><button>5</button><button>6</button><button>7</button></div>
+            <div class="row strains"><button><span class="c">♣</span></button><button><span class="d">♦</span></button><button class="on"><span class="h">♥</span></button><button><span class="s">♠</span></button><button>NT</button></div>
+            <div class="row others"><button class="pass">Pass</button><button>X</button><button disabled>XX</button><button class="hint">💡 Hint</button></div>
+            <div class="row"><button class="bid">Bid 4<span>♥</span> — game, 13+ points with 4 hearts</button></div>
+        </div>
+    </div>
+</div>
+<figcaption><b>The auction, at your turn.</b>
+<ul>
+<li>The auction fills the green square, in columns in the order of the seats, partner second. The dashed box is the call to come.</li>
+<li>A call is made in two taps, a level and then a strain, and then confirmed with a button that says what it means. The calls that aren't legal are greyed out. That takes 4 rows rather than the 8 of today's 38 buttons.</li>
+<li>Hint opens the bidding advice in a sheet over the green square, so nothing else moves.</li>
+<li>A red frame on a tile means that side is vulnerable, as on a real board.</li>
+<li>Your camera is the small tile by your hand, and the yellow ring shows whose turn it is. Bea's tile is her live video.</li>
+</ul></figcaption>
+</figure>
+
+<figure>
+<div class="phone">
+    <div class="bar">
+        <button class="icon" title="Settings">⚙</button>
+        <div class="status"><b>4<span class="h">♥</span> by you</b><br><small>Us 3 · Them 1 · need 10</small></div>
+        <button class="icon" title="Menu">☰</button>
+    </div>
+    <div class="north">
+        <div class="seat"><div class="tile video vul"><span class="live"></span><span class="mic">🎙</span></div><div class="name">Bea · dummy</div></div>
+        <div class="dummy">
+            <span class="s">♠</span><span class="h">♥</span><span class="d">♦</span><span class="c">♣</span>
+            <span>K 7 2</span><span>A J 9 5</span><span>A K 10 6</span><span>Q 4</span>
+        </div>
+    </div>
+    <div class="middle">
+        <div class="seat"><div class="tile vul" style="background-image:url(../src/avatars/elves/daring_dana.webp)"></div><div class="name">Daring Dana</div></div>
+        <div class="felt trick">
+            <div class="card at-w s">Q<i>♠</i></div>
+            <div class="card at-n s">K<i>♠</i></div>
+            <div class="card at-e s">5<i>♠</i></div>
+            <div class="hint">Tap for the last trick</div>
+        </div>
+        <div class="seat"><div class="tile vul" style="background-image:url(../src/avatars/elves/timid_tim.webp)"></div><div class="name">Timid Tim</div></div>
+    </div>
+    <div class="me playing">
+        <div class="seat turn"><div class="tile video vul"><span class="live"></span></div><div class="name">You</div></div>
+        <div class="hand playing">
+            <div class="card s ok">A<i>♠</i></div><div class="card s ok">9<i>♠</i></div><div class="card s ok">4<i>♠</i></div>
+            <div class="card h gap">K<i>♥</i></div><div class="card h">Q<i>♥</i></div><div class="card h">8<i>♥</i></div><div class="card h">6<i>♥</i></div>
+            <div class="card c gap">K<i>♣</i></div><div class="card c">J<i>♣</i></div>
+            <div class="card d gap">7<i>♦</i></div>
+        </div>
+    </div>
+</div>
+<figcaption><b>The play, with you as declarer.</b>
+<ul>
+<li>The bar says the contract, who is declaring, and the tricks for each side, which today's page never shows. Tap it to see the auction again.</li>
+<li>The dummy is set out by suit beside Bea's tile, where the space was empty during the auction. When an opponent is the dummy, it goes in the same place, across the top, beside their own tile.</li>
+<li>Each card of the trick is in front of its player. Tap the square to see the last trick.</li>
+<li>The cards you may play stand up; the others are faded. When it is the dummy's turn, its cards are marked instead.</li>
+<li>Your row keeps the height it had during the auction, so nothing above it moves. Without the calls, your cards use that room and are bigger.</li>
+<li>Video stays in the same tiles throughout. A call's controls (mute, camera, leave) would be one small button on your own tile, opening a strip.</li>
+</ul></figcaption>
+</figure>
+
+</div>
+</body>
+</html>
