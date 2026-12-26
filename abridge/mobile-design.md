@@ -231,3 +231,10 @@ turn as a glow on the tile.  The chat box now sits above the call's bar
 during a video call (812e7a7, checked with a stand-in button, not a real
 call).  Left: the last trick on a tap, the chat while choosing a call, the
 strip's place in its space, a side dummy on a short phone.
+
+Gaps closed (Dec 26): a tap on the table shows the last trick; a message
+that arrives while the player is choosing a call shows for 6 s over the
+top; the strip starts at the top of its space (tables are centred by
+default); a side hand's suits wrap into a second column on a short phone,
+and a void suit's sign has its own line.  Left: switching between this
+layout and the desktop one.

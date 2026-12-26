@@ -1810,3 +1810,93 @@ body:has(#main .chat) #chat-form {
 body:has(#main .chat):has(#video-bar button) #chat-form {
     bottom: 4.5rem;
 }
+
+/* The last trick, over the table while it has been tapped. */
+.middle > .table {
+    position: relative;
+}
+
+.table > .last-trick {
+    display: none;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-color: var(--table);
+}
+
+.table.show-last > .last-trick {
+    display: block;
+}
+
+.last-trick > small {
+    position: absolute;
+    top: 0.3em;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.last-trick > span {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0 0.15em;
+}
+
+.last-trick > span.won {
+    box-shadow: inset 0 0 0 1.5px #e0c040;
+    border-radius: 3px;
+}
+
+.last-trick > span:nth-of-type(1) { top: 20%; left: 50%; }
+.last-trick > span:nth-of-type(2) { top: 50%; left: 20%; }
+.last-trick > span:nth-of-type(3) { top: 50%; left: 80%; }
+.last-trick > span:nth-of-type(4) { top: 80%; left: 50%; }
+
+/* A message that arrives while the chat's space holds the calls. */
+#chat-toast {
+    position: fixed;
+    top: 50px;
+    left: 0.5rem;
+    right: 0.5rem;
+    z-index: 25;
+    padding: 0.5em 0.8em;
+    font-size: 15px;
+    border-radius: 0.6em;
+    background: var(--background);
+    border: 1px solid var(--dummy-background);
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+    overflow-wrap: anywhere;
+}
+
+#chat-toast[hidden] {
+    display: none;
+}
+
+/* Each part of the play has its own row of the grid, and the strip of
+   tricks starts at the top of its space (tables are centred by default). */
+.play > #top { grid-row: 1; }
+.play > .middle { grid-row: 2; }
+.play > #bottom { grid-row: 3; }
+.play > .bidboard,
+.play > .chat,
+.play > .trickstrip { grid-row: 4; }
+
+.play > .trickstrip {
+    margin: 0;
+}
+
+/* On a short phone a side hand's suits wrap into a second column rather
+   than run past the bottom of the middle row. */
+.middle > .hand > .cards {
+    flex-wrap: wrap;
+    max-height: calc(100cqh - 80px);
+    align-content: center;
+    column-gap: 1.5em;
+}
+
+/* A void suit in a side hand shows its sign on a line of its own. */
+.middle > .hand > .cards > span > .cardinhand:only-child {
+    position: static;
+}

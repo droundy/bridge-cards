@@ -101,6 +101,17 @@
         kept.push(message);
         sessionStorage.setItem(chat_key, JSON.stringify(kept.slice(-50)));
         show_chat();
+        // While the chat's space holds the calls, say the message for a few
+        // seconds over the top of the page.
+        if (!document.querySelector('#main .chat')) {
+            const toast = document.getElementById('chat-toast');
+            const name = document.createElement('b');
+            name.textContent = message.name;
+            toast.replaceChildren(name, ' ' + message.text);
+            toast.hidden = false;
+            clearTimeout(toast.timer);
+            toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
+        }
     }
     function lost_connection(event) {
         console.log('disconnected');
@@ -474,6 +485,7 @@
     <!-- The box for saying something at the table, outside #main so that
          a redraw does not lose what is being typed; shown while the page
          has the chat. -->
+    <div id="chat-toast" hidden onclick="this.hidden = true"></div>
     <form id="chat-form" autocomplete="off" onsubmit="event.preventDefault(); const text = this.elements.text; if (text.value.trim()) { send_message(JSON.stringify({Chat: text.value})); text.value = ''; }">
     <input name="text" maxlength="200" placeholder="Say something" enterkeyhint="send" aria-label="Say something">
     <button>Send</button>

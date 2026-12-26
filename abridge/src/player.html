@@ -93,9 +93,19 @@
      } %]
 </div></div>
 
-<div class="table">
+<div class="table"[% if !self.game.tricks.is_empty() { %] onclick="this.classList.toggle('show-last')" title="Tap for the last trick"[% } %]>
     [% if self.game.lead.is_some() {
-        robot::TrickCards(self.game, self.seat)
+        robot::TrickCards(self.game, self.seat);
+        if !self.game.tricks.is_empty() {
+            // The last finished trick, laid over the table on a tap, with
+            // the winner's card framed.
+            %]<div class="last-trick"><small>Last trick</small>[%
+            for seat in [top, left, right, me] {
+                if let Some((card, _, won)) = self.game.past_plays(seat).last() {
+                    %]<span[% if won { %] class="won"[% } %]>[% card %]</span>[%
+                }
+            } %]</div>[%
+        }
      } else {
         robot::AuctionFrom(self.game, self.seat)
      } %]
