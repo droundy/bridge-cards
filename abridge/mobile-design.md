@@ -215,3 +215,7 @@ on a 375 px phone).  Left: step 7 (the strip of tricks, chat, the last
 trick on a tap), step 8 (vulnerability frames, the turn's glow), Robots
 in plain sight while seats are empty, names over the auction's columns, and
 a side dummy on a short phone.
+
+Then (9efbc80): names over the auction's columns, the result and score in
+the bar at the end (not yet seen in a browser), and Robots in the bar while
+a seat is empty.  Next: step 7.
