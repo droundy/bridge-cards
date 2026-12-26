@@ -27,6 +27,16 @@
 <div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
 <div class="vulnerability">[% self.game.vulnerability().text() %]</div>
+[% if let Some(contract) = self.game.contract() {
+    // The contract, and the tricks taken by the player's side and the
+    // other.
+    let (us, them) = if self.seat.is_north_south() {
+        (self.game.ns_tricks, self.game.ew_tricks)
+    } else {
+        (self.game.ew_tricks, self.game.ns_tricks)
+    };
+    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% contract.declarer.name() %]</div><div class="tricks">Us [% us %] · Them [% them %]</div>[%
+} %]
 [% if self.game.bidder().is_none() { %]<details class="auction"><summary>Auction</summary>[% robot::AuctionFrom(self.game, self.seat) %]</details>[% } %]
 </div><div class="play">
 [% if self.game.hand_done { %]
@@ -134,11 +144,6 @@
             }
         } %]
     </div>[%
-} else if self.game.bidder().is_none() {
-    %] <div class="tricks">
-        NS: [% self.game.ns_tricks %]<br/>
-        EW: [% self.game.ew_tricks %]<br/>
-    </div> [%
 }
 %]
 </div>[%
