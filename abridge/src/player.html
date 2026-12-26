@@ -10,6 +10,7 @@
 <label class="check"><input type="checkbox" [% Preference::Bell(!self.preferences.bell) %][% if self.preferences.bell { %] checked[% } %]> Ring a bell on my turn</label>
 <label class="check"><input type="checkbox" class="asks-notices" [% Preference::Notices(!self.preferences.notices) %][% if self.preferences.notices { %] checked[% } %]> Notify me on my turn when I am away <span class="notices-blocked"></span></label>
 <label class="check"><input type="checkbox" [% Preference::RedBlack(!self.preferences.red_black) %][% if self.preferences.red_black { %] checked[% } %]> Red and black suits, as on cards</label>
+<div class="setting">Colours <span class="choices">[% for (scheme, name) in crate::preferences::Scheme::CHOICES { %]<button [% Preference::Scheme(scheme) %] aria-pressed="[% if scheme == self.preferences.scheme { %]true[% } else { %]false[% } %]">[% name %]</button>[% } %]</span></div>
 <h3>This table</h3>
 <div class="systems">Bidding system:
 [% for system in robot::BiddingSystem::ALL {
@@ -24,7 +25,7 @@
 <label class="check" title="Show the points in the hands I can see. The others see that I am counting."><input type="checkbox" [% Action::ToggleCountForMe %][% if self.game.count_for_me[self.seat] { %] checked[% } %]> Count for me</label>
 <div class="done"><button onclick="toggle_settings(false)">Done</button></div>
 </div></details>
-<div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %][% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
+<div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="systems">Bidding <a class="system" href="/booklet/[% self.game.system.slug() %]" target="booklet" title="The booklet of the system">[% self.game.system.name() %]</a>[% if self.game.bids.is_empty() { %] <button class="change" onclick="open_settings()">change</button>[% } %]</div>
 [% // Who is vulnerable, and who declares, from the player's side: the
    // page is turned to each player, so the compass means nothing on it.

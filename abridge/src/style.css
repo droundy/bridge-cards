@@ -1,9 +1,14 @@
 :root {
-    --background: white;
-    --text: black;
-    --alert: darkorange;
-    --dummy-background: #d3d3d3;
-    --table: lightgreen;
+    /* Light or dark, as the device is set, unless the player chose one
+       (data-scheme on the board, from their preferences).  Each colour
+       gives its light and its dark value. */
+    color-scheme: light dark;
+
+    --background: light-dark(white, #1A120B);
+    --text: light-dark(black, #eec);
+    --alert: light-dark(darkorange, #d5cea3);
+    --dummy-background: light-dark(#d3d3d3, #3C2A21);
+    --table: light-dark(lightgreen, #3C2A21);
 
     /* The call's and the dialog's buttons: what ends or turns something off,
        and what goes ahead. */
@@ -13,47 +18,29 @@
     /* What is chosen or turned on: a setting, or the robots. */
     --chosen: #3a6b3a;
 
-    --spades: black;
-    --hearts: red;
+    --spades: light-dark(black, #eeeeee);
+    --hearts: light-dark(red, #ee3333);
     --diamonds: #dd8800;
-    --clubs: green;
+    --clubs: light-dark(green, lightgreen);
 
-    --playable1: white;
-    --playable2: gold;
-    --playable3: red;
+    --playable1: light-dark(white, #666);
+    --playable2: light-dark(gold, #aaa);
+    --playable3: light-dark(red, #ddd);
 
     --hover1: gold;
-    --hover2: orange;
-    --hover3: darkred;
+    --hover2: light-dark(orange, yellow);
+    --hover3: light-dark(darkred, white);
 
-    --turn1: lightskyblue;
-    --turn2: yellow;
+    --turn1: light-dark(lightskyblue, green);
+    --turn2: light-dark(yellow, blue);
 }
 
-@media (prefers-color-scheme: dark) {
-    :root {
-    --background: #1A120B;
-    --text: #eec;
-    --alert: #d5cea3;
-    --dummy-background: #3C2A21;
-    --table: #3C2A21;
+:root:has(.board[data-scheme="light"]) {
+    color-scheme: light;
+}
 
-    --spades: #eeeeee;
-    --hearts: #ee3333;
-    --diamonds: #dd8800;
-    --clubs: lightgreen;
-
-    --playable1: #666;
-    --playable2: #aaa;
-    --playable3: #ddd;
-
-    --hover1: gold;
-    --hover2: yellow;
-    --hover3: white;
-
-    --turn1: green;
-    --turn2: blue;
-    }
+:root:has(.board[data-scheme="dark"]) {
+    color-scheme: dark;
 }
 
 .hand.turn {
@@ -292,10 +279,8 @@ a.button {
 }
 
 /* Links that can be read on the dark background too. */
-@media (prefers-color-scheme: dark) {
-    .systems a {
-        color: #8ab4f8;
-    }
+.systems a {
+    color: light-dark(LinkText, #8ab4f8);
 }
 
 .settings .setting,
@@ -459,18 +444,23 @@ button:hover {
         color-mix(in srgb, var(--dummy-background) 60%, var(--text));
 }
 
-@media (prefers-color-scheme: dark) {
-    button {
-        border-color:
-            color-mix(in srgb, var(--dummy-background) 80%, var(--background));
-        background-color: color-mix(in srgb, var(--dummy-background) 90%, var(--text));
-        background-image: none;
-    }
-    button:hover {
-        border-color:
-            color-mix(in srgb, var(--dummy-background) 80%, var(--background));
-        background-color: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
-    }
+/* In the dark, buttons are flat, a little lighter than the dummy's
+   background, and lighter still under the pointer. */
+button {
+    --button-dark: color-mix(in srgb, var(--dummy-background) 90%, var(--text));
+    background-image: linear-gradient(light-dark(var(--background), var(--button-dark)), light-dark(var(--dummy-background), var(--button-dark)));
+    border-color:
+        light-dark(var(--dummy-background), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
+        light-dark(var(--dummy-background), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
+        light-dark(color-mix(in srgb, var(--dummy-background) 80%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)));
+}
+button:hover {
+    --button-dark: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    background-image: linear-gradient(light-dark(var(--background), var(--button-dark)), light-dark(var(--dummy-background), var(--button-dark)));
+    border-color:
+        light-dark(color-mix(in srgb, var(--dummy-background) 80%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
+        light-dark(color-mix(in srgb, var(--dummy-background) 80%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
+        light-dark(color-mix(in srgb, var(--dummy-background) 60%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)));
 }
 
 /* details {
@@ -2023,10 +2013,9 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     font-size: clamp(12px, calc(250px / var(--rows) * 0.5), 20px);
 }
 
-/* The comparison with other tables floats over the page, so that a
-   finished hand keeps the table's layout: the offer is a button near the
-   bottom, above the chat's box and the call's bar when they are there, and
-   the results a sheet under the top bar. */
+/* The comparison with other tables, which the menu offers once a hand has
+   finished, is a sheet under the top bar, so that it takes no room from
+   the table. */
 #compare {
     position: fixed;
     left: 0;
@@ -2046,12 +2035,12 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     pointer-events: auto;
 }
 
-body:has(#main .chat) #compare:not(.sheet) {
-    bottom: 52px;
+#compare:not(.sheet) {
+    display: none;
 }
 
-body:has(#video-bar button) #compare:not(.sheet) {
-    bottom: calc(4.5rem + 52px);
+.menu .panel button[hidden] {
+    display: none;
 }
 
 #compare.sheet {

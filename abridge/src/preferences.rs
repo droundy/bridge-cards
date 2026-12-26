@@ -30,6 +30,32 @@ pub(crate) struct Preferences {
     /// Whether the suits are red and black, as on cards, rather than in four
     /// colours.
     pub(crate) red_black: bool,
+    /// Light or dark colours, or whichever their device is set to.
+    pub(crate) scheme: Scheme,
+}
+
+/// Light or dark colours, or whichever the device is set to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Scheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Scheme {
+    /// Each choice, with what the settings call it.
+    pub(crate) const CHOICES: [(Scheme, &'static str); 3] =
+        [(Scheme::System, "Like my device"), (Scheme::Light, "Light"), (Scheme::Dark, "Dark")];
+
+    /// What the page's CSS calls it, in `data-scheme`.
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Scheme::System => "system",
+            Scheme::Light => "light",
+            Scheme::Dark => "dark",
+        }
+    }
 }
 
 impl Default for Preferences {
@@ -40,6 +66,7 @@ impl Default for Preferences {
             bell: true,
             notices: true,
             red_black: false,
+            scheme: Scheme::System,
         }
     }
 }
@@ -53,6 +80,7 @@ pub(crate) enum Preference {
     Bell(bool),
     Notices(bool),
     RedBlack(bool),
+    Scheme(Scheme),
 }
 
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(&Message { preference: self.clone() }).unwrap() r#"')""#)]
@@ -109,6 +137,7 @@ impl Preferences {
             Preference::Bell(bell) => self.bell = bell,
             Preference::Notices(notices) => self.notices = notices,
             Preference::RedBlack(red_black) => self.red_black = red_black,
+            Preference::Scheme(scheme) => self.scheme = scheme,
         }
     }
 
@@ -139,6 +168,7 @@ mod tests {
         preferences.change(Preference::Robots("cats".to_string()));
         preferences.change(Preference::Bell(false));
         preferences.change(Preference::RedBlack(true));
+        preferences.change(Preference::Scheme(Scheme::Dark));
         let cookie = preferences.cookie();
         assert!(!cookie.contains([' ', ';', ',', '"', '\\']), "{cookie}");
         assert_eq!(preferences, Preferences::from_cookies(&jar(&[(COOKIE, cookie)])));
