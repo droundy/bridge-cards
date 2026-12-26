@@ -82,16 +82,15 @@ figcaption li { margin-bottom: 4px; }
 
 /* An opponent's dummy as one line of cards, the suit's symbol on its
    first card, down that opponent's column,
-   which then runs from the top row to mine, its tile a small badge at the
-   top; the cards played from it are dropped there, as the strip has them. */
+   which then runs from the top row to mine, its tile at the top, the same
+   size as ever, so that the video stays as big; the cards played from it are dropped there, as the strip has them. */
 .line { display: flex; background: var(--dummy-background); border-radius: 10px; padding: 3px 6px; box-shadow: 0.1em 0.2em 0.25em var(--dummy-background); }
 .line .cl { white-space: nowrap; text-align: center; }
 .line.across { font-size: 17px; gap: 3px; flex-wrap: nowrap; }
 .line.across .cl { min-width: 1.05em; }
-.line.down { flex-direction: column; font-size: 17px; line-height: 19px; padding: 4px 8px; align-items: center; }
+.line.down { flex-direction: column; font-size: 16px; line-height: 17px; padding: 4px 8px; align-items: center; }
 .sidedummy { position: absolute; top: 50px; bottom: 368px; width: 76px; justify-content: flex-start; }
 .sidedummy.right { right: 4px; }
-.sidedummy .tile { width: 44px; height: 44px; border-radius: 9px; }
 
 /* An opponent's dummy, labelled with whose it is, and that player's tile
    framed in the dummy's grey. */
@@ -282,7 +281,7 @@ figcaption li { margin-bottom: 4px; }
 <figcaption><b>The play, with you defending.</b>
 <ul>
 <li>Dana, on your left, is declaring 4♠, and Tim, on your right, is the dummy. The bar counts the tricks the defence needs.</li>
-<li>An opponent's dummy is a single line of cards down that opponent's column, from the top row to yours. Their tile shrinks to a badge at the top, in the dummy's grey frame. That is the one thing that changes when the dummy goes down; the table, partner and your hand stay where they were.</li>
+<li>An opponent's dummy is a single line of cards down that opponent's column, from the top row to yours. Their tile moves to the top of the column, the same size, in the dummy's grey frame, so their video doesn't shrink. That is the one thing that changes when the dummy goes down; the table, partner and your hand stay where they were.</li>
 <li>Cards played from it are dropped, so the line gets shorter as the hand goes on; the strip below has them. Thirteen cards, with each suit's symbol on its first card, fit the column.</li>
 <li>Your hand and the strip of tricks are where they are when you declare. Only the hearts glow, since you must follow suit.</li>
 </ul></figcaption>
