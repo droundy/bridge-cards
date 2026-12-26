@@ -225,3 +225,9 @@ server only relays it; each tab keeps the last 50 in sessionStorage), and
 the strip of tricks when it is on.  Not done: the last trick on a tap; the
 chat box overlaps the video bar during a call; a player choosing a call
 cannot see the chat.  Left: step 8.
+
+Step 8 done (219ab8b): red frames on the vulnerable side's tiles, and the
+turn as a glow on the tile.  The chat box now sits above the call's bar
+during a video call (812e7a7, checked with a stand-in button, not a real
+call).  Left: the last trick on a tap, the chat while choosing a call, the
+strip's place in its space, a side dummy on a short phone.
