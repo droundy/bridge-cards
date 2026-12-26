@@ -76,10 +76,12 @@ figcaption li { margin-bottom: 4px; }
 .playedalready { opacity: 0.2; }
 
 /* The dummy, on its grey, beside its player's tile. */
+/* Partner's dummy, in four rows like my own hand, since I play both. */
+.dummy.mine { font-size: 21px; line-height: 1.1; }
 .dummy { background: var(--dummy-background); border-radius: 10px; padding: 3px 10px; font-size: 18px; box-shadow: 0.1em 0.2em 0.25em var(--dummy-background); }
 
-/* A dummy as one line of cards, the suit's symbol on its first card:
-   across the top beside partner's tile, or down an opponent's column,
+/* An opponent's dummy as one line of cards, the suit's symbol on its
+   first card, down that opponent's column,
    which then runs from the top row to mine, its tile a small badge at the
    top; the cards played from it are dropped there, as the strip has them. */
 .line { display: flex; background: var(--dummy-background); border-radius: 10px; padding: 3px 6px; box-shadow: 0.1em 0.2em 0.25em var(--dummy-background); }
@@ -207,7 +209,12 @@ figcaption li { margin-bottom: 4px; }
     </div>
     <div class="north">
         <div class="seat"><div class="tile video vul"><span class="live"></span><span class="mic">🎙</span></div><div class="name">Bea · dummy</div></div>
-        <div class="line dummy across"><span class="cl spades playedalready">♠K</span><span class="cl spades">7</span><span class="cl spades">2</span><span class="cl hearts">♥A</span><span class="cl hearts">J</span><span class="cl hearts playedalready">9</span><span class="cl hearts playedalready">5</span><span class="cl diamonds playedalready">♦A</span><span class="cl diamonds">K</span><span class="cl diamonds">10</span><span class="cl diamonds">6</span><span class="cl clubs">♣Q</span><span class="cl clubs playedalready">4</span></div>
+        <div class="dummy suits mine">
+            <span class="spades"><span class="cardinhand">♠</span><span class="cardinhand playedalready">K</span><span class="cardinhand">7</span><span class="cardinhand">2</span></span><br>
+            <span class="hearts"><span class="cardinhand">♥</span><span class="cardinhand">A</span><span class="cardinhand">J</span><span class="cardinhand playedalready">9</span><span class="cardinhand playedalready">5</span></span><br>
+            <span class="diamonds"><span class="cardinhand">♦</span><span class="cardinhand playedalready">A</span><span class="cardinhand">K</span><span class="cardinhand">10</span><span class="cardinhand">6</span></span><br>
+            <span class="clubs"><span class="cardinhand">♣</span><span class="cardinhand">Q</span><span class="cardinhand playedalready">4</span></span>
+        </div>
     </div>
     <div class="middle">
         <div class="seat"><div class="tile vul" style="background-image:url(../src/avatars/elves/daring_dana.webp)"></div><div class="name">Daring Dana</div></div>
@@ -235,7 +242,7 @@ figcaption li { margin-bottom: 4px; }
 <li>The bar says the contract, who is declaring, and the tricks for each side, which today's page never shows. Tap it to see the auction again.</li>
 <li>Your hand stays where it was during the auction, bigger now, with the cards you may play glowing and those already played faint, as abridge shows them now.</li>
 <li>Below it, where the calls were, a strip holds every trick so far, a column each, with the seats in the same order as the auction. A dot marks who led, yellow marks who won, and the dashed box is the card to come. All thirteen columns are always there, so the strip never grows. Tapping a trick could show it on the table.</li>
-<li>Partner's dummy is one line of cards on grey beside Bea's tile, where the space was empty during the auction. Cards already played are faint, so the line never changes length.</li>
+<li>Partner's dummy is set out like your own hand, in four rows, since you play both: on grey beside Bea's tile, where the space was empty during the auction. Cards already played are faint, and when it is the dummy's turn its cards glow as yours do.</li>
 <li>Your row keeps the height it had during the auction, so nothing above it moves, and your own video gets bigger during the play.</li>
 </ul></figcaption>
 </figure>
