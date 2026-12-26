@@ -1503,3 +1503,42 @@ body {
 .board > .side {
     left: 0.5rem;
 }
+
+/* The slams are rarely bid, so their rows are half height. */
+.play > .bidboard button[data-slam] {
+    height: 18px;
+    font-size: 12px;
+}
+
+/* A call's meaning, over the table: on a mouse's hover, or after pressing
+   and holding it, since a phone has no hover. */
+.hastooltip {
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+
+.hastooltip .tooltip {
+    position: fixed;
+    left: 0.5rem;
+    right: 0.5rem;
+    top: 30%;
+    width: auto;
+    padding: 0.6em;
+    font-size: 15px;
+    line-height: 1.3;
+    z-index: 30;
+}
+
+.hastooltip:hover .tooltip {
+    left: 0.5rem;
+}
+
+@media (hover: none) {
+    .hastooltip:hover .tooltip {
+        visibility: hidden;
+    }
+}
+
+.hastooltip.held .tooltip {
+    visibility: visible;
+}

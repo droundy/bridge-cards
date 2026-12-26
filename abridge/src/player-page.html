@@ -455,7 +455,34 @@
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
         if (sessionStorage.getItem(robots_key)) { start_robots(sessionStorage.getItem(robots_key)); }
-    </script>
+    
+// On a screen with no hover, pressing and holding a call (in the bid
+// buttons or the auction) shows what it means, until the next touch, and
+// does not make the call.
+(function () {
+    let timer = null, held = false;
+    document.addEventListener('pointerdown', (event) => {
+        document.querySelectorAll('.hastooltip.held').forEach((e) => e.classList.remove('held'));
+        held = false;
+        const target = event.target.closest('.hastooltip');
+        if (!target || event.pointerType === 'mouse') { return; }
+        timer = setTimeout(() => { held = true; target.classList.add('held'); }, 400);
+    });
+    const stop = () => clearTimeout(timer);
+    document.addEventListener('pointerup', stop);
+    document.addEventListener('pointercancel', stop);
+    document.addEventListener('click', (event) => {
+        if (held) {
+            held = false;
+            event.stopPropagation();
+            event.preventDefault();
+        }
+    }, true);
+    document.addEventListener('contextmenu', (event) => {
+        if (event.target.closest('.hastooltip')) { event.preventDefault(); }
+    });
+})();
+</script>
 </body>
 
 </html>

@@ -100,9 +100,18 @@
 </div></div>
 [% } %]
 [% if self.game.bidder() == Some(self.seat) {
+    // The rows of calls start at the lowest level with a legal call, so
+    // that they fit on a phone.
+    let lowest = BIDS.iter().filter(|&&b| self.game.bid_is_legal(self.seat, b)).filter_map(|b| b.level()).min().unwrap_or(8);
     %] <div class="bidboard">
         [% for &b in BIDS.iter() {
+        if b.level().is_some_and(|l| l < lowest) {
+            continue;
+        }
         %]<button[%
+            if b.level().is_some_and(|l| l >= 6) {
+                %] data-slam[%
+            }
             if !self.game.bid_is_legal(self.seat, b) {
             %] disabled[%
               if b == Bid::Pass {
