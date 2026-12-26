@@ -198,3 +198,12 @@ behind ☰, though the design wants it in plain sight while seats are empty.
 Dec 26, later: the settings moved into ☰ with Redeal and Robots, so the bar
 holds only the board's line and the menu.  The board number is left off,
 as on the old page, and so is the system, which is in the settings.
+
+Dec 26, later still: the calls start at the lowest legal level, slams half
+height, and press and hold shows a call's meaning (step 4 done).  The table
+is the largest square between the side tiles, also during the play.
+Partner's dummy sits in four rows beside partner's tile, and an opponent's
+dummy is a line of cards down its side under its tile (step 5 done, but a
+full 13-card side dummy only just fits at 375 × 812, and would overflow on
+a shorter phone).  The tricks' count (NS/EW) still sits under my hand
+until step 6 moves it to the bar.

@@ -1542,3 +1542,62 @@ body {
 .hastooltip.held .tooltip {
     visibility: visible;
 }
+
+/* The table keeps its square whatever it holds: the auction, or only the
+   four cards of a trick, which are placed on it and take no room. */
+.play > .middle {
+    height: 100%;
+}
+
+.middle > .table {
+    height: 100%;
+    width: auto;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+/* The table is the largest square that leaves room for a tile on each
+   side. */
+.play > .middle {
+    container-type: size;
+}
+
+.middle > .table {
+    width: min(100cqh, 100cqw - 160px);
+    height: auto;
+    aspect-ratio: 1;
+}
+
+/* An opponent's dummy is a line of cards down its side, under its tile,
+   each suit's sign beside its first card, so that its column stays as
+   narrow as the tile. */
+.middle > .hand.dummy > .cards {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-size: 15px;
+    line-height: 1.2;
+}
+
+.middle > .hand.dummy > .cards > br {
+    display: none;
+}
+
+.middle > .hand.dummy > .cards > span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+}
+
+.middle > .hand.dummy > .cards > span > .cardinhand {
+    font-size: 15px;
+    padding: 0;
+    margin: 0;
+}
+
+.middle > .hand.dummy > .cards > span > .cardinhand:first-child {
+    position: absolute;
+    right: 100%;
+    top: 0;
+}
