@@ -209,14 +209,13 @@
     // has finished, and shows as a sheet over the page, which has a button
     // of its own to close it.
     function show_comparison(html) {
-        const compare = document.getElementById('compare');
-        compare.classList.toggle('sheet', html !== '');
-        compare.innerHTML = html;
+        document.getElementById('compare').innerHTML = html;
     }
+    const close_comparison = '<button onclick="offer_robots()">Close</button>';
     function offer_robots(trouble) {
         comparing = false;
         document.getElementById('compare-button').hidden = false;
-        show_comparison(trouble ? '<p>' + trouble + ' <button onclick="offer_robots()">Close</button></p>' : '');
+        show_comparison(trouble ? '<p>' + trouble + ' ' + close_comparison + '</p>' : '');
     }
     function robots_failed(error) {
         console.log('the robots failed:', error);
@@ -238,7 +237,7 @@
                 if (!comparing || event.data.game !== finished.game) { return; }
                 if (event.data.error) { return robots_failed(event.data.error); }
                 show_comparison('<p><strong>Last hand, at other tables</strong> ' +
-                    '<button onclick="offer_robots()">Close</button></p>' + event.data.html);
+                    close_comparison + '</p>' + event.data.html);
             };
         }
         return robots;

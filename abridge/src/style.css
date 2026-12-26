@@ -420,17 +420,24 @@ a.button {
    grid of their own (`.bidboard`), and the buttons of the video call are
    round. */
 button {
+    /* The light buttons fade from the background down to the dummy's, with
+       a darker bottom edge; the dark ones are flat, a little lighter than
+       the dummy's background.  Under the pointer, the dark fill is lighter
+       and the light edges darker. */
+    --button-fill: color-mix(in srgb, var(--dummy-background) 90%, var(--text));
+    --button-edge: var(--dummy-background);
+    --button-bottom: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    --button-dark-edge: color-mix(in srgb, var(--dummy-background) 80%, var(--background));
     white-space: nowrap;
     color: var(--text);
-    background-image: linear-gradient(var(--background), var(--dummy-background));
+    background-image: linear-gradient(light-dark(var(--background), var(--button-fill)), light-dark(var(--dummy-background), var(--button-fill)));
     border-style: solid;
     border-color:
-        var(--dummy-background)
-        var(--dummy-background)
-        color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+        light-dark(var(--button-edge), var(--button-dark-edge))
+        light-dark(var(--button-edge), var(--button-dark-edge))
+        light-dark(var(--button-bottom), var(--button-dark-edge));
     border-width: 1px;
     border-radius: 3px;
-    /* box-shadow: rgba(255,255,255,.6) 0 1px 0 inset; */
     box-sizing: border-box;
     margin: 0.25em;
     margin-bottom: 0;
@@ -438,29 +445,14 @@ button {
     display: inline-block;
 }
 button:hover {
-    border-color:
-        color-mix(in srgb, var(--dummy-background) 80%, var(--text))
-        color-mix(in srgb, var(--dummy-background) 80%, var(--text))
-        color-mix(in srgb, var(--dummy-background) 60%, var(--text));
+    --button-fill: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    --button-edge: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    --button-bottom: color-mix(in srgb, var(--dummy-background) 60%, var(--text));
 }
 
-/* In the dark, buttons are flat, a little lighter than the dummy's
-   background, and lighter still under the pointer. */
-button {
-    --button-dark: color-mix(in srgb, var(--dummy-background) 90%, var(--text));
-    background-image: linear-gradient(light-dark(var(--background), var(--button-dark)), light-dark(var(--dummy-background), var(--button-dark)));
-    border-color:
-        light-dark(var(--dummy-background), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
-        light-dark(var(--dummy-background), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
-        light-dark(color-mix(in srgb, var(--dummy-background) 80%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)));
-}
-button:hover {
-    --button-dark: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
-    background-image: linear-gradient(light-dark(var(--background), var(--button-dark)), light-dark(var(--dummy-background), var(--button-dark)));
-    border-color:
-        light-dark(color-mix(in srgb, var(--dummy-background) 80%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
-        light-dark(color-mix(in srgb, var(--dummy-background) 80%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)))
-        light-dark(color-mix(in srgb, var(--dummy-background) 60%, var(--text)), color-mix(in srgb, var(--dummy-background) 80%, var(--background)));
+/* Whatever is hidden stays hidden, whatever its display. */
+[hidden] {
+    display: none !important;
 }
 
 /* details {
@@ -744,7 +736,6 @@ table {
     transform: scale(var(--zoom, 1));
 }
 
-.seattile video[hidden],
 .pictures-hidden .seattile video {
     display: none;
 }
@@ -1129,13 +1120,6 @@ body:has(#video-bar button) {
     font-weight: bold;
 }
 
-/* What the robots made of the last hand, under the board. */
-#compare {
-    clear: both;
-    text-align: center;
-    font-size: small;
-}
-
 .results {
     border-collapse: collapse;
 }
@@ -1225,14 +1209,6 @@ body {
     min-height: 0;
     overflow: hidden;
     position: relative;
-}
-
-/* The comparison with other tables takes what room it needs under the
-   table, and scrolls inside it. */
-#compare {
-    flex: none;
-    max-height: 50dvh;
-    overflow: auto;
 }
 
 .board {
@@ -1855,10 +1831,6 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     overflow-wrap: anywhere;
 }
 
-#chat-toast[hidden] {
-    display: none;
-}
-
 /* Each part of the play has its own row of the grid, and the strip of
    tricks starts at the top of its space (tables are centred by default). */
 .play > #top { grid-row: 1; }
@@ -2018,47 +1990,25 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
    the table. */
 #compare {
     position: fixed;
+    top: 44px;
+    bottom: 0;
     left: 0;
     right: 0;
-    bottom: 0.5rem;
     z-index: 14;
-    max-height: none;
-    overflow: visible;
-    pointer-events: none;
+    overflow: auto;
+    padding: 0.5em;
+    background: var(--background);
+    box-shadow: 0 -0.3em 1em rgba(0, 0, 0, 0.4);
+    text-align: center;
+    font-size: small;
+}
+
+#compare:empty {
+    display: none;
 }
 
 #compare p {
     margin: 0.3em 0;
-}
-
-#compare button {
-    pointer-events: auto;
-}
-
-#compare:not(.sheet) {
-    display: none;
-}
-
-.menu .panel button[hidden] {
-    display: none;
-}
-
-#compare.sheet {
-    top: 44px;
-    bottom: 0;
-    overflow: auto;
-    pointer-events: auto;
-    padding: 0.5em;
-    background: var(--background);
-    box-shadow: 0 -0.3em 1em rgba(0, 0, 0, 0.4);
-}
-
-#compare.sheet > .close {
-    position: sticky;
-    top: 0;
-    float: right;
-    z-index: 1;
-    font-size: 16px;
 }
 
 /* The hint is a light bulb at the start of the calls' last row, before
