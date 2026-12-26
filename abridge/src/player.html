@@ -154,6 +154,11 @@
             }
         } %]
     </div>[%
+} else if !self.game.count_for_me[self.seat] {
+    // What the players have said, in the space of the calls.  The server
+    // keeps none of it: the page fills it from what the tab has kept, and
+    // the box to type in is the page's, outside #main.
+    %]<div class="chat"><div class="messages"></div></div>[%
 }
 %]
 </div>[%

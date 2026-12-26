@@ -1663,3 +1663,97 @@ body {
     font-size: 13px;
     padding: 0.1em 0.6em;
 }
+
+/* The chat, in the space of the calls, newest at the bottom, just above
+   the box to type in, which is fixed along the bottom of the screen.  When
+   the keyboard comes up the whole page shrinks to fit above it. */
+.play > .chat {
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 44px;
+    box-sizing: border-box;
+}
+
+.chat > .messages {
+    height: 100%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column-reverse;
+    font-size: 14px;
+}
+
+.chat > .messages p {
+    margin: 0.15em 0;
+    overflow-wrap: anywhere;
+}
+
+#chat-form {
+    display: none;
+}
+
+body:has(#main .chat) #chat-form {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 44px;
+    box-sizing: border-box;
+    gap: 0.3rem;
+    padding: 0.3rem;
+    background: var(--background);
+    z-index: 15;
+}
+
+#chat-form input {
+    flex: 1;
+    min-width: 0;
+    font-size: 16px;
+}
+
+/* The chat, in the space of the calls, newest at the bottom, just above
+   the box to type in, which is fixed along the bottom of the screen.  When
+   the keyboard comes up the whole page shrinks to fit above it. */
+.play > .chat {
+    min-height: 0;
+    overflow: hidden;
+    padding-bottom: 44px;
+    box-sizing: border-box;
+}
+
+.chat > .messages {
+    height: 100%;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column-reverse;
+    font-size: 14px;
+}
+
+.chat > .messages p {
+    margin: 0.15em 0;
+    overflow-wrap: anywhere;
+}
+
+#chat-form {
+    display: none;
+}
+
+body:has(#main .chat) #chat-form {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 44px;
+    box-sizing: border-box;
+    gap: 0.3rem;
+    padding: 0.3rem;
+    background: var(--background);
+    z-index: 15;
+}
+
+#chat-form input {
+    flex: 1;
+    min-width: 0;
+    font-size: 16px;
+}

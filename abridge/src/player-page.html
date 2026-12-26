@@ -6,7 +6,7 @@
     <link rel="stylesheet" href="/style.css">
     <link rel="preconnect" href="https://fonts.gstatic.com">
     <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 </head>
 <script src="/video.js"></script>
 <script type="text/javascript">
@@ -57,7 +57,9 @@
         // video as JSON.
         if (event.data.startsWith('{')) {
             const message = JSON.parse(event.data);
-            if ('preferences' in message) {
+            if ('chat' in message) {
+                got_chat(message.chat);
+            } else if ('preferences' in message) {
                 keep_preferences(message.preferences);
             } else {
                 video.receive(message);
@@ -71,9 +73,34 @@
             section.open = open_sections[section.id] || false;
         }
         note_finished_hand();
+        show_chat();
         video.updated();
         show_sample();
         note_turn(true);
+    }
+    // The table's chat.  The server keeps none of it, so the tab keeps what
+    // it has heard, the last 50 messages, and shows it in the chat's space
+    // after every redraw.
+    const chat_key = 'chat ' + location.pathname;
+    function kept_chat() {
+        return JSON.parse(sessionStorage.getItem(chat_key) || '[]');
+    }
+    function show_chat() {
+        const box = document.querySelector('#main .chat .messages');
+        if (!box) { return; }
+        box.replaceChildren(...kept_chat().reverse().map((message) => {
+            const line = document.createElement('p');
+            const name = document.createElement('b');
+            name.textContent = message.name;
+            line.append(name, ' ' + message.text);
+            return line;
+        }));
+    }
+    function got_chat(message) {
+        const kept = kept_chat();
+        kept.push(message);
+        sessionStorage.setItem(chat_key, JSON.stringify(kept.slice(-50)));
+        show_chat();
     }
     function lost_connection(event) {
         console.log('disconnected');
@@ -444,6 +471,13 @@
     <section id="video" hidden></section>
     <div id="video-bar"></div>
     <main id="main">[% self.0 %]</main>
+    <!-- The box for saying something at the table, outside #main so that
+         a redraw does not lose what is being typed; shown while the page
+         has the chat. -->
+    <form id="chat-form" autocomplete="off" onsubmit="event.preventDefault(); const text = this.elements.text; if (text.value.trim()) { send_message(JSON.stringify({Chat: text.value})); text.value = ''; }">
+    <input name="text" maxlength="200" placeholder="Say something" enterkeyhint="send" aria-label="Say something">
+    <button>Send</button>
+    </form>
     <section id="compare"></section>
     <script>
         show_notices_blocked();

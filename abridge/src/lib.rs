@@ -439,6 +439,18 @@ async fn ws_connected(
                             }
                         }
                     }
+                    Action::Chat(text) => {
+                        let text: String = text.trim().chars().take(robot::CHAT_LENGTH).collect();
+                        // The server keeps no chat: it passes each message to
+                        // every page at the table, which keeps it for the tab.
+                        if let Some(myseat) = myseat.filter(|_| !text.is_empty()) {
+                            let name = g.names[myseat].human_name().unwrap_or(myseat.name()).to_string();
+                            let message = serde_json::json!({ "chat": { "name": name, "text": text } }).to_string();
+                            for connection in g.connections.iter().flatten() {
+                                connection.send(Message::Text(message.clone().into())).ok();
+                            }
+                        }
+                    }
                     Action::Name(name) => {
                         if let (Some(myseat), Some(name)) = (myseat, clean_name(&name)) {
                             g.names[myseat] = PlayerName::Human(name.clone());

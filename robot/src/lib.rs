@@ -38,6 +38,8 @@ pub enum Action {
     /// this one itself (`choose_persona` in abridge's `player-page.html`),
     /// since one list of choices serves every seat.
     ChoosePersona(Seat, String),
+    /// Say something to the others at the table.
+    Chat(String),
 }
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}
@@ -288,6 +290,9 @@ impl PlayerName {
         }
     }
 }
+
+/// How long a message may be, in characters.
+pub const CHAT_LENGTH: usize = 200;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GameState<C> {
