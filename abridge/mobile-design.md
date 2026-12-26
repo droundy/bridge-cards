@@ -130,9 +130,10 @@ Things the page never shows:
 
 ## Decisions from the mockups (Dec 26)
 
-`abridge/css-test/mobile-mockup.html` draws the auction, declaring and
-defending on a 375 × 740 phone, in abridge's own style (hands as a line for
-each suit, the trick as text on the green table, no pictures of cards).
+The mockups (`abridge/css-test/mobile-mockup.html`, removed once the page
+itself was built; it is in the branch's history) drew the auction, declaring
+and defending on a 375 × 740 phone, in abridge's own style (hands as a line
+for each suit, the trick as text on the green table, no pictures of cards).
 
 - **Seats are fixed.** I am always at the bottom of my own screen, partner at
   the top, the opponents at the sides.  The tiles and the table never move or
