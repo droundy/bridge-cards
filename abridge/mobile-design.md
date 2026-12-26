@@ -238,3 +238,5 @@ top; the strip starts at the top of its space (tables are centred by
 default); a side hand's suits wrap into a second column on a short phone,
 and a void suit's sign has its own line.  Left: switching between this
 layout and the desktop one.
+
+Robots is only in the ☰ menu again (the user's choice, Dec 26).

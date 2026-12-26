@@ -43,10 +43,6 @@
         %]<div class="tricks">Us [% us %] · Them [% them %]</div>[%
     }
 } %]
-[% if self.game.names.iter().any(|name| *name == robot::PlayerName::None) {
-    // The robots, in plain sight while there is an empty seat.
-    %]<button class="robots-now" onclick="toggle_robots()">Robots</button>[%
-} %]
 [% if self.game.bidder().is_none() { %]<details class="auction"><summary>Auction</summary>[% robot::AuctionFrom(self.game, self.seat) %]</details>[% } %]
 </div><div class="play">
 [% if self.game.hand_done { %]

@@ -1660,11 +1660,6 @@ body {
     font-size: 12px;
 }
 
-.side .robots-now {
-    font-size: 13px;
-    padding: 0.1em 0.6em;
-}
-
 /* The chat, in the space of the calls, newest at the bottom, just above
    the box to type in, which is fixed along the bottom of the screen.  When
    the keyboard comes up the whole page shrinks to fit above it. */
