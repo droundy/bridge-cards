@@ -1803,3 +1803,10 @@ body:has(#main .chat) #chat-form {
     box-shadow: 0 0 0 3px var(--turn1), 0 0 12px 4px var(--turn2);
     border-radius: 0.3rem;
 }
+
+/* During a call the bar of its buttons is along the bottom, in the room the
+   page keeps for it, so the box to type in sits just above it, over the
+   bottom of the chat's space as it does without a call. */
+body:has(#main .chat):has(#video-bar button) #chat-form {
+    bottom: 4.5rem;
+}
