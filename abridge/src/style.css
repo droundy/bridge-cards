@@ -1413,3 +1413,65 @@ body {
     border-radius: 0.6em;
     box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
 }
+
+/* The bar: the settings on the left, the menu on the right, and between
+   them the board's line (who is vulnerable, the auction behind a tap),
+   which is drawn in #main, so that the server keeps it up to date. */
+.top-buttons {
+    justify-content: space-between;
+}
+
+.settings {
+    left: 0.3rem;
+    right: auto;
+}
+
+.menu {
+    position: relative;
+}
+
+.menu > summary {
+    list-style: none;
+    cursor: pointer;
+    font-size: 24px;
+    line-height: 44px;
+    padding: 0 0.3em;
+}
+
+.menu > summary::-webkit-details-marker {
+    display: none;
+}
+
+.menu > .panel {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4em;
+    padding: 0.5em;
+    font-size: 16px;
+    background: var(--background);
+    border: 1px solid var(--dummy-background);
+    border-radius: 0.6em;
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+}
+
+.board > .side {
+    position: fixed;
+    top: 0;
+    left: 56px;
+    right: 56px;
+    height: 44px;
+    z-index: 5;
+    align-items: center;
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 0 1em;
+}
+
+/* With its line in the bar, the board is one row: the play. */
+.board {
+    grid-template-rows: minmax(0, 1fr);
+}
