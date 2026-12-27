@@ -1111,12 +1111,10 @@ body:has(#video-bar button) {
 }
 
 /* ---- The phone layout ----
-   The page fills the screen and never scrolls.  The buttons are in a bar
-   along the top.  Under it are partner's row, the middle row (the opponents
-   at the sides of a square table) and my own row.  My row holds my hand,
-   then the calls or the tricks, in a space of fixed height, so that nothing
-   above it moves.  The home page, which shares this sheet, scrolls as
-   usual. */
+   The buttons are in a bar along the top.  Under it are partner's row,
+   the middle row (the opponents at the sides of a square table), my hand,
+   and the calls or tricks.  The table area scrolls if the screen is too
+   short to fit those rows.  The home page scrolls as usual. */
 html:has(#main), body:has(#main) {
     height: 100%;
 }
@@ -1133,7 +1131,8 @@ body:has(#main) {
 #main {
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     position: relative;
 }
 
@@ -1184,7 +1183,7 @@ body:has(#main) {
     min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) auto var(--calls);
+    grid-template-rows: auto minmax(7.5rem, 1fr) auto var(--calls);
     padding: 0 0.3rem;
 }
 
@@ -1192,7 +1191,7 @@ body:has(#main) {
    to the table and the hands at its sides, which hold all thirteen cards
    once the hand is done. */
 .board > .play:has(> .trickstrip) {
-    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-rows: auto minmax(7.5rem, 1fr) auto auto;
 }
 
 .play > #top {

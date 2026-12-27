@@ -395,7 +395,9 @@ async fn ws_connected(
                     );
                     continue;
                 }
-                println!("Doing {:?}", action);
+                if !matches!(&action, Action::Chat(_)) {
+                    println!("Doing {action:?}");
+                }
                 match action {
                     Action::ToggleCountForMe => {
                         if let Some(myseat) = myseat {
@@ -445,12 +447,16 @@ async fn ws_connected(
                         // The server keeps no chat: it passes each message to
                         // every page at the table, which keeps it for the tab.
                         // Nothing at the table changes, so no page is redrawn.
-                        if let (Some(myseat), Some(text)) = (myseat, clean_text(&text, robot::CHAT_LENGTH)) {
-                            let name = g.names[myseat].human_name().unwrap_or(myseat.name()).to_string();
-                            let message = serde_json::json!({ "chat": { "name": name, "text": text } }).to_string();
-                            for connection in g.connections.iter().flatten() {
-                                connection.send(Message::Text(message.clone().into())).ok();
-                            }
+                        let Some(seat) = myseat.filter(|&seat| ours(&g.connections[seat])) else {
+                            continue;
+                        };
+                        let Some(text) = clean_text(&text, robot::CHAT_LENGTH) else {
+                            continue;
+                        };
+                        let name = g.names[seat].human_name().unwrap_or(seat.name());
+                        let message = serde_json::json!({ "chat": { "name": name, "text": text } }).to_string();
+                        for connection in g.connections.iter().flatten() {
+                            connection.send(Message::Text(message.clone().into())).ok();
                         }
                         g.touch();
                         continue;
