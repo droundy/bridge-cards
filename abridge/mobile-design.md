@@ -1,10 +1,9 @@
 # A table page for phones
 
 The aim is a page made for phones that keeps the four seats in place and
-fits without scrolling when there is room. On short screens the table
-area can scroll so the calls remain reachable. This note lists what the
-page shows (`player.html`, `player-page.html`) and sorts it by how much a
-player needs it.
+fits without scrolling. The hands, seat tiles and calls shrink when the
+available height is short. This note lists what the page shows
+(`player.html`, `player-page.html`) in order of how much a player needs it.
 
 ## What the page shows today
 

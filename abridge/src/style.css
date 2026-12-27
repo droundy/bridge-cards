@@ -33,13 +33,6 @@
 
     --turn1: light-dark(lightskyblue, green);
     --turn2: light-dark(yellow, blue);
-
-    /* The phone layout's sizes: the bar along the top (and the chat's box
-       along the bottom), the space of the calls under the hand, and the
-       side of a seat's tile. */
-    --bar: 44px;
-    --calls: 250px;
-    --tile: 68px;
 }
 
 :root:has(.board[data-scheme="light"]) {
@@ -923,13 +916,13 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 
 #video-bar {
     position: fixed;
-    bottom: 0.5rem;
+    bottom: min(0.5rem, 2dvh);
     left: 50%;
     transform: translateX(-50%);
     z-index: 10;
     display: flex;
     gap: 0.6rem;
-    padding: 0.4rem 0.7rem;
+    padding: min(0.4rem, 1.75dvh) 0.7rem;
     border-radius: 2rem;
     background: rgba(32, 33, 36, 0.92);
     box-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.4);
@@ -940,7 +933,8 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 }
 
 body:has(#video-bar button) {
-    padding-bottom: 4.5rem;
+    --video-space: min(4.5rem, 18dvh);
+    padding-bottom: var(--video-space);
 }
 
 /* The call's buttons, round, in a tile and in the bar; not those of a
@@ -964,7 +958,7 @@ body:has(#video-bar button) {
 
 #video-bar button {
     width: 2.6rem;
-    height: 2.6rem;
+    height: min(2.6rem, 11dvh);
 }
 
 #video-bar input[type="range"] {
@@ -974,7 +968,7 @@ body:has(#video-bar button) {
 
 #video-bar svg {
     width: 24px;
-    height: 24px;
+    height: min(24px, 8dvh);
 }
 
 .seattile button:not(.persona-picker *):hover,
@@ -1113,13 +1107,21 @@ body:has(#video-bar button) {
 /* ---- The phone layout ----
    The buttons are in a bar along the top.  Under it are partner's row,
    the middle row (the opponents at the sides of a square table), my hand,
-   and the calls or tricks.  The table area scrolls if the screen is too
-   short to fit those rows.  The home page scrolls as usual. */
+   and the calls or tricks. The sizes shrink on short screens so the
+   whole table stays in view. The home page scrolls as usual. */
 html:has(#main), body:has(#main) {
     height: 100%;
 }
 
 body:has(#main) {
+    /* A design pixel at full height, or a fraction of one when there is
+       less vertical space, including space taken by the video bar. */
+    --board-unit: min(1px, (100dvh - var(--video-space, 0px)) / 620);
+    --bar: calc(44 * var(--board-unit));
+    --calls: calc(250 * var(--board-unit));
+    --tile: calc(68 * var(--board-unit));
+    --card-size: calc(24 * var(--board-unit));
+    --chat-bar: max(28px, var(--bar));
     box-sizing: border-box;
     height: 100dvh;
     overflow: hidden;
@@ -1131,8 +1133,7 @@ body:has(#main) {
 #main {
     flex: 1;
     min-height: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
+    overflow: hidden;
     position: relative;
 }
 
@@ -1160,7 +1161,7 @@ body:has(#main) {
     align-items: center;
     align-content: center;
     gap: 0 1em;
-    font-size: 13px;
+    font-size: max(10px, 13 * var(--board-unit));
 }
 
 .side .vulnerability {
@@ -1180,10 +1181,11 @@ body:has(#main) {
 }
 
 .board > .play {
+    --footer-size: var(--calls);
     min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(7.5rem, 1fr) auto var(--calls);
+    grid-template-rows: auto minmax(0, 1fr) auto var(--footer-size);
     padding: 0 0.3rem;
 }
 
@@ -1191,7 +1193,15 @@ body:has(#main) {
    to the table and the hands at its sides, which hold all thirteen cards
    once the hand is done. */
 .board > .play:has(> .trickstrip) {
-    grid-template-rows: auto minmax(7.5rem, 1fr) auto auto;
+    --footer-size: auto;
+}
+
+/* Once the calls are gone, give the trick and dummy more room on short
+   screens. Chat still has room for its input and the newest messages. */
+@media (max-height: 620px) {
+    .board > .play:has(> .chat) {
+        --footer-size: min(var(--calls), max(var(--chat-bar), 18dvh));
+    }
 }
 
 .play > #top {
@@ -1223,7 +1233,7 @@ body:has(#main) {
     margin: 0;
     justify-self: center;
     z-index: auto;
-    font-size: 24px;
+    font-size: min(var(--card-size), 25cqh);
 }
 
 .middle > .table > span:nth-of-type(n) {
@@ -1242,8 +1252,12 @@ body:has(#main) {
 
 .middle > .table > .bidhistory {
     width: calc(100% - 1em);
-    margin: 0.5em;
-    font-size: 15px;
+    margin: 0.3em auto;
+    float: none;
+    table-layout: fixed;
+    border-spacing: calc(2 * var(--board-unit));
+    font-size: max(8px, 15 * var(--board-unit));
+    line-height: 1;
 }
 
 /* Every tile the same size, my own included, so that the video is the
@@ -1252,13 +1266,20 @@ body:has(#main) {
     width: var(--tile);
 }
 
+.play .hand {
+    min-height: 0;
+    padding: calc(3.2 * var(--board-unit));
+}
+
+.play .seattile .controls button:not(:has(svg)) {
+    min-height: 0;
+    padding: calc(2 * var(--board-unit));
+    font-size: max(8px, 11 * var(--board-unit));
+}
+
 .play > #bottom {
     justify-self: stretch;
     width: auto;
-}
-
-#bottom .cardinhand {
-    font-size: 24px;
 }
 
 /* The calls, five to a row, with Pass, X and XX last.  The buttons fill
@@ -1266,18 +1287,19 @@ body:has(#main) {
    are many), up to a comfortable height each when only a few calls are
    left. */
 .play > .bidboard {
+    --call-text: clamp(12 * var(--board-unit), var(--calls) / var(--rows) * 0.5, 20 * var(--board-unit));
     margin: 0;
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 3px;
-    height: min(100%, calc(var(--rows) * 48px));
+    gap: calc(3 * var(--board-unit));
+    height: min(100%, var(--rows) * 48 * var(--board-unit));
 }
 
 .play > .bidboard button {
     margin: 0;
     padding: 0;
     min-height: 0;
-    font-size: clamp(12px, calc(var(--calls) / var(--rows) * 0.5), 20px);
+    font-size: var(--call-text);
 }
 
 .play > .bidboard button.pass {
@@ -1291,7 +1313,7 @@ body:has(#main) {
 .menu > summary {
     list-style: none;
     cursor: pointer;
-    font-size: 24px;
+    font-size: max(14px, var(--card-size));
     line-height: var(--bar);
     padding: 0 0.3em;
 }
@@ -1370,7 +1392,7 @@ body:has(#main) {
     display: flex;
     flex-direction: column;
     align-items: center;
-    font-size: 15px;
+    font-size: calc(15 * var(--board-unit));
     line-height: 1.2;
 }
 
@@ -1386,7 +1408,7 @@ body:has(#main) {
 }
 
 .middle > .hand > .cards > span > .cardinhand {
-    font-size: 15px;
+    font-size: inherit;
     padding: 0;
     margin: 0;
 }
@@ -1414,6 +1436,8 @@ body:has(#main) {
     flex: 1 1 0;
     min-width: 0;
     container-type: inline-size;
+    font-size: calc(18 * var(--board-unit));
+    line-height: 1.15;
 }
 
 #top > .cards > span,
@@ -1423,35 +1447,35 @@ body:has(#main) {
 
 #top > .cards .cardinhand,
 #bottom > .cards .cardinhand {
-    font-size: min(24px, 100cqi / 9);
+    font-size: min(var(--card-size), 100cqi / 9);
 }
 
 #top > .cards:has(> span > .cardinhand:nth-child(9)) .cardinhand,
 #bottom > .cards:has(> span > .cardinhand:nth-child(9)) .cardinhand {
-    font-size: min(24px, 100cqi / 11.5);
+    font-size: min(var(--card-size), 100cqi / 11.5);
 }
 
 #top > .cards:has(> span > .cardinhand:nth-child(11)) .cardinhand,
 #bottom > .cards:has(> span > .cardinhand:nth-child(11)) .cardinhand {
-    font-size: min(24px, 100cqi / 13.5);
+    font-size: min(var(--card-size), 100cqi / 13.5);
 }
 
 #top > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand,
 #bottom > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand {
-    font-size: min(24px, 100cqi / 15.6);
+    font-size: min(var(--card-size), 100cqi / 15.6);
 }
 
 /* The auction's columns share the table equally, each headed by the first
    word of a name, cut short where it is too long. */
-.middle > .table > .bidhistory {
-    table-layout: fixed;
+.middle > .table > .bidhistory :is(th, td) {
+    padding: 0 var(--board-unit);
 }
 
 .middle > .table > .bidhistory th {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: max(8px, 12 * var(--board-unit));
 }
 
 /* The chat, in the space of the calls, newest at the bottom, just above
@@ -1460,7 +1484,7 @@ body:has(#main) {
 .play > .chat {
     min-height: 0;
     overflow: hidden;
-    padding-bottom: var(--bar);
+    padding-bottom: var(--chat-bar);
     box-sizing: border-box;
 }
 
@@ -1487,10 +1511,10 @@ body:has(#main .chat) #chat-form {
     left: 0;
     right: 0;
     bottom: 0;
-    height: var(--bar);
+    height: var(--chat-bar);
     box-sizing: border-box;
     gap: 0.3rem;
-    padding: 0.3rem;
+    padding: calc(4.8 * var(--board-unit));
     background: var(--background);
     z-index: 15;
 }
@@ -1550,7 +1574,7 @@ body:has(#main .chat) #chat-form {
    page keeps for it, so the box to type in sits just above it, over the
    bottom of the chat's space as it does without a call. */
 body:has(#main .chat):has(#video-bar button) #chat-form {
-    bottom: 4.5rem;
+    bottom: var(--video-space);
 }
 
 /* The last trick, over the table while it has been tapped. */
@@ -1625,7 +1649,7 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
    than run past the bottom of the middle row. */
 .middle > .hand > .cards {
     flex-wrap: wrap;
-    max-height: calc(100cqh - 80px);
+    max-height: max(0px, 100cqh - 80 * var(--board-unit));
     align-content: center;
     column-gap: 1.5em;
 }
@@ -1718,7 +1742,7 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 }
 
 .play .hand > .counts > .alert {
-    font-size: 10px;
+    font-size: calc(10 * var(--board-unit));
     margin: 0;
     padding: 0;
 }
@@ -1770,7 +1794,7 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     border-radius: 0.3em;
     background: #fff7d6;
     color: black;
-    font-size: clamp(12px, calc(var(--calls) / var(--rows) * 0.5), 20px);
+    font-size: var(--call-text);
 }
 
 .play > .bidboard > .hint > summary::-webkit-details-marker {
@@ -1786,10 +1810,9 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
     position: fixed;
     top: calc(var(--bar) + 4px);
     /* Above the calls and my hand's row. */
-    bottom: calc(var(--calls) + 180px);
+    bottom: calc(var(--calls) + 180 * var(--board-unit) + var(--video-space, 0px));
     left: 0.3rem;
     right: 0.3rem;
-    min-height: 8em;
     overflow: auto;
     margin: 0;
     padding: 0.5em 2.2em 0.5em 0.6em;
