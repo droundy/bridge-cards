@@ -816,21 +816,20 @@ var video = (function () {
     function show_photo_settings() {
         const box = photo_box;
         stop_preview();
-        const shown = document.createElement('div');
-        shown.className = 'my-photo';
+        box.replaceChildren();
         if (photo) {
+            const shown = document.createElement('div');
+            shown.className = 'my-photo thumbnail';
             const picture = document.createElement('img');
             picture.src = photo;
-            picture.alt = 'My picture';
+            picture.alt = 'Your profile photo';
             shown.append(picture);
-        } else {
-            shown.textContent = 'None';
+            box.append(shown);
         }
-        box.replaceChildren(shown);
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            box.append(button(photo ? 'Take a new one' : 'Take one', preview_photo));
+            box.append(button('Take photo', preview_photo));
         }
-        box.append(button('Upload one', upload_photo));
+        box.append(button('Upload photo', upload_photo));
         if (photo) {
             box.append(button('Remove', () => set_photo(null)));
         }

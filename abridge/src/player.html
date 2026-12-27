@@ -7,13 +7,24 @@
 <details id="settings" class="settings"><summary>Settings</summary><div class="panel"><div class="settings-body">
 <h3>Me</h3>
 <div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
-<div class="setting">My picture, shown when my camera is off <div id="photo-settings"></div></div>
+<div class="setting setting-row" role="group" aria-labelledby="profile-photo-label">
+    <span id="profile-photo-label">Profile photo</span>
+    <div id="photo-settings"></div>
+</div>
 <div class="setting themes" data-personas="[% self.persona_files() %]">Robots look like<div class="choices">[% let sample = self.theme_sample(); for theme in &crate::axum_server::AVATAR_THEMES { %]
     <button [% Preference::Robots(theme.slug.to_string()) %] title="[% theme.name %]" aria-label="[% theme.name %]" aria-pressed="[% if theme.slug == self.preferences.theme().slug { %]true[% } else { %]false[% } %]"><img src="/avatars/[% theme.slug %]/[% sample %].webp" alt="" loading="lazy"></button>[% } %]</div></div>
 <label class="check"><input type="checkbox" [% Preference::Bell(!self.preferences.bell) %][% if self.preferences.bell { %] checked[% } %]> Ring a bell on my turn</label>
 <label class="check"><input type="checkbox" class="asks-notices" [% Preference::Notices(!self.preferences.notices) %][% if self.preferences.notices { %] checked[% } %]> Notify me on my turn when I am away <span class="notices-blocked"></span></label>
-<label class="check"><input type="checkbox" [% Preference::RedBlack(!self.preferences.red_black) %][% if self.preferences.red_black { %] checked[% } %]> Red and black suits, as on cards</label>
-<div class="setting">Colours <span class="choices">[% for (scheme, name) in crate::preferences::Scheme::CHOICES { %]<button [% Preference::Scheme(scheme) %] aria-pressed="[% if scheme == self.preferences.scheme { %]true[% } else { %]false[% } %]">[% name %]</button>[% } %]</span></div>
+<div class="setting setting-row" role="group" aria-labelledby="suit-colours-label">
+    <span id="suit-colours-label">Suit colours</span>
+    <span class="choices">[% for &(red_black, name) in [(false, "Four colours"), (true, "Red and black")].iter() {
+        %]<button [% Preference::RedBlack(red_black) %] aria-pressed="[% if red_black == self.preferences.red_black { %]true[% } else { %]false[% } %]">[% name %]</button>[% } %]
+    </span>
+</div>
+<div class="setting setting-row" role="group" aria-labelledby="appearance-label">
+    <span id="appearance-label">Appearance</span>
+    <span class="choices">[% for (scheme, name) in crate::preferences::Scheme::CHOICES { %]<button [% Preference::Scheme(scheme) %] aria-pressed="[% if scheme == self.preferences.scheme { %]true[% } else { %]false[% } %]">[% name %]</button>[% } %]</span>
+</div>
 <h3>This table</h3>
 <div class="systems">Bidding system:
 [% for system in robot::BiddingSystem::ALL {

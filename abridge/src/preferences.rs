@@ -46,7 +46,7 @@ pub(crate) enum Scheme {
 impl Scheme {
     /// Each choice, with what the settings call it.
     pub(crate) const CHOICES: [(Scheme, &'static str); 3] =
-        [(Scheme::System, "Like my device"), (Scheme::Light, "Light"), (Scheme::Dark, "Dark")];
+        [(Scheme::System, "Device"), (Scheme::Light, "Light"), (Scheme::Dark, "Dark")];
 
     /// What the page's CSS calls it, in `data-scheme`.
     pub(crate) fn slug(self) -> &'static str {

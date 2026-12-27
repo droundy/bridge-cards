@@ -337,31 +337,36 @@ a.button {
     margin: 0.5rem 0;
 }
 
-.settings .my-photo {
-    display: inline-flex;
+.settings .setting-row,
+.settings .setting-row > .choices,
+.settings #photo-settings > div {
+    display: flex;
     align-items: center;
-    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.5rem;
+}
+
+.settings .setting-row button {
+    margin: 0;
+}
+
+.settings .my-photo {
     overflow: hidden;
     width: 5rem;
     aspect-ratio: 1;
-    margin: 0.3rem 0.5rem 0.3rem 0;
-    vertical-align: middle;
     border-radius: 0.4rem;
-    background: #3c4043;
-    color: #9aa0a6;
+}
+
+.settings .my-photo.thumbnail {
+    width: 3rem;
 }
 
 .settings .my-photo img,
 .settings .my-photo video {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
-}
-
-.settings #photo-settings button,
-.settings #photo-settings input {
-    margin-right: 0.3rem;
-    vertical-align: middle;
 }
 
 #name-dialog .buttons {
