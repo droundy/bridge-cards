@@ -1366,8 +1366,8 @@ body:has(#main) {
 :root:has(#table-state) { view-transition-name: none; }
 ::view-transition { pointer-events: none; }
 ::view-transition-group(*) {
-    animation-duration: 180ms;
-    animation-timing-function: ease-out;
+    animation-duration: 1s;
+    animation-timing-function: ease-in-out;
 }
 
 .play .hand {
