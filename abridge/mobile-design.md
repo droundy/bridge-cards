@@ -241,3 +241,16 @@ and a void suit's sign has its own line.  Left: switching between this
 layout and the desktop one.
 
 Robots is only in the ☰ menu again (the user's choice, Dec 26).
+
+## Wider windows
+
+Up to 959 px, the table uses the phone layout. From 960 px, the auction,
+call meanings and previous trick sit above the tools in a column to the
+left of the table. From 1280 px, the history stays on the left and the
+tools get their own column on the right. The hands, current trick, calls
+and trick strip stay in the center.
+
+Hint opens on request and keeps its open state across turns. Chat can stay
+visible while bidding or counting, and the comparison can stay open after
+a redeal. The main page fits the window height. Longer content scrolls
+inside the columns, with the playable cards and calls still in view.

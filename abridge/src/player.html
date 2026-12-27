@@ -20,7 +20,7 @@
     <strong>[% system.name() %]</strong>[%
     }
 } %]
-<a href="/booklet/[% self.game.system.slug() %]" target="booklet">booklet</a>
+<a class="booklet-link" href="/booklet/[% self.game.system.slug() %]" target="booklet" data-system="[% self.game.system.name() %]">booklet</a>
 </div>
 <label class="check" title="Show the points in the hands I can see. The others see that I am counting."><input type="checkbox" [% Action::ToggleCountForMe %][% if self.game.count_for_me[self.seat] { %] checked[% } %]> Count for me</label>
 <div class="done"><button onclick="toggle_settings(false)">Done</button></div>
@@ -48,40 +48,31 @@
 </div><div class="play">
 [% if self.game.hand_done { %]
 <template class="finished-hand" data-seat="[% serde_json::to_string(&self.seat).unwrap() %]" data-game="[% serde_json::to_string(&self.game.without_connections()).unwrap() %]"></template>
-[% self.hand(top, "top") %]
-<div class="middle">
-[% self.hand(left, "left") %]
-    <div class="table"></div>
-[% self.hand(right, "right") %]
-</div>
-[% self.hand(me, "bottom") %]
-[% } else { %]
-[% self.hand(top, "top") %]
-<div class="middle">
-[% self.hand(left, "left") %]
-
-<div class="table"[% if !self.game.tricks.is_empty() { %] onclick="this.classList.toggle('show-last')" title="Tap for the last trick"[% } %]>
-    [% if self.game.lead.is_some() { %]
-        [% robot::TrickCards(self.game, self.seat) %]
-        [% if !self.game.tricks.is_empty() {
-            // The last finished trick, laid over the table on a tap, with
-            // the winner's card framed.
-            %]<div class="last-trick"><small>Last trick</small>[%
-            for seat in [top, left, right, me] {
-                if let Some((card, _, won)) = self.game.past_plays(seat).last() {
-                    %]<span[% if won { %] class="won"[% } %]>[% card %]</span>[%
-                }
-            } %]</div>[%
-        }
-     } else {
-        robot::AuctionFrom(self.game, self.seat)
-     } %]
-</div>
-
-[% self.hand(right, "right") %]
-</div>
-[% self.hand(me, "bottom") %]
 [% } %]
+[% self.hand(top, "top") %]
+<div class="middle">
+[% self.hand(left, "left") %]
+
+<div class="table"[% if !self.game.hand_done && !self.game.tricks.is_empty() { %] onclick="if (!laptop_layout.matches) { this.classList.toggle('show-last'); }"[% } %]>
+    [% if !self.game.hand_done && self.game.lead.is_some() { %]
+        [% robot::TrickCards(self.game, self.seat) %]
+    [% } else if self.game.bidder().is_some() {
+        robot::AuctionFrom(self.game, self.seat)
+    } %]
+    [% if !self.game.tricks.is_empty() {
+        // The last finished trick, for the phone overlay and the laptop history.
+        %]<div class="last-trick"><small>Last trick</small>[%
+        for seat in [top, left, right, me] {
+            if let Some((card, _, won)) = self.game.past_plays(seat).last() {
+                %]<span[% if won { %] class="won"[% } %]>[% card %]</span>[%
+            }
+        } %]</div>[%
+    } %]
+</div>
+
+[% self.hand(right, "right") %]
+</div>
+[% self.hand(me, "bottom") %]
 [% if self.game.bidder() == Some(self.seat) {
     // The rows of calls start at the lowest level with a legal call, so
     // that they fit on a phone.
@@ -145,7 +136,7 @@
 } else {
     // What the players have said, in the space of the calls.  The server
     // keeps none of it: the page fills it from what the tab has kept, and
-    // the box to type in is the page's, outside #main.
+    // the box to type in sits outside the fragment that is redrawn.
     %]<div class="chat"><div class="messages"></div></div>[%
 }
 %]

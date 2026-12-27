@@ -20,7 +20,25 @@
     // Which sections the player last left open, by id, so that they stay
     // that way when the page is replaced.
     var open_sections = {};
+    const laptop_layout = matchMedia('(min-width: 960px)');
+    let hint_open = false;
+    function visible_hint() {
+        return document.getElementById(laptop_layout.matches ? 'dock-hint' : 'hint');
+    }
+    function restore_hint() {
+        for (const id of ['hint', 'dock-hint']) {
+            const hint = document.getElementById(id);
+            if (hint) { hint.open = hint_open; }
+        }
+    }
     document.addEventListener('toggle', function (event) {
+        if (event.target.id === 'hint' || event.target.id === 'dock-hint') {
+            if (event.target.isConnected && event.target === visible_hint()) {
+                hint_open = event.target.open;
+                restore_hint();
+            }
+            return;
+        }
         // Opened by the player, not opened again after the page was redrawn.
         var opened = event.target.open && !open_sections[event.target.id];
         if (event.target.id) {
@@ -67,17 +85,85 @@
             return;
         }
         console.log('got html data');
-        document.getElementById('main').innerHTML = event.data;
+        const hint = visible_hint();
+        if (hint) { hint_open = hint.open; }
+        document.getElementById('table-state').innerHTML = event.data;
         show_notices_blocked();
-        for (let section of document.querySelectorAll('details[id]')) {
+        for (const section of document.querySelectorAll('#table-state details[id]:not(#hint)')) {
             section.open = open_sections[section.id] || false;
         }
+        update_table_rails();
         note_finished_hand();
-        show_chat();
+        show_chat(document.querySelector('#table-state .chat .messages'));
         video.updated();
         show_sample();
         note_turn(true);
     }
+    // The HTML from the server also supplies the readouts in the laptop columns.
+    // The column shells stay in place across deals and table redraws.
+    function update_table_rails() {
+        const table = document.getElementById('table-state');
+        const auction = document.getElementById('history-auction');
+        const scroll_top = auction.scrollTop;
+        const at_end = auction.scrollHeight - auction.clientHeight - scroll_top < 4;
+        const source = table.querySelector('.side .bidhistory, .middle > .table > .bidhistory');
+        const calls = source?.cloneNode(true);
+        for (const call of calls?.querySelectorAll('.hastooltip') || []) { call.tabIndex = 0; }
+        auction.replaceChildren(...(calls ? [calls] : []));
+        auction.scrollTop = at_end ? auction.scrollHeight : scroll_top;
+
+        const booklet = table.querySelector('.booklet-link')?.cloneNode(true);
+        if (booklet) { booklet.textContent = booklet.dataset.system + ' booklet'; }
+        document.getElementById('history-system').replaceChildren(...(booklet ? [booklet] : []));
+        const trick = table.querySelector('.last-trick')?.cloneNode(true);
+        if (trick) { trick.className = 'history-trick'; }
+        document.getElementById('history-previous').replaceChildren(...(trick ? [trick] : []));
+
+        const advice = table.querySelectorAll('#hint .hint-panel .advice > :not(summary)');
+        const dock = document.getElementById('dock-hint');
+        const bidding = !!table.querySelector('.middle > .table > .bidhistory');
+        dock.hidden = !bidding;
+        dock.querySelector('.dock-advice').replaceChildren(...(advice.length
+            ? Array.from(advice, (part) => part.cloneNode(true))
+            : ['Hint is available on your turn.']));
+        restore_hint();
+        update_table_title();
+        show_call_meaning();
+    }
+    function update_table_title() {
+        const trick = document.querySelector('#table-state .middle > .table[onclick]');
+        if (trick) {
+            if (laptop_layout.matches) { trick.removeAttribute('title'); }
+            else { trick.title = 'Tap for the last trick'; }
+        }
+    }
+
+    const calls_with_meanings = '#history-auction .hastooltip, #table-state .bidboard .hastooltip';
+    let hovered_call = null;
+    let shown_meaning;
+    function show_call_meaning() {
+        const call = hovered_call?.isConnected ? hovered_call : document.activeElement?.closest(calls_with_meanings);
+        const meaning = call?.querySelector('.tooltip');
+        if (meaning === shown_meaning) { return; }
+        shown_meaning = meaning;
+        document.getElementById('call-meaning').replaceChildren(...(meaning
+            ? Array.from(meaning.childNodes, (node) => node.cloneNode(true))
+            : ['Hover over or focus a call to see its meaning.']));
+    }
+    document.addEventListener('pointerover', (event) => {
+        if (!laptop_layout.matches || event.pointerType === 'touch') { return; }
+        const call = event.target.closest(calls_with_meanings);
+        if (call) { hovered_call = call; show_call_meaning(); }
+    });
+    document.addEventListener('pointerout', (event) => {
+        if (hovered_call && !hovered_call.contains(event.relatedTarget)) {
+            hovered_call = null;
+            show_call_meaning();
+        }
+    });
+    document.addEventListener('focusin', show_call_meaning);
+    document.addEventListener('focusout', () => queueMicrotask(show_call_meaning));
+
     // The table's chat.  The server keeps none of it, so the tab keeps what
     // it has heard, the last 50 messages, and shows it in the chat's space
     // after every redraw.
@@ -91,8 +177,7 @@
         name.textContent = message.name;
         return [name, ' ' + message.text];
     }
-    function show_chat() {
-        const box = document.querySelector('#main .chat .messages');
+    function show_chat(box) {
         if (!box) { return; }
         box.replaceChildren(...kept_chat().reverse().map((message) => {
             const line = document.createElement('p');
@@ -104,10 +189,11 @@
         const kept = kept_chat();
         kept.push(message);
         sessionStorage.setItem(chat_key, JSON.stringify(kept.slice(-50)));
-        show_chat();
+        show_chat(document.querySelector('#table-state .chat .messages'));
+        show_chat(document.querySelector('.chat-dock .messages'));
         // While the chat's space holds the calls, say the message for a few
         // seconds over the top of the page.
-        if (!document.querySelector('#main .chat')) {
+        if (!laptop_layout.matches && !document.querySelector('#table-state .chat')) {
             const toast = document.getElementById('chat-toast');
             toast.replaceChildren(...chat_words(message));
             toast.hidden = false;
@@ -120,7 +206,7 @@
         if (event.code == 4000) {
             // The table closed for inactivity, so wait for the player to come back.
             video.stop();
-            document.getElementById('main').innerHTML =
+            document.getElementById('table-state').innerHTML =
                 '<p>' + event.reason + ' <a href="">Sit down again</a></p>';
         } else if (video.active()) {
             // Reloading would end the call, so only replace the socket.
@@ -178,7 +264,7 @@
     connect();
     // The last hand that was finished here, which other tables can be asked
     // about even after the table has redealt.  Their answer is shown outside
-    // of #main, which the server replaces, and is worked out here in the
+    // the fragment that is redrawn, and is worked out here in the
     // browser by a worker, so that the server does none of it.  The hand is
     // kept for the tab, since a lost connection reloads the page.
     const kept = 'finished ' + location.pathname;
@@ -217,6 +303,7 @@
     function offer_robots(trouble) {
         comparing = false;
         document.getElementById('compare-button').hidden = false;
+        document.getElementById('compare-dock-button').hidden = false;
         show_comparison(trouble ? '<p>' + trouble + ' ' + close_comparison + '</p>' : '');
     }
     function robots_failed(error) {
@@ -246,7 +333,7 @@
     }
     function ask_robots() {
         comparing = true;
-        show_comparison('<p>The other tables are playing it&hellip;</p>');
+        show_comparison('<p>The other tables are playing it&hellip; ' + close_comparison + '</p>');
         show_robots();
     }
     function show_robots(row, step) {
@@ -487,18 +574,49 @@
     </dialog>
     <section id="video" hidden></section>
     <div id="video-bar"></div>
-    <main id="main">[% self.0 %]</main>
-    <!-- The box for saying something at the table, outside #main so that
-         a redraw does not lose what is being typed; shown while the page
-         has the chat. -->
+    <main id="main">
+    <div id="table-state">[% self.0 %]</div>
+    <div class="table-rails">
+    <aside class="table-history" aria-label="Table history">
+        <h2>Auction</h2>
+        <p id="history-system" class="systems"></p>
+        <div id="history-auction"></div>
+        <h2>Call meaning</h2>
+        <p id="call-meaning" role="status">Hover over or focus a call to see its meaning.</p>
+        <div id="history-previous"></div>
+    </aside>
+    <aside class="table-tools" aria-label="Table tools">
+    <details id="dock-hint" hidden><summary>Hint</summary><div class="dock-advice"></div></details>
+    <section class="chat-dock" aria-label="Table chat">
+    <h2>Chat</h2>
+    <div class="messages"></div>
+    <!-- Keep the input in place so a redraw preserves focus and the draft. -->
     <div id="chat-toast" hidden onclick="this.hidden = true"></div>
     <form id="chat-form" autocomplete="off" onsubmit="event.preventDefault(); const text = this.elements.text; if (text.value.trim()) { send_message(JSON.stringify({Chat: text.value})); text.value = ''; }">
     <input name="text" maxlength="[% robot::CHAT_LENGTH %]" placeholder="Say something" enterkeyhint="send" aria-label="Say something">
     <button>Send</button>
     </form>
+    </section>
+    <button id="compare-dock-button" onclick="ask_robots()" hidden>How did other tables do?</button>
     <section id="compare"></section>
+    </aside>
+    </div>
+    </main>
     <script>
         show_notices_blocked();
+        update_table_rails();
+        show_chat(document.querySelector('#table-state .chat .messages'));
+        show_chat(document.querySelector('.chat-dock .messages'));
+        laptop_layout.addEventListener('change', () => {
+            hovered_call = null;
+            show_call_meaning();
+            restore_hint();
+            update_table_title();
+            if (laptop_layout.matches) {
+                const auction = document.getElementById('history-auction');
+                auction.scrollTop = auction.scrollHeight;
+            }
+        });
         if (finished) { offer_robots(); }
         note_finished_hand();
         // A hand that was finished before the page was reloaded may not have
@@ -518,7 +636,14 @@
         held = false;
         const target = event.target.closest('.hastooltip');
         if (!target || event.pointerType === 'mouse') { return; }
-        timer = setTimeout(() => { held = true; target.classList.add('held'); }, 400);
+        timer = setTimeout(() => {
+            held = true;
+            target.classList.add('held');
+            if (laptop_layout.matches && target.matches(calls_with_meanings)) {
+                hovered_call = target;
+                show_call_meaning();
+            }
+        }, 400);
     });
     const stop = () => clearTimeout(timer);
     document.addEventListener('pointerup', stop);

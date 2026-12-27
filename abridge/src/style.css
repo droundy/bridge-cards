@@ -1137,6 +1137,12 @@ body:has(#main) {
     position: relative;
 }
 
+#table-state {
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+}
+
 /* The board is one row, the play: its line is in the bar. */
 .board {
     height: 100%;
@@ -1488,7 +1494,7 @@ body:has(#main) {
     box-sizing: border-box;
 }
 
-.chat > .messages {
+:is(.chat, .chat-dock) > .messages {
     height: 100%;
     overflow-y: auto;
     display: flex;
@@ -1496,7 +1502,7 @@ body:has(#main) {
     font-size: 14px;
 }
 
-.chat > .messages p {
+:is(.chat, .chat-dock) > .messages p {
     margin: 0.15em 0;
     overflow-wrap: anywhere;
 }
@@ -1505,18 +1511,20 @@ body:has(#main) {
     display: none;
 }
 
-body:has(#main .chat) #chat-form {
-    display: flex;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: var(--chat-bar);
-    box-sizing: border-box;
-    gap: 0.3rem;
-    padding: calc(4.8 * var(--board-unit));
-    background: var(--background);
-    z-index: 15;
+@media (width < 960px) {
+    #main:has(.chat) #chat-form {
+        display: flex;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: var(--video-space, 0px);
+        height: var(--chat-bar);
+        box-sizing: border-box;
+        gap: 0.3rem;
+        padding: calc(4.8 * var(--board-unit));
+        background: var(--background);
+        z-index: 15;
+    }
 }
 
 #chat-form input {
@@ -1568,13 +1576,6 @@ body:has(#main .chat) #chat-form {
 .play .hand.turn > .seattile .shot {
     box-shadow: 0 0 0 3px var(--turn1), 0 0 12px 4px var(--turn2);
     border-radius: 0.3rem;
-}
-
-/* During a call the bar of its buttons is along the bottom, in the room the
-   page keeps for it, so the box to type in sits just above it, over the
-   bottom of the chat's space as it does without a call. */
-body:has(#main .chat):has(#video-bar button) #chat-form {
-    bottom: var(--video-space);
 }
 
 /* The last trick, over the table while it has been tapped. */
@@ -1843,4 +1844,183 @@ body:has(#main .chat):has(#video-bar button) #chat-form {
 /* The dummy's row of the strip has the dummy's background. */
 .trickstrip tr.dummy {
     background-color: var(--dummy-background);
+}
+
+/* On a phone only the shared form and comparison sheet use these shells. */
+.table-rails,
+.table-tools,
+.chat-dock {
+    display: contents;
+}
+
+.table-history,
+#dock-hint,
+.chat-dock > :is(h2, .messages),
+#compare-dock-button,
+#main:not(:has(.board)) .table-rails {
+    display: none;
+}
+
+@media (min-width: 960px) {
+    #main:has(.board) {
+        display: grid;
+        grid-template-columns: minmax(17rem, 22rem) minmax(0, 40rem);
+        grid-template-areas: 'rails table';
+        justify-content: center;
+        gap: 1rem;
+        padding-inline: 0.75rem;
+    }
+
+    #table-state { grid-area: table; }
+
+    .table-rails {
+        grid-area: rails;
+        min-height: 0;
+        display: grid;
+        grid-template-rows: fit-content(50%) minmax(0, 1fr);
+        gap: 0.75rem;
+    }
+
+    .table-history,
+    .table-tools {
+        display: block;
+        min-height: 0;
+        min-width: 0;
+        overflow: auto;
+        padding: 0.75rem;
+        border: 1px solid var(--dummy-background);
+        border-radius: 0.6rem;
+        font-size: 14px;
+        overflow-wrap: anywhere;
+    }
+
+    .table-rails h2 {
+        margin: 0 0 0.3rem;
+        font-size: 1em;
+    }
+
+    .table-rails :is(#history-system, #call-meaning) {
+        margin: 0 0 0.75rem;
+    }
+
+    #history-auction {
+        max-height: min(13rem, 24dvh);
+        overflow: auto;
+        margin-bottom: 0.75rem;
+    }
+
+    #history-auction .bidhistory {
+        float: none;
+        width: 100%;
+        margin: 0;
+        border-collapse: collapse;
+        line-height: 1.35;
+        table-layout: fixed;
+    }
+
+    #history-auction th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--background);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #call-meaning {
+        min-height: 2.8em;
+        max-height: 6em;
+        overflow: auto;
+    }
+
+    .history-trick {
+        display: grid;
+        grid-template-columns: repeat(3, 2.5em);
+        justify-content: center;
+        justify-items: center;
+        align-items: center;
+        gap: 0.15em;
+        padding: 0.25em;
+        background: var(--table);
+        border-radius: 0.6rem;
+        font-size: 16px;
+    }
+
+    .history-trick > small { grid-column: 1 / -1; }
+    .history-trick > span:nth-of-type(1) { grid-area: 2 / 2; }
+    .history-trick > span:nth-of-type(2) { grid-area: 3 / 1; }
+    .history-trick > span:nth-of-type(3) { grid-area: 3 / 3; }
+    .history-trick > span:nth-of-type(4) { grid-area: 4 / 2; }
+    .history-trick > .won {
+        padding-inline: 0.15em;
+        border-radius: 0.2em;
+        box-shadow: inset 0 0 0 1.5px #e0c040;
+    }
+
+    #dock-hint {
+        display: block;
+        margin-bottom: 0.75rem;
+    }
+
+    #dock-hint > summary { cursor: pointer; font-weight: bold; }
+
+    .dock-advice {
+        max-height: min(17rem, 36dvh);
+        overflow: auto;
+        margin-block: 0.35rem;
+    }
+
+    .dock-advice p { margin: 0.35em 0; }
+
+    .chat-dock {
+        display: grid;
+        gap: 0.25rem;
+    }
+
+    .chat-dock > :is(h2, .messages) { display: block; }
+
+    .chat-dock > .messages {
+        display: flex;
+        height: clamp(3rem, 15dvh, 8rem);
+        padding-inline: 0.35rem;
+        border: 1px solid var(--dummy-background);
+    }
+
+    #chat-form { display: flex; gap: 0.3rem; }
+
+    #compare-dock-button { display: inline-block; margin: 0.75rem 0 0; }
+
+    #compare {
+        position: static;
+        margin-top: 0.5rem;
+        padding: 0;
+        box-shadow: none;
+        /* Keep a wide replay or score table inside the comparison panel. */
+        overflow-x: auto;
+    }
+
+    .side > .auction,
+    .middle > .table > .bidhistory,
+    .table.show-last > .last-trick,
+    .play > .chat,
+    .play > .bidboard > .hint,
+    :is(#history-auction, .bidboard) .hastooltip .tooltip,
+    #chat-toast,
+    #compare-button { display: none; }
+
+    .play > .bidboard:has(> .hint) button.pass { grid-column: span 3; }
+
+    .board > .play:not(:has(> .bidboard, > .trickstrip)) { --footer-size: 0px; }
+}
+
+@media (min-width: 1280px) {
+    #main:has(.board) {
+        grid-template-columns: minmax(15rem, 20rem) minmax(0, 40rem) minmax(18rem, 23rem);
+        grid-template-areas: 'history table tools';
+    }
+
+    .table-rails { display: contents; }
+    .table-history { grid-area: history; }
+    .table-tools { grid-area: tools; }
 }
