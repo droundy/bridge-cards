@@ -286,14 +286,13 @@ a.button {
 
 /* Everything in the settings is the same size. */
 .settings .panel label,
-.settings .panel button,
-.settings .panel .systems a {
+.settings .panel button {
     font-size: inherit;
 }
 
 /* Of the choices, the one that is chosen: a system, which cannot be chosen
    again, the look of the robots, or who a robot is. */
-.settings .panel button:disabled,
+.auction-system button:disabled,
 .settings .panel button[aria-pressed="true"],
 .persona-picker .choices button[aria-pressed="true"] {
     opacity: 1;
@@ -331,8 +330,7 @@ a.button {
 }
 
 .settings .setting,
-.settings .check,
-.settings .systems {
+.settings .check {
     display: block;
     margin: 0.5rem 0;
 }
@@ -1326,6 +1324,35 @@ body:has(#main) {
     overscroll-behavior: contain;
 }
 
+.auction-system {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    margin-bottom: 0.35rem;
+    font-size: 0.875rem;
+}
+
+.auction-system summary { cursor: pointer; }
+
+.auction-system a {
+    font-size: inherit;
+    margin-inline: 0;
+}
+
+.system-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding-block: 0.2rem;
+}
+
+.system-options button { font: inherit; margin: 0; }
+
+.phone-auction .auction-system {
+    font-size: max(11px, 14 * var(--board-unit));
+}
+
 .phone-auction .bidhistory {
     width: 100%;
     margin: 0;
@@ -1342,11 +1369,11 @@ body:has(#main) {
     width: var(--tile);
 }
 
-/* The browser matches these names across the table redraw. A card back
-   marks the origin of the next play from a hand this player cannot see. */
+/* The browser matches these names across the table redraw. A hidden hand's
+   next card starts at an invisible point behind its avatar. */
 .play .cardinhand,
 .play .flight-card,
-.play-card-back {
+.play-card-origin {
     view-transition-name: var(--play-transition, none);
 }
 
@@ -1354,16 +1381,13 @@ body:has(#main) {
     display: inline-block;
 }
 
-.play-card-back {
+.play-card-origin {
     position: absolute;
-    top: calc(var(--tile) - 3 * var(--board-unit));
+    top: min(50%, var(--tile) / 2);
     left: 50%;
-    transform: translateX(-50%);
+    transform: translate(-50%, -50%);
     width: calc(13 * var(--board-unit));
     height: calc(17 * var(--board-unit));
-    border: 1px solid var(--background);
-    border-radius: 2px;
-    background: repeating-linear-gradient(135deg, #285478 0 2px, #4c7ba0 2px 4px);
     pointer-events: none;
 }
 
@@ -1489,7 +1513,7 @@ body:has(#main) {
     }
 }
 
-.hastooltip.held .tooltip {
+.hastooltip:is(:focus-visible, .held) .tooltip {
     visibility: visible;
 }
 
@@ -1977,10 +2001,6 @@ body:has(#main) {
         font-size: 1em;
     }
 
-    .table-history :is(#history-system, #call-meaning) {
-        margin: 0 0 0.75rem;
-    }
-
     #history-auction {
         max-height: min(13rem, 24dvh);
         overflow: auto;
@@ -2006,10 +2026,11 @@ body:has(#main) {
         white-space: nowrap;
     }
 
-    #call-meaning {
-        min-height: 2.8em;
-        max-height: 6em;
-        overflow: auto;
+    .hastooltip .tooltip {
+        box-sizing: border-box;
+        width: min(26rem, 100vw - 1rem);
+        margin-inline: auto;
+        pointer-events: none;
     }
 
     .history-trick {
@@ -2082,7 +2103,6 @@ body:has(#main) {
     .table.show-last > .last-trick,
     .play > .chat-space,
     .play > .bidboard > #hint-button,
-    :is(#history-auction, .bidboard) .hastooltip .tooltip,
     #chat-toast { display: none; }
 
     .play > .bidboard:has(> #hint-button) button.pass { grid-column: span 3; }

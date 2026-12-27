@@ -86,7 +86,7 @@
             if ('chat' in message) {
                 got_chat(message.chat);
             } else if ('preferences' in message) {
-                keep_preferences(message.preferences);
+                keep_preferences(message.preferences, message.key);
             } else {
                 video.receive(message);
             }
@@ -143,7 +143,6 @@
         }
         update_hint();
         update_table_title();
-        show_call_meaning();
         note_finished_hand();
         video.updated();
         show_sample();
@@ -156,32 +155,6 @@
             else { trick.title = 'Tap for the last trick'; }
         }
     }
-
-    const calls_with_meanings = '#history-auction .hastooltip, #table-state .bidboard .hastooltip';
-    let hovered_call = null;
-    let shown_meaning;
-    function show_call_meaning() {
-        const call = hovered_call?.isConnected ? hovered_call : document.activeElement?.closest(calls_with_meanings);
-        const meaning = call?.querySelector('.tooltip');
-        if (meaning === shown_meaning) { return; }
-        shown_meaning = meaning;
-        document.getElementById('call-meaning')?.replaceChildren(...(meaning
-            ? Array.from(meaning.childNodes, (node) => node.cloneNode(true))
-            : ['Hover over or focus a call to see its meaning.']));
-    }
-    document.addEventListener('pointerover', (event) => {
-        if (!laptop_layout.matches || event.pointerType === 'touch') { return; }
-        const call = event.target.closest(calls_with_meanings);
-        if (call) { hovered_call = call; show_call_meaning(); }
-    });
-    document.addEventListener('pointerout', (event) => {
-        if (hovered_call && !hovered_call.contains(event.relatedTarget)) {
-            hovered_call = null;
-            show_call_meaning();
-        }
-    });
-    document.addEventListener('focusin', show_call_meaning);
-    document.addEventListener('focusout', () => queueMicrotask(show_call_meaning));
 
     // The table's chat.  The server keeps none of it, so the tab keeps what
     // it has heard, the last 50 messages.
@@ -444,7 +417,14 @@
     }
     // Keeps the player's preferences, as the server wrote them, in the
     // cookie that it reads them from.
-    function keep_preferences(cookie) {
+    function keep_preferences(cookie, key) {
+        // Other tabs may have saved a different setting since this socket opened.
+        if (key) {
+            const current = document.cookie.split(/;\s*/).find(value => value.startsWith('preferences='));
+            const saved = new URLSearchParams(current?.slice('preferences='.length));
+            saved.set(key, new URLSearchParams(cookie).get(key));
+            cookie = saved.toString();
+        }
         document.cookie = 'preferences=' + cookie + '; SameSite=Strict; Max-Age=22896000; path=/';
     }
     // Notifications need the browser's leave as well as the player's, which
@@ -632,8 +612,6 @@
         const auction = visible_auction();
         if (auction) { auction.scrollTop = auction.scrollHeight; }
         laptop_layout.addEventListener('change', () => {
-            hovered_call = null;
-            show_call_meaning();
             update_table_title();
             const auction = visible_auction();
             if (auction) { auction.scrollTop = auction.scrollHeight; }
@@ -661,10 +639,6 @@
         timer = setTimeout(() => {
             held = true;
             target.classList.add('held');
-            if (laptop_layout.matches && target.matches(calls_with_meanings)) {
-                hovered_call = target;
-                show_call_meaning();
-            }
         }, 400);
     });
     const stop = () => clearTimeout(timer);

@@ -733,7 +733,7 @@ async fn a_player_chooses_who_the_robots_are() {
     assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
     // Each robot's tile, picture and name, opens a choice of every persona.
     send(&mut south, &Action::ToggleCountForMe).await;
-    let page = recv(&mut south).await.into_text().unwrap().to_string();
+    let page = page_with(&mut south, "class=\"board\"").await;
     assert_eq!(3, page.matches("<details id=\"persona-").count(), "{page}");
     assert_eq!(3 * robot::Persona::everyone().count(), page.matches("&quot;ChoosePersona&quot;").count(), "{page}");
     // Each robot's persona is pressed among its choices, as the look of
@@ -1061,7 +1061,7 @@ async fn setting_up_video_is_not_a_move_in_the_game() {
     // The robot was asked nothing for any of that.
     assert_eq!(asked, game.read().await.robot_asked);
     send(&mut south, &Action::ToggleCountForMe).await;
-    assert!(!recv(&mut south).await.to_text().unwrap().starts_with('{'));
+    page_with(&mut south, "class=\"board\"").await;
     drop(robot.close(None).await);
 }
 
@@ -1104,10 +1104,9 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     assert_eq!(4, page.matches("class=\"seattile ").count(), "{page}");
 }
 
-/// The settings hold the table's: its system, which can be changed until the
-/// first bid, and counting, which the table itself does not offer.
+/// Counting is in Settings; the bidding system is chosen alongside the auction.
 #[tokio::test]
-async fn the_settings_hold_the_system_and_counting() {
+async fn counting_is_in_settings_and_the_system_is_with_the_auction() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     // The settings, and the rest of the page.
@@ -1118,15 +1117,13 @@ async fn the_settings_hold_the_system_and_counting() {
     };
     let (_, body) = get(addr, "/t/south").await;
     let (settings, rest) = split(&body);
-    assert_eq!(3, settings.matches("SetSystem").count(), "{settings}");
-    assert!(settings.contains("ToggleCountForMe"), "{settings}");
-    // Outside the settings neither is offered.
-    assert!(!rest.contains("SetSystem") && !rest.contains("ToggleCountForMe"), "{rest}");
+    assert!(settings.contains("CountForMe") && !settings.contains("SetSystem"), "{settings}");
+    assert_eq!(2, rest.matches("<summary>Bidding system</summary>").count(), "{rest}");
+    assert!(rest.contains("SetSystem") && !rest.contains("CountForMe"), "{rest}");
     // Once the bidding has started the system is only named.
     game.write().await.bids = vec![Bid::Pass];
     let (_, body) = get(addr, "/t/south").await;
-    let (settings, _) = split(&body);
-    assert!(!settings.contains("SetSystem"), "{settings}");
+    assert!(!body.contains("SetSystem") && body.contains("SAYC booklet"), "{body}");
 }
 
 /// A player's preferences come from their cookie, are drawn into their page,
@@ -1160,23 +1157,51 @@ async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
         }
     };
     send_text(&mut south, r#"{"Preference":{"Bell":true}}"#).await;
-    assert_eq!("robots=cats&bell=true&notices=true&red_black=false&scheme=System", next_kept(&mut south).await);
+    assert_eq!("robots=cats&bell=true&notices=true&red_black=false&scheme=System&count_for_me=false", next_kept(&mut south).await);
     page_with(&mut south, "data-bell").await;
     send_text(&mut south, r#"{"Preference":{"Robots":"people"}}"#).await;
-    assert_eq!("robots=people&bell=true&notices=true&red_black=false&scheme=System", next_kept(&mut south).await);
+    assert_eq!("robots=people&bell=true&notices=true&red_black=false&scheme=System&count_for_me=false", next_kept(&mut south).await);
     page_with(&mut south, "people&#x2f;").await;
     // Red and black suits mark the board, for the style sheet.
     send_text(&mut south, r#"{"Preference":{"RedBlack":true}}"#).await;
-    assert_eq!("robots=people&bell=true&notices=true&red_black=true&scheme=System", next_kept(&mut south).await);
+    assert_eq!("robots=people&bell=true&notices=true&red_black=true&scheme=System&count_for_me=false", next_kept(&mut south).await);
     page_with(&mut south, "data-red-black").await;
     // So does the colour scheme.
     send_text(&mut south, r#"{"Preference":{"Scheme":"Dark"}}"#).await;
-    assert_eq!("robots=people&bell=true&notices=true&red_black=true&scheme=Dark", next_kept(&mut south).await);
+    assert_eq!("robots=people&bell=true&notices=true&red_black=true&scheme=Dark&count_for_me=false", next_kept(&mut south).await);
     page_with(&mut south, "data-scheme=\"dark\"").await;
     // As is a new name.
     send(&mut south, &Action::Name("Ada Lovelace".to_string())).await;
-    assert_eq!("name=Ada+Lovelace&robots=people&bell=true&notices=true&red_black=true&scheme=Dark", next_kept(&mut south).await);
+    assert_eq!("name=Ada+Lovelace&robots=people&bell=true&notices=true&red_black=true&scheme=Dark&count_for_me=false", next_kept(&mut south).await);
     assert_eq!(PlayerName::Human("Ada Lovelace".to_string()), game.read().await.names[Seat::South]);
+}
+
+#[tokio::test]
+async fn counting_follows_the_player_to_another_table() {
+    use tungstenite::client::IntoClientRequest;
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let mut north = connect(addr, "t/north/ws").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    send_text(&mut south, r#"{"Preference":{"CountForMe":true}}"#).await;
+    let saved = video_message(&mut south).await;
+    assert_eq!(saved["key"], "count_for_me");
+    let cookie = format!("preferences={}", saved["preferences"].as_str().unwrap());
+    page_with(&mut north, ">Counting</span>").await;
+
+    let (_, body) = get_with(addr, "/new/east", &format!("Cookie: {cookie}\r\n")).await;
+    assert!(body.contains(">Counting</span>") && body.contains(" HCP"), "{body}");
+    let mut request = ws_url(addr, "new/east/ws").into_client_request().unwrap();
+    request.headers_mut().insert("Cookie", cookie.parse().unwrap());
+    let (mut east, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    page_with(&mut east, ">Counting</span>").await;
+
+    let _replacement = connect(addr, "t/south/ws").await;
+    assert!(!game.read().await.count_for_me[Seat::South]);
+    drop(south);
+    drop(east);
+    let next = table(&app, "new");
+    assert!(eventually(&next, |g| g.connections[Seat::East].is_none() && !g.count_for_me[Seat::East]).await);
 }
 
 /// The page says, for the script that tells the player, whether it is their
@@ -1264,7 +1289,6 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
     let game = table(&app, "t");
     let dealt = {
         let mut g = game.write().await;
-        g.count_for_me[Seat::South] = true;
         g.bids = vec![Bid::Suit(1, Suit::Clubs), Bid::Pass, Bid::Pass, Bid::Pass];
         g.start_play();
         for _ in 0..4 {
@@ -1274,10 +1298,13 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
         }
         g.original_hands[Seat::South].high_card_points()
     };
-    let (_, body) = get(addr, "/t/south").await;
+    let cookie = "Cookie: preferences=count_for_me=true\r\n";
+    let (_, body) = get_with(addr, "/t/south", cookie).await;
     assert!(!body.contains("playedalready"), "{body}");
     assert_eq!(4, body.matches("<td class=\"trick-pending\"").count(), "{body}");
     assert!(body.contains(&format!("{dealt} HCP")), "{body}");
+    let strip = body.split_once("<table class=\"trickstrip\">").unwrap().1.split_once("</table>").unwrap().0;
+    assert!(strip.split("</tr>").take(4).all(|row| row.matches("<td").count() == 13), "{strip}");
 
     let transition_name = {
         let mut g = game.write().await;
@@ -1288,7 +1315,7 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
         format!("--play-transition: played-{last_card:?}")
     };
     assert_eq!(1, body.matches(&transition_name).count(), "{body}");
-    let (_, body) = get(addr, "/t/south").await;
+    let (_, body) = get_with(addr, "/t/south", cookie).await;
     assert!(!body.contains("trick-pending"), "{body}");
     assert_eq!(1, body.matches(&transition_name).count(), "{body}");
     let strip = body.split_once("<table class=\"trickstrip\">").unwrap().1;

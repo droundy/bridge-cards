@@ -32,6 +32,8 @@ pub(crate) struct Preferences {
     pub(crate) red_black: bool,
     /// Light or dark colours, or whichever their device is set to.
     pub(crate) scheme: Scheme,
+    /// Whether to show points and play history at the player's tables.
+    pub(crate) count_for_me: bool,
 }
 
 /// Light or dark colours, or whichever the device is set to.
@@ -67,6 +69,7 @@ impl Default for Preferences {
             notices: true,
             red_black: false,
             scheme: Scheme::System,
+            count_for_me: false,
         }
     }
 }
@@ -81,6 +84,7 @@ pub(crate) enum Preference {
     Notices(bool),
     RedBlack(bool),
     Scheme(Scheme),
+    CountForMe(bool),
 }
 
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(&Message { preference: self.clone() }).unwrap() r#"')""#)]
@@ -98,6 +102,17 @@ impl Preference {
     /// The change that `text` from a websocket asks for, if it is one.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         serde_json::from_str::<Message>(text).ok().map(|m| m.preference)
+    }
+
+    pub(crate) fn cookie_key(&self) -> &'static str {
+        match self {
+            Preference::Robots(_) => "robots",
+            Preference::Bell(_) => "bell",
+            Preference::Notices(_) => "notices",
+            Preference::RedBlack(_) => "red_black",
+            Preference::Scheme(_) => "scheme",
+            Preference::CountForMe(_) => "count_for_me",
+        }
     }
 }
 
@@ -138,6 +153,7 @@ impl Preferences {
             Preference::Notices(notices) => self.notices = notices,
             Preference::RedBlack(red_black) => self.red_black = red_black,
             Preference::Scheme(scheme) => self.scheme = scheme,
+            Preference::CountForMe(count_for_me) => self.count_for_me = count_for_me,
         }
     }
 
@@ -148,8 +164,8 @@ impl Preferences {
 
     /// The message that tells the page to keep them, as the JSON that it
     /// tells from the others by its key.
-    pub(crate) fn keep_message(&self) -> String {
-        serde_json::json!({ "preferences": self.cookie() }).to_string()
+    pub(crate) fn keep_message(&self, key: &str) -> String {
+        serde_json::json!({ "preferences": self.cookie(), "key": key }).to_string()
     }
 }
 
@@ -169,6 +185,7 @@ mod tests {
         preferences.change(Preference::Bell(false));
         preferences.change(Preference::RedBlack(true));
         preferences.change(Preference::Scheme(Scheme::Dark));
+        preferences.change(Preference::CountForMe(true));
         let cookie = preferences.cookie();
         assert!(!cookie.contains([' ', ';', ',', '"', '\\']), "{cookie}");
         assert_eq!(preferences, Preferences::from_cookies(&jar(&[(COOKIE, cookie)])));

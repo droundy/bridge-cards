@@ -13,7 +13,13 @@
     [% h %][%
     } else {
         let pc = game.playable_cards(seat, self.player.seat);
-        %]<div class="counts">[% if game.count_for_me[seat] { %]<span class="alert">Counting</span>[% } %][% if game.count_for_me[self.player.seat] && pc.hand.len() > 0 { %]<span class="alert">[% pc.hcp() %] HCP</span><span class="alert">[% pc.lhcp() %] LHCP</span><span class="alert">[% game.shcp_text(seat, pc.cards()) %]</span>[% } %]</div>
+        let count_for_me = self.player.preferences.count_for_me;
+        let counting = if seat == self.player.seat { count_for_me } else { game.count_for_me[seat] };
+        %]<div class="counts">[% if counting { %]<span class="alert">Counting</span>[% } %][%
+        if count_for_me && !pc.hand.is_empty() {
+            let h = game.original_hands[seat];
+            %]<span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% game.shcp_text(seat, h) %]</span>[%
+        } %]</div>
     [% self.player.tile(seat) %]
     [% pc.without_played() %][%
     } %]

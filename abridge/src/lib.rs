@@ -186,9 +186,16 @@ struct WsSender {
     /// says which persona sits in each seat that it plays
     /// (`robot::Persona::cast`).
     cast: Option<u64>,
-    /// What the player has chosen for how their page looks and sounds, from
-    /// their cookie (the robot tab's are the defaults).
+    /// The player's personal settings from their cookie (the robot tab's are
+    /// the defaults).
     preferences: Preferences,
+}
+
+impl WsSender {
+    fn keep_preferences(&self, key: &str) {
+        let keep = self.preferences.keep_message(key);
+        self.send(Message::Text(keep.into())).ok();
+    }
 }
 
 const CHAT_QUEUE_SIZE: usize = 8;
@@ -314,6 +321,7 @@ async fn ws_connected(
         let call_was_on = video::in_use(&g);
         let replaced_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
         if let Some(seat) = myseat {
+            g.count_for_me[seat] = connection.preferences.count_for_me;
             g.connections[seat] = Some(connection);
             // The seat is taken now, under the name from the cookie, or else
             // the one its page showed.
@@ -378,16 +386,22 @@ async fn ws_connected(
             // Pings, which axum answers itself, and whatever else.
             _ => continue,
         };
-        // Video is set up over the same socket, and is none of the game's
-        // business: the robot is asked nothing.
-        // So are the player's preferences, which change only their own page.
+        // Preferences and video use the same socket as game actions, but
+        // neither needs a new answer from the robot.
         if let (Some(seat), Some(change)) = (myseat, Preference::parse(text.as_str())) {
             let mut g = game.write().await;
             if let Some(connection) = g.connections[seat].as_mut().filter(|c| c.same_channel(&tx)) {
+                let key = change.cookie_key();
                 connection.preferences.change(change);
-                let keep = connection.preferences.keep_message();
-                connection.send(Message::Text(keep.into())).ok();
-                send_player_page(&g, seat);
+                connection.keep_preferences(key);
+                let count_for_me = connection.preferences.count_for_me;
+                if g.count_for_me[seat] != count_for_me {
+                    g.count_for_me[seat] = count_for_me;
+                    g.touch();
+                    send_player_pages(&g);
+                } else {
+                    send_player_page(&g, seat);
+                }
             }
             continue;
         }
@@ -438,8 +452,15 @@ async fn ws_connected(
                 }
                 match action {
                     Action::ToggleCountForMe => {
-                        if let Some(myseat) = myseat {
-                            g.count_for_me[myseat] = !g.count_for_me[myseat];
+                        // A page loaded before counting became a preference
+                        // may still send the original action.
+                        if let Some(seat) = myseat {
+                            if let Some(connection) = g.connections[seat].as_mut().filter(|c| c.same_channel(&tx)) {
+                                connection.preferences.count_for_me = !connection.preferences.count_for_me;
+                                let count_for_me = connection.preferences.count_for_me;
+                                connection.keep_preferences("count_for_me");
+                                g.count_for_me[seat] = count_for_me;
+                            }
                         }
                     }
                     Action::SetSystem(system) => {
@@ -508,8 +529,7 @@ async fn ws_connected(
                             // The name is kept with the player's preferences.
                             if let Some(connection) = g.connections[myseat].as_mut() {
                                 connection.preferences.name = Some(name);
-                                let keep = connection.preferences.keep_message();
-                                connection.send(Message::Text(keep.into())).ok();
+                                connection.keep_preferences("name");
                             }
                             if video::in_use(&g) {
                                 video::send_peers_to_all(&g, relay);
@@ -540,6 +560,7 @@ async fn ws_connected(
         println!("A human closed!");
         g.connections[seat] = None;
         g.names[seat] = PlayerName::None;
+        g.count_for_me[seat] = false;
         name_robot_seats(&mut g);
     } else {
         if !ours(&g.ai) {
@@ -629,7 +650,6 @@ impl Room {
 struct Player<'a> {
     seat: Seat,
     game: &'a GameState<WsSender>,
-    /// What the player has chosen for how their page looks and sounds.
     preferences: &'a Preferences,
 }
 #[with_template("[%" "%]" "player.html")]
@@ -647,6 +667,24 @@ impl<'a> Player<'a> {
             return None;
         }
         self.cards_played().checked_sub(1).map(|played| played / 4)
+    }
+
+    fn auction_system(&self) -> impl DisplayAs<HTML> {
+        let current = self.game.system;
+        format_as!(HTML,
+            "<div class=\"auction-system systems\">"
+            if self.game.bids.is_empty() {
+                "<details><summary>Bidding system</summary><div class=\"system-options\">"
+                for system in robot::BiddingSystem::ALL {
+                    "<button" if system == current { " disabled" }
+                    else { Action::SetSystem(system) }
+                    ">" system.name() "</button>"
+                }
+                "</div></details>"
+            }
+            "<a href=\"/booklet/" current.slug() "\" target=\"booklet\">" current.name() " booklet</a>"
+            "</div>"
+        )
     }
 
     fn last_trick(&self) -> impl DisplayAs<HTML> {
@@ -669,9 +707,9 @@ impl<'a> Player<'a> {
         }
     }
 
-    /// The face-down launch point for a hidden hand's next card. Once that
-    /// seat has played, its back takes the name for the following trick.
-    fn card_back(&self, seat: Seat) -> Option<String> {
+    /// The hidden hand's next card starts behind its avatar. Once it is
+    /// played, that position takes the name for the following trick.
+    fn card_origin(&self, seat: Seat) -> Option<String> {
         let lead = self.game.lead?;
         if self.game.hand_done
             || self.game.hands[seat].is_empty()
@@ -707,7 +745,7 @@ impl<'a> Player<'a> {
             kind,
             persona: self.game.names[seat].persona(),
             theme: self.preferences.theme().slug,
-            card_back: self.card_back(seat),
+            card_origin: self.card_origin(seat),
         }
     }
 
@@ -783,7 +821,7 @@ struct SeatTile {
     persona: Option<&'static robot::Persona>,
     /// The theme of the personas' pictures, which the player chose.
     theme: &'static str,
-    card_back: Option<String>,
+    card_origin: Option<String>,
 }
 
 impl SeatTile {
