@@ -1,5 +1,5 @@
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use bridge_deck::Suit;
+use bridge_deck::{Card, Suit};
 use dashmap::DashMap;
 use display_as::{format_as, with_template, DisplayAs, HTML};
 use futures::{SinkExt, StreamExt};
@@ -595,6 +595,42 @@ struct Player<'a> {
 impl<'a> DisplayAs<HTML> for Player<'a> {}
 
 impl<'a> Player<'a> {
+    fn cards_played(&self) -> usize {
+        4 * (self.game.ns_tricks + self.game.ew_tricks) + self.game.current_trick().len()
+    }
+
+    /// The zero-based trick still on the table, including a completed
+    /// trick until the next lead. The final trick goes straight to the strip.
+    fn center_trick(&self) -> Option<usize> {
+        if self.game.hand_done || self.game.played.is_empty() {
+            return None;
+        }
+        self.cards_played().checked_sub(1).map(|played| played / 4)
+    }
+
+    fn play_transition_name(&self, seat: Seat, card: Card, trick: usize) -> String {
+        if self.game.hand_visible_to(seat, self.seat) {
+            format!("played-{card:?}")
+        } else {
+            format!("played-{}-{trick}", seat.long_name())
+        }
+    }
+
+    /// The face-down launch point for a hidden hand's next card. Once that
+    /// seat has played, its back takes the name for the following trick.
+    fn card_back(&self, seat: Seat) -> Option<String> {
+        let lead = self.game.lead?;
+        if self.game.hand_done
+            || self.game.hands[seat].is_empty()
+            || self.game.hand_visible_to(seat, self.seat)
+        {
+            return None;
+        }
+        let already_played = seat - lead < self.game.current_trick().len();
+        let next_trick = self.game.ns_tricks + self.game.ew_tricks + usize::from(already_played);
+        Some(format!("played-{}-{next_trick}", seat.long_name()))
+    }
+
     fn hand(&self, seat: Seat, place: &'static str) -> Hand<'a, '_> {
         Hand { player: self, seat, place }
     }
@@ -618,6 +654,7 @@ impl<'a> Player<'a> {
             kind,
             persona: self.game.names[seat].persona(),
             theme: self.preferences.theme().slug,
+            card_back: self.card_back(seat),
         }
     }
 
@@ -693,6 +730,7 @@ struct SeatTile {
     persona: Option<&'static robot::Persona>,
     /// The theme of the personas' pictures, which the player chose.
     theme: &'static str,
+    card_back: Option<String>,
 }
 
 impl SeatTile {

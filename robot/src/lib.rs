@@ -867,8 +867,9 @@ impl<C> GameState<C> {
         })
     }
 
-    /// The card of the current trick that lies in front of `seat`.
-    fn card_in_front_of(&self, seat: Seat) -> Option<Card> {
+    /// The played card still in front of `seat`, including the previous
+    /// trick until the next one is led.
+    pub fn card_in_front_of(&self, seat: Seat) -> Option<Card> {
         self.played.get(seat - self.lead?).copied()
     }
 

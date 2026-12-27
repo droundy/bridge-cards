@@ -21,6 +21,9 @@
     // that way when the page is replaced.
     var open_sections = {};
     const laptop_layout = matchMedia('(min-width: 960px)');
+    const reduced_motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let play_transition = null;
+    const waiting_redraws = [];
     let hint_open = false;
     function visible_hint() {
         return document.getElementById(laptop_layout.matches ? 'dock-hint' : 'hint');
@@ -84,10 +87,45 @@
             }
             return;
         }
-        console.log('got html data');
+        redraw_table(event.data);
+    }
+    function redraw_table(html, animate = true) {
+        // A new update can supersede the animation, but apply every page in
+        // order so a finished hand is still recorded before a quick redeal.
+        if (play_transition) {
+            waiting_redraws.push(html);
+            play_transition.skipTransition();
+            return;
+        }
+        const table = document.getElementById('table-state');
+        const fragment = document.createElement('template');
+        fragment.innerHTML = html;
+        const before = table.querySelector('.board');
+        const after = fragment.content.querySelector('.board');
+        const next_play = before && after && before.dataset.boardNumber === after.dataset.boardNumber &&
+            Number(after.dataset.cardsPlayed) === Number(before.dataset.cardsPlayed) + 1;
+        const last_trick_open = !laptop_layout.matches && table.querySelector('.table.show-last');
+        if (!animate || !next_play || reduced_motion.matches || document.hidden ||
+            !document.startViewTransition || last_trick_open) {
+            replace_table(fragment.content);
+            return;
+        }
+        const transition = document.startViewTransition(() => {
+            // The table may have closed while the browser took its snapshot.
+            if (table.querySelector('.board') === before) { replace_table(fragment.content); }
+        });
+        play_transition = transition;
+        const finish = () => {
+            play_transition = null;
+            for (const queued of waiting_redraws.splice(0)) { redraw_table(queued, false); }
+        };
+        transition.ready.catch(() => {}); // A skipped animation still applies its update.
+        transition.finished.then(finish, finish);
+    }
+    function replace_table(content) {
         const hint = visible_hint();
         if (hint) { hint_open = hint.open; }
-        document.getElementById('table-state').innerHTML = event.data;
+        document.getElementById('table-state').replaceChildren(content);
         show_notices_blocked();
         for (const section of document.querySelectorAll('#table-state details[id]:not(#hint)')) {
             section.open = open_sections[section.id] || false;
@@ -205,6 +243,8 @@
         console.log('disconnected');
         if (event.code == 4000) {
             // The table closed for inactivity, so wait for the player to come back.
+            waiting_redraws.length = 0;
+            play_transition?.skipTransition();
             video.stop();
             document.getElementById('table-state').innerHTML =
                 '<p>' + event.reason + ' <a href="">Sit down again</a></p>';
@@ -261,7 +301,6 @@
         }
     }
     video.attach(send_message);
-    connect();
     // The last hand that was finished here, which other tables can be asked
     // about even after the table has redealt.  Their answer is shown outside
     // the fragment that is redrawn, and is worked out here in the
@@ -624,6 +663,7 @@
         score_finished();
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
+        connect();
         if (sessionStorage.getItem(robots_key)) { start_robots(sessionStorage.getItem(robots_key)); }
     
 // On a screen with no hover, pressing and holding a call (in the bid

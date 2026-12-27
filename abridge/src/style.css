@@ -1272,6 +1272,39 @@ body:has(#main) {
     width: var(--tile);
 }
 
+/* The browser matches these names across the table redraw. A card back
+   marks the origin of the next play from a hand this player cannot see. */
+.play .cardinhand,
+.play .flight-card,
+.play-card-back {
+    view-transition-name: var(--play-transition, none);
+}
+
+.trickstrip .flight-card {
+    display: inline-block;
+}
+
+.play-card-back {
+    position: absolute;
+    top: calc(var(--tile) - 3 * var(--board-unit));
+    left: 50%;
+    transform: translateX(-50%);
+    width: calc(13 * var(--board-unit));
+    height: calc(17 * var(--board-unit));
+    border: 1px solid var(--background);
+    border-radius: 2px;
+    background: repeating-linear-gradient(135deg, #285478 0 2px, #4c7ba0 2px 4px);
+    pointer-events: none;
+}
+
+/* Snapshot the named cards only, so the live controls and video stay put. */
+:root:has(#table-state) { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+::view-transition-group(*) {
+    animation-duration: 180ms;
+    animation-timing-function: ease-out;
+}
+
 .play .hand {
     min-height: 0;
     padding: calc(3.2 * var(--board-unit));

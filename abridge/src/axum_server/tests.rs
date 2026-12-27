@@ -1256,8 +1256,8 @@ async fn each_player_sits_at_the_bottom_of_their_own_page() {
     assert_eq!("west", place("right"));
 }
 
-/// Count for me counts the cards each hand was dealt, but the table shows
-/// only the cards a hand still holds: the strip of tricks shows the rest.
+/// Count for me counts the cards each hand was dealt. A completed trick
+/// stays on the table until the next lead, then moves to the strip.
 #[tokio::test]
 async fn played_cards_are_left_to_the_strip_of_tricks() {
     let (addr, app) = serve().await;
@@ -1276,6 +1276,21 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
     };
     let (_, body) = get(addr, "/t/south").await;
     assert!(!body.contains("playedalready"), "{body}");
-    assert_eq!(4, body.matches("<td class=\"").count(), "{body}");
+    assert_eq!(4, body.matches("<td class=\"trick-pending\"").count(), "{body}");
     assert!(body.contains(&format!("{dealt} HCP")), "{body}");
+
+    let transition_name = {
+        let mut g = game.write().await;
+        let last_card = g.past_plays(Seat::South).next().unwrap().0;
+        let (turn, playing) = (g.turn().unwrap(), g.hand_playing().unwrap());
+        let lead = g.playable_cards(playing, turn).playable.into_iter().next().unwrap();
+        g.play(lead);
+        format!("--play-transition: played-{last_card:?}")
+    };
+    assert_eq!(1, body.matches(&transition_name).count(), "{body}");
+    let (_, body) = get(addr, "/t/south").await;
+    assert!(!body.contains("trick-pending"), "{body}");
+    assert_eq!(1, body.matches(&transition_name).count(), "{body}");
+    let strip = body.split_once("<table class=\"trickstrip\">").unwrap().1;
+    assert!(strip.contains(&transition_name), "{strip}");
 }

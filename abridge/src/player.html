@@ -1,6 +1,7 @@
 [% // Each player sees their own seat at the bottom, partner at the top and
    // the opponents at the sides, the one who calls after them on the left.
-   let (top, left, right, me) = (self.seat + 2, self.seat + 1, self.seat + 3, self.seat); %]
+   let (top, left, right, me) = (self.seat + 2, self.seat + 1, self.seat + 3, self.seat);
+   let center_trick = self.center_trick(); %]
 <details id="settings" class="settings"><summary>Settings</summary><div class="panel">
 <h3>Me</h3>
 <div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
@@ -25,7 +26,7 @@
 <label class="check" title="Show the points in the hands I can see. The others see that I am counting."><input type="checkbox" [% Action::ToggleCountForMe %][% if self.game.count_for_me[self.seat] { %] checked[% } %]> Count for me</label>
 <div class="done"><button onclick="toggle_settings(false)">Done</button></div>
 </div></details>
-<div class="board"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
+<div class="board" data-board-number="[% self.game.board %]" data-cards-played="[% self.cards_played() %]"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="vulnerability">[% self.game.vulnerability().from_side_of(self.seat) %]</div>
 [% if let Some(contract) = self.game.contract().filter(|_| self.game.bidder().is_none()) {
     // The contract, and the tricks taken by the player's side and the
@@ -54,9 +55,13 @@
 [% self.hand(left, "left") %]
 
 <div class="table"[% if !self.game.hand_done && !self.game.tricks.is_empty() { %] onclick="if (!laptop_layout.matches) { this.classList.toggle('show-last'); }"[% } %]>
-    [% if !self.game.hand_done && self.game.lead.is_some() { %]
-        [% robot::TrickCards(self.game, self.seat) %]
-    [% } else if self.game.bidder().is_some() {
+    [% if let Some(trick) = center_trick {
+        for seat in [top, left, right, me] {
+            if let Some(card) = self.game.card_in_front_of(seat) {
+                %]<span class="flight-card" style="--play-transition: [% self.play_transition_name(seat, card, trick) %]">[% card %]</span>[%
+            } else { %]<span></span>[% }
+        }
+    } else if self.game.bidder().is_some() {
         robot::AuctionFrom(self.game, self.seat)
     } %]
     [% if !self.game.tricks.is_empty() {
@@ -129,8 +134,11 @@
     // and everyone sees it once the hand is done.
     %]<table class="trickstrip">[%
     for seat in [left, top, right, me] {
-        %]<tr[% if Some(seat) == self.game.dummy() { %] class="dummy"[% } %]><th>[% self.game.label(seat, me) %]</th>[% for (card, led, won) in self.game.past_plays(seat) {
-            %]<td class="[% if led { %]led [% } %][% if won { %]won[% } %]">[% card %]</td>[%
+        %]<tr[% if Some(seat) == self.game.dummy() { %] class="dummy"[% } %]><th>[% self.game.label(seat, me) %]</th>[% for (trick, (card, led, won)) in self.game.past_plays(seat).enumerate() {
+            // Leave the cells open until the complete trick leaves the center.
+            if center_trick == Some(trick) { %]<td class="trick-pending"></td>[% } else {
+                %]<td class="[% if led { %]led [% } %][% if won { %]won[% } %]"><span class="flight-card" style="--play-transition: [% self.play_transition_name(seat, card, trick) %]">[% card %]</span></td>[%
+            }
         } %]</tr>[%
     } %]</table>[%
 } else {
