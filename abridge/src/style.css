@@ -1683,7 +1683,7 @@ body:has(#main) {
    than run past the bottom of the middle row. */
 .middle > .hand > .cards {
     flex-wrap: wrap;
-    max-height: max(0px, 100cqh - 80 * var(--board-unit));
+    max-height: max(0px, 100cqh - var(--tile) - 12 * var(--board-unit));
     align-content: center;
     column-gap: 1.5em;
 }
@@ -1895,6 +1895,11 @@ body:has(#main) {
 }
 
 @media (min-width: 960px) {
+    .board {
+        /* Share extra height among the partner, middle and player rows. */
+        --tile: min(120px, 9vw, 68 * var(--board-unit) + max(0px, (100dvh - var(--video-space, 0px) - 620px) / 3));
+    }
+
     #main:has(.board) {
         display: grid;
         grid-template-columns: minmax(17rem, 22rem) minmax(0, 40rem);
