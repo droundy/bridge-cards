@@ -4,11 +4,12 @@
        gives its light and its dark value. */
     color-scheme: light dark;
 
-    --background: light-dark(white, #1A120B);
-    --text: light-dark(black, #eec);
-    --alert: light-dark(darkorange, #d5cea3);
-    --dummy-background: light-dark(#d3d3d3, #3C2A21);
-    --table: light-dark(lightgreen, #3C2A21);
+    /* System colors also follow color-scheme on browsers without light-dark(). */
+    --background: Canvas;
+    --text: CanvasText;
+    --alert: #aa741e;
+    --dummy-background: ButtonFace;
+    --table: ButtonFace;
 
     /* The call's and the dialog's buttons: what ends or turns something off,
        and what goes ahead. */
@@ -18,21 +19,41 @@
     /* What is chosen or turned on: a setting, or the robots. */
     --chosen: #3a6b3a;
 
-    --spades: light-dark(black, #eeeeee);
-    --hearts: light-dark(red, #ee3333);
+    --spades: CanvasText;
+    --hearts: #dd2525;
     --diamonds: #dd8800;
-    --clubs: light-dark(green, lightgreen);
+    --clubs: #198027;
 
-    --playable1: light-dark(white, #666);
-    --playable2: light-dark(gold, #aaa);
-    --playable3: light-dark(red, #ddd);
+    --playable1: Canvas;
+    --playable2: gold;
+    --playable3: CanvasText;
 
     --hover1: gold;
-    --hover2: light-dark(orange, yellow);
-    --hover3: light-dark(darkred, white);
+    --hover2: orange;
+    --hover3: CanvasText;
 
-    --turn1: light-dark(lightskyblue, green);
-    --turn2: light-dark(yellow, blue);
+    --turn1: lightskyblue;
+    --turn2: yellow;
+}
+
+@supports (color: light-dark(white, black)) {
+    :root {
+        --background: light-dark(white, #1A120B);
+        --text: light-dark(black, #eec);
+        --alert: light-dark(darkorange, #d5cea3);
+        --dummy-background: light-dark(#d3d3d3, #3C2A21);
+        --table: light-dark(lightgreen, #3C2A21);
+        --spades: light-dark(black, #eeeeee);
+        --hearts: light-dark(red, #ee3333);
+        --clubs: light-dark(green, lightgreen);
+        --playable1: light-dark(white, #666);
+        --playable2: light-dark(gold, #aaa);
+        --playable3: light-dark(red, #ddd);
+        --hover2: light-dark(orange, yellow);
+        --hover3: light-dark(darkred, white);
+        --turn1: light-dark(lightskyblue, green);
+        --turn2: light-dark(yellow, blue);
+    }
 }
 
 :root:has(.board[data-scheme="light"]) {
@@ -289,6 +310,7 @@ a.button {
 
 /* Links that can be read on the dark background too. */
 .systems a {
+    color: LinkText;
     color: light-dark(LinkText, #8ab4f8);
 }
 
@@ -428,12 +450,9 @@ button {
     --button-dark-edge: color-mix(in srgb, var(--dummy-background) 80%, var(--background));
     white-space: nowrap;
     color: var(--text);
-    background-image: linear-gradient(light-dark(var(--background), var(--button-fill)), light-dark(var(--dummy-background), var(--button-fill)));
+    background-image: linear-gradient(var(--background), var(--dummy-background));
     border-style: solid;
-    border-color:
-        light-dark(var(--button-edge), var(--button-dark-edge))
-        light-dark(var(--button-edge), var(--button-dark-edge))
-        light-dark(var(--button-bottom), var(--button-dark-edge));
+    border-color: var(--button-edge);
     border-width: 1px;
     border-radius: 3px;
     box-sizing: border-box;
@@ -441,6 +460,16 @@ button {
     margin-bottom: 0;
     margin-top: 0;
     display: inline-block;
+}
+
+@supports (color: light-dark(white, black)) {
+    button {
+        background-image: linear-gradient(light-dark(var(--background), var(--button-fill)), light-dark(var(--dummy-background), var(--button-fill)));
+        border-color:
+            light-dark(var(--button-edge), var(--button-dark-edge))
+            light-dark(var(--button-edge), var(--button-dark-edge))
+            light-dark(var(--button-bottom), var(--button-dark-edge));
+    }
 }
 button:hover {
     --button-fill: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
@@ -1174,16 +1203,26 @@ body:has(#main) {
     margin: 0.2em 0;
 }
 
-.side details.auction > table {
+.side details.auction > .auction-sheet {
     position: absolute;
     top: 100%;
     left: 50%;
     transform: translateX(-50%);
     z-index: 10;
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - var(--bar) - var(--video-space, 0px) - 0.5rem);
+    box-sizing: border-box;
+    overflow: auto;
+    overscroll-behavior: contain;
     background: var(--background);
     border-radius: 0.5em;
     box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
     padding: 0.3em;
+}
+
+.auction-sheet .bidhistory {
+    float: none;
+    margin: 0;
 }
 
 .board > .play {
@@ -1256,9 +1295,16 @@ body:has(#main) {
 .middle > .table > span:nth-of-type(3) { top: 50%; left: 80%; }
 .middle > .table > span:nth-of-type(4) { top: 80%; left: 50%; }
 
-.middle > .table > .bidhistory {
-    width: calc(100% - 1em);
-    margin: 0.3em auto;
+.phone-auction {
+    position: absolute;
+    inset: 0.3em;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.phone-auction .bidhistory {
+    width: 100%;
+    margin: 0;
     float: none;
     table-layout: fixed;
     border-spacing: calc(2 * var(--board-unit));
@@ -1506,11 +1552,14 @@ body:has(#main) {
 
 /* The auction's columns share the table equally, each headed by the first
    word of a name, cut short where it is too long. */
-.middle > .table > .bidhistory :is(th, td) {
+.phone-auction .bidhistory :is(th, td) {
     padding: 0 var(--board-unit);
 }
 
-.middle > .table > .bidhistory th {
+.phone-auction .bidhistory th {
+    position: sticky;
+    top: 0;
+    background: var(--table);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2039,7 +2088,7 @@ body:has(#main) {
     }
 
     .side > .auction,
-    .middle > .table > .bidhistory,
+    .phone-auction,
     .table.show-last > .last-trick,
     .play > .chat,
     .play > .bidboard > .hint,

@@ -6,6 +6,7 @@ use futures::{SinkExt, StreamExt};
 use preferences::{Preference, Preferences};
 use relay::Relay;
 use robot::{Action, Bid, GameState, PlayerName, Seat, Seated};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast::Sender;
@@ -174,6 +175,7 @@ impl<'a> DisplayAs<HTML> for IsMe<PlayerName> {}
 #[derive(Debug, Clone)]
 struct WsSender {
     tx: mpsc::UnboundedSender<Message>,
+    chat_tx: mpsc::Sender<Message>,
     /// Set while a player's tab is in the video call.
     video: Option<video::Session>,
     /// Whether the player has a picture of themselves, which their page sent
@@ -187,6 +189,33 @@ struct WsSender {
     /// What the player has chosen for how their page looks and sounds, from
     /// their cookie (the robot tab's are the defaults).
     preferences: Preferences,
+}
+
+const CHAT_QUEUE_SIZE: usize = 8;
+const CHAT_BURST: usize = 6;
+const CHAT_WINDOW: Duration = Duration::from_secs(6);
+
+fn allow_chat(recent: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while recent.front().is_some_and(|when| now.duration_since(*when) >= CHAT_WINDOW) {
+        recent.pop_front();
+    }
+    if recent.len() >= CHAT_BURST {
+        return false;
+    }
+    recent.push_back(now);
+    true
+}
+
+#[test]
+fn chat_allowance_recovers_after_the_window() {
+    let mut recent = VecDeque::new();
+    let now = Instant::now();
+    for _ in 0..CHAT_BURST {
+        assert!(allow_chat(&mut recent, now));
+    }
+    assert!(!allow_chat(&mut recent, now + CHAT_WINDOW - Duration::from_millis(1)));
+    assert!(allow_chat(&mut recent, now + CHAT_WINDOW));
+    assert_eq!(recent.len(), 1);
 }
 
 impl std::ops::Deref for WsSender {
@@ -264,15 +293,17 @@ async fn ws_connected(
     // Split the socket into a sender and receive of messages.
     let (mut user_ws_tx, mut user_ws_rx) = ws.split();
 
-    // Use an unbounded channel to handle buffering and flushing of messages
-    // to the websocket...
+    // Game and video updates use the regular channel. Chat has its own
+    // bounded queue so a slow tab cannot accumulate unlimited chat messages.
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let (chat_tx, mut chat_rx) = mpsc::channel(CHAT_QUEUE_SIZE);
     {
         // Save the sender in our list of connected users.
         let mut g = game.write().await;
         let name = preferences.name.clone();
         let connection = WsSender {
             tx: tx.clone(),
+            chat_tx,
             video: None,
             has_photo: false,
             cast,
@@ -309,7 +340,13 @@ async fn ws_connected(
         println!("sending table update: {:?}", table_updates.send(()).is_ok());
     }
     tokio::task::spawn(async move {
-        while let Some(x) = rx.recv().await {
+        loop {
+            let next = tokio::select! {
+                biased;
+                message = rx.recv() => message,
+                Some(chat) = chat_rx.recv() => Some(chat),
+            };
+            let Some(x) = next else { break };
             if let Err(e) = user_ws_tx.send(x).await {
                 println!("Got a ws send error: {e}");
             }
@@ -318,6 +355,7 @@ async fn ws_connected(
 
     // How many signals for video this connection may still send.
     let mut allowance = video::Allowance::new();
+    let mut recent_chat = VecDeque::with_capacity(CHAT_BURST);
     // Whether this connection still holds its seat, which a newer one may have taken.
     let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
 
@@ -453,10 +491,13 @@ async fn ws_connected(
                         let Some(text) = clean_text(&text, robot::CHAT_LENGTH) else {
                             continue;
                         };
+                        if !allow_chat(&mut recent_chat, Instant::now()) {
+                            continue;
+                        }
                         let name = g.names[seat].human_name().unwrap_or(seat.name());
                         let message = serde_json::json!({ "chat": { "name": name, "text": text } }).to_string();
                         for connection in g.connections.iter().flatten() {
-                            connection.send(Message::Text(message.clone().into())).ok();
+                            connection.chat_tx.try_send(Message::Text(message.clone().into())).ok();
                         }
                         g.touch();
                         continue;

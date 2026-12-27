@@ -123,9 +123,14 @@
         transition.finished.then(finish, finish);
     }
     function replace_table(content) {
+        const phone_auction = document.querySelector('#table-state .phone-auction');
+        const scroll_top = phone_auction?.scrollTop || 0;
+        const at_end = !phone_auction || phone_auction.scrollHeight - phone_auction.clientHeight - scroll_top < 4;
         const hint = visible_hint();
         if (hint) { hint_open = hint.open; }
         document.getElementById('table-state').replaceChildren(content);
+        const auction = document.querySelector('#table-state .phone-auction');
+        if (auction) { auction.scrollTop = at_end ? auction.scrollHeight : scroll_top; }
         show_notices_blocked();
         for (const section of document.querySelectorAll('#table-state details[id]:not(#hint)')) {
             section.open = open_sections[section.id] || false;
@@ -144,7 +149,7 @@
         const auction = document.getElementById('history-auction');
         const scroll_top = auction.scrollTop;
         const at_end = auction.scrollHeight - auction.clientHeight - scroll_top < 4;
-        const source = table.querySelector('.side .bidhistory, .middle > .table > .bidhistory');
+        const source = table.querySelector('.side .bidhistory, .phone-auction .bidhistory');
         const calls = source?.cloneNode(true);
         for (const call of calls?.querySelectorAll('.hastooltip') || []) { call.tabIndex = 0; }
         auction.replaceChildren(...(calls ? [calls] : []));
@@ -159,7 +164,7 @@
 
         const advice = table.querySelectorAll('#hint .hint-panel .advice > :not(summary)');
         const dock = document.getElementById('dock-hint');
-        const bidding = !!table.querySelector('.middle > .table > .bidhistory');
+        const bidding = !!table.querySelector('.phone-auction');
         dock.hidden = !bidding;
         dock.querySelector('.dock-advice').replaceChildren(...(advice.length
             ? Array.from(advice, (part) => part.cloneNode(true))
@@ -206,6 +211,19 @@
     // it has heard, the last 50 messages, and shows it in the chat's space
     // after every redraw.
     const chat_key = 'chat ' + location.pathname;
+    const chat_draft_key = 'chat draft ' + location.pathname;
+    function keep_chat_draft(text) {
+        if (text) { sessionStorage.setItem(chat_draft_key, text); }
+        else { sessionStorage.removeItem(chat_draft_key); }
+    }
+    function submit_chat(event) {
+        event.preventDefault();
+        const input = event.currentTarget.elements.text;
+        if (input.value.trim() && send_message(JSON.stringify({Chat: input.value}))) {
+            input.value = '';
+        }
+        keep_chat_draft(input.value);
+    }
     function kept_chat() {
         return JSON.parse(sessionStorage.getItem(chat_key) || '[]');
     }
@@ -296,9 +314,9 @@
     }
     function send_message(action) {
         // While the socket is being replaced there is nobody to tell.
-        if (ws.readyState === WebSocket.OPEN) {
-            ws.send(action);
-        }
+        if (ws?.readyState !== WebSocket.OPEN) { return false; }
+        ws.send(action);
+        return true;
     }
     video.attach(send_message);
     // The last hand that was finished here, which other tables can be asked
@@ -631,8 +649,8 @@
     <div class="messages"></div>
     <!-- Keep the input in place so a redraw preserves focus and the draft. -->
     <div id="chat-toast" hidden onclick="this.hidden = true"></div>
-    <form id="chat-form" autocomplete="off" onsubmit="event.preventDefault(); const text = this.elements.text; if (text.value.trim()) { send_message(JSON.stringify({Chat: text.value})); text.value = ''; }">
-    <input name="text" maxlength="[% robot::CHAT_LENGTH %]" placeholder="Say something" enterkeyhint="send" aria-label="Say something">
+    <form id="chat-form" autocomplete="off" onsubmit="submit_chat(event)">
+    <input name="text" maxlength="[% robot::CHAT_LENGTH %]" placeholder="Say something" enterkeyhint="send" aria-label="Say something" oninput="keep_chat_draft(this.value)">
     <button>Send</button>
     </form>
     </section>
@@ -646,15 +664,16 @@
         update_table_rails();
         show_chat(document.querySelector('#table-state .chat .messages'));
         show_chat(document.querySelector('.chat-dock .messages'));
+        document.querySelector('#chat-form input').value = sessionStorage.getItem(chat_draft_key) || '';
+        const phone_auction = document.querySelector('#table-state .phone-auction');
+        if (phone_auction) { phone_auction.scrollTop = phone_auction.scrollHeight; }
         laptop_layout.addEventListener('change', () => {
             hovered_call = null;
             show_call_meaning();
             restore_hint();
             update_table_title();
-            if (laptop_layout.matches) {
-                const auction = document.getElementById('history-auction');
-                auction.scrollTop = auction.scrollHeight;
-            }
+            const auction = document.querySelector(laptop_layout.matches ? '#history-auction' : '#table-state .phone-auction');
+            if (auction) { auction.scrollTop = auction.scrollHeight; }
         });
         if (finished) { offer_robots(); }
         note_finished_hand();
