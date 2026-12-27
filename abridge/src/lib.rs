@@ -649,6 +649,18 @@ impl<'a> Player<'a> {
         self.cards_played().checked_sub(1).map(|played| played / 4)
     }
 
+    fn last_trick(&self) -> impl DisplayAs<HTML> {
+        let me = self.seat;
+        format_as!(HTML,
+            "<small>Last trick</small>"
+            for seat in [me + 2, me + 1, me + 3, me] {
+                if let Some((card, _, won)) = self.game.past_plays(seat).last() {
+                    "<span" if won { " class=\"won\"" } ">" card "</span>"
+                }
+            }
+        )
+    }
+
     fn play_transition_name(&self, seat: Seat, card: Card, trick: usize) -> String {
         if self.game.hand_visible_to(seat, self.seat) {
             format!("played-{card:?}")

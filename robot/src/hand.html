@@ -1,41 +1,17 @@
-[% if (self.hand + self.played_already).len() > 0 { %]
-<span class="spades"><span class="cardinhand">♠</span>[% for c in (self.hand + self.played_already).spades().rev() {
-  if self.playable.contains(c) {
-     %]<span class="playable cardinhand" style="--play-transition: played-[% format!("{c:?}") %]"[% Action::Play(self.seat, c) %]>[% c.rankname() %]</span>[%
-  } else if self.hand.contains(c) {
-    %]<span class="cardinhand" style="--play-transition: played-[% format!("{c:?}") %]">[% c.rankname() %]</span>[%
-  } else {
-    %]<span class="cardinhand playedalready">[% c.rankname() %]</span>[%
-  }
-} %]</span>
-<br/>
-<span class="hearts"><span class="cardinhand">♥</span>[% for c in (self.hand + self.played_already).hearts().rev() {
-  if self.playable.contains(c) {
-     %]<span class="playable cardinhand" style="--play-transition: played-[% format!("{c:?}") %]"[% Action::Play(self.seat, c) %]>[% c.rankname() %]</span>[%
-  } else if self.hand.contains(c) {
-    %]<span class="cardinhand" style="--play-transition: played-[% format!("{c:?}") %]">[% c.rankname() %]</span>[%
-  } else {
-    %]<span class="cardinhand playedalready">[% c.rankname() %]</span>[%
-  }
-} %]</span>
-<br/>
-<span class="diamonds"><span class="cardinhand">♦</span>[% for c in (self.hand + self.played_already).diamonds().rev() {
-  if self.playable.contains(c) {
-     %]<span class="playable cardinhand" style="--play-transition: played-[% format!("{c:?}") %]"[% Action::Play(self.seat, c) %]>[% c.rankname() %]</span>[%
-  } else if self.hand.contains(c) {
-    %]<span class="cardinhand" style="--play-transition: played-[% format!("{c:?}") %]">[% c.rankname() %]</span>[%
-  } else {
-    %]<span class="cardinhand playedalready">[% c.rankname() %]</span>[%
-  }
-} %]</span>
-<br/>
-<span class="clubs"><span class="cardinhand">♣</span>[% for c in (self.hand + self.played_already).clubs().rev() {
-  if self.playable.contains(c) {
-     %]<span class="playable cardinhand" style="--play-transition: played-[% format!("{c:?}") %]"[% Action::Play(self.seat, c) %]>[% c.rankname() %]</span>[%
-  } else if self.hand.contains(c) {
-    %]<span class="cardinhand" style="--play-transition: played-[% format!("{c:?}") %]">[% c.rankname() %]</span>[%
-  } else {
-    %]<span class="cardinhand playedalready">[% c.rankname() %]</span>[%
-  }
-} %]</span>
-[% } %]
+[% let cards = self.hand + self.played_already;
+   if !cards.is_empty() {
+     use bridge_deck::Suit;
+     for (i, &suit) in [Suit::Spades, Suit::Hearts, Suit::Diamonds, Suit::Clubs].iter().enumerate() {
+        if i > 0 { %]<br/>[% }
+        %]<span class="[% suit.name() %]"><span class="cardinhand">[% suit.unicode().to_string() as UTF8 %]</span>[%
+        for card in cards.in_suit(suit).rev() {
+            let in_hand = self.hand.contains(card);
+            let playable = self.playable.contains(card);
+            %]<span class="[% if playable { %]playable [% } %]cardinhand[% if !in_hand { %] playedalready[% } %]"[%
+            if in_hand { %] style="--play-transition: played-[% format!("{card:?}") %]"[% }
+            if playable { Action::Play(self.seat, card) }
+            %]>[% card.rankname() %]</span>[%
+        }
+        %]</span>[%
+     }
+   } %]

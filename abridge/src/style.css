@@ -233,7 +233,7 @@ a.button {
    draws it in the page, and the page keeps it open while it is redrawn. */
 .settings {
     position: absolute;
-    top: var(--bar);
+    top: 0.3rem;
     right: 0.3rem;
     z-index: 20;
 }
@@ -257,10 +257,26 @@ a.button {
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
 }
 
+.settings > .panel {
+    display: flex;
+    flex-direction: column;
+    max-height: max(0px, 100dvh - var(--bar) - var(--video-space, 0px) - 0.6rem);
+    overflow: hidden;
+    padding: 0;
+}
+
+.settings-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.4rem 1.2rem 0.8rem;
+}
+
 .settings .done {
     display: flex;
     justify-content: flex-end;
-    margin-top: 0.8rem;
+    flex: none;
+    padding: 0.4rem 1.2rem 0.8rem;
 }
 
 .settings h3 {
@@ -1151,6 +1167,7 @@ body:has(#main) {
     --tile: calc(68 * var(--board-unit));
     --card-size: calc(24 * var(--board-unit));
     --chat-bar: max(28px, var(--bar));
+    --chat-height: var(--calls);
     box-sizing: border-box;
     height: 100dvh;
     overflow: hidden;
@@ -1244,10 +1261,12 @@ body:has(#main) {
 /* Once the calls are gone, give the trick and dummy more room on short
    screens. Chat still has room for its input and the newest messages. */
 @media (max-height: 620px) {
-    .board > .play:has(> .chat) {
-        --footer-size: min(var(--calls), max(var(--chat-bar), 18dvh));
+    body:has(#main) {
+        --chat-height: min(var(--calls), max(var(--chat-bar), 18dvh));
     }
 }
+
+.board > .play:has(> .chat-space) { --footer-size: var(--chat-height); }
 
 .play > #top {
     justify-self: center;
@@ -1569,22 +1588,14 @@ body:has(#main) {
 /* The chat, in the space of the calls, newest at the bottom, just above
    the box to type in, which is fixed along the bottom of the screen.  When
    the keyboard comes up the whole page shrinks to fit above it. */
-.play > .chat {
-    min-height: 0;
-    overflow: hidden;
-    padding-bottom: var(--chat-bar);
-    box-sizing: border-box;
-}
-
-:is(.chat, .chat-dock) > .messages {
-    height: 100%;
+.chat-dock > .messages {
     overflow-y: auto;
     display: flex;
     flex-direction: column-reverse;
     font-size: 14px;
 }
 
-:is(.chat, .chat-dock) > .messages p {
+.chat-dock > .messages p {
     margin: 0.15em 0;
     overflow-wrap: anywhere;
 }
@@ -1594,7 +1605,16 @@ body:has(#main) {
 }
 
 @media (width < 960px) {
-    #main:has(.chat) #chat-form {
+    #main:has(.chat-space) .chat-dock > .messages {
+        display: flex;
+        position: fixed;
+        left: 0.3rem;
+        right: 0.3rem;
+        bottom: calc(var(--video-space, 0px) + var(--chat-bar));
+        height: max(0px, var(--chat-height) - var(--chat-bar));
+    }
+
+    #main:has(.chat-space) #chat-form {
         display: flex;
         position: fixed;
         left: 0;
@@ -1721,7 +1741,7 @@ body:has(#main) {
 .play > .middle { grid-row: 2; }
 .play > #bottom { grid-row: 3; }
 .play > .bidboard,
-.play > .chat,
+.play > .chat-space,
 .play > .trickstrip { grid-row: 4; }
 
 .play > .trickstrip {
@@ -1742,7 +1762,7 @@ body:has(#main) {
     position: static;
 }
 
-.hint-panel > .advice {
+#hint-advice > .advice {
     margin: 0;
     max-width: none;
 }
@@ -1756,16 +1776,7 @@ body:has(#main) {
     font-size: 16px;
 }
 
-/* Inside the hint the advice is always open, its title a plain heading. */
-.hint-panel details > summary {
-    list-style: none;
-    pointer-events: none;
-    font-weight: bold;
-}
-
-.hint-panel details > summary::-webkit-details-marker {
-    display: none;
-}
+#hint-advice > .advice > summary { display: none; }
 
 /* The counts for Count for me (HCP and the rest, and "Counting") go under
    the tile, as narrow as it, beside the cards of my hand and partner's and
@@ -1860,55 +1871,37 @@ body:has(#main) {
    Pass (two columns wide), X and XX.  Its advice opens over partner and
    the table, ending above my hand, so that the hand and the calls stay in
    sight; ✕ or the bulb closes it. */
-.play > .bidboard > .hint {
-    position: static;
-    display: flex;
-    font-size: inherit;
-}
-
-.play > .bidboard > .hint > summary {
-    list-style: none;
+.play > .bidboard > #hint-button {
     cursor: pointer;
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border-radius: 0.3em;
     background: #fff7d6;
     color: black;
-    font-size: var(--call-text);
 }
 
-.play > .bidboard > .hint > summary::-webkit-details-marker {
-    display: none;
-}
-
-.play > .bidboard:has(> .hint) button.pass {
+.play > .bidboard:has(> #hint-button) button.pass {
     grid-column: span 2;
 }
 
-.play > .bidboard > .hint[open] > .hint-panel {
-    display: block;
-    position: fixed;
-    top: calc(var(--bar) + 4px);
-    /* Above the calls and my hand's row. */
-    bottom: calc(var(--calls) + 180 * var(--board-unit) + var(--video-space, 0px));
-    left: 0.3rem;
-    right: 0.3rem;
-    overflow: auto;
-    margin: 0;
-    padding: 0.5em 2.2em 0.5em 0.6em;
-    background: var(--background);
-    border-radius: 0.6em;
-    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
-    z-index: 12;
-    font-size: small;
-    text-align: left;
-}
+@media (width < 960px) {
+    #hint,
+    #hint > summary { display: none; }
 
-.play > .bidboard > .hint:not([open]) > .hint-panel {
-    display: none;
+    #main:has(#hint-button) #hint[open] { display: block; }
+
+    #hint > .hint-panel {
+        position: fixed;
+        top: calc(var(--bar) + 4px);
+        /* Above the calls and my hand's row. */
+        bottom: calc(var(--calls) + 180 * var(--board-unit) + var(--video-space, 0px));
+        left: 0.3rem;
+        right: 0.3rem;
+        overflow: auto;
+        padding: 0.5em 2.2em 0.5em 0.6em;
+        background: var(--background);
+        border-radius: 0.6em;
+        box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+        z-index: 12;
+        font-size: small;
+    }
 }
 
 /* Each row of the strip of tricks is labelled with its player. */
@@ -1928,18 +1921,15 @@ body:has(#main) {
     background-color: var(--dummy-background);
 }
 
-/* On a phone only the shared form and comparison sheet use these shells. */
-.table-rails,
+/* On a phone the tools use the calls' space or open over the table. */
 .table-tools,
 .chat-dock {
     display: contents;
 }
 
 .table-history,
-#dock-hint,
 .chat-dock > :is(h2, .messages),
-#compare-dock-button,
-#main:not(:has(.board)) .table-rails {
+#main:not(:has(.board)) .table-tools {
     display: none;
 }
 
@@ -1952,21 +1942,17 @@ body:has(#main) {
     #main:has(.board) {
         display: grid;
         grid-template-columns: minmax(17rem, 22rem) minmax(0, 40rem);
-        grid-template-areas: 'rails table';
+        grid-template-rows: fit-content(50%) minmax(0, 1fr);
+        grid-template-areas: 'history table' 'tools table';
         justify-content: center;
-        gap: 1rem;
+        gap: 0.75rem 1rem;
         padding-inline: 0.75rem;
     }
 
-    #table-state { grid-area: table; }
-
-    .table-rails {
-        grid-area: rails;
-        min-height: 0;
-        display: grid;
-        grid-template-rows: fit-content(50%) minmax(0, 1fr);
-        gap: 0.75rem;
-    }
+    #table-state { display: contents; }
+    #table-state > .board { grid-area: table; min-width: 0; min-height: 0; }
+    .table-history { grid-area: history; }
+    .table-tools { grid-area: tools; }
 
     .table-history,
     .table-tools {
@@ -1981,12 +1967,12 @@ body:has(#main) {
         overflow-wrap: anywhere;
     }
 
-    .table-rails h2 {
+    :is(.table-history, .table-tools) h2 {
         margin: 0 0 0.3rem;
         font-size: 1em;
     }
 
-    .table-rails :is(#history-system, #call-meaning) {
+    .table-history :is(#history-system, #call-meaning) {
         margin: 0 0 0.75rem;
     }
 
@@ -2045,27 +2031,28 @@ body:has(#main) {
         box-shadow: inset 0 0 0 1.5px #e0c040;
     }
 
-    #dock-hint {
+    #hint {
         display: block;
         margin-bottom: 0.75rem;
     }
 
-    #dock-hint > summary { cursor: pointer; font-weight: bold; }
+    #hint > summary { cursor: pointer; font-weight: bold; }
+    #hint .close { display: none; }
 
-    .dock-advice {
+    #hint-advice {
         max-height: min(17rem, 36dvh);
         overflow: auto;
         margin-block: 0.35rem;
     }
 
-    .dock-advice p { margin: 0.35em 0; }
+    #hint-advice p { margin: 0.35em 0; }
 
     .chat-dock {
         display: grid;
         gap: 0.25rem;
     }
 
-    .chat-dock > :is(h2, .messages) { display: block; }
+    .chat-dock > h2 { display: block; }
 
     .chat-dock > .messages {
         display: flex;
@@ -2075,8 +2062,6 @@ body:has(#main) {
     }
 
     #chat-form { display: flex; gap: 0.3rem; }
-
-    #compare-dock-button { display: inline-block; margin: 0.75rem 0 0; }
 
     #compare {
         position: static;
@@ -2090,13 +2075,12 @@ body:has(#main) {
     .side > .auction,
     .phone-auction,
     .table.show-last > .last-trick,
-    .play > .chat,
-    .play > .bidboard > .hint,
+    .play > .chat-space,
+    .play > .bidboard > #hint-button,
     :is(#history-auction, .bidboard) .hastooltip .tooltip,
-    #chat-toast,
-    #compare-button { display: none; }
+    #chat-toast { display: none; }
 
-    .play > .bidboard:has(> .hint) button.pass { grid-column: span 3; }
+    .play > .bidboard:has(> #hint-button) button.pass { grid-column: span 3; }
 
     .board > .play:not(:has(> .bidboard, > .trickstrip)) { --footer-size: 0px; }
 }
@@ -2104,10 +2088,7 @@ body:has(#main) {
 @media (min-width: 1280px) {
     #main:has(.board) {
         grid-template-columns: minmax(15rem, 20rem) minmax(0, 40rem) minmax(18rem, 23rem);
+        grid-template-rows: minmax(0, 1fr);
         grid-template-areas: 'history table tools';
     }
-
-    .table-rails { display: contents; }
-    .table-history { grid-area: history; }
-    .table-tools { grid-area: tools; }
 }

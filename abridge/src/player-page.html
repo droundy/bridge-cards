@@ -24,22 +24,27 @@
     const reduced_motion = matchMedia('(prefers-reduced-motion: reduce)');
     let play_transition = null;
     const waiting_redraws = [];
-    let hint_open = false;
-    function visible_hint() {
-        return document.getElementById(laptop_layout.matches ? 'dock-hint' : 'hint');
+    function toggle_hint() {
+        const hint = document.getElementById('hint');
+        hint.open = !hint.open;
     }
-    function restore_hint() {
-        for (const id of ['hint', 'dock-hint']) {
-            const hint = document.getElementById(id);
-            if (hint) { hint.open = hint_open; }
-        }
+    function update_hint_button() {
+        const button = document.getElementById('hint-button');
+        if (button) { button.setAttribute('aria-expanded', document.getElementById('hint').open); }
+    }
+    function update_hint() {
+        const hint = document.getElementById('hint');
+        const bidding = !!document.querySelector('.phone-auction');
+        if (!bidding && hint.hidden) { return; }
+        const advice = document.getElementById('table-advice')?.content.querySelector('details');
+        if (advice) { advice.open = true; }
+        hint.hidden = !bidding;
+        document.getElementById('hint-advice').replaceChildren(advice || 'Hint is available on your turn.');
+        update_hint_button();
     }
     document.addEventListener('toggle', function (event) {
-        if (event.target.id === 'hint' || event.target.id === 'dock-hint') {
-            if (event.target.isConnected && event.target === visible_hint()) {
-                hint_open = event.target.open;
-                restore_hint();
-            }
+        if (event.target.id === 'hint') {
+            update_hint_button();
             return;
         }
         // Opened by the player, not opened again after the page was redrawn.
@@ -122,56 +127,27 @@
         transition.ready.catch(() => {}); // A skipped animation still applies its update.
         transition.finished.then(finish, finish);
     }
+    function visible_auction() {
+        return document.querySelector(laptop_layout.matches ? '#history-auction' : '.phone-auction');
+    }
     function replace_table(content) {
-        const phone_auction = document.querySelector('#table-state .phone-auction');
-        const scroll_top = phone_auction?.scrollTop || 0;
-        const at_end = !phone_auction || phone_auction.scrollHeight - phone_auction.clientHeight - scroll_top < 4;
-        const hint = visible_hint();
-        if (hint) { hint_open = hint.open; }
+        const previous = visible_auction();
+        const scroll_top = previous?.scrollTop || 0;
+        const at_end = !previous || previous.scrollHeight - previous.clientHeight - scroll_top < 4;
         document.getElementById('table-state').replaceChildren(content);
-        const auction = document.querySelector('#table-state .phone-auction');
+        const auction = visible_auction();
         if (auction) { auction.scrollTop = at_end ? auction.scrollHeight : scroll_top; }
         show_notices_blocked();
-        for (const section of document.querySelectorAll('#table-state details[id]:not(#hint)')) {
+        for (const section of document.querySelectorAll('#table-state details[id]')) {
             section.open = open_sections[section.id] || false;
         }
-        update_table_rails();
+        update_hint();
+        update_table_title();
+        show_call_meaning();
         note_finished_hand();
-        show_chat(document.querySelector('#table-state .chat .messages'));
         video.updated();
         show_sample();
         note_turn(true);
-    }
-    // The HTML from the server also supplies the readouts in the laptop columns.
-    // The column shells stay in place across deals and table redraws.
-    function update_table_rails() {
-        const table = document.getElementById('table-state');
-        const auction = document.getElementById('history-auction');
-        const scroll_top = auction.scrollTop;
-        const at_end = auction.scrollHeight - auction.clientHeight - scroll_top < 4;
-        const source = table.querySelector('.side .bidhistory, .phone-auction .bidhistory');
-        const calls = source?.cloneNode(true);
-        for (const call of calls?.querySelectorAll('.hastooltip') || []) { call.tabIndex = 0; }
-        auction.replaceChildren(...(calls ? [calls] : []));
-        auction.scrollTop = at_end ? auction.scrollHeight : scroll_top;
-
-        const booklet = table.querySelector('.booklet-link')?.cloneNode(true);
-        if (booklet) { booklet.textContent = booklet.dataset.system + ' booklet'; }
-        document.getElementById('history-system').replaceChildren(...(booklet ? [booklet] : []));
-        const trick = table.querySelector('.last-trick')?.cloneNode(true);
-        if (trick) { trick.className = 'history-trick'; }
-        document.getElementById('history-previous').replaceChildren(...(trick ? [trick] : []));
-
-        const advice = table.querySelectorAll('#hint .hint-panel .advice > :not(summary)');
-        const dock = document.getElementById('dock-hint');
-        const bidding = !!table.querySelector('.phone-auction');
-        dock.hidden = !bidding;
-        dock.querySelector('.dock-advice').replaceChildren(...(advice.length
-            ? Array.from(advice, (part) => part.cloneNode(true))
-            : ['Hint is available on your turn.']));
-        restore_hint();
-        update_table_title();
-        show_call_meaning();
     }
     function update_table_title() {
         const trick = document.querySelector('#table-state .middle > .table[onclick]');
@@ -189,7 +165,7 @@
         const meaning = call?.querySelector('.tooltip');
         if (meaning === shown_meaning) { return; }
         shown_meaning = meaning;
-        document.getElementById('call-meaning').replaceChildren(...(meaning
+        document.getElementById('call-meaning')?.replaceChildren(...(meaning
             ? Array.from(meaning.childNodes, (node) => node.cloneNode(true))
             : ['Hover over or focus a call to see its meaning.']));
     }
@@ -208,8 +184,7 @@
     document.addEventListener('focusout', () => queueMicrotask(show_call_meaning));
 
     // The table's chat.  The server keeps none of it, so the tab keeps what
-    // it has heard, the last 50 messages, and shows it in the chat's space
-    // after every redraw.
+    // it has heard, the last 50 messages.
     const chat_key = 'chat ' + location.pathname;
     const chat_draft_key = 'chat draft ' + location.pathname;
     function keep_chat_draft(text) {
@@ -233,8 +208,8 @@
         name.textContent = message.name;
         return [name, ' ' + message.text];
     }
-    function show_chat(box) {
-        if (!box) { return; }
+    function show_chat() {
+        const box = document.querySelector('.chat-dock .messages');
         box.replaceChildren(...kept_chat().reverse().map((message) => {
             const line = document.createElement('p');
             line.append(...chat_words(message));
@@ -245,11 +220,10 @@
         const kept = kept_chat();
         kept.push(message);
         sessionStorage.setItem(chat_key, JSON.stringify(kept.slice(-50)));
-        show_chat(document.querySelector('#table-state .chat .messages'));
-        show_chat(document.querySelector('.chat-dock .messages'));
+        show_chat();
         // While the chat's space holds the calls, say the message for a few
         // seconds over the top of the page.
-        if (!laptop_layout.matches && !document.querySelector('#table-state .chat')) {
+        if (!laptop_layout.matches && !document.querySelector('.chat-space')) {
             const toast = document.getElementById('chat-toast');
             toast.replaceChildren(...chat_words(message));
             toast.hidden = false;
@@ -360,7 +334,6 @@
     function offer_robots(trouble) {
         comparing = false;
         document.getElementById('compare-button').hidden = false;
-        document.getElementById('compare-dock-button').hidden = false;
         show_comparison(trouble ? '<p>' + trouble + ' ' + close_comparison + '</p>' : '');
     }
     function robots_failed(error) {
@@ -495,7 +468,6 @@
         var settings = document.getElementById('settings');
         if (settings) {
             settings.open = open === undefined ? !settings.open : open;
-            if (settings.open) { settings.scrollIntoView({ block: 'nearest' }); }
         }
     }
     // A click elsewhere, or Escape, closes them, but not one in the dialog
@@ -633,17 +605,11 @@
     <div id="video-bar"></div>
     <main id="main">
     <div id="table-state">[% self.0 %]</div>
-    <div class="table-rails">
-    <aside class="table-history" aria-label="Table history">
-        <h2>Auction</h2>
-        <p id="history-system" class="systems"></p>
-        <div id="history-auction"></div>
-        <h2>Call meaning</h2>
-        <p id="call-meaning" role="status">Hover over or focus a call to see its meaning.</p>
-        <div id="history-previous"></div>
-    </aside>
     <aside class="table-tools" aria-label="Table tools">
-    <details id="dock-hint" hidden><summary>Hint</summary><div class="dock-advice"></div></details>
+    <details id="hint" hidden><summary>Hint</summary><div class="hint-panel">
+        <button class="close" onclick="toggle_hint()" aria-label="Hide the hint">✕</button>
+        <div id="hint-advice"></div>
+    </div></details>
     <section class="chat-dock" aria-label="Table chat">
     <h2>Chat</h2>
     <div class="messages"></div>
@@ -654,25 +620,22 @@
     <button>Send</button>
     </form>
     </section>
-    <button id="compare-dock-button" onclick="ask_robots()" hidden>How did other tables do?</button>
     <section id="compare"></section>
     </aside>
-    </div>
     </main>
     <script>
         show_notices_blocked();
-        update_table_rails();
-        show_chat(document.querySelector('#table-state .chat .messages'));
-        show_chat(document.querySelector('.chat-dock .messages'));
+        update_hint();
+        update_table_title();
+        show_chat();
         document.querySelector('#chat-form input').value = sessionStorage.getItem(chat_draft_key) || '';
-        const phone_auction = document.querySelector('#table-state .phone-auction');
-        if (phone_auction) { phone_auction.scrollTop = phone_auction.scrollHeight; }
+        const auction = visible_auction();
+        if (auction) { auction.scrollTop = auction.scrollHeight; }
         laptop_layout.addEventListener('change', () => {
             hovered_call = null;
             show_call_meaning();
-            restore_hint();
             update_table_title();
-            const auction = document.querySelector(laptop_layout.matches ? '#history-auction' : '#table-state .phone-auction');
+            const auction = visible_auction();
             if (auction) { auction.scrollTop = auction.scrollHeight; }
         });
         if (finished) { offer_robots(); }

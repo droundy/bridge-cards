@@ -10,7 +10,7 @@
             if let Some(i) = cell {
                 let bid = self.0.bids[i];
                 if let Some(meaning) = self.0.bid_convention(&self.0.bids[..=i]) {
-                  %]<td><span class="hastooltip">[% bid %]<span class="tooltip">[% meaning %]</span></span></td>[%
+                  %]<td><span class="hastooltip" tabindex="0">[% bid %]<span class="tooltip">[% meaning %]</span></span></td>[%
                 } else {
                   %]<td>[% bid %]</td>[%
                 }

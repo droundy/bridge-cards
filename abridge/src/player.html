@@ -1,8 +1,10 @@
 [% // Each player sees their own seat at the bottom, partner at the top and
    // the opponents at the sides, the one who calls after them on the left.
    let (top, left, right, me) = (self.seat + 2, self.seat + 1, self.seat + 3, self.seat);
-   let center_trick = self.center_trick(); %]
-<details id="settings" class="settings"><summary>Settings</summary><div class="panel">
+   let center_trick = self.center_trick();
+   let auction = format_as!(HTML, robot::AuctionFrom(self.game, self.seat));
+   let last_trick = (!self.game.tricks.is_empty()).then(|| self.last_trick()); %]
+<details id="settings" class="settings"><summary>Settings</summary><div class="panel"><div class="settings-body">
 <h3>Me</h3>
 <div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
 <div class="setting">My picture, shown when my camera is off <div id="photo-settings"></div></div>
@@ -21,9 +23,10 @@
     <strong>[% system.name() %]</strong>[%
     }
 } %]
-<a class="booklet-link" href="/booklet/[% self.game.system.slug() %]" target="booklet" data-system="[% self.game.system.name() %]">booklet</a>
+<a href="/booklet/[% self.game.system.slug() %]" target="booklet">booklet</a>
 </div>
 <label class="check" title="Show the points in the hands I can see. The others see that I am counting."><input type="checkbox" [% Action::ToggleCountForMe %][% if self.game.count_for_me[self.seat] { %] checked[% } %]> Count for me</label>
+</div>
 <div class="done"><button onclick="toggle_settings(false)">Done</button></div>
 </div></details>
 <div class="board" data-board-number="[% self.game.board %]" data-cards-played="[% self.cards_played() %]"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if Some(self.seat) == self.game.turn() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
@@ -45,7 +48,7 @@
         %]<div class="tricks">Us [% us %] · Them [% them %]</div>[%
     }
 } %]
-[% if self.game.bidder().is_none() { %]<details class="auction"><summary>Auction</summary><div class="auction-sheet" tabindex="0" role="region" aria-label="Auction history">[% robot::AuctionFrom(self.game, self.seat) %]</div></details>[% } %]
+[% if self.game.bidder().is_none() { %]<details class="auction"><summary>Auction</summary><div class="auction-sheet" tabindex="0" role="region" aria-label="Auction history">[% auction %]</div></details>[% } %]
 </div><div class="play">
 [% if self.game.hand_done { %]
 <template class="finished-hand" data-seat="[% serde_json::to_string(&self.seat).unwrap() %]" data-game="[% serde_json::to_string(&self.game.without_connections()).unwrap() %]"></template>
@@ -62,17 +65,9 @@
             } else { %]<span></span>[% }
         }
     } else if self.game.bidder().is_some() { %]
-        <div class="phone-auction" tabindex="0" role="region" aria-label="Auction history">[% robot::AuctionFrom(self.game, self.seat) %]</div>[%
+        <div class="phone-auction" tabindex="0" role="region" aria-label="Auction history">[% auction %]</div>[%
     } %]
-    [% if !self.game.tricks.is_empty() {
-        // The last finished trick, for the phone overlay and the laptop history.
-        %]<div class="last-trick"><small>Last trick</small>[%
-        for seat in [top, left, right, me] {
-            if let Some((card, _, won)) = self.game.past_plays(seat).last() {
-                %]<span[% if won { %] class="won"[% } %]>[% card %]</span>[%
-            }
-        } %]</div>[%
-    } %]
+    [% if let Some(last_trick) = &last_trick { %]<div class="last-trick">[% last_trick %]</div>[% } %]
 </div>
 
 [% self.hand(right, "right") %]
@@ -89,42 +84,24 @@
     let slams = 8usize.saturating_sub(lowest.max(6));
     let slam_row = if below_slam >= 4 { "0.6fr" } else { "1fr" };
     let rows = [vec!["1fr"; below_slam], vec![slam_row; slams], vec!["1fr"]].concat().join(" ");
+    let advice = self.game.bidding_advice(self.seat);
+    let has_hint = advice.is_some();
+    if let Some(advice) = advice { %]<template id="table-advice">[% advice %]</template>[% }
     %] <div class="bidboard" style="grid-template-rows: [% rows %]; --rows: [% below_slam + slams + 1 %]">
         [% for &b in BIDS.iter() {
         if b.level().is_some_and(|l| l < lowest) {
             continue;
         }
-        if b == Bid::Pass {
-            // The bidding advice, from a light bulb at the start of the
-            // last row, opening over partner and the table.
-            if let Some(advice) = self.game.bidding_advice(self.seat) {
-                %]<details id="hint" class="hint" ontoggle="if (this.open) { this.querySelectorAll('details').forEach((d) => { d.open = true; }); }"><summary title="Hint" aria-label="Hint">💡</summary><div class="hint-panel"><button class="close" onclick="this.closest('details').open = false" aria-label="Hide the hint">✕</button>[% advice %]</div></details>[%
-            }
+        if b == Bid::Pass && has_hint {
+            %]<button id="hint-button" title="Hint" aria-label="Hint" aria-controls="hint" aria-expanded="false" onclick="toggle_hint()">💡</button>[%
         }
+        let legal = self.game.bid_is_legal(self.seat, b);
+        let meaning = if legal { self.game.bid_convention2(b, &self.game.bids) } else { None };
         %]<button[%
-            if b.level().is_some_and(|l| l >= 6) {
-                %] data-slam[%
-            }
-            if !self.game.bid_is_legal(self.seat, b) {
-            %] disabled[%
-              if b == Bid::Pass {
-                  %] class="pass"[%
-              } %]>[% b %]</button>[%
-            } else {
-                Action::Bid(self.seat, b)
-                %]class="[%
-                if self.game.bid_understood2(b, &self.game.bids) {
-                  %]hastooltip[%
-                }
-                if b == Bid::Pass {
-                    %] pass[%
-                } %]"[%
-              %]>[% b %][%
-              if let Some(c) = self.game.bid_convention2(b, &self.game.bids) {
-                %]<span class="tooltip">[% c %]</span>[%
-              }
-              %]</button>[%
-            }
+        if legal { Action::Bid(self.seat, b) } else { %] disabled[% }
+        %] class="[% if b == Bid::Pass { %]pass[% } %][% if meaning.is_some() { %] hastooltip[% } %]">[% b %][%
+        if let Some(meaning) = meaning { %]<span class="tooltip">[% meaning %]</span>[% }
+        %]</button>[%
         } %]
     </div>[%
 } else if self.game.count_for_me[self.seat] || self.game.hand_done {
@@ -142,12 +119,17 @@
         } %]</tr>[%
     } %]</table>[%
 } else {
-    // What the players have said, in the space of the calls.  The server
-    // keeps none of it: the page fills it from what the tab has kept, and
-    // the box to type in sits outside the fragment that is redrawn.
-    %]<div class="chat"><div class="messages"></div></div>[%
+    // Reserve the calls' space for the persistent phone chat.
+    %]<div class="chat-space"></div>[%
 }
 %]
-</div>[%
-%]
 </div>
+</div>
+<aside class="table-history" aria-label="Table history">
+    <h2>Auction</h2>
+    <p id="history-system" class="systems"><a href="/booklet/[% self.game.system.slug() %]" target="booklet">[% self.game.system.name() %] booklet</a></p>
+    <div id="history-auction">[% auction %]</div>
+    <h2>Call meaning</h2>
+    <p id="call-meaning" role="status">Hover over or focus a call to see its meaning.</p>
+    <div id="history-previous">[% if let Some(last_trick) = &last_trick { %]<div class="history-trick">[% last_trick %]</div>[% } %]</div>
+</aside>

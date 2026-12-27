@@ -621,12 +621,7 @@ impl<C> GameState<C> {
         self.table().refine(bids).map(|c| c.description())
     }
     pub fn bid_convention2(&self, bid: Bid, oldbids: &[Bid]) -> Option<impl DisplayAs<HTML>> {
-        let mut bids = oldbids.to_vec();
-        bids.push(bid);
-        self.bid_convention(&bids)
-    }
-    pub fn bid_understood2(&self, bid: Bid, otherbids: &[Bid]) -> bool {
-        self.table().refine2(bid, otherbids).is_some()
+        self.table().refine2(bid, oldbids).map(|c| c.description())
     }
     /// Advice for `seat` on its next bid, when it is that seat's turn to bid.
     pub fn bidding_advice(&self, seat: Seat) -> Option<impl DisplayAs<HTML>> {
