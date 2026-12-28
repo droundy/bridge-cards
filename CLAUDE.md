@@ -139,7 +139,7 @@ All it remembers is a flag for each seat, `has_photo`, so that it can draw an `a
 Someone who arrives has seen none, so the server asks the seats with a picture to send theirs again (`{"video":"resend"}`), and a seat that is taken or left is passed on as having none.
 A `camera` flag with the other state, sent to each peer, says when the camera is off, which the page shows by the class `off` on the tile.
 
-*Tiles.* The server draws them: `SeatTile` (`seat-tile.html`) opens each hand in `player.html` with a `figure.seattile` that holds the player's name (a player's own has a pencil, and clicking it opens the name dialog) and an icon for where there is no picture, followed by the `div.cards` that holds the rest of the hand.
+*Tiles.* The server draws them: `SeatTile` (`seat-tile.html`) opens each hand in `player.html` with a `figure.seattile` that holds the player's name (a player changes their own in the settings, which open the name dialog) and an icon for where there is no picture, followed by the `div.cards` that holds the rest of the hand.
 Every seat has a tile for the player's own seat (`mine`), and while the page is in the call, one for every other seat: `peer` for a seat in the call, `robot` for a robot's, and `absent` for someone who is not in the call or an empty seat.
 Redrawing replaces the tiles, so `video.js` keeps what must outlast it (the `<video>`, the box of buttons, the mute buttons) and `show_tile` moves them into the new tile of each seat after every update; it reads nothing but the tile's `data-seat`.
 The controls are made again only when what they show has changed.

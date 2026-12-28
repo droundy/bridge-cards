@@ -69,7 +69,7 @@ function tile(seat, t, mine) {
   let caption = t.caption || '';
   // Each word in a span of its own, as the server writes it (name-words.html).
   const words = n => `<span class="words" style="--longest-word: ${Math.max(...n.split(/\s+/).map(w => w.length))}">${n.split(/\s+/).map(w => `<span class="word">${w}</span>`).join(' ')}</span>`;
-  let name = `<span class="name${mine ? ' me" role="button" tabindex="0" title="Change my name' : ''}">${words(t.name)}</span>`;
+  let name = `<span class="name${mine ? ' me' : ''}">${words(t.name)}</span>`;
   if (t.kind === 'robot') {
     classes.push('robot');
     name = `<span class="name robot"><span class="emoji">🤖 </span>${words(t.name)}</span>`;

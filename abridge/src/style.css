@@ -142,21 +142,6 @@ a.button {
     font-size: small;
 }
 
-/* My own name, which opens the dialog to change it. */
-.name.me {
-    cursor: pointer;
-}
-
-.name.me::after {
-    content: ' \270e';
-    opacity: 0.55;
-}
-
-.name.me:hover::after,
-.name.me:focus-visible::after {
-    opacity: 1;
-}
-
 #name-dialog {
     box-sizing: border-box;
     width: min(22rem, calc(100vw - 2rem));
@@ -868,9 +853,9 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 /* A name breaks only between its words, and is smaller in a small tile or
    with a long word, so that its longest word fits (a letter is about 0.6em
    wide), down to 8px; a word still too long ends in an ellipsis, a very
-   long name is cut off after three lines, and my pencil stays beside it. */
+   long name is cut off after three lines. */
 .seattile .shot .name .words {
-    font-size: clamp(8px, (100cqi - 0.6rem - var(--pencil, 0px)) / (0.6 * var(--longest-word, 6)), 13px);
+    font-size: clamp(8px, (100cqi - 0.6rem) / (0.6 * var(--longest-word, 6)), 13px);
     display: flex;
     flex-wrap: wrap;
     column-gap: 0.25em;
@@ -887,16 +872,6 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
     white-space: nowrap;
 }
 
-/* My name leaves room for my pencil, about 1em wide. */
-.seattile .shot .name.me {
-    --pencil: 1em;
-}
-
-.seattile .shot .name.me::after {
-    flex: none;
-    margin-left: 0.2em;
-    font-size: 0.8em;
-}
 
 .seattile .shot .name .emoji {
     display: none;
