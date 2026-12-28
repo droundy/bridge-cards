@@ -76,7 +76,7 @@ function tile(seat, t, mine) {
   }
   if (t.kind === 'absent' || t.kind === 'empty') {
     classes.push('absent');
-    if (t.kind === 'empty') { name = '<span class="name empty">None</span>'; }
+    if (t.kind === 'empty') { name = '<span class="name empty">' + words('Empty seat') + '</span>'; }
   }
   if (mine) { classes.push('mine'); } else if (!['robot', 'absent', 'empty'].includes(t.kind)) { classes.push('peer'); }
   if (t.speaking) { classes.push('speaking'); }
@@ -110,7 +110,7 @@ function hand(seat, s) {
   if (t) {
     return `<div class="${classes.join(' ')}" id="${seat}">${tile(seat, t, mine)}<div class="cards">${inside}</div></div>`;
   }
-  const name = `<span class="name">${(s.names || {})[seat] || 'None'}</span>`;
+  const name = `<span class="name">${(s.names || {})[seat] || 'Empty seat'}</span>`;
   return `<div class="${classes.join(' ')}" id="${seat}">${name}${inside}</div>`;
 }
 

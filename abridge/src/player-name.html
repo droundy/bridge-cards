@@ -1,7 +1,7 @@
 [%
 match self {
     IsMe::Other(PlayerName::None, seat) => {
-        %]<span class="name empty">None</span>[%
+        %]<span class="name empty">[% Words("Empty seat") %]</span>[%
     }
     IsMe::Other(PlayerName::Robot(name), seat) => {
         %]<span class="name robot"><span class="emoji">🤖 </span>[% Words(name) %]</span>[%
