@@ -2281,6 +2281,51 @@ body:has(#main) {
    hands instead of under them, and everything is sized for the height
    that leaves (the 620 design pixels of the tall layout less the calls'
    250). */
+/* A very wide window has room for a fourth column: the hint while bidding
+   and the comparison after the hand get one of their own, beside a whole
+   column of chat.  It is empty during the play.  The table keeps its
+   whole width, which at 1080 px tall leaves room for it from 2100 px. */
+@media (min-width: 2100px) and (min-height: 701px) {
+    #main:has(.board) {
+        grid-template-columns: minmax(13.5em, 18em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit))) minmax(16em, 20.5em) minmax(16em, 20.5em);
+        grid-template-areas: 'history table tools tools';
+    }
+
+    .table-tools {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto minmax(0, 1fr);
+        gap: 0.75rem 1rem;
+        padding: 0;
+        border: none;
+        overflow: hidden;
+    }
+
+    .table-tools > :is(#hint, #compare:not(:empty), .chat-dock) {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0.75rem;
+        border: 1px solid var(--dummy-background);
+        border-radius: 0.6rem;
+    }
+
+    #hint { grid-area: 1 / 1; }
+    #compare { grid-area: 2 / 1; overflow: auto; }
+    #main:has(#hint[hidden]) #compare { grid-row: 1 / -1; }
+
+    .table-tools > .chat-dock,
+    .table-tools:has(> #compare:not(:empty)) > .chat-dock {
+        grid-area: 1 / 2 / -1 / 3;
+        min-height: 0;
+    }
+
+    .table-tools:has(> #compare:not(:empty)) > .chat-dock > .messages {
+        flex: 1 1 0;
+        height: auto;
+        min-height: 3rem;
+    }
+}
+
 @media (max-height: 700px) and (min-aspect-ratio: 4/3) {
     body:has(#main) {
         --board-unit: min(1px, (100dvh - var(--video-space, 0px)) / 380);
