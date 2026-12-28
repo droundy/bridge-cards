@@ -2061,15 +2061,27 @@ body:has(#main) {
 }
 
 @media (min-width: 960px) {
+    /* A window taller than a laptop's has room for a bigger table: the
+       design pixel grows from 1 px at 800 px tall to 1.5 px at 1080 px
+       and no further, and the side columns' text grows half as fast. */
+    body:has(#main) {
+        --board-unit: max(min(1px, (100dvh - var(--video-space, 0px)) / 620),
+                          min(1.5px, 1px + (100dvh - var(--video-space, 0px) - 800px) / 560));
+    }
+
+    #main:has(.board) {
+        font-size: max(18px, 9px + 9 * var(--board-unit));
+    }
+
     .board {
         /* Share extra height among the partner, middle and player rows. */
-        --tile: min(120px, 9vw, 68 * var(--board-unit) + max(0px, (100dvh - var(--video-space, 0px) - 620px) / 3));
+        --tile: min(max(120px, 100 * var(--board-unit)), 9vw, 68 * var(--board-unit) + max(0px, (100dvh - var(--video-space, 0px) - 620px) / 3));
     }
 
     #main:has(.board) {
         display: grid;
         /* The table takes its whole width before the side column grows. */
-        grid-template-columns: minmax(17rem, 22rem) minmax(min(40rem, 100%), 40rem);
+        grid-template-columns: minmax(15em, 19.5em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit)));
         grid-template-rows: fit-content(50%) minmax(0, 1fr);
         grid-template-areas: 'history table' 'tools table';
         justify-content: center;
@@ -2091,7 +2103,7 @@ body:has(#main) {
         padding: 0.75rem;
         border: 1px solid var(--dummy-background);
         border-radius: 0.6rem;
-        font-size: 14px;
+        font-size: 0.78em; /* 14 px in a window up to 800 px tall */
         overflow-wrap: anywhere;
     }
 
@@ -2142,7 +2154,7 @@ body:has(#main) {
         padding: 0.25em;
         background: var(--table);
         border-radius: 0.6rem;
-        font-size: 16px;
+        font-size: 1.15em;
     }
 
     .history-trick > small { grid-column: 1 / -1; }
@@ -2221,6 +2233,7 @@ body:has(#main) {
     #compare {
         position: static;
         margin-bottom: 0.5rem;
+        font-size: 0.93em;
         padding: 0;
         box-shadow: none;
         /* Cards such as the 10 and calls such as Pass stay whole. */
@@ -2256,7 +2269,7 @@ body:has(#main) {
 
 @media (min-width: 1280px) {
     #main:has(.board) {
-        grid-template-columns: minmax(15rem, 20rem) minmax(min(40rem, 100%), 40rem) minmax(18rem, 23rem);
+        grid-template-columns: minmax(13.5em, 18em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit))) minmax(16em, 20.5em);
         grid-template-rows: minmax(0, 1fr);
         grid-template-areas: 'history table tools';
     }
