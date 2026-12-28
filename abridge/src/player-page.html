@@ -135,6 +135,7 @@
         const scroll_top = previous?.scrollTop || 0;
         const at_end = !previous || previous.scrollHeight - previous.clientHeight - scroll_top < 4;
         document.getElementById('table-state').replaceChildren(content);
+        if (chat_in_sight()) { mark_chat_read(); }
         const auction = visible_auction();
         if (auction) { auction.scrollTop = at_end ? auction.scrollHeight : scroll_top; }
         show_notices_blocked();
@@ -206,9 +207,56 @@
         const input = event.currentTarget.elements.text;
         if (input.value.trim() && send_message(JSON.stringify({Chat: input.value}))) {
             input.value = '';
+            show_chat_sheet(false);
         }
         keep_chat_draft(input.value);
     }
+    // Whether the chat can be read where it is: beside the table on a wide
+    // screen, in the calls' space during play, or opened over the page.
+    function chat_in_sight() {
+        return laptop_layout.matches || !!document.querySelector('.chat-space')
+            || document.body.classList.contains('chat-open');
+    }
+    // On a phone, while the calls or the strip of tricks have the chat's
+    // space, the chat opens over them, with the keyboard up, and closes
+    // once a message is sent, or at its button, Escape or a tap outside it.
+    function show_chat_sheet(open) {
+        document.body.classList.toggle('chat-open', open);
+        document.getElementById('chat-button').setAttribute('aria-expanded', open);
+        if (open) {
+            mark_chat_read();
+            document.getElementById('chat-toast').hidden = true;
+            document.querySelector('#chat-form input').focus();
+        }
+    }
+    function toggle_chat() {
+        if (document.querySelector('.chat-space') && !laptop_layout.matches) {
+            // The chat is already there, under the hand.
+            document.querySelector('#chat-form input').focus();
+        } else {
+            show_chat_sheet(!document.body.classList.contains('chat-open'));
+        }
+    }
+    // A dot on the chat's button for a message that arrived out of sight.
+    function mark_chat_read() {
+        document.getElementById('chat-button').classList.remove('unread');
+    }
+    document.addEventListener('pointerdown', (event) => {
+        if (document.body.classList.contains('chat-open')
+            && !event.target.closest('.chat-dock, #chat-button')) {
+            show_chat_sheet(false);
+            // The tap only closes the chat, and plays no card.
+            document.addEventListener('click', (click) => {
+                click.stopPropagation();
+                click.preventDefault();
+            }, { capture: true, once: true });
+        }
+    }, true);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && document.body.classList.contains('chat-open')) {
+            show_chat_sheet(false);
+        }
+    });
     function kept_chat() {
         return JSON.parse(sessionStorage.getItem(chat_key) || '[]');
     }
@@ -236,9 +284,12 @@
         kept.push(message);
         sessionStorage.setItem(chat_key, JSON.stringify(kept.slice(-50)));
         show_chat();
+        // My own lines, and the table's lines about me, are not news to me.
+        if (chat_in_sight() || message.name === my_name()) { return; }
+        document.getElementById('chat-button').classList.add('unread');
         // While the chat's space holds the calls, say the message for a few
         // seconds over the top of the page.
-        if (!laptop_layout.matches && !document.querySelector('.chat-space')) {
+        {
             const toast = document.getElementById('chat-toast');
             toast.replaceChildren(...chat_words(message));
             toast.hidden = false;
@@ -640,6 +691,9 @@
     <!-- The bar along the top: the line that the board puts there, and the
          menu on the right, with the settings, Redeal and Robots. -->
     <div class="top-buttons">
+    <!-- On a phone, the chat, wherever it is out of sight.  Material Symbols
+         "chat". -->
+    <button id="chat-button" onclick="toggle_chat()" title="Chat" aria-label="Chat" aria-controls="chat-form" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M240-400h320v-80H240v80Zm0-120h480v-80H240v80Zm0-120h480v-80H240v80ZM80-80v-720q0-33 23.5-56.5T160-880h640q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H240L80-80Zm126-240h594v-480H160v525l46-45Zm-46 0v-480 480Z"/></svg></button>
     <!-- The less frequent actions, in a menu, which closes once one is
          chosen. -->
     <details class="menu" id="menu" onclick="if (event.target.closest('.panel button')) { this.open = false; }">

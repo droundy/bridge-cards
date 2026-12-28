@@ -1280,7 +1280,8 @@ body:has(#main) {
     position: fixed;
     top: 0;
     left: 0.5rem;
-    right: 56px;
+    /* Clear of the chat's button and the menu. */
+    right: 100px;
     height: var(--bar);
     z-index: 5;
     display: flex;
@@ -1562,6 +1563,47 @@ body:has(#main) {
     position: relative;
 }
 
+/* The chat's button, on a phone, where a dot says that a message has
+   come. */
+#chat-button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 0 0.3em;
+    height: var(--bar);
+    font-size: max(14px, var(--card-size));
+    color: inherit;
+    border: none;
+    background: none;
+}
+
+#chat-button svg {
+    width: 1.1em;
+    height: 1.1em;
+}
+
+#chat-button.unread::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 0.65em);
+    right: 0.15em;
+    width: 0.5em;
+    height: 0.5em;
+    border-radius: 50%;
+    background: #e53935;
+    box-shadow: 0 0 0 2px var(--background);
+}
+
+body:not(:has(.board)) #chat-button {
+    display: none;
+}
+
+@media (min-width: 960px) {
+    #chat-button {
+        display: none;
+    }
+}
+
 .menu > summary {
     list-style: none;
     cursor: pointer;
@@ -1768,7 +1810,7 @@ body:has(#main) {
 }
 
 @media (width < 960px) {
-    #main:has(.chat-space) .chat-dock > .messages {
+    :is(#main:has(.chat-space), .chat-open #main) .chat-dock > .messages {
         display: flex;
         position: fixed;
         left: 0.3rem;
@@ -1777,7 +1819,19 @@ body:has(#main) {
         height: max(0px, var(--chat-height) - var(--chat-bar));
     }
 
-    #main:has(.chat-space) #chat-form {
+    /* Opened over the calls or the strip of tricks, it covers them. */
+    .chat-open #main:not(:has(.chat-space)) .chat-dock > .messages {
+        left: 0;
+        right: 0;
+        min-height: 4rem;
+        padding: 0.3rem 0.6rem;
+        background: var(--background);
+        border-top: 1px solid var(--dummy-background);
+        box-shadow: 0 -0.3em 1em rgba(0, 0, 0, 0.4);
+        z-index: 15;
+    }
+
+    :is(#main:has(.chat-space), .chat-open #main) #chat-form {
         display: flex;
         position: fixed;
         left: 0;
@@ -2429,7 +2483,7 @@ body:has(#main) {
     }
 
     /* The phone's chat, in that column. */
-    #main:has(.chat-space) .chat-dock > .messages {
+    :is(#main:has(.chat-space), .chat-open #main) .chat-dock > .messages {
         left: auto;
         right: 0.3rem;
         width: var(--calls-width);
@@ -2437,9 +2491,20 @@ body:has(#main) {
         top: calc(var(--bar) + 0.3rem);
     }
 
-    #main:has(.chat-space) #chat-form {
+    :is(#main:has(.chat-space), .chat-open #main) #chat-form {
         left: auto;
         width: calc(var(--calls-width) + 0.6rem);
+    }
+
+    /* Opened over the calls, it covers their column only. */
+    .chat-open #main:not(:has(.chat-space)) .chat-dock > .messages {
+        top: var(--bar);
+        left: auto;
+        right: 0;
+        width: calc(var(--calls-width) + 0.6rem);
+        box-sizing: border-box;
+        border-top: none;
+        border-left: 1px solid var(--dummy-background);
     }
 }
 
