@@ -41,14 +41,10 @@
     } else {
         (self.game.ew_tricks, self.game.ns_tricks)
     };
-    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% if contract.declarer.is_north_south() == self.seat.is_north_south() { %]us[% } else { %]them[% } %]</div>[% if self.game.hand_done {
-        // The result, and the score for the player's side.
-        let over = contract.over_tricks();
-        %]<div class="result">[% if over >= 0 { %]Made [% contract.tricks %][% } else { %]Down [% -over %][% } %] · <b>[% format!("{:+}", contract.score_for(self.seat)) %]</b></div>[%
-    } else {
+    %]<div class="contract"><b>[% contract.bid %][% if let Some(doubling) = contract.doubling { doubling } %]</b> by [% if contract.declarer.is_north_south() == self.seat.is_north_south() { %]us[% } else { %]them[% } %]</div>[% if !self.game.hand_done {
         %]<div class="tricks">Us [% us %] · Them [% them %][% if self.game.claimed { %] · Claimed[% } %]</div>[%
     }
-} else if self.game.hand_done { %]<div class="result">Passed out</div>[% } %]
+} %][% if self.game.hand_done { %]<div class="result">[% self.result() %]</div>[% } %]
 [% if self.game.bidder().is_none() { %]<details id="bar-auction" class="auction"><summary>Auction</summary><div class="auction-sheet" tabindex="0" role="region" aria-label="Auction history">[% auction_system %][% auction %]</div></details>[% } %]
 </div><div class="play">
 [% if self.game.hand_done { %]
@@ -68,7 +64,12 @@
     } else if self.game.bidder().is_some() { %]
         <div class="phone-auction" tabindex="0" role="region" aria-label="Auction history">[% auction_system %][% auction %]</div>[%
     } %]
-    [% if let Some(last_trick) = &last_trick { %]<div class="last-trick">[% last_trick %]</div>[% } %]
+    [% if let Some(last_trick) = &last_trick { %]<div class="last-trick">[% last_trick %]</div>[% }
+    if self.game.hand_done {
+        // The hand is over, so the empty table says how it went and offers
+        // what comes next, which the menu offers too.
+        %]<div class="table-result"><p>[% self.result() %]</p><button onclick="redeal()">Next hand</button><button onclick="ask_robots()" title="How did other tables do?">Other tables</button></div>[%
+    } %]
 </div>
 
 [% self.hand(right, "right") %]

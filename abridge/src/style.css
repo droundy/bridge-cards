@@ -1323,6 +1323,48 @@ body:has(#main) {
     bottom: auto;
 }
 
+/* A finished hand's result, and what comes next, in the middle of the
+   empty table. */
+.middle > .table > .table-result {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6em;
+    padding: 0.5em;
+    text-align: center;
+    font-size: max(13px, 16 * var(--board-unit));
+}
+
+.table-result > p {
+    margin: 0;
+    font-size: 1.2em;
+}
+
+/* A small table, as on a phone on its side, has room only for the
+   buttons; the result is in the bar too. */
+@container (max-height: 180px) {
+    .middle > .table > .table-result {
+        gap: 0.4em;
+        font-size: 13px;
+    }
+
+    .table-result > p {
+        display: none;
+    }
+}
+
+.table-result > button {
+    margin: 0;
+    max-width: 100%;
+    min-height: 2.4em;
+    padding: 0.2em 0.8em;
+    font-size: inherit;
+    white-space: normal;
+}
+
 .middle > .table > span:nth-of-type(1) { top: 20%; left: 50%; }
 .middle > .table > span:nth-of-type(2) { top: 50%; left: 20%; }
 .middle > .table > span:nth-of-type(3) { top: 50%; left: 80%; }

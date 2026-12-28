@@ -702,6 +702,24 @@ impl<'a> Player<'a> {
         self.game.connections[self.seat].as_ref().is_some_and(|c| c.act_for_me)
     }
 
+    /// What the finished hand came to, from the player's side: the tricks
+    /// made or the undertricks and the score, or that it was passed out.
+    fn result(&self) -> display_as::FormattedString<HTML> {
+        let text = match self.game.contract() {
+            Some(contract) => {
+                let over = contract.over_tricks();
+                let tricks = if over >= 0 {
+                    format!("Made {}", contract.tricks)
+                } else {
+                    format!("Down {}", -over)
+                };
+                format!("{tricks} · <b>{:+}</b>", contract.score_for(self.seat))
+            }
+            None => "Passed out".to_string(),
+        };
+        display_as::FormattedString::from_formatted(text)
+    }
+
     /// Whether the player is declarer, playing, and may claim the rest.
     fn may_claim(&self) -> bool {
         let declarer = self.game.dummy().map(|dummy| dummy + 2);
