@@ -229,6 +229,11 @@
             document.querySelector('#chat-form input').focus();
         }
     }
+    // From 960 px wide the menu's items are buttons along the bar, so the
+    // menu stays open there; on a phone it starts shut again.
+    function keep_menu_open() {
+        document.getElementById('menu').open = laptop_layout.matches;
+    }
     function toggle_chat() {
         if (document.querySelector('.chat-space') && !laptop_layout.matches) {
             // The chat is already there, under the hand.
@@ -695,8 +700,8 @@
          "chat". -->
     <button id="chat-button" onclick="toggle_chat()" title="Chat" aria-label="Chat" aria-controls="chat-form" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="M240-400h320v-80H240v80Zm0-120h480v-80H240v80Zm0-120h480v-80H240v80ZM80-80v-720q0-33 23.5-56.5T160-880h640q33 0 56.5 23.5T880-800v480q0 33-23.5 56.5T800-240H240L80-80Zm126-240h594v-480H160v525l46-45Zm-46 0v-480 480Z"/></svg></button>
     <!-- The less frequent actions, in a menu, which closes once one is
-         chosen. -->
-    <details class="menu" id="menu" onclick="if (event.target.closest('.panel button')) { this.open = false; }">
+         chosen; from 960 px wide, buttons along the bar (keep_menu_open). -->
+    <details class="menu" id="menu" onclick="if (!laptop_layout.matches && event.target.closest('.panel button')) { this.open = false; }">
     <summary title="Menu" aria-label="Menu">☰</summary>
     <div class="panel">
     <!-- Material Symbols "settings". -->
@@ -749,7 +754,9 @@
         document.querySelector('#chat-form input').value = sessionStorage.getItem(chat_draft_key) || '';
         const auction = visible_auction();
         if (auction) { auction.scrollTop = auction.scrollHeight; }
+        keep_menu_open();
         laptop_layout.addEventListener('change', () => {
+            keep_menu_open();
             update_table_title();
             const auction = visible_auction();
             if (auction) { auction.scrollTop = auction.scrollHeight; }
