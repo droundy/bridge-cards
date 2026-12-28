@@ -95,8 +95,10 @@
         redraw_table(event.data);
     }
     function redraw_table(html, animate = true) {
-        // A new update can supersede the animation, but apply every page in
+        // A new update ends the animation at once, but apply every page in
         // order so a finished hand is still recorded before a quick redeal.
+        // The robots play a card each second, about as long as a card's
+        // flight, so the next card often arrives during one.
         if (play_transition) {
             waiting_redraws.push(html);
             play_transition.skipTransition();
@@ -122,7 +124,11 @@
         play_transition = transition;
         const finish = () => {
             play_transition = null;
-            for (const queued of waiting_redraws.splice(0)) { redraw_table(queued, false); }
+            // Only the newest page's card flies, if it is the next card.
+            const queued = waiting_redraws.splice(0);
+            const newest = queued.pop();
+            for (const html of queued) { redraw_table(html, false); }
+            if (newest !== undefined) { redraw_table(newest); }
         };
         transition.ready.catch(() => {}); // A skipped animation still applies its update.
         transition.finished.then(finish, finish);
