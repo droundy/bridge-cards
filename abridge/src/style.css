@@ -850,18 +850,52 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
     bottom: 0;
     padding: 0.5rem 0.3rem 0.1rem;
     max-height: 100%;
-    overflow: hidden;
-    overflow-wrap: break-word;
+    display: flex;
+    align-items: flex-end;
     line-height: 1.15;
-    /* A very long name is cut off after three lines. */
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    font-size: 13px;
     text-align: left;
     color: white;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
     /* Over the picture, which comes after it. */
     z-index: 1;
+}
+
+.seattile:not(.panel) .shot {
+    container-type: inline-size;
+}
+
+/* A name breaks only between its words, and is smaller in a small tile or
+   with a long word, so that its longest word fits (a letter is about 0.6em
+   wide), down to 8px; a word still too long ends in an ellipsis, a very
+   long name is cut off after three lines, and my pencil stays beside it. */
+.seattile .shot .name .words {
+    font-size: clamp(8px, (100cqi - 0.6rem) / (0.6 * var(--longest-word, 6)), 13px);
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.25em;
+    min-width: 0;
+    max-height: calc(3 * 1.15em);
+    overflow: hidden;
+}
+
+.seattile .shot .name .word {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* My name leaves room for my pencil, about 1em wide. */
+.seattile .shot .name.me .words {
+    font-size: clamp(8px, (100cqi - 0.6rem - 1em) / (0.6 * var(--longest-word, 6)), 13px);
+}
+
+.seattile .shot .name.me::after {
+    flex: none;
+    margin-left: 0.2em;
+    font-size: 0.8em;
 }
 
 .seattile .shot .name .emoji {
@@ -907,10 +941,16 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 .pictures-hidden .seattile .shot .name,
 .seattile.panel .shot .name {
     position: static;
+    justify-content: center;
     padding: 0;
     color: inherit;
     background: none;
     text-align: center;
+}
+
+.pictures-hidden .seattile .shot .name .words,
+.seattile.panel .shot .name .words {
+    justify-content: center;
 }
 
 /* A seat that nobody is in the call from is dimmer than one that is. */

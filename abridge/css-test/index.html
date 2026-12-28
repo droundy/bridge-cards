@@ -67,10 +67,12 @@ function tile(seat, t, mine) {
   const classes = ['seattile'];
   let controls = '';
   let caption = t.caption || '';
-  let name = `<span class="name${mine ? ' me" role="button" tabindex="0" title="Change my name' : ''}">${t.name}</span>`;
+  // Each word in a span of its own, as the server writes it (name-words.html).
+  const words = n => `<span class="words" style="--longest-word: ${Math.max(...n.split(/\s+/).map(w => w.length))}">${n.split(/\s+/).map(w => `<span class="word">${w}</span>`).join(' ')}</span>`;
+  let name = `<span class="name${mine ? ' me" role="button" tabindex="0" title="Change my name' : ''}">${words(t.name)}</span>`;
   if (t.kind === 'robot') {
     classes.push('robot');
-    name = `<span class="name robot"><span class="emoji">🤖 </span>${t.name}</span>`;
+    name = `<span class="name robot"><span class="emoji">🤖 </span>${words(t.name)}</span>`;
   }
   if (t.kind === 'absent' || t.kind === 'empty') {
     classes.push('absent');

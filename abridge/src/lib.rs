@@ -171,6 +171,20 @@ enum IsMe<T> {
 #[with_template("[%" "%]" "player-name.html")]
 impl<'a> DisplayAs<HTML> for IsMe<PlayerName> {}
 
+/// A name with each word in a span of its own, so that a tile can break it
+/// between words, and with the length of its longest word, by which a tile
+/// makes the name smaller to fit.
+struct Words<'a>(&'a str);
+
+impl Words<'_> {
+    fn longest(&self) -> usize {
+        self.0.split_whitespace().map(|word| word.chars().count()).max().unwrap_or(0)
+    }
+}
+
+#[with_template("[%" "%]" "name-words.html")]
+impl<'a> DisplayAs<HTML> for Words<'a> {}
+
 /// How the server reaches a connected tab, and what goes with that connection.
 #[derive(Debug, Clone)]
 struct WsSender {
