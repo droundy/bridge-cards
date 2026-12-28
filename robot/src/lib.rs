@@ -1000,7 +1000,8 @@ pub struct PlayableHand {
     pub playable: Cards,
     played_already: Cards,
     /// The length of the longest suit the hand was dealt, which sizes its
-    /// cards so that they stay the same size as it is played.
+    /// cards so that they stay the same size as it is played; 0 for a hand
+    /// that is hidden, whose page must not tell its shape.
     longest: usize,
 }
 

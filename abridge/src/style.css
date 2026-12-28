@@ -870,7 +870,7 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
    wide), down to 8px; a word still too long ends in an ellipsis, a very
    long name is cut off after three lines, and my pencil stays beside it. */
 .seattile .shot .name .words {
-    font-size: clamp(8px, (100cqi - 0.6rem) / (0.6 * var(--longest-word, 6)), 13px);
+    font-size: clamp(8px, (100cqi - 0.6rem - var(--pencil, 0px)) / (0.6 * var(--longest-word, 6)), 13px);
     display: flex;
     flex-wrap: wrap;
     column-gap: 0.25em;
@@ -888,8 +888,8 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 }
 
 /* My name leaves room for my pencil, about 1em wide. */
-.seattile .shot .name.me .words {
-    font-size: clamp(8px, (100cqi - 0.6rem - 1em) / (0.6 * var(--longest-word, 6)), 13px);
+.seattile .shot .name.me {
+    --pencil: 1em;
 }
 
 .seattile .shot .name.me::after {
@@ -1598,13 +1598,6 @@ body:not(:has(.board)) #chat-button {
     display: none;
 }
 
-@media (min-width: 960px) {
-    #chat-button {
-        display: none;
-    }
-
-}
-
 .menu > summary {
     list-style: none;
     cursor: pointer;
@@ -1651,6 +1644,11 @@ body:not(:has(.board)) #chat-button {
 }
 
 @media (min-width: 960px) {
+    /* The chat is beside the table. */
+    #chat-button {
+        display: none;
+    }
+
     /* The menu's items are buttons along the bar, one click away, and
        the page keeps the menu open. */
     .menu > summary {
@@ -2342,15 +2340,19 @@ body:not(:has(.board)) #chat-button {
         min-height: 0;
     }
 
-    .table-tools:has(> #compare:not(:empty)) > .chat-dock {
-        flex: none;
-        min-height: 0;
-    }
+    /* Where the chat shares a column with the comparison, it keeps only
+       its newest lines. */
+    @media (width < 2100px), (max-height: 700px) {
+        .table-tools:has(> #compare:not(:empty)) > .chat-dock {
+            flex: none;
+            min-height: 0;
+        }
 
-    .table-tools:has(> #compare:not(:empty)) > .chat-dock > .messages {
-        flex: none;
-        height: 3rem;
-        min-height: 0;
+        .table-tools:has(> #compare:not(:empty)) > .chat-dock > .messages {
+            flex: none;
+            height: 3rem;
+            min-height: 0;
+        }
     }
 
     .chat-dock > h2 { display: block; }
@@ -2448,16 +2450,9 @@ body:not(:has(.board)) #chat-button {
     #compare { grid-area: 2 / 1; overflow: auto; }
     #main:has(#hint[hidden]) #compare { grid-row: 1 / -1; }
 
-    .table-tools > .chat-dock,
-    .table-tools:has(> #compare:not(:empty)) > .chat-dock {
+    .table-tools > .chat-dock {
         grid-area: 1 / 2 / -1 / 3;
         min-height: 0;
-    }
-
-    .table-tools:has(> #compare:not(:empty)) > .chat-dock > .messages {
-        flex: 1 1 0;
-        height: auto;
-        min-height: 3rem;
     }
 }
 

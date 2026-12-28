@@ -197,6 +197,8 @@
     // The table's chat.  The server keeps none of it, so the tab keeps what
     // it has heard, the last 50 messages.
     const chat_key = 'chat ' + location.pathname;
+    // My seat, as the chat names the seat of whoever spoke.
+    const my_seat = location.pathname.split('/')[2];
     const chat_draft_key = 'chat draft ' + location.pathname;
     function keep_chat_draft(text) {
         if (text) { sessionStorage.setItem(chat_draft_key, text); }
@@ -246,22 +248,20 @@
     function mark_chat_read() {
         document.getElementById('chat-button').classList.remove('unread');
     }
+    // A tap outside the open chat only closes it, and plays no card.
+    let closing_tap = false;
     document.addEventListener('pointerdown', (event) => {
-        if (document.body.classList.contains('chat-open')
-            && !event.target.closest('.chat-dock, #chat-button')) {
-            show_chat_sheet(false);
-            // The tap only closes the chat, and plays no card.
-            document.addEventListener('click', (click) => {
-                click.stopPropagation();
-                click.preventDefault();
-            }, { capture: true, once: true });
+        closing_tap = document.body.classList.contains('chat-open')
+            && !event.target.closest('.chat-dock, #chat-button');
+        if (closing_tap) { show_chat_sheet(false); }
+    }, true);
+    document.addEventListener('click', (event) => {
+        if (closing_tap) {
+            closing_tap = false;
+            event.stopPropagation();
+            event.preventDefault();
         }
     }, true);
-    document.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape' && document.body.classList.contains('chat-open')) {
-            show_chat_sheet(false);
-        }
-    });
     function kept_chat() {
         return JSON.parse(sessionStorage.getItem(chat_key) || '[]');
     }
@@ -290,17 +290,15 @@
         sessionStorage.setItem(chat_key, JSON.stringify(kept.slice(-50)));
         show_chat();
         // My own lines, and the table's lines about me, are not news to me.
-        if (chat_in_sight() || message.name === my_name()) { return; }
+        if (chat_in_sight() || message.seat === my_seat) { return; }
+        // Out of sight, a dot on the chat's button says that it came, and
+        // it is shown for a few seconds over the top of the page.
         document.getElementById('chat-button').classList.add('unread');
-        // While the chat's space holds the calls, say the message for a few
-        // seconds over the top of the page.
-        {
-            const toast = document.getElementById('chat-toast');
-            toast.replaceChildren(...chat_words(message));
-            toast.hidden = false;
-            clearTimeout(toast.timer);
-            toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
-        }
+        const toast = document.getElementById('chat-toast');
+        toast.replaceChildren(...chat_words(message));
+        toast.hidden = false;
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
     }
     function lost_connection(event) {
         console.log('disconnected');
@@ -570,6 +568,7 @@
         if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
             toggle_settings(false);
             close_persona_pickers();
+            if (document.body.classList.contains('chat-open')) { show_chat_sheet(false); }
         }
     });
     // A robot's persona is chosen in a panel that the server draws in its

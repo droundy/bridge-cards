@@ -219,11 +219,12 @@ const CHAT_QUEUE_SIZE: usize = 8;
 const CHAT_BURST: usize = 6;
 const CHAT_WINDOW: Duration = Duration::from_secs(6);
 
-/// Sends a line of chat to every page at the table: what a player said, or
-/// what the table says of a player (`from_table`), as "Dana claims", which
-/// only the server writes and the page shows all in bold.
-fn send_chat(connections: &Seated<Option<WsSender>>, name: &str, text: &str, from_table: bool) {
-    let mut chat = serde_json::json!({ "name": name, "text": text });
+/// Sends a line of chat to every page at the table: what the player at
+/// `seat` said, or what the table says of them (`from_table`), as "Dana
+/// claims", which only the server writes and the page shows all in bold.
+/// The seat tells a page its own lines.
+fn send_chat(connections: &Seated<Option<WsSender>>, seat: Seat, name: &str, text: &str, from_table: bool) {
+    let mut chat = serde_json::json!({ "seat": seat.long_name(), "name": name, "text": text });
     if from_table {
         chat["table"] = true.into();
     }
@@ -518,7 +519,7 @@ async fn ws_connected(
                         if let Some(declarer) = myseat.filter(|&seat| Some(seat) == declarer && g.lead.is_some() && !g.hand_done) {
                             g.claimed = true;
                             let name = g.names[declarer].human_name().unwrap_or(declarer.name());
-                            send_chat(&g.connections, name, "claims", true);
+                            send_chat(&g.connections, declarer, name, "claims", true);
                         }
                     }
                     Action::Redeal => {
@@ -568,7 +569,7 @@ async fn ws_connected(
                             continue;
                         }
                         let name = g.names[seat].human_name().unwrap_or(seat.name());
-                        send_chat(&g.connections, name, &text, false);
+                        send_chat(&g.connections, seat, name, &text, false);
                         g.touch();
                         continue;
                     }

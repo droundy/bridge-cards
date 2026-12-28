@@ -1339,7 +1339,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let partner = partner_holds(situation, hand, call);
     // In response, the count is the mean over partner's hands, whose fits
     // differ, so it has no one threshold to give.
-    let (counted, whose_threshold) = if situation.responding_to().is_some() {
+    let (counted, threshold_note) = if situation.responding_to().is_some() {
         (format!("Opposite partner's hands for that bid, yours counts about {} for", half_points(w.count)), String::new())
     } else {
         // A slam is counted for slams, on lines of its own.
@@ -1349,7 +1349,7 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     let mut text = partner
         + counted
         + call
-        + format!("{whose_threshold}: it makes about {}, where", percent(w.chance))
+        + format!("{threshold_note}: it makes about {}, where", percent(w.chance))
         + theirs;
     // The parts of the count that made the choice, by the call that the
     // hand would make without each.
