@@ -1476,6 +1476,26 @@ body:has(#main) {
     display: inline-block;
 }
 
+/* A card from a hand that I can see flies as the table shows it, with its
+   suit, from the first frame: in the hand it is only its rank, so its
+   picture there is left out, and the table's picture keeps its own shape
+   rather than being squeezed into the rank's box. */
+.play .flight-card.from-hand {
+    view-transition-class: from-hand;
+}
+
+::view-transition-old(*.from-hand) {
+    display: none;
+}
+
+::view-transition-new(*.from-hand) {
+    animation: none;
+    inline-size: auto;
+    block-size: 100%;
+    inset-inline-start: 50%;
+    translate: -50% 0;
+}
+
 .play-card-origin {
     position: absolute;
     top: min(50%, var(--tile) / 2);
