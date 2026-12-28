@@ -252,10 +252,10 @@ impl Convention {
             (_, Some(pass)) if !pass.fits() => Some(match (&pass.judged, &pass.meaning, chosen) {
                 // What passing leaves, against the bid that does better.
                 (Some(_), Convention::Judging { situation, .. }, Some(chosen)) if chosen.bid != Bid::Pass => {
-                    Text::from("You should bid, since") + chosen.bid + "does better than leaving" + whose(situation) + situation.standing() + "."
+                    chosen.bid + "does better than leaving" + whose(situation) + situation.standing() + "."
                 }
-                (Some(_), _, _) => Text::from("You should bid, since passing would do worse."),
-                (None, _, _) => Text::from("You should bid, since a pass would show") + pass.misses.clone() + ".",
+                (Some(_), _, _) => Text::from("Passing would do worse."),
+                (None, _, _) => Text::from("A pass would show") + pass.misses.clone() + ".",
             }),
             _ => None,
         });
@@ -1340,11 +1340,11 @@ fn judged_text(call: Bid, situation: &compete::Situation, hand: &super::Hand, fu
     // In response, the count is the mean over partner's hands, whose fits
     // differ, so it has no one threshold to give.
     let (counted, whose_threshold) = if situation.responding_to().is_some() {
-        (format!("Opposite the hands that partner bids that with, yours count about {} for", half_points(w.count)), String::new())
+        (format!("Opposite partner's hands for that bid, yours counts about {} for", half_points(w.count)), String::new())
     } else {
         // A slam is counted for slams, on lines of its own.
         let counts = if compete::is_slam(call) { "counts for slams" } else { "counts" };
-        (format!("With your hand that {counts} {} for", half_points(w.count)), format!(", whose threshold is {threshold}"))
+        (format!("Your hand {counts} {} for", half_points(w.count)), format!(" (threshold {threshold})"))
     };
     let mut text = partner
         + counted
@@ -1409,7 +1409,7 @@ fn people_text(situation: &compete::Situation, hand: &super::Hand, call: Bid) ->
     let strain = trump(call);
     let noun = own_count_noun(strain);
     let signed = |x: f64| if x < 0.0 { format!("−{}", half_points(-x)) } else { format!("+{}", half_points(x)) };
-    let mut text = Text::from("Counting as a player can at the table, partner as the middle of what partner has shown: your")
+    let mut text = Text::from("Counting partner as the middle of what partner has shown: your")
         + count(halves(parts.own), noun)
         + format!(", partner's about {} high card points", half_points(parts.partner));
     if let Some(suit) = strain {
@@ -1590,7 +1590,7 @@ fn place_in_range(min: &HandValuation, max: &HandValuation, hand: &HandValuation
         return None;
     };
     Some(
-        "Your" + count(m.quantity(have), m.noun()) + Word::IS + "near the" + end + "of that range.",
+        Text::from(format!("You have {}, near the {end}.", m.quantity(have))),
     )
 }
 
@@ -1650,11 +1650,11 @@ fn advice_after_a_one_spade_opening() {
         &one_spade,
         "S Q32 H KJ4 D J543 C 654",
         expect![[r#"
+            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–10 suit high card points in spades. You have 7, near the bottom.
             Partner opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 7 HCP, 7 LHCP and 7 SHCP in spades, with 3♠ 3♥ 4♦ 3♣.
             Together you have 20–28 high card points and 8+ spades.
-            You should bid, since a pass would show at most 5 high card points (you have 7).
-            Suggested: 2♠ Single raise (3+ card support). It shows 3+ spades and 6–10 suit high card points in spades. Your 7 suit high card points in spades are near the bottom of that range.
+            A pass would show at most 5 high card points (you have 7).
             ♠ 4♠ game: makes about 26%, worse than passing. After 2♠, partner bids it with 15+ high card points.
             ♠ 2NT Jacoby 2NT (4+ card support): needs 4+ spades (you have 3) and 13+ suit high card points in spades (you have 7).
             ♠ 3♠ Limit raise (3+ card support): needs 10–11 suit high card points in spades (you have 7).
@@ -1667,10 +1667,10 @@ fn advice_after_a_one_spade_opening() {
         &one_spade,
         "S 32 H 5432 D 432 C 5432",
         expect![[r#"
+            Suggested: Pass Response pass. It shows at most 5 high card points.
             Partner opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 0 HCP, 0 LHCP and 0 SHCP in spades, with 2♠ 4♥ 3♦ 4♣.
             Together you have 13–21 high card points.
-            Suggested: Pass Response pass. It shows at most 5 high card points.
             ♠ 2♠ Single raise (3+ card support): needs 3+ spades (you have 2) and 6–10 suit high card points in spades (you have 0).
             ♠ 3♠ Limit raise (3+ card support): needs 3+ spades (you have 2) and 10–11 suit high card points in spades (you have 0).
             ♥ 2♥ Two-level response (New suit): needs 5+ hearts (you have 4) and 10+ high card points (you have 0).
@@ -1687,10 +1687,10 @@ fn advice_after_one_notrump() {
         &[NT(1), Pass],
         "S KJ32 H Q432 D 32 C 432",
         expect![[r#"
+            Suggested: Pass Response pass (Too weak to invite). It shows at most 7 high card points.
             Partner opened 1NT, showing a balanced hand and 15–17 high card points.
             Your hand: 6 HCP, 6 LHCP and 7 SHCP in spades, with 4♠ 4♥ 2♦ 3♣.
             Together you have 21–23 high card points.
-            Suggested: Pass Response pass (Too weak to invite). It shows at most 7 high card points.
             ♠ 2♥ Jacoby transfer (5+ spades): needs 5+ spades (you have 4).
             ♥ 2♦ Jacoby transfer (5+ hearts): needs 5+ hearts (you have 4).
             ♣ 3♣ Response (6+ cards, invitational): needs 6+ clubs (you have 3) and 8–9 high card points (you have 6).
@@ -1818,12 +1818,12 @@ fn advice_on_a_rebid_after_one_notrump() {
         &[Suit(1, Hearts), Pass, NT(1), Pass],
         "S A2 H KQ976 D AJ3 C KQ2",
         expect![[r#"
+            Suggested: 2NT Rebid (Balanced, 18-19 high card points). It shows a balanced hand and 18–19 high card points. You have 19, near the top.
             Partner bid 1NT, showing at most 3 spades and 6–9 high card points.
             You opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your hand: 19 HCP, 20 LHCP and 20 SHCP in hearts, with 2♠ 5♥ 3♦ 3♣.
             Together you have 25–28 high card points.
-            You should bid, since 2NT does better than leaving partner's 1NT.
-            Suggested: 2NT Rebid (Balanced, 18-19 high card points). It shows a balanced hand and 18–19 high card points. Your 19 high card points are near the top of that range.
+            2NT does better than leaving partner's 1NT.
             ♠ 2♠ New suit (Reverse): needs 4+ spades (you have 2).
             ♥ 2♥ Rebid (6+ card suit): needs 6+ hearts (you have 5) and 13–15 long high card points (you have 20).
             ♥ 3♥ Jump rebid (6+ card suit, invitational): needs 6+ hearts (you have 5) and 16–18 long high card points (you have 20).
@@ -1845,12 +1845,12 @@ fn advice_in_competition() {
         &[Suit(1, Hearts), Suit(1, Spades)],
         "S 32 H K432 D A432 C 432",
         expect![[r#"
+            Suggested: 2♥. Partner probably holds about 13 high card points. Your hand counts 24½ for 2♥ (threshold 19): it makes about 95%, where their 1♠ would make about 90%. Counting partner as the middle of what partner has shown: your 8½ suit high card points in hearts, partner's about 14 high card points, +3 for partner's 5 hearts, 1 for each beyond two: 25½ against 20½ for 2♥, where it makes about 90%.
             Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 7 HCP, 7 LHCP and 8 SHCP in hearts, with 2♠ 4♥ 4♦ 3♣.
             Together you have 20–28 high card points and 9+ hearts.
-            You should bid, since 2♥ does better than leaving their 1♠.
-            Suggested: 2♥. Partner probably holds about 13 high card points. With your hand that counts 24½ for 2♥, whose threshold is 19: it makes about 95%, where their 1♠ would make about 90%. Counting as a player can at the table, partner as the middle of what partner has shown: your 8½ suit high card points in hearts, partner's about 14 high card points, +3 for partner's 5 hearts, 1 for each beyond two: 25½ against 20½ for 2♥, where it makes about 90%.
+            2♥ does better than leaving their 1♠.
             ♥ 3♥ makes about 76%, better than passing.
             ♥ 4♥ makes about 41%, better than passing.
             Pass: their 1♠ would make about 90%."#]],
@@ -1908,11 +1908,11 @@ fn advice_names_four_of_a_major_as_the_game() {
         &[Suit(1, Hearts), Pass],
         "S A32 H KQ54 D AQ3 C K32",
         expect![[r#"
+            Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ suit high card points in hearts. It commits you both to game.
             Partner opened 1♥, showing 5+ hearts and 13–21 long high card points.
             Your hand: 18 HCP, 18 LHCP and 18 SHCP in hearts, with 3♠ 4♥ 3♦ 3♣.
             Together you have 31+ high card points and 9+ hearts.
-            You should bid, since a pass would show at most 5 high card points (you have 18).
-            Suggested: 2NT Jacoby 2NT (4+ card support). It shows 4+ hearts and 13+ suit high card points in hearts. It commits you both to game.
+            A pass would show at most 5 high card points (you have 18).
             ♠ 1♠ Response (4+ spades): needs 4+ spades (you have 3).
             ♥ 3♥ Limit raise (3+ card support): needs 10–11 suit high card points in hearts (you have 18).
             ♥ 6♥ also fits, but the system prefers 2NT.
@@ -2002,12 +2002,12 @@ fn advice_on_a_judged_raise() {
         &[Suit(1, Spades), Suit(3, Hearts), Pass],
         "S KJ852 H A732 D AT7 C Q",
         expect![[r#"
+            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite partner's hands for that bid, yours counts about 28½ for 4♥: it makes about 84%, where partner's 3♥ would make about 99%. Counting partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
             Partner bid 3♥, showing 6+ hearts and 8–12 high card points.
             Your left-hand opponent opened 1♠, showing 5+ spades and 13–21 long high card points.
             Your hand: 14 HCP, 15 LHCP and 16 SHCP in hearts, with 5♠ 4♥ 3♦ 1♣.
             Together you have 22–26 high card points and 10+ hearts.
-            You should bid, since 4♥ does better than leaving partner's 3♥.
-            Suggested: 4♥. Partner probably holds about 9 high card points. Opposite the hands that partner bids that with, yours count about 28½ for 4♥: it makes about 84%, where partner's 3♥ would make about 99%. Counting as a player can at the table, partner as the middle of what partner has shown: your 16 suit high card points in hearts, partner's about 10 high card points, +4 for partner's 6 hearts, 1 for each beyond two: 30 against 25 for 4♥, where it makes about 88%.
+            4♥ does better than leaving partner's 3♥.
             Pass: partner's 3♥ would make about 99%."#]],
     );
 }
@@ -2060,7 +2060,7 @@ fn advice_says_what_a_call_relies_on_partner_for() {
     // With no clubs opposite, there would be no slam.
     let slam = text(&[Suit(1, Hearts), Suit(2, Spades)], "S A H 95 D AJ86 C AKQJ94");
     assert!(slam.contains("Partner probably holds about 12 high card points and 2 clubs, though they haven't promised any clubs."), "{slam}");
-    assert!(slam.contains("for 6♣, whose threshold is 32:"), "{slam}");
+    assert!(slam.contains("for 6♣ (threshold 32):"), "{slam}");
     // Neither points nor spades promised, and only without both would the
     // game be a clear loss.
     let game = text(&[Suit(3, Diamonds)], "S AKQJ32 H AJ D 8 C AQ74");
@@ -2076,12 +2076,12 @@ fn advice_on_a_judged_notrump() {
         &[Suit(1, Diamonds), Suit(1, Spades)],
         "S AK984 H J4 D 765 C KQ5",
         expect![[r#"
+            Suggested: 3NT. Partner probably holds about 13 high card points. Your hand counts 26½ for 3NT (threshold 24): it makes about 77%, where their 1♠ would make about 5%. Counting partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
             Partner opened 1♦, showing at most 4 spades, at most 4 hearts, 3+ diamonds and 13–21 long high card points.
             Your right-hand opponent bid 1♠, showing 5+ spades and 8–16 high card points.
             Your hand: 13 HCP, 14 LHCP and 13 SHCP in diamonds, with 5♠ 2♥ 3♦ 3♣.
             Together you have 26–34 high card points.
-            You should bid, since 3NT does better than leaving their 1♠.
-            Suggested: 3NT. Partner probably holds about 13 high card points. With your hand that counts 26½ for 3NT, whose threshold is 24: it makes about 77%, where their 1♠ would make about 5%. Counting as a player can at the table, partner as the middle of what partner has shown: your 13 high card points, partner's about 13½ high card points: 26½ against 24½ for 3NT, where it makes about 73%.
+            3NT does better than leaving their 1♠.
             Pass: their 1♠ would make about 5%."#]],
     );
 }
@@ -2167,24 +2167,24 @@ fn advice_on_bidding_over_their_game() {
     // With partner strong 4♠ makes, and with partner weak it goes down but
     // their 4♥ would have made: the advice tells both.
     check(&auction, "S KJ864 H 2 D K9743 C 93", expect![[r#"
+        Suggested: 4♠. Partner probably holds about 10 high card points. Your hand counts 24 for 4♠ (threshold 25): it makes about 39%, where their 4♥ would make about 78%. If partner has about 12 high card points, your 4♠ should make, and so would their 4♥: better than passing. If partner has about 9, your 4♠ would likely go down one, but their 4♥ would make: still better than passing. Over their game a bid has to be good either way, and counts the lesser. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting partner as the middle of what partner has shown: your 11½ suit high card points in spades, partner's about 9½ high card points, +3 for partner's 5 spades, 1 for each beyond two: 24 against 25 for 4♠, where it makes about 39%.
         Partner bid 1♠, showing 5+ spades and 8–16 high card points.
         Your right-hand opponent bid 4♥, showing 3+ hearts and 9–14 high card points.
         Your left-hand opponent opened 1♥, showing 5+ hearts and 13–21 long high card points.
         Your hand: 7 HCP, 9 LHCP and 11 SHCP in spades, with 5♠ 1♥ 5♦ 2♣.
         Together you have 15–23 high card points and 10+ spades.
-        You should bid, since 4♠ does better than leaving their 4♥.
-        Suggested: 4♠. Partner probably holds about 10 high card points. With your hand that counts 24 for 4♠, whose threshold is 25: it makes about 39%, where their 4♥ would make about 78%. If partner has about 12 high card points, your 4♠ should make, and so would their 4♥: better than passing. If partner has about 9, your 4♠ would likely go down one, but their 4♥ would make: still better than passing. Over their game a bid has to be good either way, and counts the lesser. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting as a player can at the table, partner as the middle of what partner has shown: your 11½ suit high card points in spades, partner's about 9½ high card points, +3 for partner's 5 spades, 1 for each beyond two: 24 against 25 for 4♠, where it makes about 39%.
+        4♠ does better than leaving their 4♥.
         Pass: their 4♥ would make about 78%."#]]);
     // With Q8642, 4♠ most likely goes down and their 4♥ makes
     // whatever partner holds, so the advice gives only the lesser gain.
     check(&auction, "S Q8642 H 2 D K9743 C 93", expect![[r#"
+        Suggested: 4♠. Partner probably holds about 11 high card points. Your hand counts 23 for 4♠ (threshold 25): it makes about 30%, where their 4♥ would make about 82%. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting partner as the middle of what partner has shown: your 9½ suit high card points in spades, partner's about 10 high card points, +3 for partner's 5 spades, 1 for each beyond two: 22½ against 25 for 4♠, where it makes about 26%.
         Partner bid 1♠, showing 5+ spades and 8–16 high card points.
         Your right-hand opponent bid 4♥, showing 3+ hearts and 9–14 high card points.
         Your left-hand opponent opened 1♥, showing 5+ hearts and 13–21 long high card points.
         Your hand: 5 HCP, 7 LHCP and 9 SHCP in spades, with 5♠ 1♥ 5♦ 2♣.
         Together you have 13–21 high card points and 10+ spades.
-        You should bid, since 4♠ does better than leaving their 4♥.
-        Suggested: 4♠. Partner probably holds about 11 high card points. With your hand that counts 23 for 4♠, whose threshold is 25: it makes about 30%, where their 4♥ would make about 82%. Without your short suits (+4½) or partner's trumps beyond three (+2¼) you would pass instead. Counting as a player can at the table, partner as the middle of what partner has shown: your 9½ suit high card points in spades, partner's about 10 high card points, +3 for partner's 5 spades, 1 for each beyond two: 22½ against 25 for 4♠, where it makes about 26%.
+        4♠ does better than leaving their 4♥.
         Pass: their 4♥ would make about 82%."#]]);
 }
 
@@ -2258,11 +2258,11 @@ fn advice_does_not_splinter_with_three_spades() {
         &[Pass, Pass, Suit(1, Diamonds), Pass],
         "S 964 H Q93 D KQJ5 C K86",
         expect![[r#"
+            Suggested: 3♦ Limit raise (4+ card support). It shows 4+ diamonds and 10–12 suit high card points in diamonds.
             Partner opened 1♦, showing at most 4 spades, at most 4 hearts, 3+ diamonds and 13–21 long high card points.
             Your hand: 11 HCP, 11 LHCP and 11 SHCP in diamonds, with 3♠ 3♥ 4♦ 3♣.
             Together you have 24–32 high card points.
-            You should bid, since a pass would show at most 5 high card points (you have 11).
-            Suggested: 3♦ Limit raise (4+ card support). It shows 4+ diamonds and 10–12 suit high card points in diamonds.
+            A pass would show at most 5 high card points (you have 11).
             ♥ 1♥ Response (4+ hearts): needs 4+ hearts (you have 3).
             ♦ 2♦ Single raise (4+ card support): needs 6–9 suit high card points in diamonds (you have 11).
             NT 3NT game: makes about 65%, better than passing. After 3♦, partner bids it with 14+ high card points.

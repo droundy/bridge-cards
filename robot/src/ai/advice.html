@@ -1,7 +1,7 @@
 <details id="advice" class="advice"><summary>Bidding advice</summary>
+<p class="suggestion">[% if let Some((bid, sep, text)) = &self.suggestion { %]Suggested: <strong>[% bid %]</strong>[% sep %] [% text %][% } else { %]No bid fits your hand, so the robot would pass.[% } %]</p>
 [% for line in self.situation.iter() { %]<p>[% line %]</p>
-[% } %]<p class="suggestion">[% if let Some((bid, sep, text)) = &self.suggestion { %]Suggested: <strong>[% bid %]</strong>[% sep %] [% text %][% } else { %]No bid fits your hand, so the robot would pass.[% } %]</p>
-[% if !self.strains.is_empty() { %]<table>[%
+[% } %][% if !self.strains.is_empty() { %]<table>[%
     for (strain, lines) in self.strains.iter() { %]
     <tr><th>[% strain %]</th><td>[% for line in lines.iter() { %]<p>[% if line.bid != crate::Bid::Pass { %]<strong>[% line.bid %]</strong> [% } %][% line.text %]</p>[% } %]</td></tr>[%
     } %]
