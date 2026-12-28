@@ -1321,3 +1321,30 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
     let strip = body.split_once("<table class=\"trickstrip\">").unwrap().1;
     assert!(strip.contains(&transition_name), "{strip}");
 }
+
+#[tokio::test]
+async fn the_robot_bids_for_a_player_who_asks_until_the_auction_is_over() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let (mut robot, asked) = robot_tab(addr).await;
+    let mut south = connect(addr, "t/south/ws").await;
+
+    // South is here, so the robot can't bid for South until South asks it to.
+    answer(&mut robot, asked, &Action::Bid(Seat::South, Bid::Pass)).await;
+    assert!(page_with(&mut south, r#"data-act-for-me="Bid for me""#).await.contains("data-my-turn"));
+    assert!(game.read().await.bids.is_empty());
+    send(&mut south, &Action::ActForMe(true)).await;
+    // While the robot bids for South, South's page doesn't ring for its turn.
+    assert!(!page_with(&mut south, "Stop bidding for me").await.contains("data-my-turn"));
+    let asked = question(recv(&mut robot).await);
+    answer(&mut robot, asked, &Action::Bid(Seat::South, Bid::NT(1))).await;
+    for seat in [Seat::West, Seat::North, Seat::East] {
+        let asked = question(recv(&mut robot).await);
+        answer(&mut robot, asked, &Action::Bid(seat, Bid::Pass)).await;
+    }
+    // The auction is over, and South plays the cards.
+    assert!(eventually(&game, |g| g.bids.len() == 4).await);
+    let g = game.read().await;
+    assert!(!g.connections[Seat::South].as_ref().unwrap().act_for_me);
+    assert_eq!(g.bids[0], Bid::NT(1));
+}

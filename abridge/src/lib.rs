@@ -186,6 +186,9 @@ struct WsSender {
     /// says which persona sits in each seat that it plays
     /// (`robot::Persona::cast`).
     cast: Option<u64>,
+    /// Whether the robot acts for this player, until the auction or the
+    /// play is over (`Action::ActForMe`).
+    act_for_me: bool,
     /// The player's personal settings from their cookie (the robot tab's are
     /// the defaults).
     preferences: Preferences,
@@ -314,6 +317,7 @@ async fn ws_connected(
             video: None,
             has_photo: false,
             cast,
+            act_for_me: false,
             preferences,
         };
         // Taking a seat may drop whoever was there from the call, and a
@@ -474,6 +478,13 @@ async fn ws_connected(
                             choose_persona(&mut g, seat, &name);
                         }
                     }
+                    Action::ActForMe(on) => {
+                        if let Some(connection) = myseat.and_then(|seat| g.connections[seat].as_mut()) {
+                            if connection.same_channel(&tx) {
+                                connection.act_for_me = on;
+                            }
+                        }
+                    }
                     Action::Redeal => {
                         g.redeal();
                         println!("sending table update: {:?}", table_updates.send(()).is_ok());
@@ -486,6 +497,9 @@ async fn ws_connected(
                             {
                                 println!("Bidding is complete");
                                 g.start_play();
+                                // The robot bid for a player only until the
+                                // auction was over.
+                                stop_acting_for_players(&mut g);
                             }
                             println!("sending table update: {:?}", table_updates.send(()).is_ok());
                         } else {
@@ -590,8 +604,23 @@ async fn ws_connected(
 fn may_act_for(g: &GameState<WsSender>, myseat: Option<Seat>, seat: Seat) -> bool {
     match myseat {
         Some(me) => me == seat,
-        None => g.connections[seat].is_none(),
+        None => robot_plays(g, seat),
     }
+}
+
+/// Ends every `Action::ActForMe`, once the auction or the hand is over.
+fn stop_acting_for_players(g: &mut GameState<WsSender>) {
+    for seat in Seat::ALL {
+        if let Some(connection) = g.connections[seat].as_mut() {
+            connection.act_for_me = false;
+        }
+    }
+}
+
+/// Whether the robot acts for `seat`: nobody is at it, or its player has
+/// asked the robot to act for them.
+fn robot_plays(g: &GameState<WsSender>, seat: Seat) -> bool {
+    g.connections[seat].as_ref().is_none_or(|c| c.act_for_me)
 }
 
 /// Sends each player their page.
@@ -617,8 +646,12 @@ pub(crate) fn send_player_page(g: &GameState<WsSender>, seat: Seat) {
 /// Sends each player their page, and when a seat nobody is at is to act,
 /// asks the robot what to do, as a new question.
 fn send_player_updates(g: &mut GameState<WsSender>) {
+    // The robot plays for a player only until the hand is over.
+    if g.hand_done {
+        stop_acting_for_players(g);
+    }
     send_player_pages(g);
-    let robot_turn = g.turn().is_some_and(|seat| g.connections[seat].is_none());
+    let robot_turn = g.turn().is_some_and(|seat| robot_plays(g, seat));
     if robot_turn && g.ai.is_some() {
         g.robot_asked += 1;
         let question = serde_json::to_string(&*g).unwrap();
@@ -656,6 +689,23 @@ struct Player<'a> {
 impl<'a> DisplayAs<HTML> for Player<'a> {}
 
 impl<'a> Player<'a> {
+    /// Whether the robot is acting for this player (`Action::ActForMe`).
+    fn act_for_me(&self) -> bool {
+        self.game.connections[self.seat].as_ref().is_some_and(|c| c.act_for_me)
+    }
+
+    /// What the menu's button for `Action::ActForMe` says, or nothing once
+    /// the hand is over.
+    fn act_for_me_label(&self) -> &'static str {
+        match (self.game.hand_done, self.game.bidder().is_some(), self.act_for_me()) {
+            (true, _, _) => "",
+            (_, true, false) => "Bid for me",
+            (_, true, true) => "Stop bidding for me",
+            (_, false, false) => "Play for me",
+            (_, false, true) => "Stop playing for me",
+        }
+    }
+
     fn cards_played(&self) -> usize {
         4 * (self.game.ns_tricks + self.game.ew_tricks) + self.game.current_trick().len()
     }

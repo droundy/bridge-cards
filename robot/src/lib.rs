@@ -40,6 +40,9 @@ pub enum Action {
     ChoosePersona(Seat, String),
     /// Say something to the others at the table.
     Chat(String),
+    /// Have the robot make the player's calls until the auction is over, or
+    /// play their cards (and their dummy's) until the hand is over; or stop.
+    ActForMe(bool),
 }
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}
