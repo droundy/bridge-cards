@@ -462,6 +462,11 @@
         }
     });
     document.addEventListener('keydown', function (event) {
+        // A card that can be played is a button for the keyboard too.
+        if ((event.key === 'Enter' || event.key === ' ') && event.target.matches?.('.playable[role="button"]')) {
+            event.preventDefault();
+            event.target.click();
+        }
         if (event.key === 'Escape' && !document.querySelector('dialog[open]')) {
             toggle_settings(false);
             close_persona_pickers();
@@ -536,6 +541,19 @@
         if (on && !board.hasAttribute('data-robots') && !robot_player) { start_robots(); }
         send_message(JSON.stringify({ ActForMe: on }));
     }
+    // Redeal and Claim can't be taken back, so a hand under way is redealt,
+    // and the rest of the tricks claimed, only once the player says so.
+    function redeal() {
+        const board = document.querySelector('#table-state .board');
+        if (!board?.hasAttribute('data-in-progress') || confirm('Deal a new hand? This one is not finished.')) {
+            send_message('"Redeal"');
+        }
+    }
+    function claim() {
+        if (confirm('Claim the rest of the tricks? The defenders will see your hand, and you play it out.')) {
+            send_message('"Claim"');
+        }
+    }
     function show_act_for_me() {
         const board = document.querySelector('#table-state .board');
         const button = document.getElementById('act-for-me-button');
@@ -585,10 +603,10 @@
     <div class="panel">
     <!-- Material Symbols "settings". -->
     <button class="settings-button" id="settings-button" onclick="toggle_settings()" title="Settings" aria-label="Settings" aria-controls="settings" aria-expanded="false"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="m370-80-16-128q-13-5-24.5-12T307-235l-119 50L78-375l103-78q-1-7-1-13.5v-27q0-6.5 1-13.5L78-585l110-190 119 50q11-8 23-15t24-12l16-128h220l16 128q13 5 24.5 12t22.5 15l119-50 110 190-103 78q1 7 1 13.5v27q0 6.5-2 13.5l103 78-110 190-118-50q-11 8-23 15t-24 12L590-80H370Zm70-80h79l14-106q31-8 57.5-23.5T639-327l99 41 39-68-86-65q5-14 7-29.5t2-31.5q0-16-2-31.5t-7-29.5l86-65-39-68-99 42q-22-23-48.5-38.5T533-694l-13-106h-79l-14 106q-31 8-57.5 23.5T321-633l-99-41-39 68 86 64q-5 15-7 30t-2 32q0 16 2 31t7 30l-86 65 39 68 99-42q22 23 48.5 38.5T427-266l13 106Zm42-180q58 0 99-41t41-99q0-58-41-99t-99-41q-59 0-99.5 41T342-480q0 58 40.5 99t99.5 41Zm-2-140Z"/></svg> Settings</button>
-    <button class="redeal" [% Action::Redeal %]>Redeal</button>
+    <button class="redeal" onclick="redeal()">Redeal</button>
     <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
     <button id="act-for-me-button" onclick="act_for_me()" hidden></button>
-    <button id="claim-button" [% Action::Claim %] title="Claim the rest of the tricks, showing the defenders your hand" hidden>Claim</button>
+    <button id="claim-button" onclick="claim()" title="Claim the rest of the tricks, showing the defenders your hand" hidden>Claim</button>
     <button id="compare-button" onclick="ask_robots()" hidden>How did other tables do?</button>
     </div>
     </details>

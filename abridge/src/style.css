@@ -40,7 +40,7 @@
     :root {
         --background: light-dark(white, #1A120B);
         --text: light-dark(black, #eec);
-        --alert: light-dark(darkorange, #d5cea3);
+        --alert: light-dark(#b45309, #d5cea3);
         --dummy-background: light-dark(#d3d3d3, #3C2A21);
         --table: light-dark(lightgreen, #3C2A21);
         --spades: light-dark(black, #eeeeee);
@@ -184,6 +184,8 @@ a.button {
     margin-top: 0.3rem;
     padding: 0.4rem 0.5rem;
     font: inherit;
+    /* Smaller text makes a phone zoom in to it. */
+    font-size: max(16px, 1em);
     color: inherit;
     background: transparent;
     border: 1px solid color-mix(in srgb, var(--text) 40%, transparent);
@@ -796,10 +798,15 @@ table {
     border-radius: 0.4rem;
 }
 
+/* Cancel stays in sight however far the choices scroll. */
 .persona-picker .buttons {
+    position: sticky;
+    bottom: -0.8rem;
     display: flex;
     justify-content: flex-end;
     margin-top: 1rem;
+    padding-block: 0.4rem;
+    background: var(--background);
 }
 
 .seattile video:not([hidden]) ~ .avatar {
@@ -1223,11 +1230,15 @@ body:has(#main) {
     margin: 0.2em 0;
 }
 
+/* Centred in the bar without a transform, which would hold the fixed
+   explanation of a call inside the sheet's scrolling box. */
 .side details.auction > .auction-sheet {
     position: absolute;
     top: 100%;
-    left: 50%;
-    transform: translateX(-50%);
+    left: 0;
+    right: 0;
+    width: fit-content;
+    margin-inline: auto;
     z-index: 10;
     max-width: calc(100vw - 1rem);
     max-height: calc(100dvh - var(--bar) - var(--video-space, 0px) - 0.5rem);
@@ -1471,6 +1482,10 @@ body:has(#main) {
     box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
 }
 
+.menu > .panel > button {
+    min-height: 2.5rem;
+}
+
 .menu .settings-button {
     display: flex;
     align-items: center;
@@ -1498,6 +1513,8 @@ body:has(#main) {
     top: 30%;
     width: auto;
     padding: 0.6em;
+    /* A call's button keeps its label on one line, but not what it means. */
+    white-space: normal;
     font-size: 15px;
     line-height: 1.3;
     z-index: 30;
@@ -1527,6 +1544,9 @@ body:has(#main) {
     align-items: center;
     font-size: calc(15 * var(--board-unit));
     line-height: 1.2;
+    /* Room for the signs beside the first column, which would otherwise
+       hang past the window's edge once the suits wrap into two. */
+    padding-left: 1em;
 }
 
 .middle > .hand > .cards > br {
@@ -1984,7 +2004,8 @@ body:has(#main) {
 
     #main:has(.board) {
         display: grid;
-        grid-template-columns: minmax(17rem, 22rem) minmax(0, 40rem);
+        /* The table takes its whole width before the side column grows. */
+        grid-template-columns: minmax(17rem, 22rem) minmax(min(40rem, 100%), 40rem);
         grid-template-rows: fit-content(50%) minmax(0, 1fr);
         grid-template-areas: 'history table' 'tools table';
         justify-content: center;
@@ -2087,16 +2108,27 @@ body:has(#main) {
 
     #hint-advice p { margin: 0.35em 0; }
 
+    /* The chat takes whatever height the column has left. */
+    .table-tools {
+        display: flex;
+        flex-direction: column;
+    }
+
     .chat-dock {
         display: grid;
+        grid-template-rows: auto minmax(3rem, 1fr) auto;
+        flex: 1 1 0;
+        min-height: 10rem;
         gap: 0.25rem;
     }
+
+    #compare:not(:empty) { flex: none; }
 
     .chat-dock > h2 { display: block; }
 
     .chat-dock > .messages {
         display: flex;
-        height: clamp(3rem, 15dvh, 8rem);
+        min-height: 0;
         padding-inline: 0.35rem;
         border: 1px solid var(--dummy-background);
     }
@@ -2108,6 +2140,8 @@ body:has(#main) {
         margin-top: 0.5rem;
         padding: 0;
         box-shadow: none;
+        /* Cards such as the 10 and calls such as Pass stay whole. */
+        overflow-wrap: normal;
         /* Keep a wide replay or score table inside the comparison panel. */
         overflow-x: auto;
     }
@@ -2121,12 +2155,25 @@ body:has(#main) {
 
     .play > .bidboard:has(> #hint-button) button.pass { grid-column: span 3; }
 
+    /* In a tall enough window there is room under a side hand's tile for
+       its counts. */
+    @media (min-height: 720px) {
+        .play .middle > .hand > .counts {
+            position: static;
+            width: var(--tile);
+            align-items: center;
+            order: 1;
+        }
+
+        .middle > .hand > .cards { order: 2; }
+    }
+
     .board > .play:not(:has(> .bidboard, > .trickstrip)) { --footer-size: 0px; }
 }
 
 @media (min-width: 1280px) {
     #main:has(.board) {
-        grid-template-columns: minmax(15rem, 20rem) minmax(0, 40rem) minmax(18rem, 23rem);
+        grid-template-columns: minmax(15rem, 20rem) minmax(min(40rem, 100%), 40rem) minmax(18rem, 23rem);
         grid-template-rows: minmax(0, 1fr);
         grid-template-areas: 'history table tools';
     }

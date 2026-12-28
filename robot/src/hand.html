@@ -9,7 +9,7 @@
             let playable = self.playable.contains(card);
             %]<span class="[% if playable { %]playable [% } %]cardinhand[% if !in_hand { %] playedalready[% } %]"[%
             if in_hand { %] style="--play-transition: played-[% format!("{card:?}") %]"[% }
-            if playable { Action::Play(self.seat, card) }
+            if playable { %] role="button" tabindex="0" aria-label="[% card.rankname() %] of [% suit.name() %]"[% Action::Play(self.seat, card) }
             %]>[% card.rankname() %]</span>[%
         }
         %]</span>[%

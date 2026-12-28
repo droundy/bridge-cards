@@ -493,6 +493,8 @@ async fn ws_connected(
                     }
                     Action::Redeal => {
                         g.redeal();
+                        // Bid for me and Play for me were for the last hand.
+                        stop_acting_for_players(&mut g);
                         println!("sending table update: {:?}", table_updates.send(()).is_ok());
                     }
                     Action::Bid(seat, b) => {
