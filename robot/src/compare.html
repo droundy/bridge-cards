@@ -41,6 +41,13 @@
     let position = row.position(step);
     let hand = |seat| ReplayHand { position: &position, seat }; %]
 <div class="replay">
+    <p class="steps">
+        <button onclick="show_robots([% selected %], [% step.saturating_sub(1) %])"[% if step == 0 { %] disabled[% } %]>Back</button>
+        <button onclick="show_robots([% selected %], [% step + 1 %])"[% if step >= cards { %] disabled[% } %]>Next card</button>
+        <button onclick="show_robots([% selected %], [% (step / 4 + 1) * 4 %])"[% if step >= cards { %] disabled[% } %]>Next trick</button>
+        <button onclick="show_robots([% selected %])">Done</button>
+    </p>
+    <p class="count">NS: [% position.ns_tricks %] &nbsp; EW: [% position.ew_tricks %]</p>
     [% hand(Seat::North) %]
     <table><tr>
         <td>[% hand(Seat::West) %]</td>
@@ -48,13 +55,6 @@
         <td>[% hand(Seat::East) %]</td>
     </tr></table>
     [% hand(Seat::South) %]
-    <p class="count">NS: [% position.ns_tricks %] &nbsp; EW: [% position.ew_tricks %]</p>
-    <p>
-        <button onclick="show_robots([% selected %], [% step.saturating_sub(1) %])"[% if step == 0 { %] disabled[% } %]>Back</button>
-        <button onclick="show_robots([% selected %], [% step + 1 %])"[% if step >= cards { %] disabled[% } %]>Next card</button>
-        <button onclick="show_robots([% selected %], [% (step / 4 + 1) * 4 %])"[% if step >= cards { %] disabled[% } %]>Next trick</button>
-        <button onclick="show_robots([% selected %])">Done</button>
-    </p>
 </div>
 [% } else if cards > 0 { %]
 <p><button onclick="show_robots([% self.selected %], 0)">Step through the play</button></p>

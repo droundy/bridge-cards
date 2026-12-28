@@ -1155,8 +1155,34 @@ body:has(#video-bar button) {
     line-height: 1.1em;
 }
 
+/* A replay of another table's play shrinks with the width it has, as in
+   a wide window's side column, so that all four hands fit; its buttons
+   come first, so that they stay in view as it steps. */
+.replay {
+    container-type: inline-size;
+}
+
 .replay .hand {
-    font-size: 18px;
+    font-size: min(18px, 5.2cqi);
+}
+
+.replay .cardinhand {
+    font-size: inherit;
+}
+
+.replay .table {
+    width: min(5rem, 22cqi);
+    height: min(5rem, 22cqi);
+    font-size: inherit;
+}
+
+.replay > table {
+    margin: auto;
+    border-collapse: collapse;
+}
+
+.replay > table td {
+    padding: 0 0.2em;
 }
 
 /* ---- The phone layout ----
@@ -2160,7 +2186,25 @@ body:has(#main) {
         gap: 0.25rem;
     }
 
-    #compare:not(:empty) { flex: none; }
+    /* An open comparison comes first and takes the column's height,
+       scrolling by itself, and the chat keeps its newest lines and its
+       box to type in under it. */
+    #compare:not(:empty) {
+        order: -1;
+        flex: 1 1 0;
+        min-height: 0;
+    }
+
+    .table-tools:has(> #compare:not(:empty)) > .chat-dock {
+        flex: none;
+        min-height: 0;
+    }
+
+    .table-tools:has(> #compare:not(:empty)) > .chat-dock > .messages {
+        flex: none;
+        height: 3rem;
+        min-height: 0;
+    }
 
     .chat-dock > h2 { display: block; }
 
@@ -2176,7 +2220,7 @@ body:has(#main) {
 
     #compare {
         position: static;
-        margin-top: 0.5rem;
+        margin-bottom: 0.5rem;
         padding: 0;
         box-shadow: none;
         /* Cards such as the 10 and calls such as Pass stay whole. */

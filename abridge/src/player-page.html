@@ -303,6 +303,9 @@
     // of its own to close it.
     function show_comparison(html) {
         document.getElementById('compare').innerHTML = html;
+        // A replay's buttons and hands, which come after the list, stay in
+        // view as it steps.
+        document.querySelector('#compare .replay')?.scrollIntoView({ block: 'nearest' });
     }
     const close_comparison = '<button onclick="offer_robots()">Close</button>';
     function offer_robots(trouble) {
