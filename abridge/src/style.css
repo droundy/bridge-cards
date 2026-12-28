@@ -1808,8 +1808,7 @@ body:has(#main) {
 #hint-advice > .advice > summary { display: none; }
 
 /* The counts for Count for me (HCP and the rest, and "Counting") go under
-   the tile, as narrow as it, beside the cards of my hand and partner's and
-   above those of a hand at the side. */
+   the tile, as narrow as it, beside the cards of my hand and partner's. */
 .play > #top,
 .play > #bottom {
     display: grid;
@@ -1843,12 +1842,27 @@ body:has(#main) {
     grid-row: 1 / span 2;
 }
 
-.middle > .hand > .counts {
-    order: 1;
+/* A hand at a side has its column's height for its tile and thirteen
+   cards, so its counts sit beside the tile, over the table's corner. */
+.middle > .hand {
+    position: relative;
 }
 
-.middle > .hand > .cards {
-    order: 2;
+.play .middle > .hand > .counts {
+    position: absolute;
+    top: 0;
+    width: max-content;
+    z-index: 1;
+}
+
+.middle > #left > .counts {
+    left: calc(100% + 0.3rem);
+    align-items: flex-start;
+}
+
+.middle > #right > .counts {
+    right: calc(100% + 0.3rem);
+    align-items: flex-end;
 }
 
 .play .hand > .counts {

@@ -416,7 +416,7 @@ fn forced(table: &Convention, history: &[Bid]) -> bool {
 }
 
 /// Whether `bid` is a game: 3NT, four of a major or five of a minor.
-fn is_game(bid: Bid) -> bool {
+pub(crate) fn is_game(bid: Bid) -> bool {
     bid.level().is_some_and(|level| level + 6 == game_tricks(trump(bid)))
 }
 
@@ -428,7 +428,7 @@ fn doubles_for_penalty(history: &[Bid], bid: Bid) -> bool {
 }
 
 /// Whether `bid` is a bid in a suit or notrump up to game.
-fn up_to_game(bid: Bid) -> bool {
+pub(crate) fn up_to_game(bid: Bid) -> bool {
     bid.level().is_some_and(|level| level + 6 <= game_tricks(trump(bid)))
 }
 

@@ -1551,34 +1551,31 @@ impl Convention {
                         invitation.asks()
                     );
                 }
+                // What the call is for, in a word or two: the judgement is how
+                // the robot chooses its call, which a player has no need of.
                 let what = if *call == Bid::Pass && situation.standing_is_ours() {
-                    "Passing scores best: playing partner's contract, by the chances of the points sheet."
+                    "To play partner's contract"
                 } else if *call == Bid::Pass && situation.forces_them() {
-                    "Passing scores best, by the chances of the points sheet: their bid forces their partner to bid again."
+                    "Their bid is forcing"
                 } else if *call == Bid::Pass {
-                    "Passing scores best: defending their contract, by the chances of the points sheet."
+                    "To defend"
                 } else if situation.ask_by(*call).is_some() {
-                    "Asking, then placing the contract after the answer, scores best of the calls weighed, by the chances of the points sheet."
+                    ""
+                } else if matches!(call, Bid::Double | Bid::Redouble) {
+                    "For penalty"
+                } else if compete::is_game(*call) || !compete::up_to_game(*call) {
+                    "To play"
                 } else {
-                    "It scores best of the bids that nothing else describes and passing, by the chances of the points sheet."
-                };
-                // The probable range is what the bid is read as; the robot
-                // makes it with the whole band.
-                let (least, most) = self.bounds();
-                let band = if (least.hcp, most.hcp) == (min.hcp, max.hcp) || most.hcp == HandValuation::MAX.hcp {
-                    String::new()
-                } else {
-                    format!(" About two hands in three that make it hold those points; the robot makes it with {}–{} hcp.", least.hcp, most.hcp)
+                    "Natural"
                 };
                 if *the_name == JUDGEMENT {
-                    format_as!(HTML, suit_ranges(&min, &max) "" what "" band)
+                    format_as!(HTML, if !what.is_empty() { "<strong>" what "</strong><br/>" } suit_ranges(&min, &max))
                 } else {
                     let described = !the_description.as_str().is_empty();
                     format_as!(HTML,
                         "<strong>" the_name "</strong><br/>"
                         suit_ranges(&min, &max) ""
                         if described { the_description "<br/>" }
-                        what "" band ""
                         forcing
                     )
                 }
