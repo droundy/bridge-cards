@@ -2115,8 +2115,8 @@ body:has(#main) {
     }
 
     .chat-dock {
-        display: grid;
-        grid-template-rows: auto minmax(3rem, 1fr) auto;
+        display: flex;
+        flex-direction: column;
         flex: 1 1 0;
         min-height: 10rem;
         gap: 0.25rem;
@@ -2128,7 +2128,8 @@ body:has(#main) {
 
     .chat-dock > .messages {
         display: flex;
-        min-height: 0;
+        flex: 1 1 0;
+        min-height: 3rem;
         padding-inline: 0.35rem;
         border: 1px solid var(--dummy-background);
     }
@@ -2176,5 +2177,91 @@ body:has(#main) {
         grid-template-columns: minmax(15rem, 20rem) minmax(min(40rem, 100%), 40rem) minmax(18rem, 23rem);
         grid-template-rows: minmax(0, 1fr);
         grid-template-areas: 'history table tools';
+    }
+}
+
+/* ---- A short, wide window ----
+   A phone on its side, or a laptop's browser that is short or zoomed in:
+   the calls, the strip of tricks or the chat go in a column beside the
+   hands instead of under them, and everything is sized for the height
+   that leaves (the 620 design pixels of the tall layout less the calls'
+   250). */
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) {
+    body:has(#main) {
+        --board-unit: min(1px, (100dvh - var(--video-space, 0px)) / 380);
+        --calls-width: calc(260 * var(--board-unit));
+        --calls: calc(100dvh - var(--bar) - var(--video-space, 0px) - 0.6rem);
+        --chat-height: var(--calls);
+    }
+
+    .board > .play {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        column-gap: 0.5rem;
+    }
+
+    .board > .play > :is(#top, .middle, #bottom) {
+        grid-column: 1;
+    }
+
+    /* The counts of my hand and partner's go at the end of the row, which
+       is wide, rather than under the tile, which would make it taller. */
+    .play > #top,
+    .play > #bottom {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-rows: auto;
+    }
+
+    #top > .cards,
+    #bottom > .cards {
+        grid-row: 1;
+    }
+
+    #top > .counts,
+    #bottom > .counts {
+        grid-column: 3;
+        grid-row: 1;
+        align-self: center;
+    }
+
+    .board > .play > :is(.bidboard, .trickstrip, .chat-space) {
+        grid-column: 2;
+        grid-row: 1 / -1;
+        width: var(--calls-width);
+    }
+
+    .board > .play > .bidboard {
+        align-self: center;
+    }
+
+    .board > .play > .trickstrip {
+        align-self: center;
+    }
+
+    /* The phone's chat, in that column. */
+    #main:has(.chat-space) .chat-dock > .messages {
+        left: auto;
+        right: 0.3rem;
+        width: var(--calls-width);
+        height: auto;
+        top: calc(var(--bar) + 0.3rem);
+    }
+
+    #main:has(.chat-space) #chat-form {
+        left: auto;
+        width: calc(var(--calls-width) + 0.6rem);
+    }
+}
+
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) and (min-width: 960px) {
+    /* The table's column is wide enough for the calls beside the hands. */
+    #main:has(.board) {
+        grid-template-columns: 17rem minmax(0, 60rem);
+    }
+}
+
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) and (min-width: 1280px) {
+    #main:has(.board) {
+        grid-template-columns: 15rem minmax(0, 60rem) 18rem;
     }
 }
