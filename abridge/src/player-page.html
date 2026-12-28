@@ -148,7 +148,43 @@
         video.updated();
         show_sample();
         note_turn(true);
+        // The call under the pointer is a new one, which shows its meaning
+        // with no pointerover.
+        const hovered = document.querySelector('#table-state .hastooltip:hover');
+        if (hovered) { place_tooltip(hovered); }
     }
+    // The layout of a short, wide window, with the calls beside the hands.
+    const calls_beside = matchMedia('(max-height: 700px) and (min-aspect-ratio: 4/3)');
+    // Puts a call's meaning just above the call, or below it where there is
+    // no room above, inside the window, for a mouse or the keyboard; a
+    // touch screen shows it over the table instead.  Where the calls are
+    // beside the hands, it goes to their left, over the table, so that it
+    // covers none of them.
+    function place_tooltip(call) {
+        const tip = call.querySelector('.tooltip');
+        if (!tip) { return; }
+        tip.classList.add('near');
+        const r = call.getBoundingClientRect(), t = tip.getBoundingClientRect();
+        const board = calls_beside.matches && call.closest('.bidboard');
+        let top, left;
+        if (board && board.getBoundingClientRect().left - t.width - 8 >= 4) {
+            left = board.getBoundingClientRect().left - t.width - 8;
+            top = Math.max(4, Math.min(r.top + (r.height - t.height) / 2, innerHeight - t.height - 4));
+        } else {
+            top = r.top - t.height - 6 >= 4 ? r.top - t.height - 6 : r.bottom + 6;
+            left = Math.max(4, Math.min(r.left + (r.width - t.width) / 2, innerWidth - t.width - 4));
+        }
+        tip.style.top = top + 'px';
+        tip.style.left = left + 'px';
+    }
+    document.addEventListener('pointerover', (event) => {
+        const call = event.pointerType === 'mouse' && event.target.closest('.hastooltip');
+        if (call) { place_tooltip(call); }
+    });
+    document.addEventListener('focusin', (event) => {
+        const call = event.target.closest && event.target.closest('.hastooltip');
+        if (call && call.matches(':focus-visible')) { place_tooltip(call); }
+    });
     function update_table_title() {
         const trick = document.querySelector('#table-state .middle > .table[onclick]');
         if (trick) {

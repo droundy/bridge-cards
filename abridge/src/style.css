@@ -1602,6 +1602,16 @@ body:has(#main) {
     visibility: visible;
 }
 
+/* With a mouse or the keyboard, the meaning is beside the call, where the
+   page's script puts it (place_tooltip). */
+.hastooltip .tooltip.near {
+    right: auto;
+    width: max-content;
+    max-width: min(24rem, 100vw - 1rem);
+    margin: 0;
+    pointer-events: none;
+}
+
 /* A hand at a side, an opponent's dummy or the cards an opponent has
    played, is a line of cards down its side, under its tile, each suit's
    sign beside its first card, so that its column stays as narrow as the
