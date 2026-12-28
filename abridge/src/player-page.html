@@ -212,10 +212,15 @@
     function kept_chat() {
         return JSON.parse(sessionStorage.getItem(chat_key) || '[]');
     }
-    // A message as it is shown: who said it, in bold, and what they said.
+    // A message as it is shown: who said it, in bold, and what they said;
+    // or what the table says of a player, such as "Dana claims", all in bold.
     function chat_words(message) {
         const name = document.createElement('b');
         name.textContent = message.name;
+        if (message.table) {
+            name.append(' ' + message.text);
+            return [name];
+        }
         return [name, ' ' + message.text];
     }
     function show_chat() {
