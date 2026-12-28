@@ -189,6 +189,7 @@ impl ReplayHand<'_> {
             hand,
             playable: Cards::EMPTY,
             played_already: self.position.original_hands[self.seat] - hand,
+            longest: crate::longest_suit(self.position.original_hands[self.seat]),
         }
     }
 }

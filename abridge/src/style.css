@@ -1616,8 +1616,7 @@ body:has(#main) {
 
 /* My hand and partner's, in four rows beside the tile, always keep each
    suit on one line, even all thirteen cards of a suit: the cards shrink
-   with the width they have, and more as the longest suit grows.  A suit's
-   sign and n cards take about 1.1 em each. */
+   with the width they have, and more the longer the longest suit dealt. */
 .play > #top,
 .play > #bottom {
     width: 100%;
@@ -1642,22 +1641,19 @@ body:has(#main) {
 
 #top > .cards .cardinhand,
 #bottom > .cards .cardinhand {
-    font-size: min(var(--card-size), 100cqi / 9);
+    /* Every card of a hand is as wide as the row allows for the longest
+       suit it was dealt, so that a suit's width is its length and the cards
+       stay the same size as they are played, and no wider than a finger
+       needs; the glyph is no bigger than it was. */
+    --card-width: min(36 * var(--board-unit), 100cqi / (var(--longest, 13) + 1.2));
+    width: var(--card-width);
+    font-size: min(var(--card-size), var(--card-width) / 1.1);
 }
 
-#top > .cards:has(> span > .cardinhand:nth-child(9)) .cardinhand,
-#bottom > .cards:has(> span > .cardinhand:nth-child(9)) .cardinhand {
-    font-size: min(var(--card-size), 100cqi / 11.5);
-}
-
-#top > .cards:has(> span > .cardinhand:nth-child(11)) .cardinhand,
-#bottom > .cards:has(> span > .cardinhand:nth-child(11)) .cardinhand {
-    font-size: min(var(--card-size), 100cqi / 13.5);
-}
-
-#top > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand,
-#bottom > .cards:has(> span > .cardinhand:nth-child(13)) .cardinhand {
-    font-size: min(var(--card-size), 100cqi / 15.6);
+/* The suit's sign keeps its glyph's width, next to its first card. */
+#top > .cards .cardinhand:first-child,
+#bottom > .cards .cardinhand:first-child {
+    width: 1.1em;
 }
 
 /* The auction's columns share the table equally, each headed by the first

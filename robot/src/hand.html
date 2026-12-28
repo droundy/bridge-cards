@@ -3,7 +3,7 @@
      use bridge_deck::Suit;
      for (i, &suit) in [Suit::Spades, Suit::Hearts, Suit::Diamonds, Suit::Clubs].iter().enumerate() {
         if i > 0 { %]<br/>[% }
-        %]<span class="[% suit.name() %]"><span class="cardinhand">[% suit.unicode().to_string() as UTF8 %]</span>[%
+        %]<span class="[% suit.name() %]" style="--longest: [% self.longest %]"><span class="cardinhand">[% suit.unicode().to_string() as UTF8 %]</span>[%
         for card in cards.in_suit(suit).rev() {
             let in_hand = self.hand.contains(card);
             let playable = self.playable.contains(card);

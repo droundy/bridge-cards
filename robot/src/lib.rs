@@ -774,8 +774,10 @@ impl<C> GameState<C> {
                 hand: Cards::EMPTY,
                 playable: Cards::EMPTY,
                 played_already,
+                longest: 0,
             };
         }
+        let longest = longest_suit(self.original_hands[seat]);
         let playable = if let (Some(lead), Some(dummy)) = (self.lead, self.dummy()) {
             let declarer = dummy.next().next();
             if (player != seat && seat != dummy) || (seat == dummy && player != declarer) {
@@ -784,6 +786,7 @@ impl<C> GameState<C> {
                     hand,
                     playable: Cards::EMPTY,
                     played_already,
+                    longest,
                 };
             }
             match self.played.len() {
@@ -816,6 +819,7 @@ impl<C> GameState<C> {
             hand,
             playable,
             played_already,
+            longest,
         }
     }
 
@@ -995,6 +999,14 @@ pub struct PlayableHand {
     pub hand: Cards,
     pub playable: Cards,
     played_already: Cards,
+    /// The length of the longest suit the hand was dealt, which sizes its
+    /// cards so that they stay the same size as it is played.
+    longest: usize,
+}
+
+/// The length of the longest suit of `cards`.
+pub(crate) fn longest_suit(cards: Cards) -> usize {
+    bridge_deck::Suit::ALL.into_iter().map(|suit| cards.in_suit(suit).len()).max().unwrap_or(0)
 }
 
 #[with_template("[%" "%]" "hand.html")]

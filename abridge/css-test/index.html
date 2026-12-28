@@ -53,8 +53,9 @@ const icon = video.icon;
 const avatar_icon = name => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true"><path d="${AVATARS[name]}"/></svg>`;
 
 function cards(seat) {
+  const longest = Math.max(...HANDS[seat].map(suit => suit.split(' ').length));
   return SUITS.map(([suit, symbol], i) =>
-    `<span class="${suit}"><span class="cardinhand">${symbol}</span>` +
+    `<span class="${suit}" style="--longest: ${longest}"><span class="cardinhand">${symbol}</span>` +
     HANDS[seat][i].split(' ').map(c => `<span class="cardinhand">${c}</span>`).join('') +
     `</span>`).join('\n<br>\n');
 }
