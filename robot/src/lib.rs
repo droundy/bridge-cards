@@ -40,6 +40,9 @@ pub enum Action {
     ChoosePersona(Seat, String),
     /// Say something to the others at the table.
     Chat(String),
+    /// Declarer claims the rest of the tricks, which shows every hand to the
+    /// defenders; the play goes on, by hand or by `ActForMe`.
+    Claim,
     /// Have the robot make the player's calls until the auction is over, or
     /// play their cards (and their dummy's) until the hand is over; or stop.
     ActForMe(bool),
@@ -320,6 +323,10 @@ pub struct GameState<C> {
     pub count_for_me: Seated<bool>,
 
     pub hand_done: bool,
+    /// Whether declarer has claimed the rest of the tricks, which shows
+    /// every hand to the defenders while the play goes on.
+    #[serde(default)]
+    pub claimed: bool,
 
     /// The number of the board, which fixes the dealer and who is
     /// vulnerable (see [`Vulnerability::of_board`]).  Games saved before
@@ -423,6 +430,7 @@ impl<C> GameState<C> {
             original_hands: [south, west, north, east].into(),
             count_for_me: [false, false, false, false].into(),
             hand_done: false,
+            claimed: false,
             board,
             dealer: dealer_of_board(board),
             bids: Vec::new(),
@@ -484,6 +492,7 @@ impl<C> GameState<C> {
             original_hands: self.original_hands,
             count_for_me: Default::default(),
             hand_done: self.hand_done,
+            claimed: self.claimed,
             board: self.board,
             dealer: self.dealer,
             bids: self.bids.clone(),
@@ -741,6 +750,8 @@ impl<C> GameState<C> {
     pub fn hand_visible_to(&self, hand: Seat, who: Seat) -> bool {
         let dummy = self.dummy();
         hand == who
+            // Once declarer claims, the defenders see every hand.
+            || (self.claimed && dummy.is_some_and(|dummy| (who - dummy) % 2 == 1))
             || (Some(hand) == dummy && Some(who.next().next()) == dummy)
             || (Some(hand.next().next()) == dummy && Some(who) == dummy)
             || (Some(hand) == dummy && self.hands.iter().map(|h| h.len()).sum::<usize>() < 52)
@@ -1230,6 +1241,20 @@ fn a_game_saved_before_boards_is_on_board_one() {
     let old: GameState<()> = serde_json::from_value(json).unwrap();
     assert_eq!(1, old.board);
     assert_eq!(Vulnerability::NONE, old.vulnerability());
+}
+
+/// Once declarer claims, every hand is shown, and the robot plays as best it
+/// can with all of them known.  West leads to the last two tricks of 1NT,
+/// and only the ♠A takes one, since a heart lets North in to win the last.
+#[test]
+fn after_a_claim_the_robot_plays_double_dummy() {
+    let mut game = GameState::<()>::on_board(3);
+    game.bids = vec![Bid::NT(1), Bid::Pass, Bid::Pass, Bid::Pass];
+    game.hands = ["D A4", "S A H 2", "H A D 2", "H K D 3"].map(|hand| hand.parse().unwrap()).into();
+    game.lead = Some(Seat::West);
+    game.claimed = true;
+    let action = ai::choose_play(&serde_json::to_string(&game).unwrap()).unwrap();
+    assert_eq!(Action::Play(Seat::West, Card::SA), serde_json::from_str(&action).unwrap());
 }
 
 /// A card sent by a browser must be one of the 52.  An offset of 64 or more

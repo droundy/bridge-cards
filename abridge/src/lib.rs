@@ -485,6 +485,12 @@ async fn ws_connected(
                             }
                         }
                     }
+                    Action::Claim => {
+                        let declarer = g.dummy().map(|dummy| dummy + 2);
+                        if myseat.is_some() && myseat == declarer && g.lead.is_some() && !g.hand_done {
+                            g.claimed = true;
+                        }
+                    }
                     Action::Redeal => {
                         g.redeal();
                         println!("sending table update: {:?}", table_updates.send(()).is_ok());
@@ -692,6 +698,12 @@ impl<'a> Player<'a> {
     /// Whether the robot is acting for this player (`Action::ActForMe`).
     fn act_for_me(&self) -> bool {
         self.game.connections[self.seat].as_ref().is_some_and(|c| c.act_for_me)
+    }
+
+    /// Whether the player is declarer, playing, and may claim the rest.
+    fn may_claim(&self) -> bool {
+        let declarer = self.game.dummy().map(|dummy| dummy + 2);
+        Some(self.seat) == declarer && self.game.lead.is_some() && !self.game.hand_done && !self.game.claimed
     }
 
     /// What the menu's button for `Action::ActForMe` says, or nothing once

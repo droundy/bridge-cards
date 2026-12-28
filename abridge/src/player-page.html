@@ -537,10 +537,12 @@
         send_message(JSON.stringify({ ActForMe: on }));
     }
     function show_act_for_me() {
+        const board = document.querySelector('#table-state .board');
         const button = document.getElementById('act-for-me-button');
-        const label = document.querySelector('#table-state .board')?.dataset.actForMe || '';
+        const label = board?.dataset.actForMe || '';
         button.textContent = label;
         button.hidden = !label;
+        document.getElementById('claim-button').hidden = !board?.hasAttribute('data-may-claim');
     }
     function show_robots_button(reason) {
         var button = document.getElementById('robots-button');
@@ -586,6 +588,7 @@
     <button class="redeal" [% Action::Redeal %]>Redeal</button>
     <button class="robots" id="robots-button" onclick="toggle_robots()" title="Have robots play for the empty seats">Robots</button>
     <button id="act-for-me-button" onclick="act_for_me()" hidden></button>
+    <button id="claim-button" [% Action::Claim %] title="Claim the rest of the tricks, showing the defenders your hand" hidden>Claim</button>
     <button id="compare-button" onclick="ask_robots()" hidden>How did other tables do?</button>
     </div>
     </details>

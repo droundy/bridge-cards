@@ -121,10 +121,50 @@ impl BridgeAi {
         if let Some(seat) = game.bidder() {
             let mut bidder = ConventionalBid(self.table(game.vulnerable()));
             Action::Bid(seat, bidder.bid(&game.bids, game.hands[seat]))
+        } else if game.claimed && defending(game) {
+            // Every hand is shown once declarer claims, so the defenders
+            // test the claim with best play with every hand known.  Declarer
+            // has to make it as they would have.
+            Action::Play(game.hand_playing().unwrap(), double_dummy_play(game))
         } else {
             Action::Play(game.hand_playing().unwrap(), self.player.play(game))
         }
     }
+}
+
+/// Whether the seat to play is a defender.
+fn defending<C>(game: &GameState<C>) -> bool {
+    match (game.dummy(), game.turn()) {
+        (Some(dummy), Some(seat)) => (seat - dummy) % 2 == 1,
+        _ => false,
+    }
+}
+
+/// The card that does best with every hand known: of those that take the
+/// most tricks for the player's side with best play by everyone after it,
+/// the lowest, and a trump only when nothing else does as well.
+fn double_dummy_play<C>(game: &GameState<C>) -> Card {
+    let lead = game.lead.expect("playing at the wrong time");
+    let in_trick = game.current_trick();
+    // The solver's hands start with the leader, as they were before the trick.
+    let mut hands = [Cards::EMPTY; 4];
+    for seat in crate::Seat::ALL {
+        hands[seat - lead] = game.hands[seat];
+    }
+    for (i, &card) in in_trick.iter().enumerate() {
+        hands[i] += Cards::singleton(card);
+    }
+    let trump = game.trump();
+    // The tricks are the leader's side's, which is the player's when an even
+    // number of cards have been played to the trick.
+    let for_us = |tricks: usize| if in_trick.len().is_multiple_of(2) { tricks as isize } else { -(tricks as isize) };
+    let cost = |card: Card| card.rank() + if Some(card.suit()) == trump { 13 } else { 0 };
+    bridge_solver::DoubleDummy::new(trump)
+        .tricks_after_each(hands, in_trick)
+        .into_iter()
+        .max_by_key(|&(card, tricks)| (for_us(tricks), std::cmp::Reverse(cost(card))))
+        .map(|(card, _)| card)
+        .expect("a player always has a card to play")
 }
 
 #[wasm_bindgen]

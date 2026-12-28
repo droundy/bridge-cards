@@ -1348,3 +1348,33 @@ async fn the_robot_bids_for_a_player_who_asks_until_the_auction_is_over() {
     assert!(!g.connections[Seat::South].as_ref().unwrap().act_for_me);
     assert_eq!(g.bids[0], Bid::NT(1));
 }
+
+#[tokio::test]
+async fn declarer_claims_and_the_defenders_see_every_hand() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut west = connect(addr, "t/west/ws").await;
+    west_to_play_last(&game).await;
+    let south_hand = game.read().await.hands[Seat::South];
+    assert!(game.read().await.playable_cards(Seat::South, Seat::West).hand.is_empty());
+
+    // A defender may not claim, and South, declarer, may.
+    send(&mut west, &Action::Claim).await;
+    assert!(!page_with(&mut west, "Us 0").await.contains("data-may-claim"));
+    assert!(!game.read().await.claimed);
+    assert!(page_with(&mut south, "Us 0").await.contains("data-may-claim"));
+    send(&mut south, &Action::Claim).await;
+    page_with(&mut west, "Claimed").await;
+    assert!(!page_with(&mut south, "Claimed").await.contains("data-may-claim"));
+    // The defenders see every hand, and declarer and dummy still see only
+    // their own.
+    let g = game.read().await;
+    assert_eq!(g.playable_cards(Seat::South, Seat::West).hand, south_hand);
+    for defender in [Seat::West, Seat::East] {
+        assert!(Seat::ALL.iter().all(|&seat| g.hand_visible_to(seat, defender)));
+    }
+    for player in [Seat::South, Seat::North] {
+        assert!(!g.hand_visible_to(Seat::West, player) && !g.hand_visible_to(Seat::East, player));
+    }
+}
