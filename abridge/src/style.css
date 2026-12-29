@@ -1320,6 +1320,15 @@ body:has(#main) {
 
 .board > .play:has(> .chat-space) { --footer-size: var(--chat-height); }
 
+/* After a claim both side hands show their cards, which need more of the
+   middle row than a dummy alone, so the chat under the table keeps only
+   room for its input and the newest messages, as on a short screen. */
+@media not ((max-height: 700px) and (min-aspect-ratio: 4/3)) {
+    body:has(.play > .chat-space):has(.middle > #left .cardinhand):has(.middle > #right .cardinhand) {
+        --chat-height: min(var(--calls), max(var(--chat-bar), 18dvh));
+    }
+}
+
 .play > #top {
     justify-self: center;
 }
