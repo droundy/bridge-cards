@@ -101,3 +101,18 @@ Players are subagents of a Sonnet 5.6 session, 8 at a time. Meters are the Claud
 | 20261223-sonnet-5.6-low | 32 | 540 | 178k | 1,577k | 37.6M | 67% / 93% → 90% / 96% | no restarts, timeouts or failed commands |
 | 20261223-sonnet-5.6-high | 38 (6 restarts) | 621 | 450k | 2,058k | 42.8M | two parts: 93% → 99% weekly before the weekly limit, then 0% / 0% → 58% / 8% (5-hour / weekly) after the reset | weekly limit stopped six players on boards 3 and 4; 1 failed command; two players (South, boards 2 and 7) wrote their own double-dummy solvers |
 | 20261223-sonnet-5.6-xhigh | 32 | 895 | 888k | 2,621k | 51.9M | 58% / 8% → 96% / 13% (boards 1, 2), 2% / 14% → 87% / 25% (boards 3 to 7), 93% / 26% → 100% / 27% (board 8) (5-hour / weekly) | no restarts or failed commands; 4 timed-out waits; boards 3 to 8 were started with one more sentence in the prompt (put board, side and seat in the name of a helper script); three players (South board 3, West board 5, South board 7) wrote their own analysis or double-dummy scripts |
+
+## Sonnet 5.6, boards 9 to 32, `low` and `high` (commit 1be5611)
+
+The two runs above, extended to all 32 boards on 2026-12-28 with the same binaries. Players are subagents of one Sonnet 5.6 session with no model named and the run's effort (the first ones' transcripts say `claude-sonnet-5-6`, and so do all the others), 8 at a time. Each start message forbade reading the project's source and did not mention solvers. `xhigh` was not played.
+
+| run | sessions | tool calls | output | written to cache | read from cache | notes |
+|---|---|---|---|---|---|---|
+| 20261223-sonnet-5.6-low, boards 9 to 32 | 97 (1 restart) | 1,804 | 574k | 5,695k | 128.9M | South on board 28 stopped in mid-hand, saying it was done, and was started again; one player (East, board 9) wrote its own solver |
+| 20261223-sonnet-5.6-high, boards 9 to 32 | 96 | 1,850 | 1,526k | 6,990k | 143.1M | 3 timed-out waits, no failed commands; six players (East, boards 9 and 29; West, boards 11, 15, 18 and 21) wrote their own solvers or analysis scripts |
+
+Meters: the runs stopped twice for the 5-hour limit. A group of 16 players (8 boards at one effort) took very roughly 20 to 30 points of the 5-hour limit at `low` and 33 to 47 at `high`. The weekly meter went from 6% to 40% over the whole session, which includes the orchestrating session and any other use of the account in that time.
+
+Checked in every player's transcript (193): the model; no reading of the project's source, of a table file or of another player's prompt or script; no `--seed`; only its own `--seat`, and no output showing another seat's hand. These are pattern searches, not a reading of the transcripts; the scripts the players wrote read only one another's versions by the same player.
+
+All runs that have played the 32 boards are compared in `20261228-sonnet-opus-and-codex-32-boards.md`.
