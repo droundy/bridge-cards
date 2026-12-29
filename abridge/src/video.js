@@ -1062,7 +1062,5 @@ var video = (function () {
         // The settings are closed, which turns off the camera if it was opened
         // for a new picture of me.
         close_photo_settings: show_photo_settings,
-        // An icon by name, as an SVG, for the page of tiles in css-test.
-        icon: icon,
     };
 })();

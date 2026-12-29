@@ -144,7 +144,6 @@ Every seat has a tile for the player's own seat (`mine`), and while the page is 
 Redrawing replaces the tiles, so `video.js` keeps what must outlast it (the `<video>`, the box of buttons, the mute buttons) and `show_tile` moves them into the new tile of each seat after every update; it reads nothing but the tile's `data-seat`.
 The controls are made again only when what they show has changed.
 The tile at a player's own seat has the way in to the call, and a prompt is where someone asks to be let in; once in, a player's own switches and leave button are in a bar fixed along the bottom of the window (the page keeps room under it), as round buttons in the style of a video call, with Google's Material Symbols as icons (Apache License 2.0, as the paths in `ICONS`).
-`abridge/css-test/index.html` shows the tiles and hands in static scenarios (robots, long names, hidden pictures, a phone's width) so that `style.css` can be tuned without a game.
 
 *The relay.* `abridge/src/relay.rs` is a STUN and TURN server (the `turn` crate) for browsers that can't reach each other, on UDP port 3478 and ports 49152–50151, which the host's firewall has to allow.
 It starts with `--domain`, at the domain's address, or with `--relay-ip`; without it (as in `run.sh`) calls work only where browsers can reach each other directly.
