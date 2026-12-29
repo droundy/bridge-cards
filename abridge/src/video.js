@@ -679,15 +679,19 @@ var video = (function () {
 
     // Shows `url`, if there is one, in place of the icon on a tile.
     function show_photo(figure, url) {
-        figure.classList.toggle('photo', !!url);
-        if (url) { figure.style.setProperty('--photo', 'url("' + url + '")'); }
+        // The strip of tricks has a place for the same picture.
+        const faces = document.querySelectorAll(`.trickstrip .face[data-seat="${figure.dataset.seat}"]`);
+        for (const element of [figure, ...faces]) {
+            element.classList.toggle('photo', !!url);
+            if (url) { element.style.setProperty('--photo', 'url("' + url + '")'); }
+        }
     }
 
     // Puts the parts of a tile that are kept into the tile that the server
     // drew at `seat`, if it drew one.  The caption says what is wrong, or for a
     // tile of words, what they are.
     function show_tile(tile, seat, caption) {
-        const figure = document.querySelector('#' + seat + ' > .seattile');
+        const figure = document.querySelector(`.seattile[data-seat="${seat}"]`);
         tile.figure = figure;
         if (!figure) { return; }
         figure.classList.toggle('panel', tile.panel);
