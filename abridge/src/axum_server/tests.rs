@@ -9,6 +9,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::RwLock;
 use tokio_tungstenite::tungstenite;
 
+mod layout_audit;
+
 /// Serves the site on a free port.
 async fn serve() -> (SocketAddr, AppState) {
     let (table_updates, _) = tokio::sync::broadcast::channel(1);

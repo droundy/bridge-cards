@@ -30,7 +30,12 @@ cargo run -p robot --release --bin text-game -- --seed 7  # play South against t
 ./run.sh                                               # build robot wasm, then run the server on :8087
 cargo run --release -p train-play-model -- --rounds 500  # more self-play for the play model; publishes it if no worse
 prek run --all-files                                   # quick checks, including clippy with warnings as errors
+cargo test -p abridge layout_audit -- --ignored --nocapture  # serve the layout audit, then open localhost:8099/layout-audit
 ```
+
+The layout audit (`abridge/src/axum_server/tests/layout_audit.rs` and `layout-audit.html` beside it) serves tables in a range of states, from the first call to a finished hand, and the page sweeps them in a frame over 37 window sizes, with Count for me off and on and each panel open, looking for overlapping words and pictures, pages and boxes that scroll, content cut off or out of the window, words under 9px and tap targets under 24px.
+It writes its findings, grouped by element, to `target/layout-audit/report.md` (beside `abridge/`, whatever `CARGO_TARGET_DIR` is) and shows them with a button that draws each one with the elements outlined; a full sweep takes about three minutes in a visible window (a hidden one throttles it).
+The harness page is read on each request, so it changes without a rebuild.
 
 Native builds on x86_64 Linux use `-C target-cpu=x86-64-v2` (`.cargo/config.toml`), for the hardware popcount that `Cards` leans on and that wasm always has, so native tests and timings are closer to the browser.
 `deploy.sh`'s musl build and anything that sets `RUSTFLAGS` are unaffected.
