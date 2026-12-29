@@ -675,7 +675,7 @@ impl<C> GameState<C> {
     /// The last call that `seat` has made in the auction, if any.
     pub fn most_recent_bid(&self, seat: Seat) -> Option<Bid> {
         let first = seat - self.dealer;
-        self.bids.iter().skip(first).step_by(4).last().copied()
+        self.bids.iter().skip(first).step_by(4).next_back().copied()
     }
 
     pub fn bidder(&self) -> Option<Seat> {
