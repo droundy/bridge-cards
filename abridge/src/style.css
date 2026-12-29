@@ -2490,29 +2490,32 @@ body:not(:has(.board)) #chat-button {
         align-self: center;
     }
 
-    /* The phone's chat, in that column. */
-    :is(#main:has(.chat-space), .chat-open #main) .chat-dock > .messages {
-        left: auto;
-        right: 0.3rem;
-        width: var(--calls-width);
-        height: auto;
-        top: calc(var(--bar) + 0.3rem);
-    }
+    /* The phone's chat, in that column; from 960 px wide the chat is
+       beside the table instead. */
+    @media (width < 960px) {
+        :is(#main:has(.chat-space), .chat-open #main) .chat-dock > .messages {
+            left: auto;
+            right: 0.3rem;
+            width: var(--calls-width);
+            height: auto;
+            top: calc(var(--bar) + 0.3rem);
+        }
 
-    :is(#main:has(.chat-space), .chat-open #main) #chat-form {
-        left: auto;
-        width: calc(var(--calls-width) + 0.6rem);
-    }
+        :is(#main:has(.chat-space), .chat-open #main) #chat-form {
+            left: auto;
+            width: calc(var(--calls-width) + 0.6rem);
+        }
 
-    /* Opened over the calls, it covers their column only. */
-    .chat-open #main:not(:has(.chat-space)) .chat-dock > .messages {
-        top: var(--bar);
-        left: auto;
-        right: 0;
-        width: calc(var(--calls-width) + 0.6rem);
-        box-sizing: border-box;
-        border-top: none;
-        border-left: 1px solid var(--dummy-background);
+        /* Opened over the calls, it covers their column only. */
+        .chat-open #main:not(:has(.chat-space)) .chat-dock > .messages {
+            top: var(--bar);
+            left: auto;
+            right: 0;
+            width: calc(var(--calls-width) + 0.6rem);
+            box-sizing: border-box;
+            border-top: none;
+            border-left: 1px solid var(--dummy-background);
+        }
     }
 }
 
