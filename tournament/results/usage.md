@@ -111,8 +111,8 @@ The two runs above, extended to all 32 boards on 2026-12-28 with the same binari
 | 20261223-sonnet-5.6-low, boards 9 to 32 | 97 (1 restart) | 1,804 | 574k | 5,695k | 128.9M | South on board 28 stopped in mid-hand, saying it was done, and was started again; one player (East, board 9) wrote its own solver |
 | 20261223-sonnet-5.6-high, boards 9 to 32 | 96 | 1,850 | 1,526k | 6,990k | 143.1M | 3 timed-out waits, no failed commands; six players (East, boards 9 and 29; West, boards 11, 15, 18 and 21) wrote their own solvers or analysis scripts |
 
-Meters: the runs stopped twice for the 5-hour limit. A group of 16 players (8 boards at one effort) took very roughly 20 to 30 points of the 5-hour limit at `low` and 33 to 47 at `high`. The weekly meter went from 6% to 40% over the whole session, which includes the orchestrating session and any other use of the account in that time.
+Meters: the runs stopped twice for the 5-hour limit. A round of 8 boards at one effort (32 players) took very roughly 22 to 30 points of the 5-hour limit at `low` and 36 to 53 at `high`. The weekly meter went from 6% to 40% over the whole session, which includes the orchestrating session and any other use of the account in that time.
 
-Checked in every player's transcript (193): the model; no reading of the project's source, of a table file or of another player's prompt or script; no `--seed`; only its own `--seat`, and no output showing another seat's hand. These are pattern searches, not a reading of the transcripts; the scripts the players wrote read only one another's versions by the same player.
+Checked in every player's transcript (193): the model; no reading of the project's source, of a table file or of another player's prompt or script; no `--seed`; only its own `--seat`, and no output showing another seat's hand. These are pattern searches, not a reading of the transcripts; the scripts the players wrote read no files but their own earlier versions.
 
 All runs that have played the 32 boards are compared in `20261228-sonnet-opus-and-codex-32-boards.md`.
