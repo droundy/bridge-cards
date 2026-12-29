@@ -2186,10 +2186,15 @@ body:not(:has(.board)) #chat-button {
 @media (min-width: 960px) {
     /* A window taller than a laptop's has room for a bigger table: the
        design pixel grows from 1 px at 800 px tall to 1.5 px at 1080 px
-       and no further, and the side columns' text grows half as fast. */
+       and no further, and the side columns' text grows half as fast.  It
+       grows no wider than leaves the side columns their narrowest, which
+       in these windows is so many ems of text at 9 px + 9 units, with the
+       gaps: 15em and 2.5rem here. */
     body:has(#main) {
-        --board-unit: max(min(1px, (100dvh - var(--video-space, 0px)) / 620),
-                          min(1.5px, 1px + (100dvh - var(--video-space, 0px) - 800px) / 560));
+        --widest-unit: calc((100vw - 15 * 9px - 2.5rem) / (640 + 15 * 9));
+        --board-unit: min(var(--widest-unit),
+                          max(min(1px, (100dvh - var(--video-space, 0px)) / 620),
+                              min(1.5px, 1px + (100dvh - var(--video-space, 0px) - 800px) / 560)));
     }
 
     #main:has(.board) {
@@ -2392,6 +2397,11 @@ body:not(:has(.board)) #chat-button {
 }
 
 @media (min-width: 1280px) {
+    /* Two side columns, 13.5em and 16em, and a gap more. */
+    body:has(#main) {
+        --widest-unit: calc((100vw - 29.5 * 9px - 3.5rem) / (640 + 29.5 * 9));
+    }
+
     #main:has(.board) {
         grid-template-columns: minmax(13.5em, 18em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit))) minmax(16em, 20.5em);
         grid-template-rows: minmax(0, 1fr);
@@ -2410,6 +2420,11 @@ body:not(:has(.board)) #chat-button {
    column of chat.  It is empty during the play.  The table keeps its
    whole width, which at 1080 px tall leaves room for it from 2100 px. */
 @media (min-width: 2100px) and (min-height: 701px) {
+    /* Three side columns, 13.5em, 16em and 16em, and another gap. */
+    body:has(#main) {
+        --widest-unit: calc((100vw - 45.5 * 9px - 4.5rem) / (640 + 45.5 * 9));
+    }
+
     #main:has(.board) {
         grid-template-columns: minmax(13.5em, 18em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit))) minmax(16em, 20.5em) minmax(16em, 20.5em);
         grid-template-areas: 'history table tools tools';
