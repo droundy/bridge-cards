@@ -63,6 +63,11 @@
         }
     } else if self.game.bidder().is_some() { %]
         <div class="phone-auction" tabindex="0" role="region" aria-label="Auction history">[% auction_system %][% auction %]</div>[%
+        // Where the auction is beside the table, each player's latest call
+        // is on the table in front of them.
+        for seat in [top, left, right, me] {
+            %]<span class="latest-call[% if self.game.most_recent_bid(seat) == Some(Bid::Pass) { %] pass[% } %]">[% if let Some(bid) = self.game.most_recent_bid(seat) { %][% bid %][% } %]</span>[%
+        }
     } %]
     [% if let Some(last_trick) = &last_trick { %]<div class="last-trick">[% last_trick %]</div>[% }
     if self.game.hand_done {

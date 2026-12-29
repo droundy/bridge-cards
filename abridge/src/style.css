@@ -1412,6 +1412,18 @@ body:has(#main) {
 .middle > .table > span:nth-of-type(3) { top: 50%; left: 80%; }
 .middle > .table > span:nth-of-type(4) { top: 80%; left: 50%; }
 
+/* A pass is quieter than a bid, so that a bid stands out. */
+.middle > .table > .latest-call.pass {
+    font-size: 0.6em;
+    opacity: 0.7;
+}
+
+@media (width < 960px) {
+    .middle > .table > .latest-call {
+        display: none;
+    }
+}
+
 .phone-auction {
     position: absolute;
     inset: 0.3em;
