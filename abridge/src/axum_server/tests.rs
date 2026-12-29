@@ -1317,9 +1317,14 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
     assert_eq!(1, body.matches(&transition_name).count(), "{body}");
     let (_, body) = get_with(addr, "/t/south", cookie).await;
     assert!(!body.contains("trick-pending"), "{body}");
-    assert_eq!(1, body.matches(&transition_name).count(), "{body}");
-    let strip = body.split_once("<table class=\"trickstrip\">").unwrap().1;
+    // The trick that left the table flies to the strip on a phone, and to
+    // the last trick beside the table in a wide window, whose styles name
+    // only one of them.
+    assert_eq!(2, body.matches(&transition_name).count(), "{body}");
+    let (strip, rest) = body.split_once("<table class=\"trickstrip\">").unwrap().1.split_once("</table>").unwrap();
     assert!(strip.contains(&transition_name), "{strip}");
+    let beside = rest.split_once("<div id=\"history-previous\">").unwrap().1;
+    assert!(beside.contains(&transition_name), "{beside}");
 }
 
 #[tokio::test]

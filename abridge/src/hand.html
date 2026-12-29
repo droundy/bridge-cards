@@ -1,26 +1,11 @@
 [% // A seat's hand at its place on the table: framed when its side is
    // vulnerable, glowing when it is its turn, and shaded for the dummy, with
-   // the counts under its tile.  While the hand is played, the cards that
+   // its points on its tile.  While the hand is played, the cards that
    // can be played are buttons, and those already played are left to the
    // strip of tricks (Count for me counts them still); once it is done,
    // every hand is shown as it was dealt.
    let game = self.player.game;
    let seat = self.seat; %]<div class="hand[% if Some(seat) == game.dummy() { %] dummy[% } %][% if game.vulnerability().is_vulnerable(seat) { %] vulnerable[% } %][% if !game.hand_done && Some(seat) == game.bidder().or(game.hand_playing()) { %] turn[% } %]" id="[% self.place %]">
-    [% if game.hand_done {
-        let h = game.original_hands[seat];
-        %]<div class="counts"><span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% game.shcp_text(seat, h) %]</span></div>
-    [% self.player.tile(seat) %]
-    [% h %][%
-    } else {
-        let pc = game.playable_cards(seat, self.player.seat);
-        let count_for_me = self.player.preferences.count_for_me;
-        let counting = if seat == self.player.seat { count_for_me } else { game.count_for_me[seat] };
-        %]<div class="counts">[% if counting { %]<span class="alert">Counting</span>[% } %][%
-        if count_for_me && !pc.hand.is_empty() {
-            let h = game.original_hands[seat];
-            %]<span class="alert">[% h.high_card_points() %] HCP</span><span class="alert">[% h.long_card_points() + h.high_card_points() %] LHCP</span><span class="alert">[% game.shcp_text(seat, h) %]</span>[%
-        } %]</div>
-    [% self.player.tile(seat) %]
-    [% pc.without_played() %][%
-    } %]
+    [% self.player.tile(seat).with_counts(self.counts()) %]
+    [% if game.hand_done { %][% game.original_hands[seat] %][% } else { %][% game.playable_cards(seat, self.player.seat).without_played() %][% } %]
 </div></div>

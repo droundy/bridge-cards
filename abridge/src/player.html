@@ -3,8 +3,7 @@
    let (top, left, right, me) = (self.seat + 2, self.seat + 1, self.seat + 3, self.seat);
    let center_trick = self.center_trick();
    let auction = format_as!(HTML, robot::AuctionFrom(self.game, self.seat));
-   let auction_system = self.auction_system();
-   let last_trick = (!self.game.tricks.is_empty()).then(|| self.last_trick()); %]
+   let auction_system = self.auction_system(); %]
 <details id="settings" class="settings"><summary>Settings</summary><div class="panel"><div class="settings-body">
 <h3>Me</h3>
 <div class="setting">My name <strong>[% if let PlayerName::Human(name) = &self.game.names[self.seat] { %][% name %][% } %]</strong> <button onclick="edit_name()">Change</button></div>
@@ -54,7 +53,7 @@
 <div class="middle">
 [% self.hand(left, "left") %]
 
-<div class="table"[% if !self.game.hand_done && !self.game.tricks.is_empty() { %] onclick="if (!laptop_layout.matches) { this.classList.toggle('show-last'); }"[% } %]>
+<div class="table"[% if !self.game.hand_done && self.last_trick_number().is_some() { %] onclick="if (!laptop_layout.matches) { this.classList.toggle('show-last'); }"[% } %]>
     [% if let Some(trick) = center_trick {
         for seat in [top, left, right, me] {
             if let Some(card) = self.game.card_in_front_of(seat) {
@@ -69,7 +68,7 @@
             %]<span class="latest-call[% if self.game.most_recent_bid(seat) == Some(Bid::Pass) { %] pass[% } %]">[% if let Some(bid) = self.game.most_recent_bid(seat) { %][% bid %][% } %]</span>[%
         }
     } %]
-    [% if let Some(last_trick) = &last_trick { %]<div class="last-trick">[% last_trick %]</div>[% }
+    [% if let Some(last_trick) = self.last_trick(false) { %]<div class="last-trick">[% last_trick %]</div>[% }
     if self.game.hand_done {
         // The hand is over, so the empty table says how it went and offers
         // what comes next, which the menu offers too.
@@ -139,5 +138,5 @@
 <aside class="table-history" aria-label="Table history">
     [% auction_system %]
     <div id="history-auction">[% auction %]</div>
-    <div id="history-previous">[% if let Some(last_trick) = &last_trick { %]<div class="history-trick">[% last_trick %]</div>[% } %]</div>
+    <div id="history-previous">[% if let Some(last_trick) = self.last_trick(true) { %]<div class="history-trick">[% last_trick %]</div>[% } %]</div>
 </aside>

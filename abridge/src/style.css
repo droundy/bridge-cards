@@ -2031,13 +2031,12 @@ body:not(:has(.board)) #chat-button {
 
 #hint-advice > .advice > summary { display: none; }
 
-/* The counts for Count for me (HCP and the rest, and "Counting") go under
-   the tile, as narrow as it, beside the cards of my hand and partner's. */
+/* My hand and partner's have their tile beside their cards. */
 .play > #top,
 .play > #bottom {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto;
     column-gap: 0.4rem;
     align-items: start;
 }
@@ -2054,58 +2053,42 @@ body:not(:has(.board)) #chat-button {
     grid-row: 1;
 }
 
-#top > .counts,
-#bottom > .counts {
-    grid-column: 1;
-    grid-row: 2;
-}
-
 #top > .cards,
 #bottom > .cards {
     grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-row: 1;
 }
 
-/* A hand at a side has its column's height for its tile and thirteen
-   cards, so its counts sit beside the tile, over the table's corner. */
-.middle > .hand {
-    position: relative;
-}
-
-.play .middle > .hand > .counts {
+/* A hand's points, and whether its player is counting, are over the top
+   of its tile's picture, as its name is along the bottom; where the tile
+   has words in place of a picture, they follow the words. */
+.seattile > .counts {
     position: absolute;
     top: 0;
-    width: max-content;
-    z-index: 1;
-}
-
-.middle > #left > .counts {
-    left: calc(100% + 0.3rem);
-    align-items: flex-start;
-}
-
-.middle > #right > .counts {
-    right: calc(100% + 0.3rem);
-    align-items: flex-end;
-}
-
-.play .hand > .counts {
+    left: 0;
+    right: 0;
+    z-index: 2;
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
+    padding: 0.1rem 0.2rem 0.35rem;
+    border-radius: 0.4rem 0.4rem 0 0;
+    font-size: max(8px, 10 * var(--board-unit));
+    line-height: 1.1;
+    white-space: nowrap;
+    color: white;
+    text-shadow: 0 0 2px black, 0 0 2px black;
+    background: linear-gradient(rgba(0, 0, 0, 0.75) 65%, transparent);
+    pointer-events: none;
+}
+
+:is(.pictures-hidden .seattile, .seattile.panel) > .counts {
+    position: static;
     align-items: center;
-    width: var(--tile);
-    text-align: center;
-    line-height: 1.15;
-}
-
-.play .hand > .counts:empty {
-    display: none;
-}
-
-.play .hand > .counts > .alert {
-    font-size: calc(10 * var(--board-unit));
-    margin: 0;
-    padding: 0;
+    padding: 0.15rem 0 0;
+    color: inherit;
+    text-shadow: none;
+    background: none;
 }
 
 /* The comparison with other tables, which the menu offers once a hand has
@@ -2410,17 +2393,14 @@ body:not(:has(.board)) #chat-button {
 
     .play > .bidboard:has(> #hint-button) button.pass { grid-column: span 3; }
 
-    /* In a tall enough window there is room under a side hand's tile for
-       its counts. */
-    @media (min-height: 720px) {
-        .play .middle > .hand > .counts {
-            position: static;
-            width: var(--tile);
-            align-items: center;
-            order: 1;
-        }
+    /* A trick that leaves the table flies to the last trick beside it,
+       not to the strip of tricks. */
+    .history-trick > span {
+        view-transition-name: var(--play-transition, none);
+    }
 
-        .middle > .hand > .cards { order: 2; }
+    .play .trickstrip .flight-card {
+        view-transition-name: none;
     }
 
     .board > .play:not(:has(> .bidboard, > .trickstrip)) { --footer-size: 0px; }
@@ -2494,26 +2474,6 @@ body:not(:has(.board)) #chat-button {
 
     .board > .play > :is(#top, .middle, #bottom) {
         grid-column: 1;
-    }
-
-    /* The counts of my hand and partner's go at the end of the row, which
-       is wide, rather than under the tile, which would make it taller. */
-    .play > #top,
-    .play > #bottom {
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        grid-template-rows: auto;
-    }
-
-    #top > .cards,
-    #bottom > .cards {
-        grid-row: 1;
-    }
-
-    #top > .counts,
-    #bottom > .counts {
-        grid-column: 3;
-        grid-row: 1;
-        align-self: center;
     }
 
     .board > .play > :is(.bidboard, .trickstrip, .chat-space) {

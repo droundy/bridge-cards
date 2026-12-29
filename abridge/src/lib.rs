@@ -797,16 +797,29 @@ impl<'a> Player<'a> {
         )
     }
 
-    fn last_trick(&self) -> impl DisplayAs<HTML> {
+    /// The number, from 0, of the latest trick to leave the table: a
+    /// finished trick stays in the middle until the next one is led.
+    fn last_trick_number(&self) -> Option<usize> {
+        let finished = self.game.tricks.len();
+        let on_table = self.center_trick().is_some_and(|trick| trick < finished);
+        (finished - usize::from(on_table)).checked_sub(1)
+    }
+
+    /// The latest trick to leave the table, if any.  The copy beside the
+    /// table (`flying`) is where its cards fly to as they leave it.
+    fn last_trick(&self, flying: bool) -> Option<impl DisplayAs<HTML> + '_> {
+        let trick = self.last_trick_number()?;
         let me = self.seat;
-        format_as!(HTML,
+        Some(format_as!(HTML,
             "<small>Last trick</small>"
             for seat in [me + 2, me + 1, me + 3, me] {
-                if let Some((card, _, won)) = self.game.past_plays(seat).last() {
-                    "<span" if won { " class=\"won\"" } ">" card "</span>"
+                if let Some((card, _, won)) = self.game.past_plays(seat).nth(trick) {
+                    "<span" if won { " class=\"won\"" }
+                    if flying { " style=\"--play-transition: " self.play_transition_name(seat, card, trick) "\"" }
+                    ">" card "</span>"
                 }
             }
-        )
+        ))
     }
 
     fn play_transition_name(&self, seat: Seat, card: Card, trick: usize) -> String {
@@ -856,6 +869,7 @@ impl<'a> Player<'a> {
             persona: self.game.names[seat].persona(),
             theme: self.preferences.theme().slug,
             card_origin: self.card_origin(seat),
+            counts: None,
         }
     }
 
@@ -938,9 +952,16 @@ struct SeatTile {
     /// The theme of the personas' pictures, which the player chose.
     theme: &'static str,
     card_origin: Option<String>,
+    /// The hand's points and whether its player is counting, if the player
+    /// may see them.
+    counts: Option<display_as::FormattedString<HTML>>,
 }
 
 impl SeatTile {
+    fn with_counts(self, counts: Option<display_as::FormattedString<HTML>>) -> Self {
+        SeatTile { counts, ..self }
+    }
+
     /// Where the picture of `persona` is.
     fn avatar(&self, persona: &robot::Persona) -> String {
         format!("/avatars/{}/{}.webp", self.theme, persona.file_name())
@@ -958,6 +979,29 @@ struct Hand<'a, 'b> {
 }
 #[with_template("[%" "%]" "hand.html")]
 impl<'a, 'b> DisplayAs<HTML> for Hand<'a, 'b> {}
+
+impl Hand<'_, '_> {
+    /// What the hand's tile says of its points as dealt, and of whether its
+    /// player is counting: every hand's points once the hand is done, and
+    /// while it is played, those that Count for me shows me.
+    fn counts(&self) -> Option<display_as::FormattedString<HTML>> {
+        let game = self.player.game;
+        let seat = self.seat;
+        let h = game.original_hands[seat];
+        let hcp = h.high_card_points();
+        let lhcp = hcp + h.long_card_points();
+        let points = format_as!(HTML,
+            "<span>" hcp " HCP</span><span>" lhcp " LHCP</span><span>" game.shcp_text(seat, h) "</span>");
+        if game.hand_done {
+            return Some(points);
+        }
+        let count_for_me = self.player.preferences.count_for_me;
+        let counting = if seat == self.player.seat { count_for_me } else { game.count_for_me[seat] };
+        let shown = count_for_me && !game.playable_cards(seat, self.player.seat).hand.is_empty();
+        (counting || shown).then(|| format_as!(HTML,
+            if counting { "<span>Counting</span>" } if shown { points }))
+    }
+}
 
 struct PlayerPage<'a>(Player<'a>);
 #[with_template("[%" "%]" "player-page.html")]
