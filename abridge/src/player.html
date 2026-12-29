@@ -57,7 +57,7 @@
     [% if let Some(trick) = center_trick {
         for seat in [top, left, right, me] {
             if let Some(card) = self.game.card_in_front_of(seat) {
-                %]<span class="flight-card[% if self.game.hand_visible_to(seat, self.seat) { %] from-hand[% } %]" style="--play-transition: [% self.play_transition_name(seat, card, trick) %]">[% card %]</span>[%
+                %][% self.flight_card(seat, card, trick) %][%
             } else { %]<span></span>[% }
         }
     } else if self.game.bidder().is_some() { %]
@@ -65,7 +65,8 @@
         // Where the auction is beside the table, each player's latest call
         // is on the table in front of them.
         for seat in [top, left, right, me] {
-            %]<span class="latest-call[% if self.game.most_recent_bid(seat) == Some(Bid::Pass) { %] pass[% } %]">[% if let Some(bid) = self.game.most_recent_bid(seat) { %][% bid %][% } %]</span>[%
+            let bid = self.game.most_recent_bid(seat);
+            %]<span class="latest-call[% if bid == Some(Bid::Pass) { %] pass[% } %]">[% if let Some(bid) = bid { %][% bid %][% } %]</span>[%
         }
     } %]
     [% if let Some(last_trick) = self.last_trick(false) { %]<div class="last-trick">[% last_trick %]</div>[% }
@@ -123,7 +124,7 @@
             if let Some((card, led, won)) = plays.next() {
                 // Leave these cells open until the trick leaves the center.
                 if center_trick == Some(trick) { %]<td class="trick-pending"></td>[% } else {
-                    %]<td class="[% if led { %]led [% } %][% if won { %]won[% } %]"><span class="flight-card[% if self.game.hand_visible_to(seat, self.seat) { %] from-hand[% } %]" style="--play-transition: [% self.play_transition_name(seat, card, trick) %]">[% card %]</span></td>[%
+                    %]<td class="[% if led { %]led [% } %][% if won { %]won[% } %]">[% self.flight_card(seat, card, trick) %]</td>[%
                 }
             } else { %]<td></td>[% }
         } %]</tr>[%

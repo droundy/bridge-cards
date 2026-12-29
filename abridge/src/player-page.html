@@ -125,10 +125,7 @@
         const finish = () => {
             play_transition = null;
             // Only the newest page's card flies, if it is the next card.
-            const queued = waiting_redraws.splice(0);
-            const newest = queued.pop();
-            for (const html of queued) { redraw_table(html, false); }
-            if (newest !== undefined) { redraw_table(newest); }
+            waiting_redraws.splice(0).forEach((html, i, all) => redraw_table(html, i === all.length - 1));
         };
         transition.ready.catch(() => {}); // A skipped animation still applies its update.
         transition.finished.then(finish, finish);

@@ -822,6 +822,16 @@ impl<'a> Player<'a> {
         ))
     }
 
+    /// A played card, on the table or in the strip of tricks, named for its
+    /// flight, and marked when it may fly from a hand that the player can
+    /// see, where it is only its rank.
+    fn flight_card(&self, seat: Seat, card: Card, trick: usize) -> impl DisplayAs<HTML> + '_ {
+        let from_hand = self.game.hand_visible_to(seat, self.seat);
+        format_as!(HTML,
+            "<span class=\"flight-card" if from_hand { " from-hand" } "\" style=\"--play-transition: "
+            self.play_transition_name(seat, card, trick) "\">" card "</span>")
+    }
+
     fn play_transition_name(&self, seat: Seat, card: Card, trick: usize) -> String {
         if self.game.hand_visible_to(seat, self.seat) {
             format!("played-{card:?}")
@@ -876,7 +886,7 @@ impl<'a> Player<'a> {
     /// The picture of the robot's persona at `seat`, if a robot sits there.
     fn persona_picture(&self, seat: Seat) -> Option<String> {
         let persona = self.game.names[seat].persona()?;
-        Some(self.tile(seat).avatar(persona))
+        Some(avatar_url(self.preferences.theme().slug, persona))
     }
 
     /// The persona whose picture stands for each theme in the settings, the
@@ -964,11 +974,16 @@ impl SeatTile {
 
     /// Where the picture of `persona` is.
     fn avatar(&self, persona: &robot::Persona) -> String {
-        format!("/avatars/{}/{}.webp", self.theme, persona.file_name())
+        avatar_url(self.theme, persona)
     }
 }
 #[with_template("[%" "%]" "seat-tile.html")]
 impl DisplayAs<HTML> for SeatTile {}
+
+/// Where the picture of `persona` is, in the pictures' `theme`.
+fn avatar_url(theme: &str, persona: &robot::Persona) -> String {
+    format!("/avatars/{theme}/{}.webp", persona.file_name())
+}
 
 /// The hand of `seat` at its `place` on the table ("top", "left", "right"
 /// or "bottom"), as `player` sees it.
@@ -990,16 +1005,16 @@ impl Hand<'_, '_> {
         let h = game.original_hands[seat];
         let hcp = h.high_card_points();
         let lhcp = hcp + h.long_card_points();
-        let points = format_as!(HTML,
+        let points = || format_as!(HTML,
             "<span>" hcp " HCP</span><span>" lhcp " LHCP</span><span>" game.shcp_text(seat, h) "</span>");
         if game.hand_done {
-            return Some(points);
+            return Some(points());
         }
         let count_for_me = self.player.preferences.count_for_me;
         let counting = if seat == self.player.seat { count_for_me } else { game.count_for_me[seat] };
         let shown = count_for_me && !game.playable_cards(seat, self.player.seat).hand.is_empty();
         (counting || shown).then(|| format_as!(HTML,
-            if counting { "<span>Counting</span>" } if shown { points }))
+            if counting { "<span>Counting</span>" } if shown { points() }))
     }
 }
 
