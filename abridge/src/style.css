@@ -1929,13 +1929,17 @@ body:not(:has(.board)) #chat-button {
     border-radius: 0.3rem;
 }
 
-/* The last trick, over the table while it has been tapped. */
+/* The last trick, over the table while it has been tapped: its label
+   along the top, and its cards in the space below it, as small as they
+   must be for their three rows to fit there. */
 .table > .last-trick {
+    --label: 16px;
     display: none;
     position: absolute;
     inset: 0;
     border-radius: inherit;
     background-color: var(--table);
+    container-type: size;
 }
 
 .table.show-last > .last-trick {
@@ -1956,6 +1960,7 @@ body:not(:has(.board)) #chat-button {
     position: absolute;
     transform: translate(-50%, -50%);
     padding: 0 0.15em;
+    font-size: min(1em, (100cqh - var(--label)) * 0.3 / 1.2);
 }
 
 .last-trick > span.won {
@@ -1963,10 +1968,10 @@ body:not(:has(.board)) #chat-button {
     border-radius: 3px;
 }
 
-.last-trick > span:nth-of-type(1) { top: 20%; left: 50%; }
-.last-trick > span:nth-of-type(2) { top: 50%; left: 20%; }
-.last-trick > span:nth-of-type(3) { top: 50%; left: 80%; }
-.last-trick > span:nth-of-type(4) { top: 80%; left: 50%; }
+.last-trick > span:nth-of-type(1) { top: calc(var(--label) + (100% - var(--label)) * 0.2); left: 50%; }
+.last-trick > span:nth-of-type(2) { top: calc(var(--label) + (100% - var(--label)) * 0.5); left: 20%; }
+.last-trick > span:nth-of-type(3) { top: calc(var(--label) + (100% - var(--label)) * 0.5); left: 80%; }
+.last-trick > span:nth-of-type(4) { top: calc(var(--label) + (100% - var(--label)) * 0.8); left: 50%; }
 
 /* A message that arrives while the chat's space holds the calls. */
 #chat-toast {
