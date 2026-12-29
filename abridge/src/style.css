@@ -2530,6 +2530,44 @@ body:not(:has(.board)) #chat-button {
         }
     }
 
+    /* On a phone on its side the middle row is too short for a side
+       hand's suits to run down under its tile, so its cards are beside the
+       tile, a suit to a line as partner's and mine are, each card as wide
+       as the others.  They are as big as leaves the table 80 px across
+       with the longest suit the hand was dealt, but no smaller than 9 px
+       and no bigger than they were. */
+    @media (width < 960px) {
+        .middle > #left:has(> .cards .cardinhand),
+        .middle > #right:has(> .cards .cardinhand) {
+            flex-direction: row;
+            align-items: center;
+        }
+
+        .middle > #right:has(> .cards .cardinhand) {
+            flex-direction: row-reverse;
+        }
+
+        .middle > .hand > .cards {
+            flex-wrap: nowrap;
+            max-height: none;
+            align-items: flex-start;
+            padding-left: 0;
+        }
+
+        .middle > .hand > .cards > span {
+            flex-direction: row;
+            white-space: nowrap;
+            font-size: clamp(9px,
+                             min((100cqw - 2 * var(--tile) - 80px - 2rem) / 2 / (1.1 * var(--longest, 13) + 1.1),
+                                 (100cqh - 0.5rem) / 4.8),
+                             15 * var(--board-unit));
+        }
+
+        .middle > .hand > .cards > span > .cardinhand:first-child {
+            position: static;
+        }
+    }
+
     /* The phone's chat, in that column; from 960 px wide the chat is
        beside the table instead. */
     @media (width < 960px) {

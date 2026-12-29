@@ -5,7 +5,10 @@
    // strip of tricks (Count for me counts them still); once it is done,
    // every hand is shown as it was dealt.
    let game = self.player.game;
-   let seat = self.seat; %]<div class="hand[% if Some(seat) == game.dummy() { %] dummy[% } %][% if game.vulnerability().is_vulnerable(seat) { %] vulnerable[% } %][% if !game.hand_done && Some(seat) == game.bidder().or(game.hand_playing()) { %] turn[% } %]" id="[% self.place %]">
+   let seat = self.seat; %]<div class="hand[% if Some(seat) == game.dummy() { %] dummy[% } %][% if game.vulnerability().is_vulnerable(seat) { %] vulnerable[% } %][% if !game.hand_done && Some(seat) == game.bidder().or(game.hand_playing()) { %] turn[% } %]" id="[% self.place %]"[%
+    // Once it is done, every hand is shown as dealt, and its cards keep the
+    // size its longest suit gave them in the play.
+    if game.hand_done { %] style="--longest: [% bridge_deck::Suit::ALL.iter().map(|&suit| game.original_hands[seat].in_suit(suit).len()).max().unwrap_or(0) %]"[% } %]>
     [% self.player.tile(seat).with_counts(self.counts()) %]
     [% if game.hand_done { %][% game.original_hands[seat] %][% } else { %][% game.playable_cards(seat, self.player.seat).without_played() %][% } %]
 </div></div>
