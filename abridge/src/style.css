@@ -2176,6 +2176,21 @@ body:not(:has(.board)) #chat-button {
     background-color: var(--dummy-background);
 }
 
+/* The players' pictures head the strip only where it has room for them. */
+.trickstrip .face {
+    display: none;
+}
+
+.trickstrip .face.photo {
+    background: var(--photo) center / cover;
+}
+
+.trickstrip .face img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
 /* On a phone the tools use the calls' space or open over the table. */
 .table-tools,
 .chat-dock {
@@ -2526,6 +2541,52 @@ body:not(:has(.board)) #chat-button {
         box-sizing: border-box;
         border-top: none;
         border-left: 1px solid var(--dummy-background);
+    }
+}
+
+/* In the column beside the table the strip is on its side, a row for each
+   trick and a column for each player, so that the thirteen tricks have
+   room; the dummy's column has the dummy's background. */
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) {
+    .board > .play > .trickstrip {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-rows: repeat(14, auto);
+        grid-auto-flow: column;
+        align-content: start;
+        align-self: start;
+        font-size: 14px;
+    }
+
+    .trickstrip > tbody,
+    .trickstrip tr {
+        display: contents;
+    }
+
+    .trickstrip th {
+        width: auto;
+        padding: 0 0 2px;
+        text-align: center;
+    }
+
+    .trickstrip tr.dummy > * {
+        background-color: var(--dummy-background);
+    }
+}
+
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) and (min-height: 520px) {
+    .trickstrip .face {
+        display: block;
+        width: 2.4rem;
+        height: 2.4rem;
+        margin: 0 auto 2px;
+        border-radius: 0.4rem;
+        overflow: hidden;
+    }
+
+    /* A person with no photo has an empty place, so the names line up. */
+    .trickstrip .face:not(.photo, :has(img)) {
+        visibility: hidden;
     }
 }
 

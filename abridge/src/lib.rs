@@ -859,6 +859,12 @@ impl<'a> Player<'a> {
         }
     }
 
+    /// The picture of the robot's persona at `seat`, if a robot sits there.
+    fn persona_picture(&self, seat: Seat) -> Option<String> {
+        let persona = self.game.names[seat].persona()?;
+        Some(self.tile(seat).avatar(&persona))
+    }
+
     /// The persona whose picture stands for each theme in the settings, the
     /// same one in all of them so that they can be compared, and another
     /// for each board.  The page picks another each time the settings are

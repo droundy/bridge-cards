@@ -108,12 +108,14 @@
     </div>[%
 } else if (self.preferences.count_for_me && self.game.lead.is_some()) || self.game.hand_done {
     // Every trick has a column from the start, with a row for each seat from
-    // the player's left round to the player. The leader's card is marked and
+    // the player's left round to the player (turned on its side where it is
+    // in a column beside the table), headed by a place for the player's
+    // picture: a robot's persona, or the photo that the page puts in. The leader's card is marked and
     // the winner's highlighted. Count for me shows the strip during play.
     %]<table class="trickstrip">[%
     for seat in [left, top, right, me] {
         let mut plays = self.game.past_plays(seat);
-        %]<tr[% if Some(seat) == self.game.dummy() { %] class="dummy"[% } %]><th>[% self.game.label(seat, me) %]</th>[% for trick in 0..13 {
+        %]<tr[% if Some(seat) == self.game.dummy() { %] class="dummy"[% } %]><th><span class="face" data-seat="[% seat.long_name() %]">[% if let Some(picture) = self.persona_picture(seat) { %]<img src="[% picture %]" alt="">[% } %]</span>[% self.game.label(seat, me) %]</th>[% for trick in 0..13 {
             if let Some((card, led, won)) = plays.next() {
                 // Leave these cells open until the trick leaves the center.
                 if center_trick == Some(trick) { %]<td class="trick-pending"></td>[% } else {
