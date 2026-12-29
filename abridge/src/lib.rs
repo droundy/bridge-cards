@@ -862,7 +862,7 @@ impl<'a> Player<'a> {
     /// The picture of the robot's persona at `seat`, if a robot sits there.
     fn persona_picture(&self, seat: Seat) -> Option<String> {
         let persona = self.game.names[seat].persona()?;
-        Some(self.tile(seat).avatar(&persona))
+        Some(self.tile(seat).avatar(persona))
     }
 
     /// The persona whose picture stands for each theme in the settings, the
