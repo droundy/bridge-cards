@@ -1385,3 +1385,17 @@ async fn declarer_claims_and_the_defenders_see_every_hand() {
         assert!(!g.hand_visible_to(Seat::West, player) && !g.hand_visible_to(Seat::East, player));
     }
 }
+
+#[tokio::test]
+async fn a_page_says_whether_anyone_else_is_sitting() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    // Alone at a table, a player whose browser uses robots gets them.
+    let (_, page) = get(addr, "/t/south").await;
+    assert!(!page.contains(" data-others-seated data-act-for-me"));
+    let _south = connect(addr, "t/south/ws").await;
+    assert!(eventually(&game, |g| !g.names[Seat::South].not_human()).await);
+    // Someone who joins South doesn't start robots of their own.
+    let (_, page) = get(addr, "/t/north").await;
+    assert!(page.contains(" data-others-seated data-act-for-me"));
+}

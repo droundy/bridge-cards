@@ -748,6 +748,12 @@ impl<'a> Player<'a> {
         display_as::FormattedString::from_formatted(text)
     }
 
+    /// Whether anyone but the player sits at the table, in which case the
+    /// page doesn't start the robots that its browser remembers using.
+    fn others_seated(&self) -> bool {
+        Seat::ALL.into_iter().any(|seat| seat != self.seat && !self.game.names[seat].not_human())
+    }
+
     /// Whether the player is declarer, playing, and may claim the rest.
     fn may_claim(&self) -> bool {
         let declarer = self.game.dummy().map(|dummy| dummy + 2);

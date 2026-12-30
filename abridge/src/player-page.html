@@ -608,10 +608,25 @@
     // ones come back after a reload, and turning the robots off and on again
     // draws others.
     var robots_key = 'robots ' + location.pathname;
+    // The browser remembers whether its player has the robots on, as the
+    // Robots button last left them, and starts them at a table it opens
+    // where nobody else is sitting and nobody else has them.
+    var use_robots_key = 'use robots';
     function toggle_robots() {
         if (robot_player) {
             stop_robots();
         } else {
+            start_robots();
+        }
+        localStorage.setItem(use_robots_key, robot_player ? 'yes' : 'no');
+    }
+    function start_remembered_robots() {
+        var kept = sessionStorage.getItem(robots_key);
+        var board = document.querySelector('#main .board');
+        if (kept) {
+            start_robots(kept);
+        } else if (localStorage.getItem(use_robots_key) === 'yes' && board
+                   && !board.hasAttribute('data-robots') && !board.hasAttribute('data-others-seated')) {
             start_robots();
         }
     }
@@ -771,7 +786,7 @@
         // A page that was reloaded while hidden may have missed its turn.
         note_turn(document.hidden);
         connect();
-        if (sessionStorage.getItem(robots_key)) { start_robots(sessionStorage.getItem(robots_key)); }
+        start_remembered_robots();
     
 // On a screen with no hover, pressing and holding a call (in the bid
 // buttons or the auction) shows what it means, until the next touch, and
