@@ -1736,21 +1736,17 @@ body:not(:has(.board)) #chat-button {
 }
 
 /* A hand at a side, an opponent's dummy or the cards an opponent has
-   played, is a line of cards down its side, under its tile, each suit's
-   sign beside its first card, so that its column stays as narrow as the
-   tile.  The suits run down a vertical line of text, the box wrapping
-   them into columns as a paragraph wraps lines, because every browser
-   then makes the box as wide as its columns (Firefox would leave a
-   wrapped column of flex items one column wide, the rest spilling out). */
+   played, is a column for each suit under its tile, headed by its sign,
+   which is as narrow as the tile and never taller than the longest suit.
+   Its width doesn't depend on how the suits would wrap, which Firefox gets
+   wrong (its bug 995020). */
 .middle > .hand > .cards {
-    display: flex;
-    writing-mode: vertical-lr;
-    align-items: center;
-    font-size: calc(15 * var(--board-unit));
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    column-gap: 0.2em;
+    align-items: start;
+    font-size: min(15 * var(--board-unit), var(--tile) / 5.2);
     line-height: 1.2;
-    /* Room for the signs beside the first column, which would otherwise
-       hang past the window's edge once the suits wrap into two. */
-    padding-left: 1em;
 }
 
 .middle > .hand > .cards > br {
@@ -1758,23 +1754,15 @@ body:not(:has(.board)) #chat-button {
 }
 
 .middle > .hand > .cards > span {
-    writing-mode: horizontal-tb;
     display: flex;
     flex-direction: column;
     align-items: center;
-    position: relative;
 }
 
 .middle > .hand > .cards > span > .cardinhand {
     font-size: inherit;
     padding: 0;
     margin: 0;
-}
-
-.middle > .hand > .cards > span > .cardinhand:first-child {
-    position: absolute;
-    right: 100%;
-    top: 0;
 }
 
 /* My hand and partner's, in four rows beside the tile, always keep each
@@ -2013,20 +2001,6 @@ body:not(:has(.board)) #chat-button {
 
 .play > .trickstrip {
     margin: 0;
-}
-
-/* On a short phone a side hand's suits wrap into a second column rather
-   than run past the bottom of the middle row. */
-.middle > .hand > .cards {
-    flex-wrap: wrap;
-    max-height: max(0px, 100cqh - var(--tile) - 12 * var(--board-unit));
-    align-content: center;
-    row-gap: 1.5em;
-}
-
-/* A void suit in a side hand shows its sign on a line of its own. */
-.middle > .hand > .cards > span > .cardinhand:only-child {
-    position: static;
 }
 
 #hint-advice > .advice {
@@ -2566,10 +2540,9 @@ body:not(:has(.board)) #chat-button {
         }
 
         .middle > .hand > .cards {
-            flex-wrap: nowrap;
-            max-height: none;
+            display: flex;
+            flex-direction: column;
             align-items: flex-start;
-            padding-left: 0;
         }
 
         .middle > .hand > .cards > span {
@@ -2579,10 +2552,6 @@ body:not(:has(.board)) #chat-button {
                              min((100cqw - 2 * var(--tile) - 80px - 2rem) / 2 / (1.1 * var(--longest, 13) + 1.1),
                                  (100cqh - 0.5rem) / 4.8),
                              15 * var(--board-unit));
-        }
-
-        .middle > .hand > .cards > span > .cardinhand:first-child {
-            position: static;
         }
     }
 
