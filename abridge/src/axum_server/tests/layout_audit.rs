@@ -33,6 +33,15 @@ const DEAL: [&str; 4] = [
     "SQJ4HA85DKJT5CQ92",
 ];
 
+/// An opponent's dummy, East, with a void and a long suit, so that its
+/// suits wrap into several columns on a phone held upright.
+const VOIDS: [&str; 4] = [
+    "SQT3HAQ9752D9CK94",
+    "SAKJ975HKDQJCAQT8",
+    "HJT8643DT854C762",
+    "S8642DAK7632CJ53",
+];
+
 /// A deal with a ten-card suit in South's hand and in North's, for the
 /// longest rows of cards.
 const LONG_SUITS: [&str; 4] = [
@@ -166,6 +175,11 @@ fn fixtures() -> Vec<Fixture> {
             "defending-dummy-right",
             "South defends 4H with the dummy on the right, a trick and two cards played",
             seat(game(DEAL, "P 1H P 3H P 4H P P P", 6), robots()),
+        ),
+        fixture(
+            "dummy-voids",
+            "South defends 6S with the dummy on the right, which is void in hearts, the lead made",
+            seat(game(VOIDS, "P 1S P 3S P 4N P 5H P 6S P P P", 1), robots()),
         ),
         fixture(
             "claimed",

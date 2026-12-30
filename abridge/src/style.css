@@ -1738,10 +1738,13 @@ body:not(:has(.board)) #chat-button {
 /* A hand at a side, an opponent's dummy or the cards an opponent has
    played, is a line of cards down its side, under its tile, each suit's
    sign beside its first card, so that its column stays as narrow as the
-   tile. */
+   tile.  The suits run down a vertical line of text, the box wrapping
+   them into columns as a paragraph wraps lines, because every browser
+   then makes the box as wide as its columns (Firefox would leave a
+   wrapped column of flex items one column wide, the rest spilling out). */
 .middle > .hand > .cards {
     display: flex;
-    flex-direction: column;
+    writing-mode: vertical-lr;
     align-items: center;
     font-size: calc(15 * var(--board-unit));
     line-height: 1.2;
@@ -1755,6 +1758,7 @@ body:not(:has(.board)) #chat-button {
 }
 
 .middle > .hand > .cards > span {
+    writing-mode: horizontal-tb;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2017,7 +2021,7 @@ body:not(:has(.board)) #chat-button {
     flex-wrap: wrap;
     max-height: max(0px, 100cqh - var(--tile) - 12 * var(--board-unit));
     align-content: center;
-    column-gap: 1.5em;
+    row-gap: 1.5em;
 }
 
 /* A void suit in a side hand shows its sign on a line of its own. */
