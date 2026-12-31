@@ -45,9 +45,8 @@ const IDLE_TABLE: Duration = Duration::from_hours(1);
 /// A table that nobody is sitting at is closed once nothing has happened for
 /// this long, which gives a player whose connection dropped time to come back.
 const EMPTY_TABLE: Duration = Duration::from_mins(10);
-/// The websocket close code that tells a page its table was closed for
-/// inactivity, so that it shouldn't reconnect.
-const CLOSED_FOR_INACTIVITY: u16 = 4000;
+/// The page or robot should not reconnect automatically after this close.
+const DO_NOT_RECONNECT: u16 = 4000;
 
 async fn clean_tables(tables: TableMap) {
     loop {
@@ -78,12 +77,8 @@ async fn close_idle_tables(tables: &TableMap, now: Instant) {
             // Remove it first, so that nobody new can join it.
             tables.remove(&k);
             let g = game.read().await;
-            let closed = Message::Close(Some(CloseFrame {
-                code: CLOSED_FOR_INACTIVITY,
-                reason: "This table closed because nobody was playing.".into(),
-            }));
             for c in g.connections.iter().chain([&g.ai]).flatten() {
-                c.send(closed.clone()).ok();
+                c.close("This table closed because nobody was playing.");
             }
         }
     }
@@ -146,6 +141,13 @@ struct WsSender {
 }
 
 impl WsSender {
+    fn close(&self, reason: &'static str) {
+        self.send(Message::Close(Some(CloseFrame {
+            code: DO_NOT_RECONNECT,
+            reason: reason.into(),
+        }))).ok();
+    }
+
     fn keep_preferences(&self, key: &str) {
         let keep = self.preferences.keep_message(key);
         self.send(Message::Text(keep.into())).ok();
@@ -291,7 +293,9 @@ async fn ws_connected(
         let replaced_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
         if let Some(seat) = myseat {
             g.count_for_me[seat] = connection.preferences.count_for_me;
-            g.connections[seat] = Some(connection);
+            if let Some(old) = g.connections[seat].replace(connection) {
+                old.close("Someone else took this seat.");
+            }
             // The seat is taken under the name from the cookie, or else the
             // name of the player whose connection this one replaces (a
             // reload, or a socket replaced during a call), or a new one.
@@ -300,8 +304,8 @@ async fn ws_connected(
                 (None, PlayerName::Human(seated)) => seated.clone(),
                 (None, _) => random_name(),
             });
-        } else {
-            g.ai = Some(connection);
+        } else if let Some(old) = g.ai.replace(connection) {
+            old.close("Another tab is running the robots.");
         }
         g.touch();
         name_robot_seats(&mut g);

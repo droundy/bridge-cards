@@ -1,6 +1,6 @@
 use super::*;
 use bridge_game::PlayerName;
-use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
+use crate::{clean_name, close_idle_tables, WsSender, DO_NOT_RECONNECT};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
 use bridge_game::{Action, Bid, GameState, RobotTask};
@@ -343,43 +343,39 @@ async fn a_websocket_sits_and_gives_up_its_seat() {
     );
 }
 
+async fn expect_retired(mut old: Client, reason: &str) {
+    let message = recv(&mut old).await;
+    let tungstenite::Message::Close(Some(frame)) = message else {
+        panic!("expected the old tab to close, got {message:?}");
+    };
+    assert_eq!(u16::from(frame.code), DO_NOT_RECONNECT);
+    assert!(frame.reason.contains(reason));
+    old.flush().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_replaced_connection_cannot_act_for_the_new_player() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     let mut old = connect(addr, "t/south/ws").await;
-    let _new = connect(addr, "t/south/ws").await;
-    send(&mut old, &Action::Bid(Seat::South, Bid::Pass)).await;
-    // The pong follows the bid on the same connection.
-    old.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
-    assert!(recv(&mut old).await.is_pong());
-    assert!(game.read().await.bids.is_empty());
+    let mut new = connect(addr, "t/south/ws").await;
+    // A bid still in flight from the old tab cannot take South's turn.
+    send(&mut old, &Action::Bid(Seat::South, Bid::NT(1))).await;
+    expect_retired(old, "seat").await;
+    send(&mut new, &Action::Bid(Seat::South, Bid::Pass)).await;
+    recv(&mut new).await;
+    assert_eq!(game.read().await.bids, [Bid::Pass]);
 }
 
 #[tokio::test]
-async fn closing_an_old_connection_keeps_the_new_one() {
+async fn a_replaced_robot_is_told_to_stop() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
-    for path in ["t/south/ws", "t/south/robot/ws"] {
-        let (mut old, _) = tokio_tungstenite::connect_async(ws_url(addr, path))
-            .await
-            .unwrap();
-        old.next().await.unwrap().unwrap();
-        let (mut new, _) = tokio_tungstenite::connect_async(ws_url(addr, path))
-            .await
-            .unwrap();
-        new.next().await.unwrap().unwrap();
-        old.close(None).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let g = game.read().await;
-        if path.contains("robot") {
-            assert!(g.ai.is_some(), "the robot lost its seat");
-        } else {
-            assert!(g.connections[Seat::South].is_some(), "South lost its seat");
-        }
-        drop(g);
-        drop(new);
-    }
+    let (old, _) = robot_tab(addr).await;
+    let (mut new, asked) = robot_tab(addr).await;
+    expect_retired(old, "robots").await;
+    answer(&mut new, asked, &Action::Bid(Seat::South, Bid::Pass)).await;
+    assert!(eventually(&game, |g| g.bids == [Bid::Pass]).await);
 }
 
 #[tokio::test]
@@ -396,7 +392,7 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
     assert!(app.tables.get("t").is_none(), "an idle table stayed open");
     match south.next().await.unwrap().unwrap() {
         tungstenite::Message::Close(Some(frame)) => {
-            assert_eq!(u16::from(frame.code), CLOSED_FOR_INACTIVITY)
+            assert_eq!(u16::from(frame.code), DO_NOT_RECONNECT)
         }
         m => panic!("expected the table to close, but got {m:?}"),
     }

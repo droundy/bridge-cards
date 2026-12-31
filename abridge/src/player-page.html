@@ -81,6 +81,11 @@
     // The table can no longer be played. Drop any outstanding draws,
     // including a card flight waiting for its snapshot.
     function stop_table(reason) {
+        // A failed renderer must give up the seat too.
+        ws.onclose = null;
+        ws.close();
+        video.stop();
+        stop_robots();
         table_worker.terminate();
         waiting_redraws.length = 0;
         play_transition?.skipTransition();
@@ -329,8 +334,7 @@
     function lost_connection(event) {
         console.log('disconnected');
         if (event.code == 4000) {
-            // The table closed for inactivity, so wait for the player to come back.
-            video.stop();
+            // The table closed or another tab took this seat.
             stop_table(event.reason);
         } else if (video.active()) {
             // Reloading would end the call, so only replace the socket.
@@ -773,7 +777,7 @@
     <div id="video-bar"></div>
     <main id="main">
     <div id="table-state"><p class="dealing">Dealing…</p></div>
-    <p id="table-stopped" class="dealing" role="alert" hidden><span></span> <a href="">Sit down again</a></p>
+    <p id="table-stopped" class="dealing" role="alert" hidden><span></span> <a href="">Sit down again</a> · <a href="/">All tables</a></p>
     <aside class="table-tools" aria-label="Table tools">
     <details id="hint" hidden><summary>Hint</summary><div class="hint-panel">
         <button class="close" onclick="toggle_hint()" aria-label="Hide the hint">✕</button>
