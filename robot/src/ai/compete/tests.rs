@@ -1,3 +1,4 @@
+use crate::Tables;
 use super::*;
 use crate::ai::datagen::{auction_by, parse_call, records, table_auction, Record};
 use crate::ai::knowledge::imps;

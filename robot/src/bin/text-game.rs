@@ -45,7 +45,7 @@
 //! luck in the cards for each replay.
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
-use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PlayerName, Seat};
+use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PersonaRobot, PlayerName, Robot, Seat};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};

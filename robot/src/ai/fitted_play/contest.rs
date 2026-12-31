@@ -154,16 +154,9 @@ pub fn scramble(game: &GameState<()>, rng: &mut StdRng) -> GameState<()> {
     seen
 }
 
-impl GameState<()> {
-    /// A copy of this game.  `GameState` is not `Clone`, since its
-    /// connections are not.
-    fn clone_game(&self) -> GameState<()> {
-        serde_json::from_str(&serde_json::to_string(self).unwrap()).unwrap()
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use crate::Robot;
     use super::*;
 
     #[test]

@@ -15,6 +15,8 @@
 //! the closest bids about it.  The sentences are built with `wording`, so
 //! counts, lists and verbs agree wherever a phrase ends up, and the advice
 //! reads the same as HTML or plain text.
+#[cfg(test)]
+use crate::Tables;
 use super::{compete, legal_bids, Convention, Fit, Forcing, ShapeRule};
 use crate::Bid;
 use bridge_deck::{Cards, HandValuation, Suit};

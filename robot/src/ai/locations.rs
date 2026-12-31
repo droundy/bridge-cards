@@ -1423,6 +1423,7 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
+    use crate::Robot;
     use super::*;
     use rand::rngs::StdRng;
     use rand::SeedableRng;

@@ -4,8 +4,8 @@ use display_as::{with_template, DisplayAs, HTML};
 use futures::{SinkExt, StreamExt};
 use preferences::{Cookie, Preference, Preferences};
 use relay::Relay;
-use robot::page::TableView;
-use robot::{Action, Bid, GameState, PlayerName, Seat, Seated};
+use bridge_game::TableView;
+use bridge_game::{Action, Bid, GameState, PlayerName, Seat, Seated};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -135,7 +135,7 @@ struct WsSender {
     has_photo: bool,
     /// For a robot tab, the cast that its robots were started with, which
     /// says which persona sits in each seat that it plays
-    /// (`robot::Persona::cast`).
+    /// (`bridge_game::Persona::cast`).
     cast: Option<u64>,
     /// Whether the robot acts for this player, until the auction or the
     /// play is over (`Action::ActForMe`).
@@ -223,11 +223,11 @@ fn read_action(myseat: Option<Seat>, text: &str) -> serde_json::Result<(Option<u
 /// but never connected.  The seating that the players chose says who sits in
 /// each, or else the robot tab's cast, so that a seat keeps its persona while
 /// the robots play, and the robots play as the names say
-/// (`robot::choose_play`).  Returns whether any name changed.
+/// (the robot's `choose_play`).  Returns whether any name changed.
 fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     let mut changed = false;
     if let Some(cast) = g.ai.as_ref().and_then(|ai| ai.cast) {
-        let personas = g.chosen_personas.unwrap_or_else(|| robot::Persona::cast(cast));
+        let personas = g.chosen_personas.unwrap_or_else(|| bridge_game::Persona::cast(cast));
         for seat in Seat::ALL {
             let name = PlayerName::Robot(personas[seat].name().to_string());
             if g.connections[seat].is_none() && g.names[seat] != name {
@@ -245,10 +245,10 @@ fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
 /// did, a player's included, takes the one at `seat` in its place, so that
 /// the two change seats and nobody sits twice.
 fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: &str) {
-    let (Ok(chosen), Some(cast)) = (robot::Persona::named(name), g.ai.as_ref().and_then(|ai| ai.cast)) else {
+    let (Ok(chosen), Some(cast)) = (bridge_game::Persona::named(name), g.ai.as_ref().and_then(|ai| ai.cast)) else {
         return;
     };
-    let mut seating = g.chosen_personas.unwrap_or_else(|| robot::Persona::cast(cast));
+    let mut seating = g.chosen_personas.unwrap_or_else(|| bridge_game::Persona::cast(cast));
     if let Some(other) = Seat::ALL.into_iter().find(|&other| seating[other] == chosen) {
         seating[other] = seating[seat];
     }
@@ -499,7 +499,7 @@ async fn ws_connected(
                         let Some(seat) = myseat.filter(|&seat| ours(&g.connections[seat])) else {
                             continue;
                         };
-                        let Some(text) = clean_text(&text, robot::CHAT_LENGTH) else {
+                        let Some(text) = clean_text(&text, bridge_game::CHAT_LENGTH) else {
                             continue;
                         };
                         if !allow_chat(&mut recent_chat, Instant::now()) {

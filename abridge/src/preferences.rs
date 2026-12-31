@@ -5,8 +5,8 @@
 //! each change.
 
 use axum_extra::extract::CookieJar;
-pub(crate) use robot::page::{Preference, Preferences};
-use robot::page::Theme;
+pub(crate) use bridge_game::{Preference, Preferences};
+use bridge_game::Theme;
 
 /// The name of the cookie.
 pub(crate) const COOKIE: &str = "preferences";
@@ -52,7 +52,7 @@ impl Cookie for Preferences {
 mod tests {
     use super::*;
     use axum_extra::extract::cookie;
-    use robot::page::Scheme;
+    use bridge_game::Scheme;
 
     fn jar(cookies: &[(&'static str, String)]) -> CookieJar {
         cookies.iter().fold(CookieJar::new(), |jar, (name, value)| jar.add(cookie::Cookie::new(*name, value.clone())))

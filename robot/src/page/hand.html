@@ -10,5 +10,5 @@
     // size its longest suit gave them in the play.
     if game.hand_done { %] style="--longest: [% bridge_deck::Suit::ALL.iter().map(|&suit| game.original_hands[seat].in_suit(suit).len()).max().unwrap_or(0) %]"[% } %]>
     [% self.player.tile(seat).with_counts(self.counts()) %]
-    [% if game.hand_done { %][% game.original_hands[seat] %][% } else { %][% game.playable_cards(seat, self.player.seat).without_played() %][% } %]
+    [% if game.hand_done { %][% game.original_hands[seat] %][% } else { %][% crate::ShownHand(game.playable_cards(seat, self.player.seat).without_played()) %][% } %]
 </div></div>

@@ -8,6 +8,7 @@
 //! good, only which facts each table sees; the opening lead has its own
 //! tables (`opening_lead`), since the dummy is not yet in sight then.
 
+use crate::Robot;
 use super::fitting::{Entries, Network};
 pub mod contest;
 #[cfg(test)]
@@ -3224,6 +3225,7 @@ pub(crate) fn random_model_of(shape: &'static Shape, seed: u64) -> Model {
 
 #[cfg(test)]
 mod tests {
+    use crate::Tables;
     use super::*;
     use crate::ai::ensemble::{plays_for_the_leaders, values_over, Hidden};
     use crate::ai::fitting::{self, mean_and_error};

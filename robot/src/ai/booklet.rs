@@ -11,6 +11,7 @@
 //! share a line, and auctions that differ only in their suits are written as
 //! one, as in "1X – 1Y – 2Y".
 
+use crate::Tables;
 use super::points_formula::{Sheet, SheetBody};
 use super::{BiddingSystem, Convention, Explanation, Forcing};
 use crate::Bid;

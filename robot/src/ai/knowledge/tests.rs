@@ -1,3 +1,4 @@
+use crate::Tables;
 use super::*;
 use crate::ai::datagen::parse_call;
 use crate::BiddingSystem;

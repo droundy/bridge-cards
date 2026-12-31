@@ -9,7 +9,9 @@ edition = "2021"
 [dependencies]
 
 bridge-deck = { version = "0.1.1", path = "..", features = ["display-as"] }
-robot = { version = "0.1.0", path = "../robot" }
+# Only the game itself: what the robots and the page make of it is worked
+# out in the browser, and the server cannot call it.
+bridge-game = { version = "0.1.0", path = "../bridge-game" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -39,3 +41,5 @@ mimalloc = "0.1"
 
 [dev-dependencies]
 tokio-tungstenite = "0.21.0"
+# The tests draw what the server sends as the page's worker draws it.
+robot = { version = "0.1.0", path = "../robot" }

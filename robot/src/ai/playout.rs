@@ -11,6 +11,7 @@
 //! price is that the cards played after the first are the model's, not
 //! the best that anyone could find.
 
+use crate::Robot;
 use super::ensemble::{best_cheapest, Hidden, Weighted};
 use super::fitted_play::{model, Model, View};
 use super::{PlayAI, RandomPlay};

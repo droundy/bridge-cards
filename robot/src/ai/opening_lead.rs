@@ -19,6 +19,7 @@
 //! tables say that the calls showed (`Convention::shown_bounds`), which
 //! includes what a natural bid says of the bidder's suit.
 
+use crate::Robot;
 #[cfg(any(test, feature = "benchmarks"))]
 use super::ensemble::{closest, Replay, ATTEMPTS, OVERSAMPLE};
 #[cfg(any(test, feature = "benchmarks"))]

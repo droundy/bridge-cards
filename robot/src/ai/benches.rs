@@ -8,6 +8,7 @@
 //!
 //! `cargo bench -- bidding` runs these and no others.
 
+use crate::Tables;
 use super::{booklet::Booklet, seeded_deals, BiddingSystem, ConventionalBid};
 use crate::Bid;
 use bridge_deck::Cards;

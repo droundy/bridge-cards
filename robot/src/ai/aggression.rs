@@ -1,57 +1,10 @@
 //! Bidders that are bolder or more careful than the system, because they
 //! count their hand for more or less than it is worth.
 use super::{Convention, Forcing, Hand};
-use crate::Bid;
+use crate::{Aggression, Bid};
 use bridge_deck::{HandValuation, Suit};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-
-/// How many points too many a bidder counts for its hand, or for a negative
-/// number too few: apart for contracts in a suit and in notrump, since a
-/// player may be bold in one and careful in the other.  With none it bids
-/// the system as it is.
-///
-/// The numbers need not be whole.  The judgement (`compete`) adds them to
-/// its count of our contracts as they are, so that the chances that it sees
-/// move smoothly.  The entries of a table compare whole points, so for them
-/// half a point is a whole one with half of all hands: the hand says which,
-/// so the same bidder always counts a hand the same.
-///
-/// A bidder with an aggression reads everyone's bids as the system has them,
-/// its own too: an opening that shows 13 points may be made with 12, and
-/// partner is misled a little, as people are.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Aggression {
-    pub suits: f64,
-    pub notrump: f64,
-}
-
-impl Aggression {
-    /// The same number of points for suits and notrump.
-    pub fn both(points: f64) -> Self {
-        Aggression { suits: points, notrump: points }
-    }
-
-    /// The aggression to the nearest eighths of a point, in which the
-    /// judgement counts.
-    pub(super) fn in_eighths(self) -> Self {
-        let round = |points: f64| (8.0 * points).round() / 8.0;
-        Aggression { suits: round(self.suits), notrump: round(self.notrump) }
-    }
-
-    /// What is added to the count of our contract in `strain`.
-    pub(super) fn points(self, strain: Option<Suit>) -> f64 {
-        if strain.is_some() { self.suits } else { self.notrump }
-    }
-
-    /// Whether a high card count may be taken for one of `least` to `most`
-    /// in `strain`, as it is or as this bidder counts it.
-    pub(super) fn may_count(self, hcp: u8, strain: Option<Suit>, least: u8, most: u8) -> bool {
-        let points = self.points(strain);
-        let whole = if points > 0.0 { points.ceil() } else { points.floor() };
-        (least..=most).contains(&hcp) || (least..=most).contains(&hcp.saturating_add_signed(whole as i8))
-    }
-}
 
 /// `values` with `points` more in every count of the hand's points.  What
 /// it holds in each suit stays as it is.
@@ -182,6 +135,7 @@ impl Convention {
 
 #[cfg(test)]
 mod tests {
+    use crate::Tables;
     use super::super::{datagen, holes, BiddingSystem};
     use super::*;
 

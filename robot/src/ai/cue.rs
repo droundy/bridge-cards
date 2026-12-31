@@ -585,6 +585,7 @@ impl Convention {
 
 #[cfg(test)]
 mod tests {
+    use crate::Tables;
     use super::super::{BiddingSystem, Hand};
     use super::{Convention, CUE};
     use crate::Bid::*;

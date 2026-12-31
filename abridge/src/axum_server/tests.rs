@@ -2,7 +2,7 @@ use super::*;
 use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
-use robot::{Action, Bid, GameState};
+use bridge_game::{Action, Bid, GameState};
 use std::future::IntoFuture;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -97,7 +97,7 @@ async fn serves_the_pages() {
 
     // Each bidding system has a booklet, which is one HTML page, written by
     // the page's worker.
-    for system in robot::BiddingSystem::ALL {
+    for system in bridge_game::BiddingSystem::ALL {
         let path = format!("/booklet/{}", system.slug());
         let (head, body) = get(addr, &path).await;
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
@@ -110,7 +110,7 @@ async fn serves_the_pages() {
         assert!(body.contains(&asks), "{path} does not ask for its booklet: {body}");
     }
     // In the colours the player chose, if they chose.
-    let path = format!("/booklet/{}", robot::BiddingSystem::ALL[0].slug());
+    let path = format!("/booklet/{}", bridge_game::BiddingSystem::ALL[0].slug());
     let (_, body) = get(addr, &path).await;
     assert!(body.contains("<html lang=\"en\">"), "{path}");
     let (_, body) = get_with(addr, &path, "Cookie: preferences=scheme=Dark\r\n").await;
@@ -683,7 +683,7 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     let _robot = connect(addr, "t/south/robot/ws?cast=7").await;
     let mut south = connect(addr, "t/south/ws").await;
     send(&mut south, &Action::ToggleCountForMe).await;
-    let cast = robot::Persona::cast(7);
+    let cast = bridge_game::Persona::cast(7);
     // Each robot's tile shows its persona's picture, once the robot tab has
     // named the seats, which it may do after South's first page.  (The page
     // writes the slashes of addresses as `&#x2f;`.)
@@ -729,23 +729,23 @@ async fn a_player_chooses_who_the_robots_are() {
     let game = table(&app, "t");
     let robot = connect(addr, "t/south/robot/ws?cast=7").await;
     let mut south = connect(addr, "t/south/ws").await;
-    let cast = robot::Persona::cast(7);
-    let name = |persona: &robot::Persona| PlayerName::Robot(persona.name().to_string());
+    let cast = bridge_game::Persona::cast(7);
+    let name = |persona: &bridge_game::Persona| PlayerName::Robot(persona.name().to_string());
     assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
     // Each robot's tile, picture and name, opens a choice of every persona.
     send(&mut south, &Action::ToggleCountForMe).await;
     let page = page_with(&mut south, "class=\"board\"").await;
     assert_eq!(3, page.matches("<details id=\"persona-").count(), "{page}");
-    assert_eq!(3 * robot::Persona::everyone().count(), page.matches("&quot;ChoosePersona&quot;").count(), "{page}");
+    assert_eq!(3 * bridge_game::Persona::everyone().count(), page.matches("&quot;ChoosePersona&quot;").count(), "{page}");
     // Each robot's persona is pressed among its choices, as the look of
     // the robots is in the settings.
     assert_eq!(3 + 1, page.matches("aria-pressed=\"true\"><img").count(), "{page}");
     // West is chosen to be North's persona, so the two change places.
-    let choose = |seat: Seat, persona: &robot::Persona| Action::ChoosePersona(seat, persona.name().to_string());
+    let choose = |seat: Seat, persona: &bridge_game::Persona| Action::ChoosePersona(seat, persona.name().to_string());
     send(&mut south, &choose(Seat::West, cast[Seat::North])).await;
     assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::North]) && g.names[Seat::North] == name(cast[Seat::West])).await, "{:?}", game.read().await.names);
     // Someone who was not at the table can be chosen too.
-    let outsider = robot::Persona::everyone().find(|&p| Seat::ALL.iter().all(|&seat| cast[seat] != p)).unwrap();
+    let outsider = bridge_game::Persona::everyone().find(|&p| Seat::ALL.iter().all(|&seat| cast[seat] != p)).unwrap();
     send(&mut south, &choose(Seat::East, outsider)).await;
     assert!(eventually(&game, |g| g.names[Seat::East] == name(outsider)).await, "{:?}", game.read().await.names);
     // A player's seat is not the robots' to have, nor is a name anyone's
@@ -795,11 +795,11 @@ async fn every_persona_has_a_picture() {
         (String::from_utf8(response[..end].to_vec()).unwrap(), response.len() - end - 4)
     };
     for theme in &AVATAR_THEMES {
-        for persona in robot::Persona::everyone() {
+        for persona in bridge_game::Persona::everyone() {
             let (head, size) = head(format!("/avatars/{}/{}.webp", theme.slug, persona.file_name())).await;
             assert!(head.starts_with("HTTP/1.1 200") && head.contains("image/webp") && size > 1000, "{} {}: {head}", theme.slug, persona.name());
         }
-        assert_eq!(robot::Persona::everyone().count(), theme.avatars.len());
+        assert_eq!(bridge_game::Persona::everyone().count(), theme.avatars.len());
     }
     for nobody in ["/avatars/people/nobody.webp", "/avatars/dogs/timid_tim.webp", "/avatars/timid_tim.webp"] {
         let (head, _) = get(addr, nobody).await;
@@ -864,7 +864,7 @@ async fn a_finished_hand_is_in_the_page() {
     {
         let mut g = game.write().await;
         g.hand_done = true;
-        g.names[Seat::North] = robot::PlayerName::Human("\"><b>'".into());
+        g.names[Seat::North] = bridge_game::PlayerName::Human("\"><b>'".into());
     }
     let body = first_table(addr, "/t/south", "").await;
     let attribute = |name: &str| {
@@ -879,7 +879,7 @@ async fn a_finished_hand_is_in_the_page() {
     // changes at the table after the hand must not change it.
     {
         let mut g = game.write().await;
-        g.names[Seat::East] = robot::PlayerName::Human("Eve".into());
+        g.names[Seat::East] = bridge_game::PlayerName::Human("Eve".into());
         g.count_for_me[Seat::South] = true;
     }
     let body = first_table(addr, "/t/south", "").await;
@@ -1120,7 +1120,7 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     assert!(body.contains("class=\"seattile mine\""), "{body}");
     assert_eq!(4, body.matches("class=\"seattile ").count());
     // The player chooses how the robots look from every theme there is.
-    for theme in &robot::page::THEMES {
+    for theme in &bridge_game::THEMES {
         let choose = format!("{{&quot;Preference&quot;:{{&quot;Robots&quot;:&quot;{}&quot;}}}}", theme.slug);
         assert!(body.contains(&choose), "no {choose} in {body}");
         // Each shows one persona's picture in it, named for the theme.
@@ -1130,9 +1130,9 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     // The one that is chosen is pressed, and the pictures wait until the
     // settings are opened.
     assert_eq!(1, body.matches("aria-pressed=\"true\"><img").count(), "{body}");
-    assert_eq!(robot::page::THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
+    assert_eq!(bridge_game::THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
     // The server has the pictures of each of them.
-    assert_eq!(robot::page::THEMES.each_ref().map(|t| t.slug), AVATAR_THEMES.each_ref().map(|t| t.slug));
+    assert_eq!(bridge_game::THEMES.each_ref().map(|t| t.slug), AVATAR_THEMES.each_ref().map(|t| t.slug));
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;
@@ -1190,7 +1190,7 @@ async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
     let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
     request.headers_mut().insert("Cookie", "preferences=robots=cats&bell=false".parse().unwrap());
     let (mut south, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    let west = format!("cats&#x2f;{}.webp", robot::Persona::cast(3)[Seat::West].file_name());
+    let west = format!("cats&#x2f;{}.webp", bridge_game::Persona::cast(3)[Seat::West].file_name());
     let page = page_with(&mut south, &west).await;
     assert!(!page.contains("people&#x2f;"), "{page}");
     // A change is kept and sent back, and the page is drawn with it.

@@ -42,6 +42,7 @@
 //! vary from run to run, and so does the loss, which is a mean over the
 //! situations of a stage.
 
+use crate::Robot;
 use crate::ai::ensemble::{
     card_values, plays_for_the_leaders, starting_with, values_over, Hidden,
 };

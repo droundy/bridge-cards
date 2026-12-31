@@ -14,7 +14,7 @@
 
 use super::*;
 use axum::routing::{get as route_get, post};
-use robot::{Persona, PlayerName, Seated};
+use bridge_game::{Persona, PlayerName, Seated};
 
 /// A table to sweep: its name, what it shows, the seat it is seen from
 /// (always South, the player), and its game.

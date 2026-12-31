@@ -780,7 +780,7 @@
     <!-- Keep the input in place so a redraw preserves focus and the draft. -->
     <div id="chat-toast" hidden onclick="this.hidden = true"></div>
     <form id="chat-form" autocomplete="off" onsubmit="submit_chat(event)">
-    <input name="text" maxlength="[% robot::CHAT_LENGTH %]" placeholder="Say something" enterkeyhint="send" aria-label="Say something" oninput="keep_chat_draft(this.value)">
+    <input name="text" maxlength="[% bridge_game::CHAT_LENGTH %]" placeholder="Say something" enterkeyhint="send" aria-label="Say something" oninput="keep_chat_draft(this.value)">
     <button>Send</button>
     </form>
     </section>

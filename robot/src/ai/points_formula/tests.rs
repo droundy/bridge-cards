@@ -1,3 +1,4 @@
+use crate::Tables;
 use super::*;
 use bridge_deck::Cards;
 use display_as::{format_as, HTML};

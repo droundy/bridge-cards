@@ -16,7 +16,7 @@ use axum::Router;
 use axum_extra::extract::CookieJar;
 use display_as::{display, with_template, DisplayAs, HTML};
 use futures::StreamExt;
-use robot::{PlayerName, Seat};
+use bridge_game::{PlayerName, Seat};
 use rustls_acme::caches::DirCache;
 use rustls_acme::AcmeConfig;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -219,12 +219,12 @@ async fn style_css() -> impl IntoResponse {
 /// The page of the booklet on the bidding system that `system` names, which
 /// the browser writes from the system's table ([`BookletPage`]).
 async fn booklet(Path(system): Path<String>, jar: CookieJar) -> Result<Response, NotFound> {
-    let system = robot::BiddingSystem::ALL
+    let system = bridge_game::BiddingSystem::ALL
         .into_iter()
         .find(|s| s.slug() == system)
         .ok_or(NotFound)?;
     let scheme = Preferences::from_cookies(&jar).scheme;
-    let scheme = (scheme != robot::page::Scheme::System).then(|| scheme.slug());
+    let scheme = (scheme != bridge_game::Scheme::System).then(|| scheme.slug());
     Ok(Page(BookletPage { name: system.name(), slug: system.slug(), scheme }).into_response())
 }
 
@@ -312,13 +312,13 @@ async fn video_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-/// The pictures of a set of the personas (`robot::page::THEMES`), one of
+/// The pictures of a set of the personas (`bridge_game::THEMES`), one of
 /// which each player chooses for how the robots look to them.
 pub(crate) struct AvatarTheme {
     /// What its folder and its addresses call it.
     pub(crate) slug: &'static str,
     /// The picture of each persona, by its file name
-    /// (`robot::Persona::file_name`).
+    /// (`bridge_game::Persona::file_name`).
     pub(crate) avatars: [(&'static str, &'static [u8]); PERSONAS],
 }
 

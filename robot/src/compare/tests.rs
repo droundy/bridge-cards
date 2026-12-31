@@ -1,6 +1,6 @@
 use super::*;
 use crate::datagen::deal;
-use crate::{Action, BridgeAi, PlayerName};
+use crate::{Action, BridgeAi, Persona, PlayerName};
 
 /// The deal of `seed`, bid by `bids` and played to the end with the lowest
 /// legal card each time.
@@ -281,9 +281,9 @@ fn a_robot_seat_plays_as_its_persona() {
     game.hands[Seat::South] = "S KQ32 H K32 D QJ2 C 432".parse().unwrap();
     let plain = BridgeAi::with_system(game.system).play(&game);
     game.names[Seat::South] = PlayerName::Robot("Perfect Percy".to_string());
-    assert_eq!(plain, Persona::robot_to_act(&game).play(&game));
+    assert_eq!(plain, super::robot_to_act(&game).play(&game));
     game.names[Seat::South] = PlayerName::Robot("Reckless Rex".to_string());
-    let rex = Persona::robot_to_act(&game).play(&game);
+    let rex = super::robot_to_act(&game).play(&game);
     assert_eq!(Action::Bid(Seat::South, Bid::Pass), plain);
     assert_ne!(plain, rex, "Rex opens");
 }

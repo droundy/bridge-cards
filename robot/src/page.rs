@@ -2,17 +2,15 @@
 //! player a [`TableView`] of the table, without the hands they cannot see,
 //! and their page's worker draws it with [`table_page`], in the robot's wasm,
 //! so that the server does none of the work of saying what the calls mean
-//! and giving the hint, which can take seconds when an auction is new.  The
-//! server draws the first page itself, from the same view.
+//! and giving the hint, which can take seconds when an auction is new.
 
-use crate::{Action, Bid, GameState, PlayerName, Seat, Seated};
+use crate::Robot;
+use crate::{Action, Bid, PlayerName, Preference, Scheme, Seat, TableView, THEMES};
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, with_template, DisplayAs, HTML};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
-mod preferences;
-pub use preferences::{Preference, Preferences, Scheme, Theme, THEMES};
 
 static BIDS: &[Bid] = &[
     Bid::Suit(1, Suit::Clubs),
@@ -78,26 +76,21 @@ impl Words<'_> {
 impl<'a> DisplayAs<HTML> for Words<'a> {}
 
 
-/// What the player at a seat sees of their table, from which their page is
-/// drawn: the server sends it, and the page's worker draws it in wasm
-/// ([`table_page`]), so that the server does none of the work of saying
-/// what the calls mean and giving the hint.
-#[derive(Serialize, Deserialize)]
-pub struct TableView {
-    /// The player's seat.
-    pub seat: Seat,
-    /// The game as they may see it ([`GameState::seen_by`]).
-    pub game: GameState<()>,
-    pub preferences: Preferences,
-    /// Whether the robots are playing at the table, in someone's browser.
-    pub robots: bool,
-    /// Whether the robot is acting for this player (`Action::ActForMe`).
-    pub acting_for_me: bool,
-    /// Who is in the video call.
-    pub in_call: Seated<bool>,
+/// The page of a table as one player sees it, drawn from the [`TableView`]
+/// that the server sends them.
+#[derive(Deserialize)]
+#[serde(transparent)]
+pub struct TablePage(pub TableView);
+
+impl std::ops::Deref for TablePage {
+    type Target = TableView;
+    fn deref(&self) -> &TableView {
+        &self.0
+    }
 }
+
 #[with_template("[%" "%]" "page/player.html")]
-impl DisplayAs<HTML> for TableView {}
+impl DisplayAs<HTML> for TablePage {}
 
 /// The HTML of the page's table, from the JSON of a message `{"table":
 /// view}` with a [`TableView`] in it, as the server sends it.  None for
@@ -107,19 +100,13 @@ pub fn table_page(message: &str) -> Option<String> {
     crate::utils::set_panic_hook();
     #[derive(Deserialize)]
     struct Message {
-        table: TableView,
+        table: TablePage,
     }
     let message: Message = serde_json::from_str(message).ok()?;
     Some(format_as!(HTML, message.table).into_string())
 }
 
-impl TableView {
-    /// The message that sends the view to the page, as [`table_page`] reads
-    /// it.
-    pub fn message(&self) -> String {
-        serde_json::json!({ "table": self }).to_string()
-    }
-
+impl TablePage {
     fn act_for_me(&self) -> bool {
         self.acting_for_me
     }
@@ -293,7 +280,7 @@ impl TableView {
     /// The persona whose picture stands for each theme in the settings, the
     /// same one in all of them so that they can be compared, and another
     /// for each board.  The page picks another each time the settings are
-    /// opened, from [`TableView::persona_files`].
+    /// opened, from [`TablePage::persona_files`].
     fn theme_sample(&self) -> String {
         let personas: Vec<_> = crate::Persona::everyone().collect();
         personas[self.game.board as usize % personas.len()].file_name()
@@ -389,7 +376,7 @@ fn avatar_url(theme: &str, persona: &crate::Persona) -> String {
 /// The hand of `seat` at its `place` on the table ("top", "left", "right"
 /// or "bottom"), as `player` sees it.
 struct Hand<'a> {
-    player: &'a TableView,
+    player: &'a TablePage,
     seat: Seat,
     place: &'static str,
 }
@@ -425,9 +412,10 @@ impl Hand<'_> {
 /// auction and its play, and after a claim, whoever is looking and counting.
 #[test]
 fn a_page_needs_no_hand_that_its_player_cannot_see() {
+    use crate::{GameState, Preferences, Seated};
     let draw = |seat: Seat, game: GameState<()>, counting: bool| {
         let preferences = Preferences { count_for_me: counting, ..Preferences::default() };
-        let view = TableView { seat, game, preferences, robots: false, acting_for_me: false, in_call: Seated::default() };
+        let view = TablePage(TableView { seat, game, preferences, robots: false, acting_for_me: false, in_call: Seated::default() });
         format_as!(HTML, view).into_string()
     };
     let whole = |g: &GameState<()>| -> GameState<()> { serde_json::from_str(&serde_json::to_string(g).unwrap()).unwrap() };

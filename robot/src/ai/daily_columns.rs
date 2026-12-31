@@ -14,6 +14,7 @@
 //! `solved_by` is wrong, so a change that teaches a bidder a new answer must
 //! also add its system to the list, and the failure message says how.
 
+use crate::Tables;
 use crate::ai::{BidAI, BiddingSystem, ConventionalBid};
 use crate::{bid_follows, Bid};
 use bridge_deck::{Cards, Suit};

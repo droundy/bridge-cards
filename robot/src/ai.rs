@@ -1,60 +1,32 @@
-use crate::{bid_follows, Action, Bid, GameState, Vulnerable};
+use crate::Robot;
+use crate::{bid_follows, Action, Bid, BiddingSystem, GameState, Vulnerable};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
-use serde::{Deserialize, Serialize};
 use std::sync::{Arc, OnceLock};
 use wasm_bindgen::prelude::*;
 
-/// The bidding system a table plays.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BiddingSystem {
-    /// The house conventions, [`Convention::sheets`].
-    Sheets,
-    /// Standard American Yellow Card, [`Convention::sayc`].  The system a
-    /// table plays until its players change it.
-    #[default]
-    Sayc,
-    /// Two-over-one game force, [`Convention::two_over_one`].
-    TwoOverOne,
-}
-
-impl BiddingSystem {
-    /// Every system, in the order they are offered to players.
-    pub const ALL: [BiddingSystem; 3] = [
-        BiddingSystem::Sheets,
-        BiddingSystem::Sayc,
-        BiddingSystem::TwoOverOne,
-    ];
-    /// The name shown to players.
-    pub fn name(self) -> &'static str {
-        match self {
-            BiddingSystem::Sheets => "Sheets",
-            BiddingSystem::Sayc => "SAYC",
-            BiddingSystem::TwoOverOne => "2/1",
-        }
-    }
-    /// The system's name as a word that can be part of a path.
-    pub fn slug(self) -> &'static str {
-        match self {
-            BiddingSystem::Sheets => "sheets",
-            BiddingSystem::Sayc => "sayc",
-            BiddingSystem::TwoOverOne => "two-over-one",
-        }
-    }
+/// The tables that a bidding system bids by.
+pub trait Tables {
     /// The conventions this system bids by, shared.
-    pub fn convention(self) -> Arc<Convention> {
-        self.table().clone()
-    }
+    fn convention(self) -> Arc<Convention>;
     /// The conventions this system bids by.  A table takes a while to build
     /// and remembers the meanings it has found, so each system's is built
     /// once and shared by every game and robot.
-    pub(crate) fn table(self) -> &'static Arc<Convention> {
-        self.table_at(Vulnerable::default())
-    }
+    fn table(self) -> &'static Arc<Convention>;
     /// The conventions this system bids by on a board where `vulnerable` says
     /// who is vulnerable, which its judgement scores contracts by.  Each is
     /// built once, and those where anyone is vulnerable from the one where
     /// nobody is ([`Convention::at`]).
-    pub(crate) fn table_at(self, vulnerable: Vulnerable) -> &'static Arc<Convention> {
+    fn table_at(self, vulnerable: Vulnerable) -> &'static Arc<Convention>;
+}
+
+impl Tables for BiddingSystem {
+    fn convention(self) -> Arc<Convention> {
+        self.table().clone()
+    }
+    fn table(self) -> &'static Arc<Convention> {
+        self.table_at(Vulnerable::default())
+    }
+    fn table_at(self, vulnerable: Vulnerable) -> &'static Arc<Convention> {
         static TABLES: [[OnceLock<Arc<Convention>>; 4]; BiddingSystem::ALL.len()] =
             [const { [const { OnceLock::new() }; 4] }; BiddingSystem::ALL.len()];
         let index = BiddingSystem::ALL.iter().position(|&s| s == self).unwrap();
@@ -172,7 +144,7 @@ pub fn choose_play(serialized_game: &str) -> Option<String> {
     crate::utils::set_panic_hook();
     let game = serde_json::from_str::<GameState<()>>(serialized_game).ok()?;
     // The persona that the seat to act is named for, if it is one.
-    let mut ai = crate::Persona::robot_to_act(&game);
+    let mut ai = crate::compare::robot_to_act(&game);
     serde_json::to_string(&ai.play(&game)).ok()
 }
 
@@ -638,7 +610,7 @@ impl PlayAI for RandomPlay {
 use display_as::{format_as, with_template, DisplayAs, FormattedString, HTML, UTF8};
 mod advice;
 mod aggression;
-pub use aggression::Aggression;
+pub use bridge_game::Aggression;
 mod auction;
 mod compete;
 mod cue;

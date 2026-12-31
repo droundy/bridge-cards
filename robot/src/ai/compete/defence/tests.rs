@@ -1,3 +1,4 @@
+use crate::Tables;
 use super::*;
 use crate::ai::points_formula::density;
 use crate::ai::datagen::{records, table_auction, Record, STRAINS};

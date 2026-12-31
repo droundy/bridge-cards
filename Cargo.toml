@@ -48,6 +48,7 @@ harness = false
 
 members = [
     "abridge",
+    "bridge-game",
     "bridge-solver",
     "robot",
     "train-play-model",

@@ -25,6 +25,7 @@
 //! gives every deal that it keeps the same weight, as though each hand were as
 //! likely as any other that would have been bid the same way.
 
+use crate::Robot;
 use super::opening_lead::{lead_facts, likely_opening_leads, Auction, LeadShows, Unseen};
 use super::{CallMatcher, Convention, Hand, PlayAI, RandomPlay};
 use crate::{Bid, GameState, Seat};
@@ -746,6 +747,8 @@ impl PlayAI for EnsemblePlay {
 
 #[cfg(test)]
 mod tests {
+    use crate::Tables;
+    use crate::Robot;
     use super::*;
 
     /// After a robot's opening lead, a hidden leader as the true deal has it
