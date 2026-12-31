@@ -317,6 +317,15 @@
         clearTimeout(toast.timer);
         toast.timer = setTimeout(() => { toast.hidden = true; }, 6000);
     }
+    // Let the server free the seat before asking for the list of tables.
+    // Replace this page so Back won't sit us down again.
+    function stand_up() {
+        stop_robots();
+        const home = () => location.replace('/');
+        if (ws.readyState === WebSocket.CLOSED) { return home(); }
+        ws.onclose = home;
+        ws.close();
+    }
     function lost_connection(event) {
         console.log('disconnected');
         if (event.code == 4000) {
@@ -747,6 +756,7 @@
     <button id="act-for-me-button" onclick="act_for_me()" hidden></button>
     <button id="claim-button" onclick="claim()" title="Claim the rest of the tricks, showing the defenders your hand" hidden>Claim</button>
     <button id="compare-button" onclick="ask_robots()" hidden>How did other tables do?</button>
+    <button onclick="stand_up()" title="Leave this seat and return to the tables">Stand up</button>
     </div>
     </details>
     </div>

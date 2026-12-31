@@ -1636,13 +1636,22 @@ body:not(:has(.board)) #chat-button {
     z-index: 20;
     display: flex;
     flex-direction: column;
-    gap: 0.4em;
+    gap: min(0.4em, 1dvh);
     padding: 0.5em;
     font-size: 16px;
     background: var(--background);
     border: 1px solid var(--dummy-background);
     border-radius: 0.6em;
     box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+}
+
+/* With all actions available on a short phone, scroll the menu. */
+@media (width < 960px) {
+    .menu > .panel {
+        box-sizing: border-box;
+        max-height: calc(100dvh - var(--bar));
+        overflow-y: auto;
+    }
 }
 
 .menu > .panel > button {
@@ -1677,6 +1686,7 @@ body:not(:has(.board)) #chat-button {
     .menu > .panel {
         position: static;
         flex-direction: row;
+        gap: 0;
         align-items: center;
         padding: 0;
         font-size: 15px;
@@ -1692,7 +1702,7 @@ body:not(:has(.board)) #chat-button {
     /* The bar's own line, on its left, clear of them. */
     .board > .side {
         right: auto;
-        max-width: calc(100vw - 40rem);
+        max-width: calc(100vw - 43rem);
         justify-content: flex-start;
     }
 }

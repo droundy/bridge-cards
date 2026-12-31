@@ -440,6 +440,23 @@ async fn send_text(client: &mut Client, text: &str) {
 // handled it, so South's `recv` waits for that.
 
 #[tokio::test]
+async fn standing_up_opens_the_seat_and_keeps_the_hand() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let mut south = connect(addr, "t/south/ws").await;
+    send(&mut south, &Action::Bid(Seat::South, Bid::Pass)).await;
+    recv(&mut south).await;
+    let seat = "/t/south".to_string();
+    assert!(!links(&get(addr, "/").await.1).contains(&seat));
+
+    south.close(None).await.unwrap();
+    assert!(eventually(&game, |g| g.connections[Seat::South].is_none()).await);
+    assert!(links(&get(addr, "/").await.1).contains(&seat));
+    let _west = connect(addr, "t/west/ws").await;
+    assert_eq!(game.read().await.bids, [Bid::Pass]);
+}
+
+#[tokio::test]
 async fn an_empty_table_waits_for_its_players_to_come_back() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
