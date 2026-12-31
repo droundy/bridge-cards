@@ -86,16 +86,14 @@
     const table_worker = new Worker('/table-worker.js', { type: 'module' });
     let table_drawn = false;
     table_worker.onmessage = function (event) {
-        if (event.data.html !== undefined && table_drawn) {
-            redraw_table(event.data.html);
-        } else if (event.data.html !== undefined) {
-            table_drawn = true;
-            const fragment = document.createElement('template');
-            fragment.innerHTML = event.data.html;
-            replace_table(fragment.content, true);
-            start_remembered_robots();
-        } else {
+        if (event.data.html === undefined) {
             console.log('table:', event.data.error);
+            return;
+        }
+        redraw_table(event.data.html);
+        if (!table_drawn) {
+            table_drawn = true;
+            start_remembered_robots();
         }
     };
     table_worker.onerror = function (event) { console.log('table:', event.message); };
@@ -156,9 +154,7 @@
     function visible_auction() {
         return document.querySelector(laptop_layout.matches ? '#history-auction' : '.phone-auction');
     }
-    // `first` is the table as first drawn, which the player is looking at
-    // unless the page is hidden.
-    function replace_table(content, first = false) {
+    function replace_table(content) {
         const previous = visible_auction();
         const scroll_top = previous?.scrollTop || 0;
         const at_end = !previous || previous.scrollHeight - previous.clientHeight - scroll_top < 4;
@@ -176,7 +172,7 @@
         note_finished_hand();
         video.updated();
         show_sample();
-        note_turn(!first || document.hidden);
+        note_turn();
         // The call under the pointer is a new one, which shows its meaning
         // with no pointerover.
         const hovered = document.querySelector('#table-state .hastooltip:hover');
@@ -469,8 +465,9 @@
     function show_robots(row, step) {
         compare_worker().postMessage({ game: finished.game, seat: finished.seat, row: row, step: step });
     }
-    // Whether it was the player's turn in the table as last drawn.
-    var was_my_turn = false;
+    // Whether it was the player's turn in the table as last drawn, undefined
+    // until the first is drawn.
+    var was_my_turn;
     // What a browser counts as the player doing something on the page.
     var GESTURES = ['click', 'keydown', 'touchstart'];
     function wait_for_gesture(handler) {
@@ -495,11 +492,12 @@
     wait_for_gesture(unlock_bell);
     // Rings the bell, and says in a notification if they have asked for that
     // and are not looking at the page, when it becomes the player's turn.
-    // `may_say` is false for the table as first drawn, which the player is
-    // looking at.
-    function note_turn(may_say) {
+    // The table as first drawn says nothing unless the page is hidden, since
+    // the player is looking at it.
+    function note_turn() {
         var board = document.querySelector('#main .board');
         var kind = board && board.dataset.myTurn;
+        var may_say = was_my_turn !== undefined || document.hidden;
         if (may_say && kind && !was_my_turn) {
             if (preferred('bell')) {
                 bell.currentTime = 0;

@@ -614,7 +614,7 @@ mod tests {
                 }
                 game.play(game.could_be_played().choose(&mut rng).unwrap());
             }
-            let Some(starting) = game.starting() else { continue };
+            let Some(starting) = crate::ai::starting(&game) else { continue };
             let lead = game.lead.unwrap();
             for (place, &cards) in starting.hands.iter().enumerate() {
                 let seat = lead + place;
@@ -647,7 +647,7 @@ mod tests {
                 }
                 broken += 1;
                 while !game.hand_done {
-                    if let Some(starting) = game.starting() {
+                    if let Some(starting) = crate::ai::starting(&game) {
                         let holds = starting.tricks_remaining();
                         assert!(starting.hands.iter().all(|h| h.len() <= holds), "{:?} after leading {low} from {hand}", starting.hands.map(|h| h.to_string()));
                     }

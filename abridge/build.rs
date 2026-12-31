@@ -11,8 +11,7 @@ fn main() {
     let written: Vec<(&str, String)> = std::thread::scope(|scope| {
         let writing = BiddingSystem::ALL.map(|system| {
             scope.spawn(move || {
-                let html = bridge_player::booklet(system.slug()).expect("every system has a booklet");
-                (system.slug(), html)
+                (system.slug(), bridge_player::booklet(system))
             })
         });
         writing.into_iter().map(|thread| thread.join().expect("a booklet could not be written")).collect()

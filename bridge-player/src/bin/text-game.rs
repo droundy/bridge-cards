@@ -45,7 +45,7 @@
 //! luck in the cards for each replay.
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
-use bridge_player::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PersonaRobot, PlayerName, Robot, Seat};
+use bridge_player::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PlayerName, Robot, Seat};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
@@ -343,7 +343,7 @@ impl Session {
     /// `temperature` or the persona's own, with the luck of `replay`.
     fn play_out(&mut self, persona: &Persona, temperature: Option<f64>, replay: u64) {
         while let Some(seat) = self.actor() {
-            let action = persona.robot_for(&self.game, temperature, replay).play(&self.game);
+            let action = BridgeAi::persona(persona, &self.game, temperature, replay).play(&self.game);
             self.record_legal(seat, action);
             self.advance();
         }

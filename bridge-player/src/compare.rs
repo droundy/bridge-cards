@@ -10,7 +10,7 @@
 
 use crate::ai::PlayAI;
 use crate::{
-    AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, ShownHand, Seated, TrickCards,
+    AuctionTable, Bid, BiddingSystem, Contract, GameState, PlayableHand, Seat, Seated, TrickCards,
 };
 use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
@@ -182,15 +182,15 @@ struct ReplayHand<'a> {
 
 impl ReplayHand<'_> {
     /// The cards, with those already played shown faintly.
-    fn cards(&self) -> ShownHand {
+    fn cards(&self) -> PlayableHand {
         let hand = self.position.hands[self.seat];
-        ShownHand(PlayableHand {
+        PlayableHand {
             seat: self.seat,
             hand,
             playable: Cards::EMPTY,
             played_already: self.position.original_hands[self.seat] - hand,
             longest: crate::longest_suit(self.position.original_hands[self.seat]),
-        })
+        }
     }
 }
 
@@ -201,7 +201,6 @@ impl<'a> DisplayAs<HTML> for ReplayHand<'a> {}
 impl<'a> DisplayAs<HTML> for Panel<'a> {}
 
 mod people;
-pub use people::PersonaRobot;
 pub(crate) use people::robot_to_act;
 mod running;
 

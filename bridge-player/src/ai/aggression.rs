@@ -6,6 +6,26 @@ use bridge_deck::{HandValuation, Suit};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+/// The aggression to the nearest eighths of a point, in which the
+/// judgement counts.
+pub(super) fn in_eighths(aggression: Aggression) -> Aggression {
+    let round = |points: f64| (8.0 * points).round() / 8.0;
+    Aggression { suits: round(aggression.suits), notrump: round(aggression.notrump) }
+}
+
+/// What is added to the count of our contract in `strain`.
+pub(super) fn points(aggression: Aggression, strain: Option<Suit>) -> f64 {
+    if strain.is_some() { aggression.suits } else { aggression.notrump }
+}
+
+/// Whether a high card count may be taken for one of `least` to `most`
+/// in `strain`, as it is or as this bidder counts it.
+pub(super) fn may_count(aggression: Aggression, hcp: u8, strain: Option<Suit>, least: u8, most: u8) -> bool {
+    let extra = points(aggression, strain);
+    let whole = if extra > 0.0 { extra.ceil() } else { extra.floor() };
+    (least..=most).contains(&hcp) || (least..=most).contains(&hcp.saturating_add_signed(whole as i8))
+}
+
 /// `values` with `points` more in every count of the hand's points.  What
 /// it holds in each suit stays as it is.
 fn adding(mut values: HandValuation, points: i8) -> HandValuation {

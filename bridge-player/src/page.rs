@@ -5,53 +5,18 @@
 //! and giving the hint, which can take seconds when an auction is new.
 
 use crate::Robot;
-use crate::{Action, Bid, PlayerName, Preference, Scheme, Seat, TableView, THEMES};
-use bridge_deck::{Card, Suit};
+use crate::{Action, Bid, GameState, PlayerName, Preference, Scheme, Seat, TableView, THEMES};
+use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 
 
-static BIDS: &[Bid] = &[
-    Bid::Suit(1, Suit::Clubs),
-    Bid::Suit(1, Suit::Diamonds),
-    Bid::Suit(1, Suit::Hearts),
-    Bid::Suit(1, Suit::Spades),
-    Bid::NT(1),
-    Bid::Suit(2, Suit::Clubs),
-    Bid::Suit(2, Suit::Diamonds),
-    Bid::Suit(2, Suit::Hearts),
-    Bid::Suit(2, Suit::Spades),
-    Bid::NT(2),
-    Bid::Suit(3, Suit::Clubs),
-    Bid::Suit(3, Suit::Diamonds),
-    Bid::Suit(3, Suit::Hearts),
-    Bid::Suit(3, Suit::Spades),
-    Bid::NT(3),
-    Bid::Suit(4, Suit::Clubs),
-    Bid::Suit(4, Suit::Diamonds),
-    Bid::Suit(4, Suit::Hearts),
-    Bid::Suit(4, Suit::Spades),
-    Bid::NT(4),
-    Bid::Suit(5, Suit::Clubs),
-    Bid::Suit(5, Suit::Diamonds),
-    Bid::Suit(5, Suit::Hearts),
-    Bid::Suit(5, Suit::Spades),
-    Bid::NT(5),
-    Bid::Suit(6, Suit::Clubs),
-    Bid::Suit(6, Suit::Diamonds),
-    Bid::Suit(6, Suit::Hearts),
-    Bid::Suit(6, Suit::Spades),
-    Bid::NT(6),
-    Bid::Suit(7, Suit::Clubs),
-    Bid::Suit(7, Suit::Diamonds),
-    Bid::Suit(7, Suit::Hearts),
-    Bid::Suit(7, Suit::Spades),
-    Bid::NT(7),
-    Bid::Pass,
-    Bid::Double,
-    Bid::Redouble,
-];
+/// Every call, in the order of the bidding box: the bids from 1♣ up, then
+/// pass, double and redouble.
+fn bids() -> impl Iterator<Item = Bid> {
+    (3..Bid::CALLS).chain(0..3).map(Bid::from_index)
+}
 
 enum IsMe<T> {
     Me(T),
@@ -107,10 +72,6 @@ pub fn table_page(message: &str) -> Option<String> {
 }
 
 impl TablePage {
-    fn act_for_me(&self) -> bool {
-        self.acting_for_me
-    }
-
     /// What the finished hand came to, from the player's side: the tricks
     /// made or the undertricks and the score, or that it was passed out.
     fn result(&self) -> display_as::FormattedString<HTML> {
@@ -144,7 +105,7 @@ impl TablePage {
     /// What the menu's button for `Action::ActForMe` says, or nothing once
     /// the hand is over.
     fn act_for_me_label(&self) -> &'static str {
-        match (self.game.hand_done, self.game.bidder().is_some(), self.act_for_me()) {
+        match (self.game.hand_done, self.game.bidder().is_some(), self.acting_for_me) {
             (true, _, _) => "",
             (_, true, false) => "Bid for me",
             (_, true, true) => "Stop bidding for me",
@@ -383,6 +344,19 @@ struct Hand<'a> {
 #[with_template("[%" "%]" "page/hand.html")]
 impl DisplayAs<HTML> for Hand<'_> {}
 
+/// The suit high card points of `cards`, the hand of `seat`, as "14 SHCP in
+/// ♥", in the suit its side most likely plays in: the trumps once its side
+/// has the contract in a suit, and otherwise its longest suit (a major, or
+/// the higher, of two as long).
+fn shcp_text<C>(game: &GameState<C>, seat: Seat, cards: Cards) -> display_as::FormattedString<HTML> {
+    let values = cards.values();
+    let ours = game.find_declarer().is_some_and(|declarer| declarer == seat || declarer == seat.next().next());
+    let suit = game.trump().filter(|_| ours).unwrap_or_else(|| {
+        bridge_deck::Suit::ALL.into_iter().max_by_key(|&suit| (values.length[suit], suit as u8)).unwrap()
+    });
+    display_as::format_as!(HTML, values.shcp_in[suit] " SHCP in " suit)
+}
+
 impl Hand<'_> {
     /// What the hand's tile says of its points as dealt, and of whether its
     /// player is counting: every hand's points once the hand is done, and
@@ -394,7 +368,7 @@ impl Hand<'_> {
         let hcp = h.high_card_points();
         let lhcp = hcp + h.long_card_points();
         let points = || format_as!(HTML,
-            "<span>" hcp " HCP</span><span>" lhcp " LHCP</span><span>" game.shcp_text(seat, h) "</span>");
+            "<span>" hcp " HCP</span><span>" lhcp " LHCP</span><span>" shcp_text(game, seat, h) "</span>");
         if game.hand_done {
             return Some(points());
         }
@@ -413,12 +387,12 @@ impl Hand<'_> {
 #[test]
 fn a_page_needs_no_hand_that_its_player_cannot_see() {
     use crate::{GameState, Preferences, Seated};
+    use bridge_deck::Suit;
     let draw = |seat: Seat, game: GameState<()>, counting: bool| {
         let preferences = Preferences { count_for_me: counting, ..Preferences::default() };
         let view = TablePage(TableView { seat, game, preferences, robots: false, acting_for_me: false, in_call: Seated::default() });
         format_as!(HTML, view).into_string()
     };
-    let whole = |g: &GameState<()>| -> GameState<()> { serde_json::from_str(&serde_json::to_string(g).unwrap()).unwrap() };
     for board in 1..=4 {
         let mut g = GameState::<()>::on_board(board);
         g.count_for_me[g.dealer.next()] = true;
@@ -429,15 +403,14 @@ fn a_page_needs_no_hand_that_its_player_cannot_see() {
         loop {
             for seat in Seat::ALL {
                 for counting in [false, true] {
-                    assert_eq!(draw(seat, whole(&g), counting), draw(seat, g.seen_by(seat), counting),
+                    assert_eq!(draw(seat, g.clone_game(), counting), draw(seat, g.seen_by(seat), counting),
                         "{seat:?} on board {board} after {} cards", g.played.len() + 4 * g.tricks.len());
                 }
             }
-            let Some(seat) = g.hand_playing().filter(|_| !g.hand_done) else { break };
-            let hand = g.hands[seat];
-            let led = g.played.first().filter(|_| g.played.len() < 4).map(|card| card.suit());
-            let following = led.map(|suit| hand.in_suit(suit)).filter(|cards| !cards.is_empty());
-            g.play(following.unwrap_or(hand).next().unwrap());
+            if g.hand_done {
+                break;
+            }
+            g.play(g.could_be_played().next().unwrap());
             // Declarer claims halfway through the play on the last board.
             if board == 4 && g.tricks.len() == 6 && g.played.len() == 4 {
                 g.claimed = true;

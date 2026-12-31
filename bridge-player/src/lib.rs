@@ -2,15 +2,16 @@
 pub use ai::{EnsemblePlay, PlayAI, PlayoutPlay};
 pub use ai::{booklet, choose_play, has_play_model, legal_bids, Booklet, BridgeAi, Convention, Tables};
 pub use bridge_game::*;
+#[cfg(test)]
 use bridge_deck::Cards;
 #[cfg(test)]
 use bridge_deck::Card;
-use display_as::{with_template, DisplayAs, HTML, UTF8};
+use display_as::{with_template, DisplayAs, HTML};
 
 mod ai;
 pub use ai::{datagen, knowledge, points_formula};
 mod compare;
-pub use compare::{Comparison, PersonaRobot};
+pub use compare::Comparison;
 pub mod page;
 #[cfg(feature = "benchmarks")]
 pub mod benches;
@@ -19,21 +20,12 @@ mod situations;
 mod utils;
 
 /// What the robot makes of a game: the table its system bids by, what the
-/// calls mean, the advice on the next call, and what the solver may know of
-/// the hands in the play.  This is the work that is kept off the server.
+/// calls mean and the advice on the next call.  This is the work that is
+/// kept off the server.
 pub trait Robot {
     /// The table that this game's system bids by on this board, whose
     /// judgement scores contracts by its vulnerability.
     fn table(&self) -> &'static std::sync::Arc<Convention>;
-    /// The suit high card points of `cards`, the hand of `seat`, as "14 SHCP
-    /// in ♥", in the suit its side most likely plays in: the trumps once its
-    /// side has the contract in a suit, and otherwise its longest suit (a
-    /// major, or the higher, of two as long).
-    fn shcp_text(&self, seat: Seat, cards: Cards) -> display_as::FormattedString<HTML>;
-    /// The position of the play for the solver: the hands of the player
-    /// whose turn it is and the dummy, and what the play has shown of the
-    /// others.
-    fn starting(&self) -> Option<bridge_solver::Starting>;
     /// What the last of `bids` means.
     fn bid_convention(&self, bids: &[Bid]) -> Option<impl DisplayAs<HTML>>;
     /// What `bid` would mean after `oldbids`.
@@ -47,85 +39,6 @@ impl<C> Robot for GameState<C> {
         self.system.table_at(self.vulnerable())
     }
 
-    fn shcp_text(&self, seat: Seat, cards: Cards) -> display_as::FormattedString<HTML> {
-        let values = cards.values();
-        let ours = self.find_declarer().is_some_and(|declarer| declarer == seat || declarer == seat.next().next());
-        let suit = self.trump().filter(|_| ours).unwrap_or_else(|| {
-            bridge_deck::Suit::ALL.into_iter().max_by_key(|&suit| (values.length[suit], suit as u8)).unwrap()
-        });
-        display_as::format_as!(HTML, values.shcp_in[suit] " SHCP in " suit)
-    }
-
-    fn starting(&self) -> Option<bridge_solver::Starting> {
-        let lead = self.lead?;
-        let playing = self.turn()?;
-        let mut unknown = self.hands[Seat::South]
-            + self.hands[Seat::North]
-            + self.hands[Seat::East]
-            + self.hands[Seat::West];
-        let mut hands = [Cards::EMPTY, Cards::EMPTY, Cards::EMPTY, Cards::EMPTY];
-        // The solver's hands start with the leader of the trick.
-        let place = |seat: Seat| seat - lead;
-        unknown -= self.hands[playing];
-        hands[place(playing)] = self.hands[playing];
-        if self.played.len() < 4 {
-            for (i, c) in self.played.iter().cloned().enumerate() {
-                hands[i] += Cards::singleton(c);
-                unknown -= Cards::singleton(c);
-            }
-        }
-        bridge_solver::Starting { hands, unknown }.check();
-        if let Some(dummy) = self.dummy() {
-            hands[place(dummy)] += self.hands[dummy];
-            unknown -= self.hands[dummy];
-            // Two hands are hidden.  What is left of a suit that one of them
-            // has shown out of is all in the other.
-            let hidden: Vec<Seat> = (1..4)
-                .map(|n| dummy + n)
-                .filter(|&seat| seat != playing)
-                .collect();
-            for (void, other) in [(hidden[0], hidden[1]), (hidden[1], hidden[0])] {
-                let rest = unknown & self.shown_out[void];
-                hands[place(other)] += rest;
-                unknown -= rest;
-            }
-            // What a robot's opening lead shows places the higher cards of
-            // its suit (see `lead_facts`); a person may not keep the
-            // conventions, so their lead places nothing.
-            let lead = crate::ai::opening_lead::lead_facts(self).filter(|lead| self.names[lead.leader].not_human());
-            if let Some(lead) = lead {
-                if let Some(i) = hidden.iter().position(|&seat| seat == lead.leader) {
-                    use crate::ai::opening_lead::LeadShows;
-                    let (leader, other) = (place(lead.leader), place(hidden[1 - i]));
-                    let above = unknown & Cards::higher_than(lead.card);
-                    let gone = self.original_hands[lead.leader] - self.hands[lead.leader];
-                    let need = match lead.shows {
-                        LeadShows::Highest => 0,
-                        LeadShows::FourthBest => 3usize.saturating_sub((gone & Cards::higher_than(lead.card)).len()),
-                    };
-                    let to = if need == 0 {
-                        Some(other)
-                    } else if need >= above.len() {
-                        Some(leader)
-                    } else {
-                        None
-                    };
-                    // A robot's lead need not keep the conventions either
-                    // (its leads are not made by them), and when what it
-                    // would show is more than the hand holds, it shows
-                    // nothing.
-                    let holds = bridge_solver::Starting { hands, unknown }.tricks_remaining();
-                    if let Some(to) = to.filter(|&to| hands[to].len() + above.len() <= holds) {
-                        hands[to] += above;
-                        unknown -= above;
-                    }
-                }
-            }
-            Some(bridge_solver::Starting { hands, unknown })
-        } else {
-            Some(bridge_solver::Starting { hands, unknown })
-        }
-    }
     fn bid_convention(&self, bids: &[Bid]) -> Option<impl DisplayAs<HTML>> {
         self.table().refine(bids).map(|c| c.description())
     }
@@ -161,20 +74,6 @@ pub struct TrickCards<'a, C>(pub &'a GameState<C>, pub Seat);
 
 #[with_template("[%" "%]" "trick-cards.html")]
 impl<'a, C> DisplayAs<HTML> for TrickCards<'a, C> {}
-
-/// A hand as a player's page shows it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShownHand(pub PlayableHand);
-
-impl std::ops::Deref for ShownHand {
-    type Target = PlayableHand;
-    fn deref(&self) -> &PlayableHand {
-        &self.0
-    }
-}
-
-#[with_template("[%" "%]" "hand.html")]
-impl DisplayAs<HTML> for ShownHand {}
 
 #[test]
 fn test_bidding_system_survives_redeal_and_serialization() {
@@ -238,12 +137,12 @@ fn test_starting_gives_a_suit_to_the_other_hidden_hand() {
         unknown: hand("D 432"),
     };
     assert_eq!(Some(Seat::South), game.turn());
-    assert_eq!(Some(east_has_the_spades), game.starting());
+    assert_eq!(Some(east_has_the_spades), crate::ai::starting(&game));
 
     // East, a defender, knows that declarer has the spades East cannot see.
     game.play(Card::S3);
     assert_eq!(Some(Seat::East), game.turn());
-    assert_eq!(Some(east_has_the_spades), game.starting());
+    assert_eq!(Some(east_has_the_spades), crate::ai::starting(&game));
 
     // West has seen nobody else show out, so learns nothing.
     game.play(Card::S4);
@@ -254,7 +153,7 @@ fn test_starting_gives_a_suit_to_the_other_hidden_hand() {
             hands: [hand("S K63"), hand("S 4"), hand("S J"), hand("D 432")],
             unknown: hand("S AQ52"),
         }),
-        game.starting()
+        crate::ai::starting(&game)
     );
 }
 

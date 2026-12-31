@@ -4,7 +4,6 @@
 //! for the server, which names the robots' seats for them; how they bid and
 //! play is the robot's.
 use crate::{BiddingSystem, Seat, Seated};
-use bridge_deck::Suit;
 use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
 
 /// How many points too many a bidder counts for its hand, or for a negative
@@ -32,33 +31,13 @@ impl Aggression {
     pub fn both(points: f64) -> Self {
         Aggression { suits: points, notrump: points }
     }
-
-    /// The aggression to the nearest eighths of a point, in which the
-    /// judgement counts.
-    pub fn in_eighths(self) -> Self {
-        let round = |points: f64| (8.0 * points).round() / 8.0;
-        Aggression { suits: round(self.suits), notrump: round(self.notrump) }
-    }
-
-    /// What is added to the count of our contract in `strain`.
-    pub fn points(self, strain: Option<Suit>) -> f64 {
-        if strain.is_some() { self.suits } else { self.notrump }
-    }
-
-    /// Whether a high card count may be taken for one of `least` to `most`
-    /// in `strain`, as it is or as this bidder counts it.
-    pub fn may_count(self, hcp: u8, strain: Option<Suit>, least: u8, most: u8) -> bool {
-        let points = self.points(strain);
-        let whole = if points > 0.0 { points.ceil() } else { points.floor() };
-        (least..=most).contains(&hcp) || (least..=most).contains(&hcp.saturating_add_signed(whole as i8))
-    }
 }
 
 
 /// Somebody with a name and a way of bidding, which the name says.
 #[derive(Debug)]
 pub struct Persona {
-    pub name: &'static str,
+    name: &'static str,
     /// How many points too many they count their hand for.
     pub aggression: Aggression,
     /// How loosely they play the cards (the robot's `LoosePlay`).

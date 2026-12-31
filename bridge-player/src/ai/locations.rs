@@ -1187,15 +1187,6 @@ impl Update {
     }
 }
 
-/// Whether `card`, played after `winning`, beats it.
-fn beats(trump: Option<Suit>, card: Card, winning: Card) -> bool {
-    if card.suit() == winning.suit() {
-        card.rank() > winning.rank()
-    } else {
-        Some(card.suit()) == trump
-    }
-}
-
 /// What a player who remembers the play believes about the two hands that it
 /// cannot see, kept from the opening lead to the end: the declarer about
 /// the defenders, and each defender about partner and the declarer.
@@ -1301,7 +1292,7 @@ impl Tracker {
         let leader = game.lead?;
         let mut winner = 0;
         for (i, &c) in trick.iter().enumerate().skip(1) {
-            if beats(trump, c, trick[winner]) {
+            if bridge_deck::beats(c, trick[winner], trump) {
                 winner = i;
             }
         }
@@ -1309,7 +1300,7 @@ impl Tracker {
         let state = match winning {
             None => 0,
             Some(_) if leader + winner == seat + 2 => 0,
-            Some(w) if beats(trump, card, w) => 1,
+            Some(w) if bridge_deck::beats(card, w, trump) => 1,
             Some(_) => 2,
         };
         let rank_among = |c: Card, cards: Cards| cards.in_suit(c.suit()).filter(|x| x.rank() > c.rank()).count().min(RANKS - 1);

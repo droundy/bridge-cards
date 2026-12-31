@@ -4,7 +4,7 @@
 //! ([`Preferences`]).  It is everything the server needs.  What the robots
 //! and the page make of a game is in `bridge-player`, which runs in the browser, so
 //! that none of that work can find its way onto the server.
-use bridge_deck::{Card, Cards, Suit};
+use bridge_deck::{Card, Cards};
 use display_as::{with_template, DisplayAs, HTML, UTF8};
 use serde::{Deserialize, Serialize};
 
@@ -20,21 +20,7 @@ pub use view::TableView;
 mod vulnerability;
 pub use vulnerability::{dealer_of_board, Vulnerability, Vulnerable};
 
-/// Whether `card` beats `winning`, the card winning a trick so far, with
-/// `trump` the trump suit: by being higher in its suit, or a trump.
-pub fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
-    if card.suit() == winning.suit() {
-        card.rank() > winning.rank()
-    } else {
-        Some(card.suit()) == trump
-    }
-}
-
-/// Which of the `plays` made so far to a trick, counting from the leader, is
-/// winning it.
-pub fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
-    (1..plays.len()).fold(0, |winner, i| if beats(plays[i], plays[winner], trump) { i } else { winner })
-}
+use bridge_deck::winner_so_far;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Bid {
@@ -164,6 +150,12 @@ fn bids_go_from_one_to_seven() {
 
 #[with_template("[%" "%]" "bid.html")]
 impl<'a> DisplayAs<HTML> for Bid {}
+
+// A hand as a player's page shows it, its playable cards marked to be
+// clicked.  It is drawn here, as a bid is, because the orphan rule keeps the
+// impl with its type.
+#[with_template("[%" "%]" "hand.html")]
+impl DisplayAs<HTML> for PlayableHand {}
 
 impl DisplayAs<UTF8> for Bid {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> Result<(), std::fmt::Error> {

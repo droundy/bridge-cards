@@ -1,4 +1,4 @@
-//! How a player's `Preferences` (robot's `page/preferences.rs`) are kept in
+//! How a player's `Preferences` (`bridge-game/src/preferences.rs`) are kept in
 //! their browser, all in one cookie, since there are no accounts: the server
 //! reads it from the request for the page and from the opening of the page's
 //! websocket, and sends back the whole cookie for the page to keep after

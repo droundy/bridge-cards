@@ -1,4 +1,3 @@
-use crate::Robot;
 use crate::{bid_follows, Action, Bid, BiddingSystem, GameState, Vulnerable};
 use bridge_deck::{Card, Cards, HandValuation, Suit};
 use std::sync::{Arc, OnceLock};
@@ -569,18 +568,91 @@ fn opening_lead_with_a_void() {
     assert!(Cards::SPADES.contains(lead));
 }
 
+/// The position of the play for the solver: the hands of the player whose
+/// turn it is and the dummy, and what the play has shown of the others.
+pub(crate) fn starting<C>(game: &GameState<C>) -> Option<bridge_solver::Starting> {
+    let lead = game.lead?;
+    let playing = game.turn()?;
+    let mut unknown = game.hands[crate::Seat::South]
+        + game.hands[crate::Seat::North]
+        + game.hands[crate::Seat::East]
+        + game.hands[crate::Seat::West];
+    let mut hands = [Cards::EMPTY, Cards::EMPTY, Cards::EMPTY, Cards::EMPTY];
+    // The solver's hands start with the leader of the trick.
+    let place = |seat: crate::Seat| seat - lead;
+    unknown -= game.hands[playing];
+    hands[place(playing)] = game.hands[playing];
+    if game.played.len() < 4 {
+        for (i, c) in game.played.iter().cloned().enumerate() {
+            hands[i] += Cards::singleton(c);
+            unknown -= Cards::singleton(c);
+        }
+    }
+    bridge_solver::Starting { hands, unknown }.check();
+    if let Some(dummy) = game.dummy() {
+        hands[place(dummy)] += game.hands[dummy];
+        unknown -= game.hands[dummy];
+        // Two hands are hidden.  What is left of a suit that one of them
+        // has shown out of is all in the other.
+        let hidden: Vec<crate::Seat> = (1..4)
+            .map(|n| dummy + n)
+            .filter(|&seat| seat != playing)
+            .collect();
+        for (void, other) in [(hidden[0], hidden[1]), (hidden[1], hidden[0])] {
+            let rest = unknown & game.shown_out[void];
+            hands[place(other)] += rest;
+            unknown -= rest;
+        }
+        // What a robot's opening lead shows places the higher cards of
+        // its suit (see `lead_facts`); a person may not keep the
+        // conventions, so their lead places nothing.
+        let lead = crate::ai::opening_lead::lead_facts(game).filter(|lead| game.names[lead.leader].not_human());
+        if let Some(lead) = lead {
+            if let Some(i) = hidden.iter().position(|&seat| seat == lead.leader) {
+                use crate::ai::opening_lead::LeadShows;
+                let (leader, other) = (place(lead.leader), place(hidden[1 - i]));
+                let above = unknown & Cards::higher_than(lead.card);
+                let gone = game.original_hands[lead.leader] - game.hands[lead.leader];
+                let need = match lead.shows {
+                    LeadShows::Highest => 0,
+                    LeadShows::FourthBest => 3usize.saturating_sub((gone & Cards::higher_than(lead.card)).len()),
+                };
+                let to = if need == 0 {
+                    Some(other)
+                } else if need >= above.len() {
+                    Some(leader)
+                } else {
+                    None
+                };
+                // A robot's lead need not keep the conventions either
+                // (its leads are not made by them), and when what it
+                // would show is more than the hand holds, it shows
+                // nothing.
+                let holds = bridge_solver::Starting { hands, unknown }.tricks_remaining();
+                if let Some(to) = to.filter(|&to| hands[to].len() + above.len() <= holds) {
+                    hands[to] += above;
+                    unknown -= above;
+                }
+            }
+        }
+        Some(bridge_solver::Starting { hands, unknown })
+    } else {
+        Some(bridge_solver::Starting { hands, unknown })
+    }
+}
+
 #[derive(Debug)]
 pub struct RandomPlay;
 impl PlayAI for RandomPlay {
     fn play<C>(&mut self, game: &GameState<C>) -> Card {
-        let starting = game.starting().expect("playing at the wrong time");
+        let starting = crate::ai::starting(game).expect("playing at the wrong time");
         let nt_or_trump = game.trump();
         let tricks_left = game.tricks_left();
         if game.played.len().is_multiple_of(4) && starting.hands[0].len() == 13 {
             opening_lead(nt_or_trump, starting.hands[0])
         } else if tricks_left < 14 && game.could_be_played().clone().len() > 1 {
             let cards_played = game.current_trick();
-            let starting = game.starting().unwrap();
+            let starting = crate::ai::starting(game).unwrap();
             starting.check();
             let mut solver = if tricks_left < 5 {
                 bridge_solver::Naive::statistical(nt_or_trump, 16)

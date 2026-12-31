@@ -88,12 +88,10 @@ struct Invite {
     counted: &'static str,
 }
 
-/// The booklet on the bidding system that `slug` names
-/// ([`BiddingSystem::slug`]), as a page of HTML, which the server's build
+/// The booklet on `system`, as a page of HTML, which the server's build
 /// script writes for it to include.
-pub fn booklet(slug: &str) -> Option<String> {
-    let system = BiddingSystem::ALL.into_iter().find(|system| system.slug() == slug)?;
-    Some(format_as!(HTML, Booklet::new(system)).into_string())
+pub fn booklet(system: BiddingSystem) -> String {
+    format_as!(HTML, Booklet::new(system)).into_string()
 }
 
 /// A booklet on a bidding system.
@@ -511,15 +509,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// The server's build asks for a booklet by its system's slug.
-    #[test]
-    fn a_booklet_is_written_for_its_slug() {
-        let html = booklet(BiddingSystem::Sayc.slug()).expect("SAYC has a booklet");
-        assert!(html.contains("<title>SAYC bidding booklet</title>"));
-        assert!(html.contains("<section class=\"page\" id=\"opening-bids\">"));
-        assert_eq!(None, booklet("no-such-system"));
     }
 
     /// Writes each system's booklet to `{BOOKLET_DIR}/{slug}.html`, to look at.

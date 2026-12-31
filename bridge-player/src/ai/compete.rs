@@ -716,7 +716,7 @@ impl Situation {
         // Partner's contract, if it is the bid that stands and partner's.
         let preempt = ours && history.iter().rposition(|b| b.is_contract()).and_then(|i| table.refine(&history[..=i])).is_some_and(|m| m.is_preempt());
         let forces_them = !ours && history.last().is_some_and(|b| b.is_contract()) && table.check_forcing(history) >= Forcing::Forcing;
-        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, forces_them, caution, aggression: table.aggression().in_eighths(), we_are_vulnerable: table.vulnerable().ours(history.len()), they_are_vulnerable: table.vulnerable().theirs(history.len()), system: table.system().and_then(|system| system.situation(history)), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, needs, rivals, kind })
+        Some(Situation { standing, ours, doubled, times, passable, forced, preempt, forces_them, caution, aggression: super::aggression::in_eighths(table.aggression()), we_are_vulnerable: table.vulnerable().ours(history.len()), they_are_vulnerable: table.vulnerable().theirs(history.len()), system: table.system().and_then(|system| system.situation(history)), told, shown, judged, calls, seed: hasher.finish(), best: Mutex::default(), dealt: Mutex::default(), invitation: OnceLock::new(), public: OnceLock::new(), chosen: OnceLock::new(), own_calls: table.own_calls(history), made_by: Mutex::default(), cueing: Mutex::default(), ask, cue, needs, rivals, kind })
     }
 
     /// Partner's likely high-card points when the seat holds `hand`: the
@@ -1370,7 +1370,7 @@ impl Situation {
 
     /// The count of [`Situation::counted`], for slams if `slam`.
     fn counted_by(&self, slam: bool, mine: &HandValuation, partner: Opposite<'_>, strain: Option<Suit>, ours: bool, without: Option<Part>) -> f64 {
-        let aggression = if ours { self.aggression.points(strain) } else { 0.0 };
+        let aggression = if ours { super::aggression::points(self.aggression, strain) } else { 0.0 };
         aggression + match partner {
             Opposite::Dealt(partner) => count_by(if slam { &SLAM_WEIGHTS } else { &WEIGHTS }, mine, partner, &self.shown[1].1, strain, ours, without),
             Opposite::Told(told) => people_count(mine, told, strain, ours, slam),
@@ -1475,7 +1475,7 @@ impl Situation {
                 continue;
             }
             let trumps = strain.map_or(0.0, |suit| share * partners.iter().map(|p| (p.length(suit) - 3.0).max(0.0)).sum::<f64>());
-            if prune && own_count(mine, strain) + self.aggression.points(strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
+            if prune && own_count(mine, strain) + super::aggression::points(self.aggression, strain) + partner_hcp + trumps + most_shown_short < SLAM_COUNT {
                 continue;
             }
             let losers = self.quick_losers(mine, strain);
@@ -1820,7 +1820,7 @@ impl Situation {
     /// high-card points are in the call's band ([`Situation::band`]), which
     /// any hand is when it shows none.
     fn shows(&self, call: Bid, hand: &HandValuation) -> bool {
-        self.as_read().band(call, true).is_none_or(|(least, most)| self.aggression.may_count(hand.hcp, trump(call), least, most))
+        self.as_read().band(call, true).is_none_or(|(least, most)| super::aggression::may_count(self.aggression, hand.hcp, trump(call), least, most))
     }
 
     /// The fewest and the most high-card points of the hands with which the

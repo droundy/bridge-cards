@@ -17,28 +17,23 @@ use wasm_bindgen::prelude::*;
 /// another.
 pub(super) const TABLES: usize = PERSONAS.len() / 2;
 
-/// What a persona does as a robot, which only the browser works out.
-pub trait PersonaRobot {
-    /// This persona as the robot that makes the next call or play of `game`
-    /// in its system, playing the cards at `temperature`, or else at the
+impl BridgeAi {
+    /// `persona` as the robot that makes the next call or play of `game` in
+    /// its system, playing the cards at `temperature`, or else at the
     /// persona's own, with the luck of the deal, the place in it and
     /// `replay`.  Every persona has the same luck there, so that they differ
     /// by how they bid and play, and everyone who asks is shown the same.
-    fn robot_for(&self, game: &GameState<()>, temperature: Option<f64>, replay: u64) -> BridgeAi;
-}
-
-impl PersonaRobot for Persona {
-    fn robot_for(&self, game: &GameState<()>, temperature: Option<f64>, replay: u64) -> BridgeAi {
-        BridgeAi::loose(game.system, self.aggression, temperature.unwrap_or(self.temperature), place_seed(game, replay))
+    pub fn persona(persona: &Persona, game: &GameState<()>, temperature: Option<f64>, replay: u64) -> BridgeAi {
+        BridgeAi::loose(game.system, persona.aggression, temperature.unwrap_or(persona.temperature), place_seed(game, replay))
     }
 }
 
 /// The robot for the seat whose turn it is in `game`: the persona that its
-/// name says ([`PersonaRobot::robot_for`]), or the plain robot if the name is
+/// name says ([`BridgeAi::persona`]), or the plain robot if the name is
 /// no persona's.
 pub(crate) fn robot_to_act(game: &GameState<()>) -> BridgeAi {
     let persona = game.turn().and_then(|seat| game.names[seat].persona());
-    persona.map_or_else(|| BridgeAi::with_system(game.system), |persona| persona.robot_for(game, None, 0))
+    persona.map_or_else(|| BridgeAi::with_system(game.system), |persona| BridgeAi::persona(persona, game, None, 0))
 }
 
 /// The system that a table of `players` bids: the one that the four of them
@@ -95,7 +90,7 @@ pub(super) fn pairs(players: &Seated<&'static Persona>) -> [String; 2] {
 
 /// All the `players`, by their whole names, which say how they bid.
 pub(super) fn introduced(players: &Seated<&'static Persona>) -> String {
-    let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| format!("{seat:?} {}", players[seat].name));
+    let [north, east, south, west] = [Seat::North, Seat::East, Seat::South, Seat::West].map(|seat| format!("{seat:?} {}", players[seat].name()));
     format!("{north}, {east}, {south} and {west}.")
 }
 

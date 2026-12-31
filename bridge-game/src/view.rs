@@ -25,6 +25,10 @@ pub struct TableView {
 impl TableView {
     /// The message that sends the view to the page, as its worker reads it.
     pub fn message(&self) -> String {
-        serde_json::json!({ "table": self }).to_string()
+        #[derive(Serialize)]
+        struct Message<'a> {
+            table: &'a TableView,
+        }
+        serde_json::to_string(&Message { table: self }).expect("a view is always written")
     }
 }

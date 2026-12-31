@@ -6,13 +6,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A Cargo workspace with five bridge crates, layered bottom to top, and one general-purpose crate:
 
-- **`bridge-deck`** (repo root, `src/`): the `Card` (8 bits) and `Cards` (64-bit set) types plus hand-evaluation helpers (`HandValuation`, `PerSuit`).
+- **`bridge-deck`** (repo root, `src/`): the `Card` (8 bits) and `Cards` (64-bit set) types plus hand-evaluation helpers (`HandValuation`, `PerSuit`) and the rules of a trick (`beats`, `winner_so_far`).
   `#![deny(missing_docs)]` is on, so every public item needs a doc comment.
   HTML/UTF8 rendering lives behind the optional `display-as` feature (`src/display.rs`).
 - **`bridge-solver`**: a card-play solver (`Naive`, `Starting`, `Score`). It samples possible deals for the cards nobody can see.
 - **`bridge-game`**: the game at a table, and everything the server needs: the model (`GameState`, `Seat`, `Seated<T>`, `Bid`, `Action`), the boards and scoring (`score`), the personas' names (`Persona`), the bidding systems' names (`BiddingSystem`), a player's `Preferences` and what the server sends each player (`TableView`).
-  It has no AI and no templates but the few small `DisplayAs` impls that the orphan rule keeps with their types (a bid, an action's or a preference's `onclick`).
-- **`bridge-player`**: what the players make of a game, the robots and the page of a person, all of which runs in the browser: the AI (`src/ai.rs`), the table's page (`src/page.rs`), the comparison and the booklet. It re-exports all of `bridge-game` (`pub use bridge_game::*`), and adds to its types by traits: `Robot` on `GameState` (the bidding table, what calls mean, the advice, the solver's view), `Tables` on `BiddingSystem` and `PersonaRobot` on `Persona`. It builds as an rlib and also as a `cdylib` for WebAssembly.
+  It has no AI and no templates but the few small `DisplayAs` impls that the orphan rule keeps with their types (a bid, a hand, an action's or a preference's `onclick`).
+- **`bridge-player`**: what the players make of a game, the robots and the page of a person, all of which runs in the browser: the AI (`src/ai.rs`), the table's page (`src/page.rs`), the comparison and the booklet. It re-exports all of `bridge-game` (`pub use bridge_game::*`), and adds to its types by traits: `Robot` on `GameState` (the bidding table, what calls mean, the advice) and `Tables` on `BiddingSystem`; a persona's robot is `BridgeAi::persona`. It builds as an rlib and also as a `cdylib` for WebAssembly.
 - **`abridge`**: the axum web server for the online bridge game (abridgegame.com). It depends on `bridge-game` and not on `bridge-player`, which only its build script (to write the booklets) and its tests use, so that nothing CPU-heavy can be called from it.
   `abridge/src/lib.rs` holds the tables, templates and websocket logic, and `abridge/src/axum_server.rs` holds the routes and TLS, whose certificate `rustls-acme` obtains from Let's Encrypt.
 - **`wording`**: builds English sentences from pieces that know their own grammar into a `Text`, the one type of phrase, which displays as HTML, UTF8 or LaTeX through display-as.

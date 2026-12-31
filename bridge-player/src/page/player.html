@@ -29,7 +29,7 @@
 </div>
 <div class="done"><button onclick="toggle_settings(false)">Done</button></div>
 </div></details>
-<div class="board" data-board-number="[% self.game.board %]" data-cards-played="[% self.cards_played() %]"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if self.robots { %] data-robots[% } %][% if self.others_seated() { %] data-others-seated[% } %] data-act-for-me="[% self.act_for_me_label() %]"[% if self.act_for_me() { %] data-acting-for-me[% } %][% if self.may_claim() { %] data-may-claim[% } %][% if !self.game.bids.is_empty() && !self.game.hand_done { %] data-in-progress[% } %][% if Some(self.seat) == self.game.turn() && !self.act_for_me() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
+<div class="board" data-board-number="[% self.game.board %]" data-cards-played="[% self.cards_played() %]"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if self.robots { %] data-robots[% } %][% if self.others_seated() { %] data-others-seated[% } %] data-act-for-me="[% self.act_for_me_label() %]"[% if self.acting_for_me { %] data-acting-for-me[% } %][% if self.may_claim() { %] data-may-claim[% } %][% if !self.game.bids.is_empty() && !self.game.hand_done { %] data-in-progress[% } %][% if Some(self.seat) == self.game.turn() && !self.acting_for_me { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="vulnerability">[% self.game.vulnerability().from_side_of(self.seat) %]</div>
 [% if let Some(contract) = self.game.contract().filter(|_| self.game.bidder().is_none()) {
     // The contract, and the tricks taken by the player's side and the
@@ -83,7 +83,7 @@
 [% if self.game.bidder() == Some(self.seat) {
     // The rows of calls start at the lowest level with a legal call, so
     // that they fit on a phone.
-    let lowest = BIDS.iter().filter(|&&b| self.game.bid_is_legal(self.seat, b)).filter_map(|b| b.level()).min().unwrap_or(8);
+    let lowest = bids().filter(|&b| self.game.bid_is_legal(self.seat, b)).filter_map(|b| b.level()).min().unwrap_or(8);
     // The rows share the space of the calls: a row for each level shown,
     // the slams' rows lower while there are many, and one for Pass, X and
     // XX.  So the fewer calls are left, the larger their buttons.
@@ -95,7 +95,7 @@
     let has_hint = advice.is_some();
     if let Some(advice) = advice { %]<template id="table-advice">[% advice %]</template>[% }
     %] <div class="bidboard" style="grid-template-rows: [% rows %]; --rows: [% below_slam + slams + 1 %]">
-        [% for &b in BIDS.iter() {
+        [% for b in bids() {
         if b.level().is_some_and(|l| l < lowest) {
             continue;
         }

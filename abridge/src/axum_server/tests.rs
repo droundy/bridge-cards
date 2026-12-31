@@ -810,15 +810,10 @@ async fn every_persona_has_a_picture() {
 
 #[tokio::test]
 async fn a_websocket_takes_its_seat_with_its_name() {
-    use tungstenite::client::IntoClientRequest;
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     // With a name cookie, that name.
-    let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("Cookie", "name=Ada".parse().unwrap());
-    let (mut south, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut south = connect_with_cookie(addr, "t/south/ws", "name=Ada").await;
     recv(&mut south).await;
     assert_eq!(
         PlayerName::Human("Ada".to_string()),
@@ -916,28 +911,23 @@ fn drawn(message: &tungstenite::Message) -> String {
     }
 }
 
+/// A websocket opened at `path` (with no leading slash) with `cookie`, as a
+/// browser with that cookie opens it.
+async fn connect_with_cookie(addr: SocketAddr, path: &str, cookie: &str) -> Client {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = ws_url(addr, path).into_client_request().unwrap();
+    request.headers_mut().insert("Cookie", cookie.parse().unwrap());
+    tokio_tungstenite::connect_async(request).await.unwrap().0
+}
+
 /// The table as the page at `path` first draws it: what the server sends its
-/// websocket, opened with these extra header lines (a cookie), drawn as the
-/// page's worker draws it.  The websocket closes again.
-async fn first_table(addr: SocketAddr, path: &str, extra: &str) -> String {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut request = ws_url(addr, &format!("{}/ws", path.trim_start_matches('/')))
-        .into_client_request()
-        .unwrap();
-    for line in extra.lines() {
-        let (name, value) = line.split_once(": ").expect("a header line");
-        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).unwrap();
-        request.headers_mut().insert(name, value.parse().unwrap());
-    }
-    let (mut client, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-    for _ in 0..20 {
-        let message = recv(&mut client).await;
-        if message.to_text().unwrap().starts_with(TABLE) {
-            client.close(None).await.ok();
-            return drawn(&message);
-        }
-    }
-    panic!("the server sent no table");
+/// websocket, opened with `cookie`, drawn as the page's worker draws it.  The
+/// websocket closes again.
+async fn first_table(addr: SocketAddr, path: &str, cookie: &str) -> String {
+    let mut client = connect_with_cookie(addr, &format!("{}/ws", path.trim_start_matches('/')), cookie).await;
+    let page = page_with(&mut client, "").await;
+    client.close(None).await.ok();
+    page
 }
 
 /// The next page of the table sent to `client` that has `needle` in it.
@@ -1179,18 +1169,15 @@ async fn counting_is_in_settings_and_the_system_is_with_the_auction() {
 /// cookie that keeps them, as it does when they change their name.
 #[tokio::test]
 async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
-    use tungstenite::client::IntoClientRequest;
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     // The page as first sent.
-    let body = first_table(addr, "/t/south", "Cookie: preferences=robots=cats&bell=false\r\n").await;
+    let body = first_table(addr, "/t/south", "preferences=robots=cats&bell=false").await;
     assert!(!body.contains("data-bell") && body.contains("data-notices"), "{body}");
     assert!(!body.contains("data-red-black"), "{body}");
     // The robots' pictures are in the theme chosen.
     let _robot = connect(addr, "t/south/robot/ws?cast=3").await;
-    let mut request = ws_url(addr, "t/south/ws").into_client_request().unwrap();
-    request.headers_mut().insert("Cookie", "preferences=robots=cats&bell=false".parse().unwrap());
-    let (mut south, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut south = connect_with_cookie(addr, "t/south/ws", "preferences=robots=cats&bell=false").await;
     let west = format!("cats&#x2f;{}.webp", bridge_game::Persona::cast(3)[Seat::West].file_name());
     let page = page_with(&mut south, &west).await;
     assert!(!page.contains("people&#x2f;"), "{page}");
@@ -1226,7 +1213,6 @@ async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
 
 #[tokio::test]
 async fn counting_follows_the_player_to_another_table() {
-    use tungstenite::client::IntoClientRequest;
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     let mut north = connect(addr, "t/north/ws").await;
@@ -1237,11 +1223,9 @@ async fn counting_follows_the_player_to_another_table() {
     let cookie = format!("preferences={}", saved["preferences"].as_str().unwrap());
     page_with(&mut north, ">Counting</span>").await;
 
-    let body = first_table(addr, "/new/east", &format!("Cookie: {cookie}\r\n")).await;
+    let body = first_table(addr, "/new/east", &cookie).await;
     assert!(body.contains(">Counting</span>") && body.contains(" HCP"), "{body}");
-    let mut request = ws_url(addr, "new/east/ws").into_client_request().unwrap();
-    request.headers_mut().insert("Cookie", cookie.parse().unwrap());
-    let (mut east, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut east = connect_with_cookie(addr, "new/east/ws", &cookie).await;
     page_with(&mut east, ">Counting</span>").await;
 
     let _replacement = connect(addr, "t/south/ws").await;
@@ -1346,7 +1330,7 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
         }
         g.original_hands[Seat::South].high_card_points()
     };
-    let cookie = "Cookie: preferences=count_for_me=true\r\n";
+    let cookie = "preferences=count_for_me=true";
     let body = first_table(addr, "/t/south", cookie).await;
     assert!(!body.contains("playedalready"), "{body}");
     assert_eq!(4, body.matches("<td class=\"trick-pending\"").count(), "{body}");
