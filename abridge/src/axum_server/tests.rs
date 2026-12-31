@@ -2,7 +2,7 @@ use super::*;
 use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
-use bridge_game::{Action, Bid, GameState};
+use bridge_game::{Action, Bid, GameState, RobotTask};
 use std::future::IntoFuture;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1370,7 +1370,7 @@ async fn the_robot_bids_for_a_player_who_asks_until_the_auction_is_over() {
     answer(&mut robot, asked, &Action::Bid(Seat::South, Bid::Pass)).await;
     assert!(page_with(&mut south, r#"data-act-for-me="Bid for me""#).await.contains("data-my-turn"));
     assert!(game.read().await.bids.is_empty());
-    send(&mut south, &Action::ActForMe(true)).await;
+    send(&mut south, &Action::ActForMe { task: RobotTask::Bid(3), on: true }).await;
     // While the robot bids for South, South's page doesn't ring for its turn.
     assert!(!page_with(&mut south, "Stop bidding for me").await.contains("data-my-turn"));
     let asked = question(recv(&mut robot).await);
@@ -1384,6 +1384,43 @@ async fn the_robot_bids_for_a_player_who_asks_until_the_auction_is_over() {
     let g = game.read().await;
     assert!(!g.connections[Seat::South].as_ref().unwrap().act_for_me);
     assert_eq!(g.bids[0], Bid::NT(1));
+}
+
+#[tokio::test]
+async fn a_robot_only_acts_for_the_task_the_player_saw() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let mut south = connect(addr, "t/south/ws").await;
+    let ask = |task| Action::ActForMe { task, on: true };
+    // A request with no robot must not take away South's turn.
+    send(&mut south, &ask(RobotTask::Bid(3))).await;
+    send(&mut south, &Action::Name("Bidder".to_string())).await;
+    assert!(page_with(&mut south, ">Bidder<").await.contains("data-my-turn"));
+    // South is still to act, so only South receives a page on connection.
+    let (robot, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/robot/ws")).await.unwrap();
+    page_with(&mut south, " data-robots").await;
+
+    {
+        let mut g = game.write().await;
+        g.bids = vec![Bid::NT(1), Bid::Pass, Bid::Pass, Bid::Pass];
+        g.start_play();
+    }
+    send(&mut south, &ask(RobotTask::Bid(3))).await;
+    send(&mut south, &ask(RobotTask::Play(2))).await;
+    send(&mut south, &Action::Name("Declarer".to_string())).await;
+    let page = page_with(&mut south, ">Declarer<").await;
+    assert!(page.contains(r#"data-act-for-me="Play for me""#));
+    assert!(!first_table(addr, "/t/north", "").await.contains("data-act-for-me"));
+
+    // West is thinking about the opening lead.
+    assert!(eventually(&game, |g| g.connections[Seat::North].is_none()).await);
+    let asked = game.read().await.robot_asked;
+    send(&mut south, &ask(RobotTask::Play(3))).await;
+    page_with(&mut south, "Stop playing for me").await;
+    assert_eq!(game.read().await.robot_asked, asked);
+    drop(robot);
+    page_with(&mut south, r#"data-act-for-me="Play for me""#).await;
+    assert!(!game.read().await.connections[Seat::South].as_ref().unwrap().act_for_me);
 }
 
 #[tokio::test]

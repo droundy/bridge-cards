@@ -444,12 +444,24 @@ async fn ws_connected(
                             choose_persona(&mut g, seat, &name);
                         }
                     }
-                    Action::ActForMe(on) => {
-                        if let Some(connection) = myseat.and_then(|seat| g.connections[seat].as_mut()) {
-                            if connection.same_channel(&tx) {
-                                connection.act_for_me = on;
-                            }
+                    Action::ActForMe { task, on } => {
+                        let Some(seat) = myseat else { continue };
+                        if g.ai.is_none() || g.robot_task(seat) != Some(task) {
+                            continue;
                         }
+                        let Some(connection) = &mut g.connections[seat] else { continue };
+                        if !connection.same_channel(&tx) || connection.act_for_me == on {
+                            continue;
+                        }
+                        connection.act_for_me = on;
+                        g.touch();
+                        // Only this seat's button changes. Leave a robot
+                        // already thinking for a different seat alone.
+                        send_player_page(&g, seat);
+                        if on && g.turn() == Some(seat) {
+                            ask_robot(&mut g);
+                        }
+                        continue;
                     }
                     Action::Claim => {
                         let declarer = g.dummy().map(|dummy| dummy + 2);
@@ -553,6 +565,8 @@ async fn ws_connected(
         }
         println!("An ai closed!");
         g.ai = None;
+        // Give players their turn back, including the bell and notices.
+        stop_acting_for_players(&mut g);
         for s in Seat::ALL {
             if g.connections[s].is_none() {
                 g.names[s] = PlayerName::None;
@@ -631,13 +645,16 @@ fn send_player_updates(g: &mut GameState<WsSender>) {
         stop_acting_for_players(g);
     }
     send_player_pages(g);
-    let robot_turn = g.turn().is_some_and(|seat| robot_plays(g, seat));
-    if robot_turn && g.ai.is_some() {
+    if g.turn().is_some_and(|seat| robot_plays(g, seat)) {
+        ask_robot(g);
+    }
+}
+
+fn ask_robot(g: &mut GameState<WsSender>) {
+    if let Some(robot) = &g.ai {
         g.robot_asked += 1;
         let question = serde_json::to_string(&*g).unwrap();
-        if let Some(s) = &g.ai {
-            s.send(Message::Text(question.into())).ok();
-        }
+        robot.send(Message::Text(question.into())).ok();
     }
 }
 
