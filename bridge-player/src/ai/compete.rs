@@ -2154,7 +2154,7 @@ impl Situation {
 
     /// What `call` shows by its length: a bid against the opponents in a
     /// suit, six cards or enough for eight with partner's fewest.
-    fn length_bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
+    pub(super) fn length_bounds(&self, call: Bid) -> (HandValuation, HandValuation) {
         let mut min = HandValuation::MIN;
         if let (Kind::Compete, Bid::Suit(_, suit), false) = (&self.kind, call, self.is_ask(call)) {
             min.length[suit] = self.shortest(suit);
