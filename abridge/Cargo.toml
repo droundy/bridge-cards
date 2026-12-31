@@ -39,6 +39,11 @@ sha2 = "0.10"
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = "0.1"
 
+# The build script writes the bidding booklets, which the server includes.
+# A build dependency cannot be called by the server's own code.
+[build-dependencies]
+bridge-player = { version = "0.1.0", path = "../bridge-player" }
+
 [dev-dependencies]
 tokio-tungstenite = "0.21.0"
 # The tests draw what the server sends as the page's worker draws it.

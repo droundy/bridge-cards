@@ -95,8 +95,7 @@ async fn serves_the_pages() {
     let (head, _) = get(addr, "/style.css").await;
     assert_eq!(header(&head, "content-type"), Some("text/css"));
 
-    // Each bidding system has a booklet, which is one HTML page, written by
-    // the page's worker.
+    // Each bidding system has a booklet, which is one HTML page.
     for system in bridge_game::BiddingSystem::ALL {
         let path = format!("/booklet/{}", system.slug());
         let (head, body) = get(addr, &path).await;
@@ -106,8 +105,10 @@ async fn serves_the_pages() {
             "{head}"
         );
         assert!(body.contains(" bidding booklet</title>"), "{path}");
-        let asks = format!("worker.postMessage('{}')", system.slug());
-        assert!(body.contains(&asks), "{path} does not ask for its booklet: {body}");
+        assert!(
+            body.contains("<section class=\"page\" id=\"opening-bids\">"),
+            "{path} has no opening bids"
+        );
     }
     // In the colours the player chose, if they chose.
     let path = format!("/booklet/{}", bridge_game::BiddingSystem::ALL[0].slug());
