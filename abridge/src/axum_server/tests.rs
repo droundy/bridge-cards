@@ -691,7 +691,7 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     let pictures: Vec<String> = [Seat::West, Seat::North, Seat::East].map(|seat| format!("people&#x2f;{}.webp", cast[seat].file_name())).to_vec();
     let mut page = String::new();
     for _ in 0..10 {
-        page = recv(&mut south).await.into_text().unwrap().to_string();
+        page = drawn(&recv(&mut south).await);
         if pictures.iter().all(|picture| page.contains(picture)) {
             break;
         }
@@ -895,9 +895,24 @@ async fn video_message(client: &mut Client) -> serde_json::Value {
         let message = recv(client).await;
         let text = message.to_text().unwrap();
         // The page's script tells video from the table by this.
-        if text.starts_with('{') {
+        if text.starts_with('{') && !text.starts_with(TABLE) {
             return serde_json::from_str(text).unwrap();
         }
+    }
+}
+
+/// How a message with the table in it starts, which the page sends its
+/// worker to draw.
+const TABLE: &str = "{\"table\":";
+
+/// The table that `message` sends, drawn as the page's worker draws it, or
+/// else the message.
+fn drawn(message: &tungstenite::Message) -> String {
+    let text = message.to_text().unwrap();
+    if text.starts_with(TABLE) {
+        robot::page::table_page(text).expect("the worker draws the table")
+    } else {
+        text.to_string()
     }
 }
 
@@ -905,9 +920,11 @@ async fn video_message(client: &mut Client) -> serde_json::Value {
 async fn page_with(client: &mut Client, needle: &str) -> String {
     for _ in 0..20 {
         let message = recv(client).await;
-        let text = message.to_text().unwrap();
-        if !text.starts_with('{') && text.contains(needle) {
-            return text.to_string();
+        if message.to_text().unwrap().starts_with(TABLE) {
+            let page = drawn(&message);
+            if page.contains(needle) {
+                return page;
+            }
         }
     }
     panic!("no page with {needle}");
@@ -1077,7 +1094,7 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     assert!(body.contains("class=\"seattile mine\""), "{body}");
     assert_eq!(4, body.matches("class=\"seattile ").count());
     // The player chooses how the robots look from every theme there is.
-    for theme in &AVATAR_THEMES {
+    for theme in &robot::page::THEMES {
         let choose = format!("{{&quot;Preference&quot;:{{&quot;Robots&quot;:&quot;{}&quot;}}}}", theme.slug);
         assert!(body.contains(&choose), "no {choose} in {body}");
         // Each shows one persona's picture in it, named for the theme.
@@ -1087,7 +1104,9 @@ async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     // The one that is chosen is pressed, and the pictures wait until the
     // settings are opened.
     assert_eq!(1, body.matches("aria-pressed=\"true\"><img").count(), "{body}");
-    assert_eq!(AVATAR_THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
+    assert_eq!(robot::page::THEMES.len(), body.matches("loading=\"lazy\"").count(), "{body}");
+    // The server has the pictures of each of them.
+    assert_eq!(robot::page::THEMES.each_ref().map(|t| t.slug), AVATAR_THEMES.each_ref().map(|t| t.slug));
 
     let mut south = connect(addr, "t/south/ws").await;
     let mut north = connect(addr, "t/north/ws").await;
@@ -1386,27 +1405,26 @@ async fn declarer_claims_and_the_defenders_see_every_hand() {
     }
 }
 
-/// The page of the player who is to call says what each of their calls would
-/// mean, which takes a while to work out when the auction is new, so that the
-/// player who has just called gets their page first, while it is worked out.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_caller_does_not_wait_for_the_next_callers_page() {
+/// The server sends each player what they see of the table, for their page
+/// to draw, which holds no hand that they may not see.
+#[tokio::test]
+async fn a_player_is_sent_only_the_hands_they_see() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
-    // East is to call, after a long auction that no other test reaches.
-    let (spades, hearts) = (|n| Bid::Suit(n, Suit::Spades), |n| Bid::Suit(n, Suit::Hearts));
-    game.write().await.bids = vec![spades(1), hearts(2), spades(2), hearts(3), spades(3), hearts(4), spades(4)];
+    let hands = game.read().await.hands;
     let mut south = connect(addr, "t/south/ws").await;
-    let mut east = connect(addr, "t/east/ws").await;
-    recv(&mut south).await; // East sat down.
-    let start = Instant::now();
-    send(&mut east, &Action::Bid(Seat::East, hearts(5))).await;
-    let (east_at, south_at) = tokio::join!(
-        async { recv(&mut east).await; start.elapsed() },
-        async { recv(&mut south).await; start.elapsed() },
-    );
-    println!("East's page after {east_at:?}, South's after {south_at:?}");
-    assert!(east_at < south_at, "East waited for South's page");
+    send(&mut south, &Action::Bid(Seat::South, Bid::Pass)).await;
+    let message = recv(&mut south).await;
+    let text = message.to_text().unwrap();
+    assert!(text.starts_with(TABLE), "{text}");
+    let view: serde_json::Value = serde_json::from_str(text).unwrap();
+    let seen: GameState<()> = serde_json::from_value(view["table"]["game"].clone()).unwrap();
+    assert_eq!(seen.bids, vec![Bid::Pass]);
+    assert_eq!(seen.hands[Seat::South], hands[Seat::South]);
+    for seat in [Seat::West, Seat::North, Seat::East] {
+        assert_eq!(seen.hands[seat], Cards::EMPTY);
+        assert_eq!(seen.original_hands[seat], Cards::EMPTY);
+    }
 }
 
 #[tokio::test]

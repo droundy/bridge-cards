@@ -78,9 +78,26 @@
         sample = others[Math.floor(Math.random() * others.length)];
         show_sample();
     }
+    // The server sends what the player sees of the table, which this worker
+    // draws in the robot's wasm (robot's page.rs), so that the server does
+    // none of the work of saying what the calls mean and giving the hint.
+    // It starts with the page, so that the wasm is ready for the first.
+    const table_worker = new Worker('/table-worker.js', { type: 'module' });
+    table_worker.onmessage = function (event) {
+        if (event.data.html !== undefined) {
+            redraw_table(event.data.html);
+        } else {
+            console.log('table:', event.data.error);
+        }
+    };
+    table_worker.onerror = function (event) { console.log('table:', event.message); };
     function got_message(event) {
-        // The server sends the page as HTML, and what it has to say about
-        // video as JSON.
+        // The server sends the table as JSON for the worker to draw, and
+        // what it has to say about chat, preferences and video as JSON.
+        if (event.data.startsWith('{"table":')) {
+            table_worker.postMessage(event.data);
+            return;
+        }
         if (event.data.startsWith('{')) {
             const message = JSON.parse(event.data);
             if ('chat' in message) {
@@ -90,9 +107,7 @@
             } else {
                 video.receive(message);
             }
-            return;
         }
-        redraw_table(event.data);
     }
     function redraw_table(html, animate = true) {
         // A new update ends the animation at once, but apply every page in

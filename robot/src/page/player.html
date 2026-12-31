@@ -2,7 +2,7 @@
    // the opponents at the sides, the one who calls after them on the left.
    let (top, left, right, me) = (self.seat + 2, self.seat + 1, self.seat + 3, self.seat);
    let center_trick = self.center_trick();
-   let auction = format_as!(HTML, robot::AuctionFrom(self.game, self.seat));
+   let auction = format_as!(HTML, crate::AuctionFrom(&self.game, self.seat));
    let auction_system = self.auction_system(); %]
 <details id="settings" class="settings"><summary>Settings</summary><div class="panel"><div class="settings-body">
 <h3>Me</h3>
@@ -11,7 +11,7 @@
     <span id="profile-photo-label">Profile photo</span>
     <div id="photo-settings"></div>
 </div>
-<div class="setting themes" data-personas="[% self.persona_files() %]">Robots look like<div class="choices">[% let sample = self.theme_sample(); for theme in &crate::axum_server::AVATAR_THEMES { %]
+<div class="setting themes" data-personas="[% self.persona_files() %]">Robots look like<div class="choices">[% let sample = self.theme_sample(); for theme in &THEMES { %]
     <button [% Preference::Robots(theme.slug.to_string()) %] title="[% theme.name %]" aria-label="[% theme.name %]" aria-pressed="[% if theme.slug == self.preferences.theme().slug { %]true[% } else { %]false[% } %]"><img src="/avatars/[% theme.slug %]/[% sample %].webp" alt="" loading="lazy"></button>[% } %]</div></div>
 <label class="check"><input type="checkbox" [% Preference::Bell(!self.preferences.bell) %][% if self.preferences.bell { %] checked[% } %]> Ring a bell on my turn</label>
 <label class="check"><input type="checkbox" class="asks-notices" [% Preference::Notices(!self.preferences.notices) %][% if self.preferences.notices { %] checked[% } %]> Notify me on my turn when I am away <span class="notices-blocked"></span></label>
@@ -24,12 +24,12 @@
 </div>
 <div class="setting setting-row" role="group" aria-labelledby="appearance-label">
     <span id="appearance-label">Appearance</span>
-    <span class="choices">[% for (scheme, name) in crate::preferences::Scheme::CHOICES { %]<button [% Preference::Scheme(scheme) %] aria-pressed="[% if scheme == self.preferences.scheme { %]true[% } else { %]false[% } %]">[% name %]</button>[% } %]</span>
+    <span class="choices">[% for (scheme, name) in Scheme::CHOICES { %]<button [% Preference::Scheme(scheme) %] aria-pressed="[% if scheme == self.preferences.scheme { %]true[% } else { %]false[% } %]">[% name %]</button>[% } %]</span>
 </div>
 </div>
 <div class="done"><button onclick="toggle_settings(false)">Done</button></div>
 </div></details>
-<div class="board" data-board-number="[% self.game.board %]" data-cards-played="[% self.cards_played() %]"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if self.game.ai.is_some() { %] data-robots[% } %][% if self.others_seated() { %] data-others-seated[% } %] data-act-for-me="[% self.act_for_me_label() %]"[% if self.act_for_me() { %] data-acting-for-me[% } %][% if self.may_claim() { %] data-may-claim[% } %][% if !self.game.bids.is_empty() && !self.game.hand_done { %] data-in-progress[% } %][% if Some(self.seat) == self.game.turn() && !self.act_for_me() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
+<div class="board" data-board-number="[% self.game.board %]" data-cards-played="[% self.cards_played() %]"[% if self.preferences.bell { %] data-bell[% } %][% if self.preferences.notices { %] data-notices[% } %][% if self.preferences.red_black { %] data-red-black[% } %] data-scheme="[% self.preferences.scheme.slug() %]"[% if self.robots { %] data-robots[% } %][% if self.others_seated() { %] data-others-seated[% } %] data-act-for-me="[% self.act_for_me_label() %]"[% if self.act_for_me() { %] data-acting-for-me[% } %][% if self.may_claim() { %] data-may-claim[% } %][% if !self.game.bids.is_empty() && !self.game.hand_done { %] data-in-progress[% } %][% if Some(self.seat) == self.game.turn() && !self.act_for_me() { %] data-my-turn="[% if self.game.bidder().is_some() { %]bid[% } else { %]play[% } %]"[% } %]><div class="side">
 <div class="vulnerability">[% self.game.vulnerability().from_side_of(self.seat) %]</div>
 [% if let Some(contract) = self.game.contract().filter(|_| self.game.bidder().is_none()) {
     // The contract, and the tricks taken by the player's side and the

@@ -2,9 +2,9 @@
 //! `--domain` obtained and renewed by `rustls-acme`.
 
 use super::relay::{self, Relay, RelayConfig};
-use crate::preferences::Preferences;
+use crate::preferences::{Cookie, Preferences};
 use super::{
-    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
+    clean_tables, random_name, table_view, ws_connected, Index, PlayerPage, Room, TableMap,
     TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
@@ -193,6 +193,7 @@ fn router(app: AppState) -> Router {
         .route("/robot.js", get(robot_js))
         .route("/robot_bg.wasm", get(robot_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
+        .route("/table-worker.js", get(table_worker_js))
         .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
         .route("/avatars/{theme}/{file}", get(avatar))
@@ -238,7 +239,7 @@ async fn booklet(
         .await
         .expect("the booklet could not be written");
     let scheme = Preferences::from_cookies(&jar).scheme;
-    if scheme == crate::preferences::Scheme::System {
+    if scheme == robot::page::Scheme::System {
         return Ok(Html(page.into()));
     }
     let marked = format!(r#"<html lang="en" data-scheme="{}">"#, scheme.slug());
@@ -301,19 +302,23 @@ async fn compare_worker_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
+async fn table_worker_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("table-worker.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
 async fn video_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
     let file = include_bytes!("video.js");
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-/// A set of pictures of the personas, one of which each player chooses for
-/// how the robots look to them.
+/// The pictures of a set of the personas (`robot::page::THEMES`), one of
+/// which each player chooses for how the robots look to them.
 pub(crate) struct AvatarTheme {
     /// What its folder and its addresses call it.
     pub(crate) slug: &'static str,
-    /// What the player chooses it by.
-    pub(crate) name: &'static str,
     /// The picture of each persona, by its file name
     /// (`robot::Persona::file_name`).
     pub(crate) avatars: [(&'static str, &'static [u8]); PERSONAS],
@@ -321,13 +326,6 @@ pub(crate) struct AvatarTheme {
 
 /// How many personas there are, each with a picture in every theme.
 const PERSONAS: usize = 13;
-
-impl AvatarTheme {
-    /// The theme that `slug` names, if there is one.
-    pub(crate) fn named(slug: &str) -> Option<&'static AvatarTheme> {
-        AVATAR_THEMES.iter().find(|t| t.slug == slug)
-    }
-}
 
 /// The pictures of every persona in the folder `avatars/{theme}`.
 macro_rules! avatars {
@@ -355,42 +353,34 @@ macro_rules! avatars {
 pub(crate) static AVATAR_THEMES: [AvatarTheme; 8] = [
     AvatarTheme {
         slug: "people",
-        name: "People",
         avatars: avatars!("people"),
     },
     AvatarTheme {
         slug: "cats",
-        name: "Cats",
         avatars: avatars!("cats"),
     },
     AvatarTheme {
         slug: "chibi",
-        name: "Chibi cats",
         avatars: avatars!("chibi"),
     },
     AvatarTheme {
         slug: "beasts",
-        name: "Fabulous beasts",
         avatars: avatars!("beasts"),
     },
     AvatarTheme {
         slug: "fairies",
-        name: "Fairies",
         avatars: avatars!("fairies"),
     },
     AvatarTheme {
         slug: "merfolk",
-        name: "Merfolk",
         avatars: avatars!("merfolk"),
     },
     AvatarTheme {
         slug: "elves",
-        name: "Elves",
         avatars: avatars!("elves"),
     },
     AvatarTheme {
         slug: "dragons",
-        name: "Dragons",
         avatars: avatars!("dragons"),
     },
 ];
@@ -459,12 +449,7 @@ async fn table_seat(
     g.touch();
     let preferences = Preferences::from_cookies(&jar);
     g.names[seat] = PlayerName::Human(preferences.name.clone().unwrap_or_else(random_name));
-    // Render while `g` is held, since the page borrows from it.
-    let page = PlayerPage(Player {
-        seat,
-        game: &g,
-        preferences: &preferences,
-    });
+    let page = PlayerPage(table_view(&g, seat, &preferences));
     Ok(Page(page).into_response())
 }
 

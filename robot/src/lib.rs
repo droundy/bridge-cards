@@ -9,6 +9,7 @@ mod ai;
 pub use ai::{datagen, knowledge, points_formula};
 mod compare;
 pub use compare::{Comparison, Persona};
+pub mod page;
 #[cfg(feature = "benchmarks")]
 pub mod benches;
 #[cfg(any(test, feature = "benchmarks"))]
@@ -733,7 +734,10 @@ impl<C> GameState<C> {
                 0 | 4 => lead,
                 n => lead + n,
             };
-            if self.hands[play_seat].is_empty() {
+            // Once every trick is played, nobody is to play.  This reads no
+            // hand, so that a game without the hands its player cannot see
+            // (`GameState::seen_by`) says the same.
+            if self.ns_tricks + self.ew_tricks == 13 {
                 None
             } else if play_seat == dummy {
                 Some(declarer)
@@ -760,7 +764,24 @@ impl<C> GameState<C> {
             || (self.claimed && dummy.is_some_and(|dummy| (who - dummy) % 2 == 1))
             || (Some(hand) == dummy && Some(who.next().next()) == dummy)
             || (Some(hand.next().next()) == dummy && Some(who) == dummy)
-            || (Some(hand) == dummy && self.hands.iter().map(|h| h.len()).sum::<usize>() < 52)
+            // The dummy is shown once the opening lead is made.
+            || (Some(hand) == dummy && (!self.played.is_empty() || self.ns_tricks + self.ew_tricks > 0))
+    }
+
+    /// The game as `viewer` may see it, to draw their page from: without
+    /// the cards of the hands they cannot see, of which it keeps only those
+    /// already played, nor anything that only the server needs.
+    pub fn seen_by(&self, viewer: Seat) -> GameState<()> {
+        let mut seen = self.without_connections();
+        seen.names = self.names.clone();
+        seen.count_for_me = self.count_for_me;
+        for seat in Seat::ALL {
+            if !self.hand_done && !self.hand_visible_to(seat, viewer) {
+                seen.hands[seat] = Cards::EMPTY;
+                seen.original_hands[seat] = self.original_hands[seat] - self.hands[seat];
+            }
+        }
+        seen
     }
 
     pub fn bid_is_legal(&self, seat: Seat, bid: Bid) -> bool {
