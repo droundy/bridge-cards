@@ -842,6 +842,7 @@ async fn the_robots_files_are_sent_only_when_they_change() {
     for path in [
         "/bridge_player.js",
         "/compare-worker.js",
+        "/table-worker.js",
         "/video.js",
         "/robot-worker.js",
     ] {
