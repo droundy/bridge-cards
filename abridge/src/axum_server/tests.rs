@@ -1386,6 +1386,29 @@ async fn declarer_claims_and_the_defenders_see_every_hand() {
     }
 }
 
+/// The page of the player who is to call says what each of their calls would
+/// mean, which takes a while to work out when the auction is new, so that the
+/// player who has just called gets their page first, while it is worked out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_caller_does_not_wait_for_the_next_callers_page() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    // East is to call, after a long auction that no other test reaches.
+    let (spades, hearts) = (|n| Bid::Suit(n, Suit::Spades), |n| Bid::Suit(n, Suit::Hearts));
+    game.write().await.bids = vec![spades(1), hearts(2), spades(2), hearts(3), spades(3), hearts(4), spades(4)];
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut east = connect(addr, "t/east/ws").await;
+    recv(&mut south).await; // East sat down.
+    let start = Instant::now();
+    send(&mut east, &Action::Bid(Seat::East, hearts(5))).await;
+    let (east_at, south_at) = tokio::join!(
+        async { recv(&mut east).await; start.elapsed() },
+        async { recv(&mut south).await; start.elapsed() },
+    );
+    println!("East's page after {east_at:?}, South's after {south_at:?}");
+    assert!(east_at < south_at, "East waited for South's page");
+}
+
 #[tokio::test]
 async fn a_page_says_whether_anyone_else_is_sitting() {
     let (addr, app) = serve().await;

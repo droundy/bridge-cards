@@ -659,10 +659,29 @@ fn robot_plays(g: &GameState<WsSender>, seat: Seat) -> bool {
     g.connections[seat].as_ref().is_none_or(|c| c.act_for_me)
 }
 
-/// Sends each player their page.
+/// Sends each player their page, the page of the player whose turn it is
+/// last.  Theirs says what each call they could make would mean, which can
+/// take most of a second to work out when the auction is new, and the
+/// others, such as the player who has just called, need not wait for it.
 fn send_player_pages(g: &GameState<WsSender>) {
-    for seat in Seat::ALL {
+    let turn = g.turn();
+    for seat in Seat::ALL.into_iter().filter(|&seat| Some(seat) != turn) {
         send_player_page(g, seat);
+    }
+    if let Some(seat) = turn {
+        without_holding_up_others(|| send_player_page(g, seat));
+    }
+}
+
+/// Does `work`, which may take a while, so that the server's other
+/// connections, and the pages already sent, go on meanwhile.  A runtime with
+/// one thread, as in the tests, has no other thread to hand them to.
+fn without_holding_up_others<R>(work: impl FnOnce() -> R) -> R {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    if Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread) {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
     }
 }
 
