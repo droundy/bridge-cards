@@ -633,44 +633,30 @@ impl<C> GameState<C> {
     }
 
     pub fn dummy(&self) -> Option<Seat> {
-        if self.bids.len() < 4
-            || self.bids[self.bids.len() - 3..] != [Bid::Pass, Bid::Pass, Bid::Pass]
-        {
+        if self.bidder().is_some() {
             return None;
         }
-        self.find_declarer().map(|s| s.next().next())
+        self.find_declarer().map(|declarer| declarer + 2)
     }
 
+    /// Who makes the next call or plays the next card. Declarer controls
+    /// dummy. This depends only on public information, even in a seat's view.
     pub fn turn(&self) -> Option<Seat> {
-        if let Some(seat) = self.bidder() {
-            Some(seat)
-        } else if let (Some(lead), Some(dummy)) = (self.lead, self.dummy()) {
-            let declarer = dummy.next().next();
-            let play_seat = match self.played.len() {
-                0 | 4 => lead,
-                n => lead + n,
-            };
-            // Once every trick is played, nobody is to play.  This reads no
-            // hand, so that a game without the hands its player cannot see
-            // (`GameState::seen_by`) says the same.
-            if self.ns_tricks + self.ew_tricks == 13 {
-                None
-            } else if play_seat == dummy {
-                Some(declarer)
-            } else {
-                Some(play_seat)
-            }
-        } else {
-            None
+        if let Some(bidder) = self.bidder() {
+            return Some(bidder);
         }
+        let hand = self.hand_playing()?;
+        let dummy = self.dummy()?;
+        Some(if hand == dummy { dummy + 2 } else { hand })
     }
 
+    /// The hand that supplies the next card, if play is under way.
+    /// The completed trick can still be on display when the winner leads.
     pub fn hand_playing(&self) -> Option<Seat> {
-        if let Some(seat) = self.bidder() {
-            Some(seat)
-        } else {
-            self.lead.map(|s| s + self.played.len())
+        if self.hand_done {
+            return None;
         }
+        Some(self.lead? + self.current_trick().len())
     }
 
     pub fn hand_visible_to(&self, hand: Seat, who: Seat) -> bool {
@@ -721,68 +707,23 @@ impl<C> GameState<C> {
             };
         }
         let longest = longest_suit(self.original_hands[seat]);
-        let playable = if let (Some(lead), Some(dummy)) = (self.lead, self.dummy()) {
-            let declarer = dummy.next().next();
-            if (player != seat && seat != dummy) || (seat == dummy && player != declarer) {
-                return PlayableHand {
-                    seat,
-                    hand,
-                    playable: Cards::EMPTY,
-                    played_already,
-                    longest,
-                };
-            }
-            match self.played.len() {
-                0 | 4 => {
-                    if seat == lead {
-                        hand
-                    } else {
-                        Cards::EMPTY
-                    }
-                }
-                n => {
-                    if seat == lead + n {
-                        let suit = self.played[0].suit();
-                        let mysuit = hand.in_suit(suit);
-                        if mysuit.is_empty() {
-                            hand
-                        } else {
-                            mysuit
-                        }
-                    } else {
-                        Cards::EMPTY
-                    }
-                }
-            }
+        let playable = if self.hand_playing() == Some(seat) && self.turn() == Some(player) {
+            self.could_be_played()
         } else {
             Cards::EMPTY
         };
-        PlayableHand {
-            seat,
-            hand,
-            playable,
-            played_already,
-            longest,
-        }
+        PlayableHand { seat, hand, playable, played_already, longest }
     }
 
+    /// The legal cards for the next play, whoever controls that hand.
     pub fn could_be_played(&self) -> Cards {
-        if let Some(lead) = self.lead {
-            match self.played.len() {
-                0 | 4 => self.hands[lead],
-                n => {
-                    let seat = lead + n;
-                    let suit = self.played[0].suit();
-                    let mysuit = self.hands[seat].in_suit(suit);
-                    if mysuit.is_empty() {
-                        self.hands[seat]
-                    } else {
-                        mysuit
-                    }
-                }
-            }
-        } else {
-            Cards::EMPTY
+        let Some(seat) = self.hand_playing() else {
+            return Cards::EMPTY;
+        };
+        let hand = self.hands[seat];
+        match self.current_trick().first() {
+            Some(led) => hand.following_suit(led.suit()),
+            None => hand,
         }
     }
 
@@ -881,23 +822,18 @@ impl<C> GameState<C> {
     pub fn trick_finish(&mut self) {
         if self.played.len() == 4 {
             let cards = [self.played[0], self.played[1], self.played[2], self.played[3]];
-            self.tricks.push((self.lead.unwrap(), cards));
-            let winning_seat =
-                self.lead.unwrap() + winner_so_far(&self.played, self.trump());
-            // Shift is how far the lead has shifted from last time.
-            let shift = winning_seat as i32 - self.lead.unwrap() as i32;
-            let shift = (shift + 4) % 4;
+            let lead = self.lead.unwrap();
+            self.tricks.push((lead, cards));
+            let winner = winner_so_far(&cards, self.trump());
+            let winning_seat = lead + winner;
+            // Keep the completed trick in front of the same seats after
+            // the lead moves to the winner.
+            self.played.rotate_left(winner);
             self.lead = Some(winning_seat);
             if winning_seat.is_north_south() {
                 self.ns_tricks += 1;
             } else {
                 self.ew_tricks += 1;
-            }
-            // Adjust the "played" cards so they will appear in front of the
-            // proper player.
-            for _ in 0..shift {
-                let x = self.played.remove(0);
-                self.played.push(x);
             }
         }
     }
@@ -1215,3 +1151,41 @@ fn test_playing_records_who_shows_out() {
     assert_eq!(no_cards(), game.shown_out);
 }
 
+#[test]
+fn only_the_player_in_control_can_play_the_legal_cards() {
+    let mut game = GameState::<()>::on_board(3);
+    assert_eq!(game.turn(), Some(Seat::South));
+    assert_eq!(game.hand_playing(), None);
+    assert_eq!(game.could_be_played(), Cards::EMPTY);
+
+    game.bids = vec![Bid::NT(1), Bid::Pass, Bid::Pass, Bid::Pass];
+    game.start_play();
+    for _ in 0..52 {
+        let lead = game.lead.unwrap();
+        let trick = game.current_trick();
+        let hand = lead + trick.len();
+        let player = if hand == Seat::North { Seat::South } else { hand };
+        let held = game.hands[hand];
+        let legal = trick.first().map_or(held, |card| held.following_suit(card.suit()));
+        for viewer in Seat::ALL {
+            let seen = game.seen_by(viewer);
+            assert_eq!(seen.turn(), Some(player));
+            assert_eq!(seen.hand_playing(), Some(hand));
+            for seat in Seat::ALL {
+                let expected = if (viewer, seat) == (player, hand) { legal } else { Cards::EMPTY };
+                assert_eq!(seen.playable_cards(seat, viewer).playable, expected);
+            }
+        }
+        assert_eq!(game.could_be_played(), legal);
+        game.play(legal.min().unwrap());
+        if game.played.len() == 4 {
+            let &(leader, cards) = game.tricks.last().unwrap();
+            for (i, card) in cards.into_iter().enumerate() {
+                assert_eq!(game.card_in_front_of(leader + i), Some(card));
+            }
+        }
+    }
+    assert_eq!(game.hand_playing(), None);
+    assert_eq!(game.turn(), None);
+    assert_eq!(game.could_be_played(), Cards::EMPTY);
+}
