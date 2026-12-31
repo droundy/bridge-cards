@@ -171,6 +171,9 @@ fn send_chat(connections: &Seated<Option<WsSender>>, seat: Seat, name: &str, tex
     }
 }
 
+/// Whether a seat that sent its latest lines of chat at the times in
+/// `recent` may send another `now`: at most `CHAT_BURST` in `CHAT_WINDOW`.
+/// The times are kept with the table, by seat (`GameState::chat_sent`).
 fn allow_chat(recent: &mut VecDeque<Instant>, now: Instant) -> bool {
     while recent.front().is_some_and(|when| now.duration_since(*when) >= CHAT_WINDOW) {
         recent.pop_front();
@@ -330,7 +333,6 @@ async fn ws_connected(
 
     // How many signals for video this connection may still send.
     let mut allowance = video::Allowance::new();
-    let mut recent_chat = VecDeque::with_capacity(CHAT_BURST);
     // Whether this connection still holds its seat, which a newer one may have taken.
     let still_seated = |g: &GameState<WsSender>| {
         let current = myseat.map_or(&g.ai, |seat| &g.connections[seat]);
@@ -517,7 +519,9 @@ async fn ws_connected(
                         let Some(text) = clean_text(&text, bridge_game::CHAT_LENGTH) else {
                             continue;
                         };
-                        if !allow_chat(&mut recent_chat, Instant::now()) {
+                        // The allowance is the seat's, so that connecting
+                        // again does not renew it.
+                        if !allow_chat(&mut g.chat_sent[seat], Instant::now()) {
                             continue;
                         }
                         let name = g.names[seat].human_name().unwrap_or(seat.name());

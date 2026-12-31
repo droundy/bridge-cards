@@ -440,6 +440,37 @@ async fn send_text(client: &mut Client, text: &str) {
 // handled it, so South's `recv` waits for that.
 
 #[tokio::test]
+async fn connecting_again_does_not_renew_a_seats_chat_allowance() {
+    let (addr, app) = serve().await;
+    let _game = table(&app, "t");
+    let mut north = connect(addr, "t/north/ws").await;
+    let mut south = connect(addr, "t/south/ws").await;
+    // A pong follows whatever was sent before it on the same connection.
+    async fn handled(client: &mut Client) {
+        client.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
+        while !recv(client).await.is_pong() {}
+    }
+    for i in 0..crate::CHAT_BURST {
+        send(&mut south, &Action::Chat(format!("line {i}"))).await;
+    }
+    handled(&mut south).await;
+    // A new connection takes South's seat, and says one line more.
+    let mut south = connect(addr, "t/south/ws").await;
+    send(&mut south, &Action::Chat("one too many".to_string())).await;
+    handled(&mut south).await;
+    // North heard every line of the allowance, and not the one after it.
+    let mut heard = Vec::new();
+    while let Ok(Some(Ok(message))) = tokio::time::timeout(Duration::from_millis(300), north.next()).await {
+        let text = message.to_text().unwrap_or("").to_string();
+        if text.starts_with(r#"{"chat""#) {
+            heard.push(text);
+        }
+    }
+    assert_eq!(crate::CHAT_BURST, heard.len(), "{heard:?}");
+    assert!(heard.iter().all(|line| !line.contains("one too many")), "{heard:?}");
+}
+
+#[tokio::test]
 async fn standing_up_opens_the_seat_and_keeps_the_hand() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");

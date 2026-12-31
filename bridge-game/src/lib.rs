@@ -402,6 +402,11 @@ pub struct GameState<C> {
     /// told.
     #[serde(skip)]
     pub chosen_personas: Option<Seated<&'static Persona>>,
+    /// When each seat's latest lines of chat were sent, which the server
+    /// holds to a limit by seat, so that a player who connects again does
+    /// not start with a new allowance.
+    #[serde(skip)]
+    pub chat_sent: Seated<std::collections::VecDeque<std::time::Instant>>,
 }
 
 /// The number of the first board.
@@ -473,6 +478,7 @@ impl<C> GameState<C> {
             hands_called_by: None,
             known_calls: None,
             chosen_personas: None,
+            chat_sent: Default::default(),
         }
     }
 
@@ -529,6 +535,7 @@ impl<C> GameState<C> {
             hands_called_by: self.hands_called_by,
             known_calls: self.known_calls,
             chosen_personas: self.chosen_personas,
+            chat_sent: Default::default(),
         }
     }
 
@@ -580,6 +587,7 @@ impl<C> GameState<C> {
         let count_for_me = self.count_for_me;
         let system = self.system;
         let chosen_personas = self.chosen_personas;
+        let chat_sent = std::mem::take(&mut self.chat_sent);
         // The questions keep counting, so that an answer about the old deal
         // is not taken for one about the new.
         let robot_asked = self.robot_asked;
@@ -593,6 +601,7 @@ impl<C> GameState<C> {
             system,
             robot_asked,
             chosen_personas,
+            chat_sent,
             ..GameState::new()
         }
     }
