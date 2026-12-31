@@ -1627,7 +1627,10 @@ impl Convention {
                 // The judgement is how the robot chooses, not a convention a
                 // player knows by name, so only an invitation and a penalty
                 // double have a heading.
-                let (min, max) = self.probable();
+
+                // Only suit lengths are printed here. Estimating the point
+                // range can require dealing hands for every legal call.
+                let (min, max) = situation.length_bounds(*call);
                 if let Some(invitation) = situation.invitation_by(*call) {
                     return format_as!(HTML,
                         "<strong>Invites " invitation.game "</strong><br/>"
