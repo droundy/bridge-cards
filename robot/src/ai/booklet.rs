@@ -87,6 +87,16 @@ struct Invite {
     counted: &'static str,
 }
 
+/// The booklet on the bidding system that `slug` names
+/// ([`BiddingSystem::slug`]), as a page of HTML, for the browser to write: it
+/// takes about a second.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn booklet(slug: &str) -> Option<String> {
+    crate::utils::set_panic_hook();
+    let system = BiddingSystem::ALL.into_iter().find(|system| system.slug() == slug)?;
+    Some(format_as!(HTML, Booklet::new(system)).into_string())
+}
+
 /// A booklet on a bidding system.
 pub struct Booklet {
     system: BiddingSystem,
@@ -502,6 +512,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The browser asks for a booklet by its system's slug.
+    #[test]
+    fn a_booklet_is_written_for_its_slug() {
+        let html = booklet(BiddingSystem::Sayc.slug()).expect("SAYC has a booklet");
+        assert!(html.contains("<title>SAYC bidding booklet</title>"));
+        assert!(html.contains("<section class=\"page\" id=\"opening-bids\">"));
+        assert_eq!(None, booklet("no-such-system"));
     }
 
     /// Writes each system's booklet to `{BOOKLET_DIR}/{slug}.html`, to look at.

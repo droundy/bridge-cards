@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"[% if let Some(scheme) = self.scheme { %] data-scheme="[% scheme %]"[% } %]>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[% self.name %] bidding booklet</title>
+</head>
+<body>
+<p>Writing the [% self.name %] booklet…</p>
+<script type="module">
+    // The booklet is written in the browser, by the robot's wasm, and then
+    // takes the place of this page, in the colours the player chose.
+    const worker = new Worker('/booklet-worker.js', { type: 'module' });
+    worker.onmessage = function (event) {
+        if (event.data.html === undefined) {
+            document.body.textContent = 'The booklet could not be written: ' + event.data.error;
+            return;
+        }
+        const scheme = document.documentElement.dataset.scheme;
+        const html = scheme ? event.data.html.replace('<html lang="en">', `<html lang="en" data-scheme="${scheme}">`)
+                            : event.data.html;
+        document.open();
+        document.write(html);
+        document.close();
+        if (location.hash) { document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); }
+    };
+    worker.postMessage('[% self.slug %]');
+</script>
+</body>
+</html>

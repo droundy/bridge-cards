@@ -95,7 +95,8 @@ async fn serves_the_pages() {
     let (head, _) = get(addr, "/style.css").await;
     assert_eq!(header(&head, "content-type"), Some("text/css"));
 
-    // Each bidding system has a booklet, which is one HTML page.
+    // Each bidding system has a booklet, which is one HTML page, written by
+    // the page's worker.
     for system in robot::BiddingSystem::ALL {
         let path = format!("/booklet/{}", system.slug());
         let (head, body) = get(addr, &path).await;
@@ -105,10 +106,8 @@ async fn serves_the_pages() {
             "{head}"
         );
         assert!(body.contains(" bidding booklet</title>"), "{path}");
-        assert!(
-            body.contains("<section class=\"page\" id=\"opening-bids\">"),
-            "{path} has no opening bids"
-        );
+        let asks = format!("worker.postMessage('{}')", system.slug());
+        assert!(body.contains(&asks), "{path} does not ask for its booklet: {body}");
     }
     // In the colours the player chose, if they chose.
     let path = format!("/booklet/{}", robot::BiddingSystem::ALL[0].slug());
@@ -860,14 +859,14 @@ async fn the_robots_files_are_sent_only_when_they_change() {
 async fn a_finished_hand_is_in_the_page() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
-    let (_, body) = get(addr, "/t/south").await;
+    let body = first_table(addr, "/t/south", "").await;
     assert!(!body.contains("class=\"finished-hand\""), "{body}");
     {
         let mut g = game.write().await;
         g.hand_done = true;
         g.names[Seat::North] = robot::PlayerName::Human("\"><b>'".into());
     }
-    let (_, body) = get(addr, "/t/south").await;
+    let body = first_table(addr, "/t/south", "").await;
     let attribute = |name: &str| {
         let (_, rest) = body.split_once(&format!("{name}=\"")).expect(name);
         unescape(rest.split_once('"').unwrap().0)
@@ -883,7 +882,7 @@ async fn a_finished_hand_is_in_the_page() {
         g.names[Seat::East] = robot::PlayerName::Human("Eve".into());
         g.count_for_me[Seat::South] = true;
     }
-    let (_, body) = get(addr, "/t/south").await;
+    let body = first_table(addr, "/t/south", "").await;
     let again = body.split_once("data-game=\"").expect("data-game").1;
     assert_eq!(sent, unescape(again.split_once('"').unwrap().0));
 }
@@ -914,6 +913,30 @@ fn drawn(message: &tungstenite::Message) -> String {
     } else {
         text.to_string()
     }
+}
+
+/// The table as the page at `path` first draws it: what the server sends its
+/// websocket, opened with these extra header lines (a cookie), drawn as the
+/// page's worker draws it.  The websocket closes again.
+async fn first_table(addr: SocketAddr, path: &str, extra: &str) -> String {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = ws_url(addr, &format!("{}/ws", path.trim_start_matches('/')))
+        .into_client_request()
+        .unwrap();
+    for line in extra.lines() {
+        let (name, value) = line.split_once(": ").expect("a header line");
+        let name = tungstenite::http::HeaderName::from_bytes(name.as_bytes()).unwrap();
+        request.headers_mut().insert(name, value.parse().unwrap());
+    }
+    let (mut client, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    for _ in 0..20 {
+        let message = recv(&mut client).await;
+        if message.to_text().unwrap().starts_with(TABLE) {
+            client.close(None).await.ok();
+            return drawn(&message);
+        }
+    }
+    panic!("the server sent no table");
 }
 
 /// The next page of the table sent to `client` that has `needle` in it.
@@ -1089,7 +1112,10 @@ async fn setting_up_video_is_not_a_move_in_the_game() {
 #[tokio::test]
 async fn the_table_is_drawn_with_a_tile_for_each_seat() {
     let (addr, _app) = serve().await;
-    let (_, body) = get(addr, "/t/south").await;
+    // The server draws no table: the page's worker does.
+    let (_, page) = get(addr, "/t/south").await;
+    assert!(page.contains("Dealing…") && !page.contains("class=\"board"), "{page}");
+    let body = first_table(addr, "/t/south", "").await;
     // Everyone has a tile of their own to join from, and one for each seat.
     assert!(body.contains("class=\"seattile mine\""), "{body}");
     assert_eq!(4, body.matches("class=\"seattile ").count());
@@ -1136,14 +1162,14 @@ async fn counting_is_in_settings_and_the_system_is_with_the_auction() {
         let end = start + page[start..].find("</details>").unwrap();
         (page[start..end].to_string(), format!("{}{}", &page[..start], &page[end..]))
     };
-    let (_, body) = get(addr, "/t/south").await;
+    let body = first_table(addr, "/t/south", "").await;
     let (settings, rest) = split(&body);
     assert!(settings.contains("CountForMe") && !settings.contains("SetSystem"), "{settings}");
     assert_eq!(2, rest.matches("<summary>Bidding system</summary>").count(), "{rest}");
     assert!(rest.contains("SetSystem") && !rest.contains("CountForMe"), "{rest}");
     // Once the bidding has started the system is only named.
     game.write().await.bids = vec![Bid::Pass];
-    let (_, body) = get(addr, "/t/south").await;
+    let body = first_table(addr, "/t/south", "").await;
     assert!(!body.contains("SetSystem") && body.contains("SAYC booklet"), "{body}");
 }
 
@@ -1156,7 +1182,7 @@ async fn preferences_are_kept_in_a_cookie_and_change_the_page() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     // The page as first sent.
-    let (_, body) = get_with(addr, "/t/south", "Cookie: preferences=robots=cats&bell=false\r\n").await;
+    let body = first_table(addr, "/t/south", "Cookie: preferences=robots=cats&bell=false\r\n").await;
     assert!(!body.contains("data-bell") && body.contains("data-notices"), "{body}");
     assert!(!body.contains("data-red-black"), "{body}");
     // The robots' pictures are in the theme chosen.
@@ -1210,7 +1236,7 @@ async fn counting_follows_the_player_to_another_table() {
     let cookie = format!("preferences={}", saved["preferences"].as_str().unwrap());
     page_with(&mut north, ">Counting</span>").await;
 
-    let (_, body) = get_with(addr, "/new/east", &format!("Cookie: {cookie}\r\n")).await;
+    let body = first_table(addr, "/new/east", &format!("Cookie: {cookie}\r\n")).await;
     assert!(body.contains(">Counting</span>") && body.contains(" HCP"), "{body}");
     let mut request = ws_url(addr, "new/east/ws").into_client_request().unwrap();
     request.headers_mut().insert("Cookie", cookie.parse().unwrap());
@@ -1233,12 +1259,12 @@ async fn the_page_says_when_it_is_your_turn() {
     let game = table(&app, "t");
     let turn = game.read().await.turn().expect("somebody is to bid");
     let page_of = |seat: Seat| format!("/t/{}", seat.long_name());
-    let (_, body_of_turn) = get(addr, &page_of(turn)).await;
+    let body_of_turn = first_table(addr, &page_of(turn), "").await;
     assert!(
         body_of_turn.contains("data-my-turn=\"bid\""),
         "{body_of_turn}"
     );
-    let (_, other) = get(addr, &page_of(turn.next())).await;
+    let other = first_table(addr, &page_of(turn.next()), "").await;
     assert!(!other.contains("data-my-turn"), "{other}");
 }
 
@@ -1290,7 +1316,7 @@ async fn a_photo_is_passed_on_and_not_kept() {
 #[tokio::test]
 async fn each_player_sits_at_the_bottom_of_their_own_page() {
     let (addr, _app) = serve().await;
-    let (_, body) = get(addr, "/t/north").await;
+    let body = first_table(addr, "/t/north", "").await;
     let place = |id: &str| -> String {
         let start = body.find(&format!("id=\"{id}\"")).unwrap_or_else(|| panic!("no {id} in {body}"));
         let seat = body[start..].find("data-seat=\"").expect("a tile in each hand") + start + "data-seat=\"".len();
@@ -1320,7 +1346,7 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
         g.original_hands[Seat::South].high_card_points()
     };
     let cookie = "Cookie: preferences=count_for_me=true\r\n";
-    let (_, body) = get_with(addr, "/t/south", cookie).await;
+    let body = first_table(addr, "/t/south", cookie).await;
     assert!(!body.contains("playedalready"), "{body}");
     assert_eq!(4, body.matches("<td class=\"trick-pending\"").count(), "{body}");
     assert!(body.contains(&format!("{dealt} HCP")), "{body}");
@@ -1336,7 +1362,7 @@ async fn played_cards_are_left_to_the_strip_of_tricks() {
         format!("--play-transition: played-{last_card:?}")
     };
     assert_eq!(1, body.matches(&transition_name).count(), "{body}");
-    let (_, body) = get_with(addr, "/t/south", cookie).await;
+    let body = first_table(addr, "/t/south", cookie).await;
     assert!(!body.contains("trick-pending"), "{body}");
     // The trick that left the table flies to the strip on a phone, and to
     // the last trick beside the table in a wide window, whose styles name
@@ -1432,11 +1458,11 @@ async fn a_page_says_whether_anyone_else_is_sitting() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     // Alone at a table, a player whose browser uses robots gets them.
-    let (_, page) = get(addr, "/t/south").await;
+    let page = first_table(addr, "/t/south", "").await;
     assert!(!page.contains(" data-others-seated data-act-for-me"));
     let _south = connect(addr, "t/south/ws").await;
     assert!(eventually(&game, |g| !g.names[Seat::South].not_human()).await);
     // Someone who joins South doesn't start robots of their own.
-    let (_, page) = get(addr, "/t/north").await;
+    let page = first_table(addr, "/t/north", "").await;
     assert!(page.contains(" data-others-seated data-act-for-me"));
 }

@@ -1236,6 +1236,13 @@ body:has(#main) {
     min-height: 0;
 }
 
+/* Until the page's worker has drawn the table. */
+.dealing {
+    margin: 2em;
+    text-align: center;
+    color: var(--label);
+}
+
 /* The board is one row, the play: its line is in the bar. */
 .board {
     height: 100%;

@@ -2,7 +2,7 @@
 <html>
 
 <head>
-    <title> [% format!("{:?}", self.0.seat) %] </title>
+    <title> [% format!("{:?}", self.seat) %] </title>
     <link rel="stylesheet" href="/style.css">
     <link rel="preconnect" href="https://fonts.gstatic.com">
     <link href="https://fonts.googleapis.com/css2?family=Roboto&display=swap" rel="stylesheet">
@@ -81,11 +81,19 @@
     // The server sends what the player sees of the table, which this worker
     // draws in the robot's wasm (robot's page.rs), so that the server does
     // none of the work of saying what the calls mean and giving the hint.
-    // It starts with the page, so that the wasm is ready for the first.
+    // It starts with the page, and draws the first table too, so that the
+    // server draws no table at all.
     const table_worker = new Worker('/table-worker.js', { type: 'module' });
+    let table_drawn = false;
     table_worker.onmessage = function (event) {
-        if (event.data.html !== undefined) {
+        if (event.data.html !== undefined && table_drawn) {
             redraw_table(event.data.html);
+        } else if (event.data.html !== undefined) {
+            table_drawn = true;
+            const fragment = document.createElement('template');
+            fragment.innerHTML = event.data.html;
+            replace_table(fragment.content, true);
+            start_remembered_robots();
         } else {
             console.log('table:', event.data.error);
         }
@@ -148,7 +156,9 @@
     function visible_auction() {
         return document.querySelector(laptop_layout.matches ? '#history-auction' : '.phone-auction');
     }
-    function replace_table(content) {
+    // `first` is the table as first drawn, which the player is looking at
+    // unless the page is hidden.
+    function replace_table(content, first = false) {
         const previous = visible_auction();
         const scroll_top = previous?.scrollTop || 0;
         const at_end = !previous || previous.scrollHeight - previous.clientHeight - scroll_top < 4;
@@ -166,7 +176,7 @@
         note_finished_hand();
         video.updated();
         show_sample();
-        note_turn(true);
+        note_turn(!first || document.hidden);
         // The call under the pointer is a new one, which shows its meaning
         // with no pointerover.
         const hovered = document.querySelector('#table-state .hastooltip:hover');
@@ -758,7 +768,7 @@
     <section id="video" hidden></section>
     <div id="video-bar"></div>
     <main id="main">
-    <div id="table-state">[% self.0 %]</div>
+    <div id="table-state"><p class="dealing">Dealing…</p></div>
     <aside class="table-tools" aria-label="Table tools">
     <details id="hint" hidden><summary>Hint</summary><div class="hint-panel">
         <button class="close" onclick="toggle_hint()" aria-label="Hide the hint">✕</button>
@@ -778,14 +788,8 @@
     </aside>
     </main>
     <script>
-        show_notices_blocked();
-        update_hint();
-        update_table_title();
-        show_act_for_me();
         show_chat();
         document.querySelector('#chat-form input').value = sessionStorage.getItem(chat_draft_key) || '';
-        const auction = visible_auction();
-        if (auction) { auction.scrollTop = auction.scrollHeight; }
         keep_menu_open();
         laptop_layout.addEventListener('change', () => {
             keep_menu_open();
@@ -794,14 +798,12 @@
             if (auction) { auction.scrollTop = auction.scrollHeight; }
         });
         if (finished) { offer_robots(); }
-        note_finished_hand();
         // A hand that was finished before the page was reloaded may not have
         // been scored yet.
         score_finished();
-        // A page that was reloaded while hidden may have missed its turn.
-        note_turn(document.hidden);
+        // The table is drawn when the server sends it, as soon as the
+        // websocket opens, and then the robots start if the tab had them.
         connect();
-        start_remembered_robots();
     
 // On a screen with no hover, pressing and holding a call (in the bid
 // buttons or the auction) shows what it means, until the next touch, and

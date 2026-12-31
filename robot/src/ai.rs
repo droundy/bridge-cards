@@ -674,7 +674,7 @@ pub mod knowledge;
 pub mod points_formula;
 mod sayc;
 use auction::{Auctions, Pattern};
-pub use booklet::Booklet;
+pub use booklet::{booklet, Booklet};
 
 /// How a system plays the strong artificial 2C opening, for
 /// `Convention::add_strong_two_clubs`.

@@ -4,7 +4,7 @@
 use super::relay::{self, Relay, RelayConfig};
 use crate::preferences::{Cookie, Preferences};
 use super::{
-    clean_tables, random_name, table_view, ws_connected, Index, PlayerPage, Room, TableMap,
+    clean_tables, random_name, ws_connected, Index, PlayerPage, Room, TableMap,
     TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
@@ -14,7 +14,7 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use axum_extra::extract::CookieJar;
-use display_as::{display, format_as, DisplayAs, HTML};
+use display_as::{display, with_template, DisplayAs, HTML};
 use futures::StreamExt;
 use robot::{PlayerName, Seat};
 use rustls_acme::caches::DirCache;
@@ -194,6 +194,7 @@ fn router(app: AppState) -> Router {
         .route("/robot_bg.wasm", get(robot_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
         .route("/table-worker.js", get(table_worker_js))
+        .route("/booklet-worker.js", get(booklet_worker_js))
         .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
         .route("/avatars/{theme}/{file}", get(avatar))
@@ -215,36 +216,27 @@ async fn style_css() -> impl IntoResponse {
     )
 }
 
-/// The booklet on the bidding system that `system` names.  It is written from
-/// the system's table the first time someone asks for it, and kept.  Writing
-/// it takes about a second, so that is done off the threads that serve pages.
-/// It is shown in the colours the player chose, light or dark, if they chose.
-async fn booklet(
-    Path(system): Path<String>,
-    jar: CookieJar,
-) -> Result<Html<std::borrow::Cow<'static, str>>, NotFound> {
-    const SYSTEMS: [robot::BiddingSystem; robot::BiddingSystem::ALL.len()] =
-        robot::BiddingSystem::ALL;
-    static PAGES: [OnceLock<String>; SYSTEMS.len()] = [const { OnceLock::new() }; SYSTEMS.len()];
-    let which = SYSTEMS
-        .iter()
-        .position(|s| s.slug() == system)
+/// The page of the booklet on the bidding system that `system` names, which
+/// the browser writes from the system's table ([`BookletPage`]).
+async fn booklet(Path(system): Path<String>, jar: CookieJar) -> Result<Response, NotFound> {
+    let system = robot::BiddingSystem::ALL
+        .into_iter()
+        .find(|s| s.slug() == system)
         .ok_or(NotFound)?;
-    let write = move || {
-        PAGES[which]
-            .get_or_init(|| format_as!(HTML, robot::Booklet::new(SYSTEMS[which])).into_string())
-            .as_str()
-    };
-    let page = tokio::task::spawn_blocking(write)
-        .await
-        .expect("the booklet could not be written");
     let scheme = Preferences::from_cookies(&jar).scheme;
-    if scheme == robot::page::Scheme::System {
-        return Ok(Html(page.into()));
-    }
-    let marked = format!(r#"<html lang="en" data-scheme="{}">"#, scheme.slug());
-    Ok(Html(page.replacen(r#"<html lang="en">"#, &marked, 1).into()))
+    let scheme = (scheme != robot::page::Scheme::System).then(|| scheme.slug());
+    Ok(Page(BookletPage { name: system.name(), slug: system.slug(), scheme }).into_response())
 }
+
+/// The page of a booklet, until its worker has written the booklet, in the
+/// colours the player chose (`scheme`), unless they chose the system's.
+struct BookletPage {
+    name: &'static str,
+    slug: &'static str,
+    scheme: Option<&'static str>,
+}
+#[with_template("[%" "%]" "booklet-page.html")]
+impl DisplayAs<HTML> for BookletPage {}
 
 async fn audio() -> impl IntoResponse {
     (
@@ -305,6 +297,12 @@ async fn compare_worker_js(request: HeaderMap) -> Response {
 async fn table_worker_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
     let file = include_bytes!("table-worker.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
+async fn booklet_worker_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("booklet-worker.js");
     built_in(&request, "text/javascript", file, &TAG)
 }
 
@@ -449,8 +447,7 @@ async fn table_seat(
     g.touch();
     let preferences = Preferences::from_cookies(&jar);
     g.names[seat] = PlayerName::Human(preferences.name.clone().unwrap_or_else(random_name));
-    let page = PlayerPage(table_view(&g, seat, &preferences));
-    Ok(Page(page).into_response())
+    Ok(Page(PlayerPage { seat }).into_response())
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {

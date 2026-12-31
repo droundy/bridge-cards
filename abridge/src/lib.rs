@@ -603,8 +603,8 @@ fn send_player_pages(g: &GameState<WsSender>) {
     }
 }
 
-/// What the player at `seat` sees of the table, which their page is drawn
-/// from: by its worker, or for the first page, by the server.
+/// What the player at `seat` sees of the table, which their page's worker
+/// draws.
 fn table_view(g: &GameState<WsSender>, seat: Seat, preferences: &Preferences) -> TableView {
     TableView {
         seat,
@@ -662,7 +662,11 @@ impl Room {
     }
 }
 
-struct PlayerPage(TableView);
+/// A player's page, without the table, which its worker draws when the
+/// websocket opens and the server sends it.
+struct PlayerPage {
+    seat: Seat,
+}
 #[with_template("[%" "%]" "player-page.html")]
 impl DisplayAs<HTML> for PlayerPage {}
 
