@@ -16,7 +16,7 @@ use axum::Router;
 use axum_extra::extract::CookieJar;
 use display_as::{display, DisplayAs, HTML};
 use futures::StreamExt;
-use bridge_game::{PlayerName, Seat};
+use bridge_game::Seat;
 use rustls_acme::caches::DirCache;
 use rustls_acme::AcmeConfig;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -427,17 +427,10 @@ async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Respon
     }
 }
 
-async fn table_seat(
-    State(app): State<AppState>,
-    Path((table, seat)): Path<(String, String)>,
-    jar: CookieJar,
-) -> Result<Response, NotFound> {
+/// The page is just a shell. Only a connected websocket takes a seat,
+/// so fetching a link cannot rename a player or fill an empty place.
+async fn table_seat(Path((_, seat)): Path<(String, String)>) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
-    let mut g = game.write().await;
-    g.touch();
-    let preferences = Preferences::from_cookies(&jar);
-    g.names[seat] = PlayerName::Human(preferences.name.clone().unwrap_or_else(random_name));
     Ok(Page(PlayerPage { seat }).into_response())
 }
 

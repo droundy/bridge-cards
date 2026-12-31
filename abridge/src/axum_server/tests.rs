@@ -1,4 +1,5 @@
 use super::*;
+use bridge_game::PlayerName;
 use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
@@ -122,11 +123,7 @@ async fn serves_the_pages() {
     let (head, body) = get(addr, "/a%20table/south").await;
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(body.contains("/ws"), "this is not a player's page");
-    let game = Arc::clone(&app.tables.entry("a table".to_string()));
-    assert!(matches!(
-        game.read().await.names[Seat::South],
-        PlayerName::Human(_)
-    ));
+    assert!(app.tables.get("a table").is_none());
 
     // A bad seat is a 404, with a way back to the home page.
     let (head, body) = get(addr, "/a%20table/sideways").await;
@@ -144,12 +141,13 @@ async fn serves_the_pages() {
 }
 
 #[tokio::test]
-async fn a_name_from_the_cookie_is_used() {
+async fn fetching_a_page_cannot_rename_a_connected_player() {
     let (addr, app) = serve().await;
-    get_with(addr, "/t/north", "Cookie: name=Ada\r\n").await;
-    let game = Arc::clone(&app.tables.entry("t".to_string()));
-    let g = game.read().await;
-    assert_eq!(g.names[Seat::North], PlayerName::Human("Ada".to_string()));
+    let game = table(&app, "t");
+    let mut north = connect_with_cookie(addr, "t/north/ws", "name=Ada").await;
+    recv(&mut north).await;
+    get_with(addr, "/t/north", "Cookie: name=Bob\r\n").await;
+    assert_eq!(game.read().await.names[Seat::North], PlayerName::Human("Ada".to_string()));
 }
 
 #[test]
@@ -248,10 +246,9 @@ async fn the_home_page_links_to_every_table_whatever_its_name() {
     // that end a path or start a query, a fragment or an escape.
     let names = ["javascript:alert(1)//", "50% off", "who? me#1", "a/b"];
     let encoded = |name| utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+    let mut players = Vec::new();
     for name in names {
-        let path = format!("/{}/north", encoded(name));
-        let (head, _) = get(addr, &path).await;
-        assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
+        players.push(connect(addr, &format!("{}/north/ws", encoded(name))).await);
     }
     // The home page is shown at any path that names nothing, so its links
     // must not depend on where it is.
@@ -270,7 +267,7 @@ async fn the_home_page_links_to_every_table_whatever_its_name() {
     }
     // A seat's link takes that seat at that table.
     for name in names {
-        get(addr, &format!("/{}/west", encoded(name))).await;
+        let _west = connect(addr, &format!("{}/west/ws", encoded(name))).await;
         let game = Arc::clone(&app.tables.get(name).expect("no such table"));
         assert!(matches!(
             game.read().await.names[Seat::West],
@@ -344,6 +341,19 @@ async fn a_websocket_sits_and_gives_up_its_seat() {
         eventually(&game, |g| g.connections[Seat::South].is_none()).await,
         "a dead connection kept its seat"
     );
+}
+
+#[tokio::test]
+async fn a_replaced_connection_cannot_act_for_the_new_player() {
+    let (addr, app) = serve().await;
+    let game = table(&app, "t");
+    let mut old = connect(addr, "t/south/ws").await;
+    let _new = connect(addr, "t/south/ws").await;
+    send(&mut old, &Action::Bid(Seat::South, Bid::Pass)).await;
+    // The pong follows the bid on the same connection.
+    old.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
+    assert!(recv(&mut old).await.is_pong());
+    assert!(game.read().await.bids.is_empty());
 }
 
 #[tokio::test]
@@ -657,10 +667,7 @@ async fn a_seat_whose_page_never_connected_is_shown_as_a_robot() {
     let game = table(&app, "t");
     // West's page is loaded, but its websocket never connects.
     get(addr, "/t/west").await;
-    assert!(matches!(
-        game.read().await.names[Seat::West],
-        PlayerName::Human(_)
-    ));
+    assert_eq!(game.read().await.names[Seat::West], PlayerName::None);
     let _robot = connect(addr, "t/south/robot/ws").await;
     let mut south = connect(addr, "t/south/ws").await;
     send(&mut south, &Action::ToggleCountForMe).await;
@@ -819,11 +826,14 @@ async fn a_websocket_takes_its_seat_with_its_name() {
         PlayerName::Human("Ada".to_string()),
         game.read().await.names[Seat::South]
     );
-    // Without one, the name the page showed.
-    get(addr, "/t/east").await;
-    let shown = game.read().await.names[Seat::East].clone();
+    // Without one the socket chooses a name.
     let _east = connect(addr, "t/east/ws").await;
-    assert_eq!(shown, game.read().await.names[Seat::East]);
+    let PlayerName::Human(chosen) = game.read().await.names[Seat::East].clone() else {
+        panic!("East has no name");
+    };
+    // A connection that replaces it, before it has closed, keeps that name.
+    let _replacement = connect(addr, "t/east/ws").await;
+    assert_eq!(PlayerName::Human(chosen), game.read().await.names[Seat::East]);
 }
 
 #[tokio::test]
