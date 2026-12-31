@@ -91,16 +91,12 @@ fn game(hands: [&str; 4], auction: &str, cards: usize) -> GameState<WsSender> {
         let seat = g.bidder().unwrap();
         assert!(g.bid_is_legal(seat, call), "{seat:?} may not call {call:?} in {auction}");
         g.bids.push(call);
-        if g.bids.len() > 3 && g.bids[g.bids.len() - 3..] == [Bid::Pass, Bid::Pass, Bid::Pass] {
+        if g.bidder().is_none() {
             g.start_play();
         }
     }
     for _ in 0..cards {
-        let seat = g.hand_playing().unwrap();
-        let hand = g.hands[seat];
-        let led = g.played.first().filter(|_| g.played.len() < 4).map(|card| card.suit());
-        let following = led.map(|suit| hand.in_suit(suit)).filter(|cards| !cards.is_empty());
-        g.play(following.unwrap_or(hand).next().unwrap());
+        g.play(g.could_be_played().next().unwrap());
     }
     g
 }

@@ -468,9 +468,7 @@ async fn ws_connected(
                     Action::Bid(seat, b) => {
                         if may_act_for(&g, myseat, seat) && g.bid_is_legal(seat, b) {
                             g.bids.push(b);
-                            if g.bids.len() > 3
-                                && g.bids[g.bids.len() - 3..] == [Bid::Pass, Bid::Pass, Bid::Pass]
-                            {
+                            if g.bidder().is_none() {
                                 println!("Bidding is complete");
                                 g.start_play();
                                 // The robot bid for a player only until the
@@ -486,7 +484,7 @@ async fn ws_connected(
                         if let (Some(turn), Some(playing)) = (g.turn(), g.hand_playing()) {
                             if may_act_for(&g, myseat, turn)
                                 && [turn, playing].contains(&seat)
-                                && g.playable_cards(playing, turn).playable.contains(card)
+                                && g.could_be_played().contains(card)
                             {
                                 g.play(card);
                             }
