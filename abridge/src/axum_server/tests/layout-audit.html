@@ -128,6 +128,9 @@ async function load(fixture, size) {
     still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }'
         + ' [data-audit-hit] { outline: 3px solid red !important; outline-offset: -1px; }';
     doc.head.append(still);
+    // The frame can finish loading long before the worker draws the
+    // first table, especially when it has a long auction to explain.
+    await wait_for(() => doc.querySelector('#table-state .board'), fixture.name);
     await doc.fonts.ready;
     await settled(doc);
     if (win.kept_chat && win.kept_chat().length === 0) {
@@ -139,15 +142,24 @@ async function load(fixture, size) {
     return {win, doc};
 }
 
+async function wait_for(ready, what) {
+    for (let i = 0; i < 200; i++) {
+        if (ready()) { return; }
+        await sleep(100);
+    }
+    status_line.textContent = 'Timed out waiting for ' + what;
+    throw new Error(status_line.textContent);
+}
+
 function count_box(doc) {
     return [...doc.querySelectorAll('#settings input[type=checkbox]')]
         .find((input) => input.parentNode.textContent.includes('Count for me'));
 }
 
 async function set_count({win, doc}, on) {
-    if (!count_box(doc) || count_box(doc).checked === on) { return; }
+    if (count_box(doc)?.checked === on) { return; }
     win.send_message(JSON.stringify({Preference: {CountForMe: on}}));
-    for (let i = 0; i < 50 && count_box(doc)?.checked !== on; i++) { await sleep(100); }
+    await wait_for(() => count_box(doc)?.checked === on, 'Count for me');
     await settled(doc, 200);
 }
 
@@ -182,6 +194,13 @@ function audit(win, doc) {
     const styles = new Map();
     const style = (e) => { if (!styles.has(e)) { styles.set(e, win.getComputedStyle(e)); } return styles.get(e); };
     const atoms = [];
+
+    // An open sheet with room only for its padding can scroll but
+    // leaves none of its text visible.
+    const hint = doc.querySelector('#hint[open] .hint-panel');
+    if (hint && hint.clientHeight < 24) {
+        add('cut off', hint, 'less than one line of advice visible');
+    }
 
     // The page itself.
     const root = doc.scrollingElement;

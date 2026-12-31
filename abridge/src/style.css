@@ -2536,6 +2536,13 @@ body:not(:has(.board)) #chat-button {
        with the longest suit the hand was dealt, but no smaller than 9 px
        and no bigger than they were. */
     @media (width < 960px) {
+        /* The bidding box is beside the hands here. Leave its column and
+           the bottom hand clear when the player opens the hint. */
+        #hint > .hint-panel {
+            right: calc(var(--calls-width) + 0.8rem);
+            bottom: calc(130 * var(--board-unit) + var(--video-space, 0px));
+        }
+
         .middle > #left:has(> .cards .cardinhand),
         .middle > #right:has(> .cards .cardinhand) {
             flex-direction: row;
