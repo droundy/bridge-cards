@@ -50,7 +50,15 @@ pub enum Action {
     Claim,
     /// Have the robot make the player's calls until the auction is over, or
     /// play their cards (and their dummy's) until the hand is over; or stop.
-    ActForMe(bool),
+    ActForMe { task: RobotTask, on: bool },
+}
+
+/// What a player can ask a robot to do. A request can arrive after the
+/// last pass or a redeal, when the same button would do something else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RobotTask {
+    Bid(u32),
+    Play(u32),
 }
 #[with_template(r#" onclick="send_message('"# serde_json::to_string(self).unwrap() r#"')""#)]
 impl DisplayAs<HTML> for Action {}
@@ -670,6 +678,20 @@ impl<C> GameState<C> {
             Some(seat)
         } else {
             self.lead.map(|s| s + self.played.len())
+        }
+    }
+
+    /// The task available on this board. Declarer plays both hands,
+    /// so dummy has no cards to ask a robot to play.
+    pub fn robot_task(&self, seat: Seat) -> Option<RobotTask> {
+        if self.hand_done {
+            None
+        } else if self.bidder().is_some() {
+            Some(RobotTask::Bid(self.board))
+        } else if self.dummy() == Some(seat) {
+            None
+        } else {
+            Some(RobotTask::Play(self.board))
         }
     }
 

@@ -5,7 +5,7 @@
 //! and giving the hint, which can take seconds when an auction is new.
 
 use crate::Robot;
-use crate::{Action, Bid, GameState, PlayerName, Preference, Scheme, Seat, TableView, THEMES};
+use crate::{Action, Bid, GameState, PlayerName, Preference, RobotTask, Scheme, Seat, TableView, THEMES};
 use bridge_deck::{Card, Cards};
 use display_as::{format_as, with_template, DisplayAs, HTML};
 use serde::Deserialize;
@@ -102,16 +102,17 @@ impl TablePage {
         Some(self.seat) == declarer && self.game.lead.is_some() && !self.game.hand_done && !self.game.claimed
     }
 
-    /// What the menu's button for `Action::ActForMe` says, or nothing once
-    /// the hand is over.
-    fn act_for_me_label(&self) -> &'static str {
-        match (self.game.hand_done, self.game.bidder().is_some(), self.acting_for_me) {
-            (true, _, _) => "",
-            (_, true, false) => "Bid for me",
-            (_, true, true) => "Stop bidding for me",
-            (_, false, false) => "Play for me",
-            (_, false, true) => "Stop playing for me",
-        }
+    /// The label and the exact request for the button on this board.
+    fn robot_button(&self) -> Option<(&'static str, String)> {
+        let task = self.game.robot_task(self.seat)?;
+        let label = match (task, self.acting_for_me) {
+            (RobotTask::Bid(_), false) => "Bid for me",
+            (RobotTask::Bid(_), true) => "Stop bidding for me",
+            (RobotTask::Play(_), false) => "Play for me",
+            (RobotTask::Play(_), true) => "Stop playing for me",
+        };
+        let action = Action::ActForMe { task, on: !self.acting_for_me };
+        Some((label, serde_json::to_string(&action).unwrap()))
     }
 
     fn cards_played(&self) -> usize {

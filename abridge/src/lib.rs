@@ -444,11 +444,13 @@ async fn ws_connected(
                             choose_persona(&mut g, seat, &name);
                         }
                     }
-                    Action::ActForMe(on) => {
-                        if let Some(connection) = myseat.and_then(|seat| g.connections[seat].as_mut()) {
-                            if connection.same_channel(&tx) {
-                                connection.act_for_me = on;
-                            }
+                    Action::ActForMe { task, on } => {
+                        let Some(seat) = myseat else { continue };
+                        if !ours(&g.connections[seat]) || g.robot_task(seat) != Some(task) || g.ai.is_none() {
+                            continue;
+                        }
+                        if let Some(connection) = &mut g.connections[seat] {
+                            connection.act_for_me = on;
                         }
                     }
                     Action::Claim => {
@@ -555,6 +557,8 @@ async fn ws_connected(
         }
         println!("An ai closed!");
         g.ai = None;
+        // Give players their turn back, including the bell and notices.
+        stop_acting_for_players(&mut g);
         for s in Seat::ALL {
             if g.connections[s].is_none() {
                 g.names[s] = PlayerName::None;

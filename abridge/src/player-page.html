@@ -668,18 +668,26 @@
     function stop_robots(reason) {
         if (robot_player) { robot_player.terminate(); }
         robot_player = null;
+        pending_robot_request = null;
         sessionStorage.removeItem(robots_key);
         show_robots_button(reason);
     }
     // Bid for me, or Play for me: the robots act for the player until the
     // auction or the play is over.  They need a robot tab at the table, so
     // this one starts its robots if the table has none.
+    let pending_robot_request = null;
     function act_for_me() {
         const board = document.querySelector('#table-state .board');
-        if (!board) { return; }
-        const on = !board.hasAttribute('data-acting-for-me');
-        if (on && !board.hasAttribute('data-robots') && !robot_player) { start_robots(); }
-        send_message(JSON.stringify({ ActForMe: on }));
+        const request = board?.dataset.robotRequest;
+        if (!request) { return; }
+        if (board.hasAttribute('data-robots')) {
+            send_message(request);
+        } else {
+            // Wait for the server to see the worker. If startup fails,
+            // the player still has their turn.
+            pending_robot_request = request;
+            if (!robot_player) { start_robots(); }
+        }
     }
     // Redeal and Claim can't be taken back, so a hand under way is redealt,
     // and the rest of the tricks claimed, only once the player says so.
@@ -697,6 +705,12 @@
     function show_act_for_me() {
         const board = document.querySelector('#table-state .board');
         const button = document.getElementById('act-for-me-button');
+        if (pending_robot_request && pending_robot_request !== board?.dataset.robotRequest) {
+            pending_robot_request = null;
+        } else if (pending_robot_request && board.hasAttribute('data-robots')) {
+            send_message(pending_robot_request);
+            pending_robot_request = null;
+        }
         const label = board?.dataset.actForMe || '';
         button.textContent = label;
         button.hidden = !label;
