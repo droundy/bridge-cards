@@ -10,17 +10,17 @@
 //!
 //! With `--resolve` nothing is dealt or bid: each deal of that file is
 //! written again with its tricks solved by best play from before the opening
-//! lead (`robot::datagen::resolve_record`), in the order they are solved.
+//! lead (`bridge_player::datagen::resolve_record`), in the order they are solved.
 //!
 //! Each deal is one line of JSON in FILE: the seed (which gives the deal and
 //! the dealer back), the system, the hands, the auction that the system's
 //! table bids, and the tricks that each declarer's side takes in each strain
-//! when the play model plays it out (see `robot::datagen`).  With `mixed`
+//! when the play model plays it out (see `bridge_player::datagen`).  With `mixed`
 //! (the default) the systems take turns by the seed.  With `--double-dummy`
 //! the play model chooses only the opening lead, and the tricks are those of
 //! best play by everyone after it.
-use robot::datagen::{deal_record, resolve_record, Player};
-use robot::BiddingSystem;
+use bridge_player::datagen::{deal_record, resolve_record, Player};
+use bridge_player::BiddingSystem;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;

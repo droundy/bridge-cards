@@ -3,7 +3,7 @@
 The robot's judgement, the bidding advice and the worksheet decide slams by
 one count that a player can make at the table.  This note says what that
 count is, the evidence for each of its parts, and how to refit it, change it
-or test a new idea.  The code is `robot/src/ai/points_formula.rs` (the count,
+or test a new idea.  The code is `bridge-player/src/ai/points_formula.rs` (the count,
 the lines, the sheet), `losers.rs` (the quick losers),
 `points_formula/fit.rs` (the fit of the lines) and
 `points_formula/convention.rs` (test-only: the experiments that weigh a count
@@ -645,7 +645,7 @@ When the count changes, or the data do, the lines must be refitted, and
 are:
 
 ```bash
-cargo test -p robot --release fit_slam_lines -- --ignored --nocapture
+cargo test -p bridge-player --release fit_slam_lines -- --ignored --nocapture
 ```
 
 It prints the twelve rows of `SLAM` as Rust (a few seconds); paste them over
@@ -696,7 +696,7 @@ on the best lead, as the lines do, so this is kept.
 
    ```bash
    PURE_DATA=$PWD/target/slam-dd/dd-80k.jsonl DUMP_TODAY=/tmp/gain-new ONLY_TODAY=1 \
-     cargo test -p robot --release human_slam_counts -- --ignored --nocapture
+     cargo test -p bridge-player --release human_slam_counts -- --ignored --nocapture
    ```
 
    It prints J for this count and the ceiling (`ROW suits: today's count …`),
@@ -755,7 +755,7 @@ minutes for 20,000 deals) and `explain_told_partings` (`PARTED`).
 
 ## Heavy jobs
 
-The redeals are solved by `robot/src/bin/slam-redeal.rs`: for each side in
+The redeals are solved by `bridge-player/src/bin/slam-redeal.rs`: for each side in
 slam range it solves every strain 20 times with the opponents' cards redealt,
 and appends one line a side, so that it resumes where it stopped.  The
 solver's table of bounds grows without limit within one deal, so each solve

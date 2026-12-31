@@ -190,8 +190,8 @@ fn router(app: AppState) -> Router {
         .route("/index.html", get(index))
         .route("/style.css", get(style_css))
         .route("/your-play.mp3", get(audio))
-        .route("/robot.js", get(robot_js))
-        .route("/robot_bg.wasm", get(robot_bg_wasm))
+        .route("/bridge_player.js", get(bridge_player_js))
+        .route("/bridge_player_bg.wasm", get(bridge_player_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
         .route("/table-worker.js", get(table_worker_js))
         .route("/booklet-worker.js", get(booklet_worker_js))
@@ -276,15 +276,15 @@ fn built_in(
     }
 }
 
-async fn robot_js(request: HeaderMap) -> Response {
+async fn bridge_player_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
-    let file = include_bytes!("../../robot/pkg/robot.js");
+    let file = include_bytes!("../../bridge-player/pkg/bridge_player.js");
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-async fn robot_bg_wasm(request: HeaderMap) -> Response {
+async fn bridge_player_bg_wasm(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
-    let file = include_bytes!("../../robot/pkg/robot_bg.wasm");
+    let file = include_bytes!("../../bridge-player/pkg/bridge_player_bg.wasm");
     built_in(&request, "application/wasm", file, &TAG)
 }
 

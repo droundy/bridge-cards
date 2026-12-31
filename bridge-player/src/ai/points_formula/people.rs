@@ -1,7 +1,7 @@
 //! The count for people: the count of our side's points that a player can
 //! make at the table, from the seat's own hand and partner's hand as the
 //! calls have told it, the same for games and for slams
-//! (`robot/slam-model.md`).  Partner's points are a single number from the
+//! (`bridge-player/slam-model.md`).  Partner's points are a single number from the
 //! range its calls have shown, and its cards in each suit another, each
 //! the mean of the hands that fit what the calls have shown; the seat's own
 //! hand is its suit high card points in the trump suit (`shcp_in`, before
@@ -24,7 +24,7 @@ const ANY_POINTS: (f64, f64) = (0.0, 37.0);
 /// in high-card points, as the least and the most ([`ANY_POINTS`] where
 /// they show neither): the ranges of every count that they bound, each
 /// taken 1 lower if it is in long or suit high card points, as the count
-/// for slams found (`robot/slam-model.md`), and put together.
+/// for slams found (`bridge-player/slam-model.md`), and put together.
 fn points_shown((min, max): &(HandValuation, HandValuation)) -> (f64, f64) {
     let most = HandValuation::MAX;
     // Each count's least, most, most possible, and how far it reads above

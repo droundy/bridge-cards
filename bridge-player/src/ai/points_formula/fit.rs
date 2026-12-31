@@ -638,7 +638,7 @@ fn slam_lines(unbiased: &[&Record]) -> Fitted {
 }
 
 /// Whether the count up to game ([`WEIGHTS`], AP) could be the count for
-/// slams that people make (ASP, `robot/slam-model.md`): the log loss a
+/// slams that people make (ASP, `bridge-player/slam-model.md`): the log loss a
 /// question of the whole count's questions, with its lines refitted, as each
 /// of ASP's parts is added to it or put in place of AP's, beside what the
 /// parts that AP has are worth.  AP already takes ASP's ½ off for each point

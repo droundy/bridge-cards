@@ -22,5 +22,5 @@ wasm-pack build --target web --no-typescript --release
 Test the crate from the repository root with:
 
 ```bash
-cargo test -p robot
+cargo test -p bridge-player
 ```

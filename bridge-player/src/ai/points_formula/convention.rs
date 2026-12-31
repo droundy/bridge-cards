@@ -1,6 +1,6 @@
 //! The slam count of an optimal convention: what partner should tell in K
 //! messages for the seat to decide on slam, and the chance of slam given the
-//! seat's hand and the message (`robot/slam-model.md`).
+//! seat's hand and the message (`bridge-player/slam-model.md`).
 //!
 //! Partner, the sender, sees its own hand and sends one of K messages; the
 //! seat, the receiver, sees its own hand and the message and chooses game, a
@@ -15,7 +15,7 @@
 //!
 //! The ignored tests are rungs of a ladder of restrictions, and need
 //! `PURE_DATA`, the deals solved from before the opening lead:
-//! `PURE_DATA=target/slam-dd/dd-80k.jsonl cargo test -p robot --release notrump_points_convention -- --ignored --nocapture`.
+//! `PURE_DATA=target/slam-dd/dd-80k.jsonl cargo test -p bridge-player --release notrump_points_convention -- --ignored --nocapture`.
 
 use super::{density, normal};
 use crate::ai::datagen::{records_in, Record, SEATS, STRAINS};

@@ -1,4 +1,4 @@
-# Board set v1: 64 seeds (robot::datagen::deal), used in order.
+# Board set v1: 64 seeds (bridge_player::datagen::deal), used in order.
 # Never edit; make boards-v2.txt for a different set.
 285321507
 4047254039

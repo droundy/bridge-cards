@@ -834,7 +834,7 @@ async fn a_websocket_takes_its_seat_with_its_name() {
 async fn the_robots_files_are_sent_only_when_they_change() {
     let (addr, _) = serve().await;
     for path in [
-        "/robot.js",
+        "/bridge_player.js",
         "/compare-worker.js",
         "/video.js",
         "/robot-worker.js",
@@ -873,7 +873,7 @@ async fn a_finished_hand_is_in_the_page() {
     };
     assert!(body.contains("class=\"finished-hand\""));
     let sent = attribute("data-game");
-    let comparison = robot::Comparison::of(&sent, &attribute("data-seat"));
+    let comparison = bridge_player::Comparison::of(&sent, &attribute("data-seat"));
     assert!(comparison.is_some());
     // The page's script tells one hand from another by this text, so what
     // changes at the table after the hand must not change it.
@@ -909,7 +909,7 @@ const TABLE: &str = "{\"table\":";
 fn drawn(message: &tungstenite::Message) -> String {
     let text = message.to_text().unwrap();
     if text.starts_with(TABLE) {
-        robot::page::table_page(text).expect("the worker draws the table")
+        bridge_player::page::table_page(text).expect("the worker draws the table")
     } else {
         text.to_string()
     }

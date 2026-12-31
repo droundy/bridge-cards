@@ -232,7 +232,7 @@ pub(crate) const WEIGHTS: [[f64; PARTS]; 4] = [
 /// ceiling of `points_formula/convention.rs`), and these weights, with the
 /// slam lines refitted, bid slams best of those tried; each part was kept
 /// only if leaving it out and refitting cost the slams it bids
-/// (`human_slam_counts`; `robot/slam-model.md` says how).
+/// (`human_slam_counts`; `bridge-player/slam-model.md` says how).
 pub(crate) const SLAM_WEIGHTS: [[f64; PARTS]; 4] = {
     let mut weights = WEIGHTS;
     // The seat's unprotected honours count against its side's contract, as

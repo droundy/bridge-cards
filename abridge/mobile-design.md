@@ -174,7 +174,7 @@ responsive CSS) comes later.  Steps, each its own commit on `mobile-design`:
    row (left tile, the table as a square, right tile), my row of fixed
    height; `100dvh`, no scrolling; the top buttons (⚙, Redeal, Robots) go
    into the bar, Redeal and Robots behind ☰.
-3. **Mostly done**: the auction is on the table in columns from the player's left (`robot::AuctionFrom`), behind a tap in the bar once it is over, and the advice behind Hint.  Still to do: player names over the columns, and a mark for the call to come.  Original plan: the auction on the table: `AuctionTable` drawn in the middle square
+3. **Mostly done**: the auction is on the table in columns from the player's left (`bridge_player::AuctionFrom`), behind a tap in the bar once it is over, and the advice behind Hint.  Still to do: player names over the columns, and a mark for the call to come.  Original plan: the auction on the table: `AuctionTable` drawn in the middle square
    during the auction, its columns starting from the player's left, and the
    board's other lines (system, vulnerability) moved into the bar.
 4. My hand in four suit rows at the top of my row.  Under it, during the

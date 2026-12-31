@@ -2,7 +2,7 @@
 //! play and the score, the players' names and the robots' personas, and
 //! what a player sees of the table ([`TableView`]) and chooses
 //! ([`Preferences`]).  It is everything the server needs.  What the robots
-//! and the page make of a game is in `robot`, which runs in the browser, so
+//! and the page make of a game is in `bridge-player`, which runs in the browser, so
 //! that none of that work can find its way onto the server.
 use bridge_deck::{Card, Cards, Suit};
 use display_as::{with_template, DisplayAs, HTML, UTF8};

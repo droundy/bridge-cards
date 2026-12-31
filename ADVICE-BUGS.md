@@ -6,7 +6,7 @@ take their entries out.
 
 To look at one with `text-game`: `text-game new t.json --seed SEED --system sayc --humans south`,
 then `text-game show t.json --seat south`. The seed deals the same hands
-(`robot::datagen::deal`).
+(`bridge_player::datagen::deal`).
 
 ## Reported, not checked
 

@@ -1466,7 +1466,7 @@ mod tests {
     }
 
     /// Timing and a checksum of the choices, for optimizing. Run with
-    /// `cargo test -p robot --release timing_for_optimizing -- --ignored --nocapture`.
+    /// `cargo test -p bridge-player --release timing_for_optimizing -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn timing_for_optimizing() {

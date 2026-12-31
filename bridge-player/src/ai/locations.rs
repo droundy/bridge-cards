@@ -1,5 +1,5 @@
 //! Beliefs about where the cards that a player cannot see lie (see
-//! `robot/MODELS.md`, "Card locations"): a distribution over the ways that
+//! `bridge-player/MODELS.md`, "Card locations"): a distribution over the ways that
 //! the unseen cards can be split between the two hidden hands, the first
 //! and the second after the player, as the play model's `FirstLength` and
 //! `SecondLength` have them.

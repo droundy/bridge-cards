@@ -44,7 +44,7 @@
 //! baseline serves every tournament on the board set.
 //!
 //! **`persona`** sets up a run, plays it and scores it with one of the robots
-//! with names (`robot::Persona`) as both players of the pair, each bidding
+//! with names (`bridge_player::Persona`) as both players of the pair, each bidding
 //! the run's system and playing the cards a little loosely.  It plays every
 //! table `--replays` times (8 by default) with other luck in the cards, and a
 //! table's IMPs are the average of its replays; the report also says how much
@@ -60,7 +60,7 @@
 //! `~/bridge-tournaments`, where `setup` is meant to put them, so that every
 //! tool that runs one finds the others' results) and their progress.
 use serde::{Deserialize, Serialize};
-use robot::Seat;
+use bridge_player::Seat;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -100,7 +100,7 @@ struct PersonaRun {
     name: String,
     /// How many times each table was played.
     replays: usize,
-    /// How loosely it played the cards (`robot::Persona::TEMPERATURE`).
+    /// How loosely it played the cards (`bridge_player::Persona::TEMPERATURE`).
     temperature: f64,
 }
 
@@ -264,11 +264,11 @@ fn try_read_manifest(dir: &Path) -> Result<Manifest, String> {
 
 /// `tournament persona`: a run that a persona plays, set up and scored.
 fn persona(mut options: Options) {
-    let name = robot::Persona::named(need(&options.persona, "--persona")).unwrap_or_else(|e| die(e)).first_name().to_lowercase();
+    let name = bridge_player::Persona::named(need(&options.persona, "--persona")).unwrap_or_else(|e| die(e)).first_name().to_lowercase();
     options.label.get_or_insert_with(|| format!("persona-{name}"));
     options.harness.get_or_insert_with(|| "robot".to_string());
     options.advice = Some("none".to_string());
-    let played = PersonaRun { name, replays: options.replays.unwrap_or(8), temperature: options.temperature.unwrap_or(robot::Persona::TEMPERATURE) };
+    let played = PersonaRun { name, replays: options.replays.unwrap_or(8), temperature: options.temperature.unwrap_or(bridge_player::Persona::TEMPERATURE) };
     setup(&options, Some(played));
     score(&options);
 }
@@ -358,7 +358,7 @@ fn setup(options: &Options, persona: Option<PersonaRun>) {
     if !baseline_has_play_model(&dir) {
         die(format!(
             "{binary} was built without the robots' play model, and its robots play the cards otherwise: \
-             run ./fetch-play-model.sh, then `touch robot/src/ai/play_model.bin` (cargo may not notice an older file), and build it again"
+             run ./fetch-play-model.sh, then `touch bridge-player/src/ai/play_model.bin` (cargo may not notice an older file), and build it again"
         ));
     }
     std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap_or_else(|e| die(e));
@@ -615,7 +615,7 @@ fn score(options: &Options) {
         let north_south = scored.side == "ns";
         let b = seen(&scored.baseline, north_south);
         let played: Vec<Seen> = scored.tables.iter().map(|table| seen(table, north_south)).collect();
-        let each: Vec<i32> = played.iter().map(|a| robot::knowledge::imps(a.score - b.score)).collect();
+        let each: Vec<i32> = played.iter().map(|a| bridge_player::knowledge::imps(a.score - b.score)).collect();
         let imps = f64::from(each.iter().sum::<i32>()) / each.len() as f64;
         let scores: Vec<i32> = played.iter().map(|a| a.score).collect();
         let slot = &mut by_side[usize::from(!north_south)];

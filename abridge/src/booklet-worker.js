@@ -1,8 +1,8 @@
-// Writes the booklet on a bidding system (robot's booklet.rs), in the
+// Writes the booklet on a bidding system (bridge-player's booklet.rs), in the
 // robot's wasm, so that the server need not: it takes about a second.
 //
 // It is sent the system's slug, and answers {html}, or {error}.
-import init, { booklet } from '/robot.js';
+import init, { booklet } from '/bridge_player.js';
 
 const ready = init();
 

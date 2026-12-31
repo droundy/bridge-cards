@@ -25,11 +25,11 @@ jobs:
       - uses: jetli/wasm-pack-action@v0.4.0
         with:
           version: v0.15.1
-      # abridge embeds robot/pkg, so the wasm build has to come first.  It also
-      # checks that robot has no warnings when built for wasm.
+      # abridge embeds bridge-player/pkg, so the wasm build has to come first.  It also
+      # checks that bridge-player has no warnings when built for wasm.
       - name: Build robot for wasm
         run: wasm-pack build --target web --no-typescript --release
-        working-directory: robot
+        working-directory: bridge-player
       # Clippy also reports every warning rustc does.
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features

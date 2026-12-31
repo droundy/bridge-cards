@@ -3606,7 +3606,7 @@ fn shown_bounds_are_the_same_remembered_or_not() {
 }
 
 /// How long the play's questions about what the auction showed take, with the
-/// thread's memo and without it: `cargo test -p robot --release
+/// thread's memo and without it: `cargo test -p bridge-player --release
 /// shown_bounds_timing -- --ignored --nocapture`.
 #[test]
 #[ignore = "a timing"]

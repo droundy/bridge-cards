@@ -421,7 +421,7 @@ mod tests {
 
     /// The mean loss of each player with 3 to 7 tricks left, for comparing
     /// their quality with more situations than a timed run wants:
-    /// `PLAY_BENCH_SITUATIONS=48 cargo test -p robot --release --features
+    /// `PLAY_BENCH_SITUATIONS=48 cargo test -p bridge-player --release --features
     /// benchmarks compare_the_players -- --ignored --nocapture`, with
     /// `PLAY_BENCH_REFERENCE=replayed` to value the plays by the replayed
     /// ensemble.

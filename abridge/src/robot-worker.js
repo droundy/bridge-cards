@@ -5,7 +5,7 @@
 // query, and plays until the page ends it.  The only thing it says is
 // {ended: reason}, when it cannot go on: the robot could not be loaded, or
 // the table has closed.
-import init, { choose_play } from '/robot.js';
+import init, { choose_play } from '/bridge_player.js';
 
 // Each play takes at least this many ms, so that those at the table can
 // follow what the robots do.

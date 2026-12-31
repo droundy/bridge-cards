@@ -5463,7 +5463,7 @@ mod tests {
     }
 
     /// Self-play (see [`self_play`], and its settings) in which the learners
-    /// climb the free energy of their choices, as `robot/PLAYER_TRAINING.md`
+    /// climb the free energy of their choices, as `bridge-player/PLAYER_TRAINING.md`
     /// plans.  A model's scores are tricks, and it chooses among the runs of
     /// touching cards with chances e<sup>s/T</sup> over their sum, each card
     /// with its share (see [`run_scores`]): a run's score is T log of the mean

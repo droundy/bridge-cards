@@ -32,7 +32,7 @@
 //! every hand, and so does the seed, so the people keep to their own seats on
 //! trust.
 //!
-//! Each deal is that of a seed (`robot::datagen::deal`; random unless
+//! Each deal is that of a seed (`bridge_player::datagen::deal`; random unless
 //! `--seed` is given), so that a hand that shows a bug can be played again.
 //! The seed deals the hands and fixes the dealer, so `new` prints it for whoever makes the table
 //! and the other commands only when the hand is over.
@@ -45,7 +45,7 @@
 //! luck in the cards for each replay.
 use bridge_deck::{Card, Suit};
 use display_as::{format_as, DisplayAs, HTML};
-use robot::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PersonaRobot, PlayerName, Robot, Seat};
+use bridge_player::{datagen, Action, Bid, BiddingSystem, BridgeAi, Contract, GameState, Persona, PersonaRobot, PlayerName, Robot, Seat};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, Write};
 use std::time::{Duration, Instant};
@@ -232,7 +232,7 @@ impl Advice {
 struct Table {
     seed: u64,
     /// The board, which gives the vulnerability (see
-    /// [`robot::Vulnerability::of_board`]).  A table saved without one is not
+    /// [`bridge_player::Vulnerability::of_board`]).  A table saved without one is not
     /// vulnerable, as board 1 is.
     #[serde(default = "first_board")]
     board: u32,
@@ -497,7 +497,7 @@ fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
             Advice::Hover | Advice::None => {}
         }
     }
-    let legal: Vec<Bid> = robot::legal_bids(&game.bids).into_iter().collect();
+    let legal: Vec<Bid> = bridge_player::legal_bids(&game.bids).into_iter().collect();
     if advice == Advice::Hover {
         // What each call would show, as its tooltip on the page's button.
         println!("What each call would mean:");
@@ -749,7 +749,7 @@ impl Options {
             humans,
             players: self.players.iter().map(|(seat, label)| (seat.long_name().to_string(), label.clone())).collect(),
             advice: self.advice.unwrap_or_default(),
-            play_model: robot::has_play_model(),
+            play_model: bridge_player::has_play_model(),
             ..Table::default()
         }
     }

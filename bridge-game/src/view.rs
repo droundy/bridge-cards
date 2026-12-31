@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// What the player at a seat sees of their table, from which their page is
 /// drawn: the server sends it, and the page's worker draws it in wasm
-/// (the robot's `table_page`), so that the server does none of the work of saying
+/// (bridge-player's `table_page`), so that the server does none of the work of saying
 /// what the calls mean and giving the hint.
 #[derive(Serialize, Deserialize)]
 pub struct TableView {

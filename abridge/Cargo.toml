@@ -42,4 +42,4 @@ mimalloc = "0.1"
 [dev-dependencies]
 tokio-tungstenite = "0.21.0"
 # The tests draw what the server sends as the page's worker draws it.
-robot = { version = "0.1.0", path = "../robot" }
+bridge-player = { version = "0.1.0", path = "../bridge-player" }

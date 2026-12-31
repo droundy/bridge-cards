@@ -27,9 +27,9 @@ jobs:
       # So that the tests play as the deployed robot does.
       - name: Fetch the play model
         run: ./fetch-play-model.sh --exact
-      # abridge embeds robot/pkg, so the wasm build has to come first.
+      # abridge embeds bridge-player/pkg, so the wasm build has to come first.
       - name: Build robot for wasm
         run: wasm-pack build --target web --no-typescript --release
-        working-directory: robot
+        working-directory: bridge-player
       - name: Test
         run: cargo test --workspace

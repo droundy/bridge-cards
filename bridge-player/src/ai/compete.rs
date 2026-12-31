@@ -1894,7 +1894,7 @@ impl Situation {
     /// for a call that shows a band.  For a game, the hands that go past it
     /// to a slam in its strain count too, as they would have bid the game.
     /// It is about the middle two thirds of the hands, some 3½ points wide
-    /// where the band is 7½ (`robot/slam-model.md`).  The band stays the
+    /// where the band is 7½ (`bridge-player/slam-model.md`).  The band stays the
     /// bound that the judgement keeps to and that hands are dealt by; the
     /// probable range is what told partner and people read the bid as.
     fn probable(&self, call: Bid, deal_again: bool) -> Option<(u8, u8)> {

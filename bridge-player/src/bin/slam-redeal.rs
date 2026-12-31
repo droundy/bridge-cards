@@ -1,7 +1,7 @@
 //! slam-redeal --data FILE --out FILE [--sides 2000] [--redeals 20] [--threads 8] [--min-combined 25] [--seed 1]
 //!
 //! The chance of slam given both of a side's hands, for the ceiling of the
-//! slam conventions (`robot/slam-model.md`): for a sample of the
+//! slam conventions (`bridge-player/slam-model.md`): for a sample of the
 //! sides of the deals of `--data` whose hands both have 11 or more
 //! high-card points and `--min-combined` together, the opponents' cards are
 //! dealt again `--redeals` times and each deal is solved double dummy from
@@ -15,8 +15,8 @@
 
 use bridge_deck::Cards;
 use rand::SeedableRng;
-use robot::datagen::{before_the_lead, SEATS, STRAINS};
-use robot::{Seat, Seated};
+use bridge_player::datagen::{before_the_lead, SEATS, STRAINS};
+use bridge_player::{Seat, Seated};
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
