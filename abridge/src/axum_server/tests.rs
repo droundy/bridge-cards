@@ -1412,8 +1412,12 @@ async fn a_robot_only_acts_for_the_task_the_player_saw() {
     assert!(page.contains(r#"data-act-for-me="Play for me""#));
     assert!(!first_table(addr, "/t/north", "").await.contains("data-act-for-me"));
 
+    // West is thinking about the opening lead.
+    assert!(eventually(&game, |g| g.connections[Seat::North].is_none()).await);
+    let asked = game.read().await.robot_asked;
     send(&mut south, &ask(RobotTask::Play(3))).await;
     page_with(&mut south, "Stop playing for me").await;
+    assert_eq!(game.read().await.robot_asked, asked);
     drop(robot);
     page_with(&mut south, r#"data-act-for-me="Play for me""#).await;
     assert!(!game.read().await.connections[Seat::South].as_ref().unwrap().act_for_me);

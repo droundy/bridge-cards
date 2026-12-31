@@ -446,12 +446,22 @@ async fn ws_connected(
                     }
                     Action::ActForMe { task, on } => {
                         let Some(seat) = myseat else { continue };
-                        if !ours(&g.connections[seat]) || g.robot_task(seat) != Some(task) || g.ai.is_none() {
+                        if g.ai.is_none() || g.robot_task(seat) != Some(task) {
                             continue;
                         }
-                        if let Some(connection) = &mut g.connections[seat] {
-                            connection.act_for_me = on;
+                        let Some(connection) = &mut g.connections[seat] else { continue };
+                        if !connection.same_channel(&tx) || connection.act_for_me == on {
+                            continue;
                         }
+                        connection.act_for_me = on;
+                        g.touch();
+                        // Only this seat's button changes. Leave a robot
+                        // already thinking for a different seat alone.
+                        send_player_page(&g, seat);
+                        if on && g.turn() == Some(seat) {
+                            ask_robot(&mut g);
+                        }
+                        continue;
                     }
                     Action::Claim => {
                         let declarer = g.dummy().map(|dummy| dummy + 2);
@@ -637,13 +647,16 @@ fn send_player_updates(g: &mut GameState<WsSender>) {
         stop_acting_for_players(g);
     }
     send_player_pages(g);
-    let robot_turn = g.turn().is_some_and(|seat| robot_plays(g, seat));
-    if robot_turn && g.ai.is_some() {
+    if g.turn().is_some_and(|seat| robot_plays(g, seat)) {
+        ask_robot(g);
+    }
+}
+
+fn ask_robot(g: &mut GameState<WsSender>) {
+    if let Some(robot) = &g.ai {
         g.robot_asked += 1;
         let question = serde_json::to_string(&*g).unwrap();
-        if let Some(s) = &g.ai {
-            s.send(Message::Text(question.into())).ok();
-        }
+        robot.send(Message::Text(question.into())).ok();
     }
 }
 
