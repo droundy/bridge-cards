@@ -289,7 +289,14 @@ async fn ws_connected(
         if let Some(seat) = myseat {
             g.count_for_me[seat] = connection.preferences.count_for_me;
             g.connections[seat] = Some(connection);
-            g.names[seat] = PlayerName::Human(name.unwrap_or_else(random_name));
+            // The seat is taken under the name from the cookie, or else the
+            // name of the player whose connection this one replaces (a
+            // reload, or a socket replaced during a call), or a new one.
+            g.names[seat] = PlayerName::Human(match (name, &g.names[seat]) {
+                (Some(name), _) => name,
+                (None, PlayerName::Human(seated)) => seated.clone(),
+                (None, _) => random_name(),
+            });
         } else {
             g.ai = Some(connection);
         }

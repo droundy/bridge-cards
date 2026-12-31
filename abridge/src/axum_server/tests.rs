@@ -828,7 +828,12 @@ async fn a_websocket_takes_its_seat_with_its_name() {
     );
     // Without one the socket chooses a name.
     let _east = connect(addr, "t/east/ws").await;
-    assert!(matches!(game.read().await.names[Seat::East], PlayerName::Human(_)));
+    let PlayerName::Human(chosen) = game.read().await.names[Seat::East].clone() else {
+        panic!("East has no name");
+    };
+    // A connection that replaces it, before it has closed, keeps that name.
+    let _replacement = connect(addr, "t/east/ws").await;
+    assert_eq!(PlayerName::Human(chosen), game.read().await.names[Seat::East]);
 }
 
 #[tokio::test]
