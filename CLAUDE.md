@@ -38,7 +38,7 @@ It writes its findings, grouped by element, to `target/layout-audit/report.md` (
 The harness page is read on each request, so it changes without a rebuild.
 
 Native builds on x86_64 Linux use `-C target-cpu=x86-64-v2` (`.cargo/config.toml`), for the hardware popcount that `Cards` leans on and that wasm always has, so native tests and timings are closer to the browser.
-`deploy.sh`'s musl build and anything that sets `RUSTFLAGS` are unaffected.
+`deploy.sh`'s musl build uses it too, after checking that the host's CPU has those instructions, and uses mimalloc in place of musl's slow allocator; anything that sets `RUSTFLAGS` is unaffected.
 
 CI (`.github/workflows/warnings.yml`) runs clippy over everything with `RUSTFLAGS=-D warnings`, so a rustc or clippy warning fails the PR.
 It also runs the tests (`.github/workflows/tests.yml`): `cargo test --workspace`, after building the wasm and fetching the play model, optimised (`CARGO_PROFILE_TEST_OPT_LEVEL=2`, which keeps debug assertions) because they deal and solve many hands.  The ignored tests are not run.

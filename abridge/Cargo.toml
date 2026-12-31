@@ -32,5 +32,10 @@ util = { version = "0.17", package = "webrtc-util", default-features = false, fe
 async-trait = "0.1"
 sha2 = "0.10"
 
+# musl's own allocator makes the server's work, such as saying what each
+# call would mean, about a sixth slower.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1"
+
 [dev-dependencies]
 tokio-tungstenite = "0.21.0"
