@@ -1,8 +1,7 @@
 //! How a player's `Preferences` (`bridge-game/src/preferences.rs`) are kept in
 //! their browser, all in one cookie, since there are no accounts: the server
-//! reads it from the request for the page and from the opening of the page's
-//! websocket, and sends back the whole cookie for the page to keep after
-//! each change.
+//! reads it when the page's websocket opens and sends the cookie back
+//! after each change. The booklet also reads the colour scheme.
 
 use axum_extra::extract::CookieJar;
 pub(crate) use bridge_game::{Preference, Preferences};

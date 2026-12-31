@@ -218,12 +218,8 @@ fn read_action(myseat: Option<Seat>, text: &str) -> serde_json::Result<(Option<u
     }
 }
 
-/// Names for their personas the seats the robot plays: every seat nobody is
-/// connected to, while a robot tab is, including one whose page was loaded
-/// but never connected.  The seating that the players chose says who sits in
-/// each, or else the robot tab's cast, so that a seat keeps its persona while
-/// the robots play, and the robots play as the names say
-/// (the robot's `choose_play`).  Returns whether any name changed.
+/// Give each empty seat its chosen persona or one from the robot tab's
+/// cast. The robot plays as the names say. Returns whether a name changed.
 fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
     let mut changed = false;
     if let Some(cast) = g.ai.as_ref().and_then(|ai| ai.cast) {
@@ -293,13 +289,7 @@ async fn ws_connected(
         if let Some(seat) = myseat {
             g.count_for_me[seat] = connection.preferences.count_for_me;
             g.connections[seat] = Some(connection);
-            // The seat is taken now, under the name from the cookie, or else
-            // the one its page showed.
-            g.names[seat] = PlayerName::Human(match (name, &g.names[seat]) {
-                (Some(name), _) => name,
-                (None, PlayerName::Human(shown)) => shown.clone(),
-                (None, _) => random_name(),
-            });
+            g.names[seat] = PlayerName::Human(name.unwrap_or_else(random_name));
         } else {
             g.ai = Some(connection);
         }
@@ -335,7 +325,10 @@ async fn ws_connected(
     let mut allowance = video::Allowance::new();
     let mut recent_chat = VecDeque::with_capacity(CHAT_BURST);
     // Whether this connection still holds its seat, which a newer one may have taken.
-    let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
+    let still_seated = |g: &GameState<WsSender>| {
+        let current = myseat.map_or(&g.ai, |seat| &g.connections[seat]);
+        current.as_ref().is_some_and(|c| c.same_channel(&tx))
+    };
 
     // Every time the user sends a message, broadcast it to
     // all other users...
@@ -381,7 +374,7 @@ async fn ws_connected(
                 video::Request::Signal { to, data } => {
                     if allowance.spend(text.len(), Instant::now()) {
                         let g = game.read().await;
-                        if ours(&g.connections[seat]) {
+                        if still_seated(&g) {
                             video::signal(&g, seat, to, &data);
                         }
                     }
@@ -391,7 +384,7 @@ async fn ws_connected(
                 video::Request::Photo(_) if !allowance.spend(text.len(), Instant::now()) => {}
                 request => {
                     let mut g = game.write().await;
-                    if ours(&g.connections[seat]) {
+                    if still_seated(&g) {
                         video::handle(&mut g, seat, request, relay);
                     }
                 }
@@ -404,6 +397,11 @@ async fn ws_connected(
             }
             Ok((asked, action)) => {
                 let mut g = game.write().await;
+                // A replacement connection owns the seat immediately.
+                // Ignore actions still in flight from the old tab.
+                if !still_seated(&g) {
+                    continue;
+                }
                 // The robot's tab answers every question it is asked, so an
                 // answer to an earlier one is about a position that has
                 // passed, or comes again for the same one.  Played anyway, a
@@ -496,7 +494,7 @@ async fn ws_connected(
                         // The server keeps no chat: it passes each message to
                         // every page at the table, which keeps it for the tab.
                         // Nothing at the table changes, so no page is redrawn.
-                        let Some(seat) = myseat.filter(|&seat| ours(&g.connections[seat])) else {
+                        let Some(seat) = myseat else {
                             continue;
                         };
                         let Some(text) = clean_text(&text, bridge_game::CHAT_LENGTH) else {
@@ -537,22 +535,19 @@ async fn ws_connected(
     // The socket is gone, whether or not it closed cleanly, so give up our
     // place at the table, unless a newer connection has already taken it.
     let mut g = game.write().await;
+    if !still_seated(&g) {
+        return;
+    }
     g.touch();
     let call_was_on = video::in_use(&g);
     let had_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
     if let Some(seat) = myseat {
-        if !ours(&g.connections[seat]) {
-            return;
-        }
         println!("A human closed!");
         g.connections[seat] = None;
         g.names[seat] = PlayerName::None;
         g.count_for_me[seat] = false;
         name_robot_seats(&mut g);
     } else {
-        if !ours(&g.ai) {
-            return;
-        }
         println!("An ai closed!");
         g.ai = None;
         for s in Seat::ALL {
