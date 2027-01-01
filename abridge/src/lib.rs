@@ -73,21 +73,26 @@ async fn clean_tables(tables: TableMap, updates: Sender<()>) {
 /// than the grace period, even if the next known deadline is later.
 async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant) -> Instant {
     let mut next = now + EMPTY_TABLE;
-    let mut removed = false;
-    let keys = tables.0.iter().map(|r| r.key().clone()).collect::<Vec<_>>();
-    for k in keys {
-        let Some(game) = tables.get(&k).map(|g| Arc::clone(&g)) else {
-            continue;
-        };
-        // Hold the read lock through removal so nobody can touch the
-        // game between the expiry check and removing it from the map.
-        let g = game.read().await;
+    let mut expired = Vec::new();
+    // Check and remove in one pass. Never wait for a game's lock inside
+    // the map. If a writer is busy, check that table on the next sweep.
+    tables.0.retain(|_, game| {
+        let Ok(g) = game.try_read() else { return true };
         let empty = g.connections.iter().all(Option::is_none);
-        let deadline = g.last_action.unwrap_or(now) + if empty { EMPTY_TABLE } else { IDLE_TABLE };
+        let timeout = if empty { EMPTY_TABLE } else { IDLE_TABLE };
+        let deadline = g.last_action.unwrap_or(now) + timeout;
         if deadline > now {
             next = next.min(deadline);
-        } else if tables.0.remove_if(&k, |_, current| Arc::ptr_eq(current, &game)).is_some() {
-            removed = true;
+            true
+        } else {
+            expired.push(Arc::clone(game));
+            false
+        }
+    });
+    if !expired.is_empty() {
+        updates.send(()).ok();
+        for game in expired {
+            let g = game.read().await;
             let closed = Message::Close(Some(CloseFrame {
                 code: CLOSED_FOR_INACTIVITY,
                 reason: "This table closed because nobody was playing.".into(),
@@ -96,9 +101,6 @@ async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant
                 c.send(closed.clone()).ok();
             }
         }
-    }
-    if removed {
-        updates.send(()).ok();
     }
     next
 }

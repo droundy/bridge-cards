@@ -1,5 +1,5 @@
 [% use Seat::*; %]
-<div id="tables" class="tabletosit">
+<div class="tabletosit">
     <h1><a href="[% self.link("random") %]">[% self.table as HTML %]</a></h1>
     <table class="bidhistory">
     <tr>[% let who = self.dealer; %]
