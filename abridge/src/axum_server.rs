@@ -450,9 +450,13 @@ async fn random_seat(State(app): State<AppState>) -> Response {
 }
 
 async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String>) -> Response {
-    println!("random sitting in {table}");
-    let game = Arc::clone(&app.tables.entry(table.clone()));
-    let seat = game.read().await.randomseat();
+    // Following a link does not deal a board. Until the first socket
+    // takes a seat, all four are available.
+    let game = app.tables.get(&table).map(|g| Arc::clone(&g));
+    let seat = match game {
+        Some(game) => game.read().await.randomseat(),
+        None => Some(Seat::from(rand::random::<usize>())),
+    };
     match seat {
         Some(seat) => redirect_to(&[&table, seat.long_name()]),
         None => redirect_to(&[]),
