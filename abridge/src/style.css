@@ -136,6 +136,10 @@ body {
     font-size: 16pt;
 }
 
+.tabletosit .name {
+    overflow-wrap: anywhere;
+}
+
 .tabletosit .seat {
   display: flex;
   align-items: center;

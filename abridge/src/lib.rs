@@ -102,13 +102,13 @@ fn close_idle_tables(tables: &TableMap, lobby: &Lobby, now: Instant) {
 /// it came while no request of the lobby's was waiting or while the network
 /// was down.
 #[derive(Clone)]
-struct Lobby(Arc<watch::Sender<u64>>);
+struct Lobby(watch::Sender<u64>);
 
 impl Default for Lobby {
     /// A server starts at a random version, so that a lobby that was open
     /// before a restart is given the list at once.
     fn default() -> Self {
-        Lobby(Arc::new(watch::Sender::new(rand::random())))
+        Lobby(watch::Sender::new(rand::random()))
     }
 }
 
