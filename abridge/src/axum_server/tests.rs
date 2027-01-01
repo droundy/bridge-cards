@@ -82,10 +82,19 @@ fn ws_url(addr: SocketAddr, path: &str) -> String {
 #[tokio::test]
 async fn serves_the_pages() {
     let (addr, app) = serve().await;
-    for path in ["/", "/index.html", "/anything/else/at/all"] {
-        let (head, body) = get(addr, path).await;
+    for path in [
+        "/",
+        "/index.html",
+        "/anything/else/at/all",
+        "/?utm_source=club",
+        "/index.html?since=oops",
+    ] {
+        let (head, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, path))
+            .await
+            .expect("a lobby link waited for a change");
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
-        assert!(body.contains("New table"), "{path} is not the index");
+        assert!(body.contains("<script>"), "{path} is not the index");
+        assert!(body.contains(r#"href="/new""#));
     }
     let (head, _) = get(addr, "/").await;
     assert!(
@@ -188,6 +197,23 @@ async fn a_player_changes_their_name_but_not_to_nothing() {
         game.read().await.names[Seat::North],
         PlayerName::Human("x".repeat(crate::MAX_NAME))
     );
+}
+
+#[tokio::test]
+async fn new_table_skips_open_seats_and_waits_for_a_player() {
+    let (addr, app) = serve().await;
+    let _north = connect(addr, "t/north/ws").await;
+    let (head, _) = get(addr, "/new").await;
+    assert!(head.starts_with("HTTP/1.1 307"), "{head}");
+    let location = header(&head, "location").unwrap();
+    let (name, seat) = location.strip_prefix('/').unwrap().split_once('/').unwrap();
+    assert!(!name.is_empty() && name != "t");
+    assert!(parse_seat(seat).is_ok());
+    let (head, _) = get(addr, location).await;
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert_eq!(app.tables.0.len(), 1);
+    let _player = connect(addr, &format!("{name}/{seat}/ws")).await;
+    assert_eq!(app.tables.0.len(), 2);
 }
 
 #[tokio::test]
@@ -307,11 +333,13 @@ async fn the_index_long_poll_waits_for_a_change() {
         .await
         .unwrap();
     south.next().await.unwrap().unwrap();
-    let (head, _) = tokio::time::timeout(Duration::from_secs(5), poll)
+    let (head, body) = tokio::time::timeout(Duration::from_secs(5), poll)
         .await
         .expect("the long poll never returned")
         .unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(body.contains(r#"href="/new""#));
+    assert!(!body.contains("<script>"));
 }
 
 #[tokio::test]
@@ -516,6 +544,7 @@ async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     assert!(!links(&body).contains(&"/t/south".to_string()));
     assert!(links(&body).contains(&"/other/south".to_string()));
     assert!(!body.contains("No tables are open"));
+    assert!(!links(&body).contains(&"/new".to_string()));
 
     // A lobby that has the latest list waits for the next change.
     let since = format!("/index.html?since={}", version(&body));

@@ -718,13 +718,6 @@ struct Room {
 #[with_template("[%" "%]" "room.html")]
 impl<'a> DisplayAs<HTML> for Room {}
 
-impl Room {
-    /// The path that sits at random at a new table.
-    fn new_table(&self) -> String {
-        axum_server::path(&[&random_name(), "random"])
-    }
-}
-
 /// A player's page, without the table, which its worker draws when the
 /// websocket opens and the server sends it.
 struct PlayerPage {

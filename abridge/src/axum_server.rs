@@ -197,6 +197,7 @@ fn router(app: AppState) -> Router {
         .route("/robot-worker.js", get(robot_worker_js))
         .route("/avatars/{theme}/{file}", get(avatar))
         .route("/booklet/{system}", get(booklet))
+        .route("/new", get(new_table))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
         .route("/{table}/{seat}", get(table_seat))
@@ -415,12 +416,18 @@ async fn room(app: &AppState) -> Room {
 }
 
 async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    let Some(query) = query.filter(|q| !q.is_empty()) else {
+    let query = query.as_deref().unwrap_or_default();
+    if query == "update=true" {
+        // Older pages replace the New table link along with the list.
+        app.lobby.changed_since(None).await;
+        let room = room(&app).await;
+        let list = display_as::format_as!(HTML, room r#"<a href="/new">New table</a>"#);
+        return Page(list).into_response();
+    }
+    let Some(seen) = query.strip_prefix("since=").and_then(|v| v.parse().ok()) else {
         return Page(Index { room: room(&app).await }).into_response();
     };
-    // The lobby asks for the list after the version it has.
-    let seen = query.strip_prefix("since=").and_then(|v| v.parse().ok());
-    app.lobby.changed_since(seen).await;
+    app.lobby.changed_since(Some(seen)).await;
     Page(room(&app).await).into_response()
 }
 
@@ -429,6 +436,16 @@ async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Respon
 async fn table_seat(Path((_, seat)): Path<(String, String)>) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
     Ok(Page(PlayerPage { seat }).into_response())
+}
+
+async fn new_table(State(app): State<AppState>) -> Response {
+    loop {
+        let name = random_name();
+        if app.tables.get(&name).is_none() {
+            let seat = Seat::from(rand::random::<usize>());
+            return redirect_to(&[&name, seat.long_name()]);
+        }
+    }
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {
@@ -443,7 +460,7 @@ async fn random_seat(State(app): State<AppState>) -> Response {
             return redirect_to(&[&name, seat.long_name()]);
         }
     }
-    redirect_to(&[&random_name(), "random"])
+    new_table(State(app)).await
 }
 
 async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String>) -> Response {

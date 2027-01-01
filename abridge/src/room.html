@@ -2,6 +2,5 @@
 [% if self.tables.is_empty() { %]
 <p>No tables are open. Start one with friends, or choose <strong>Robots</strong> at the table to play on your own.</p>
 [% } %]
-<a class="new-table" href="[% self.new_table() %]">New table</a>
 
 [% for table in self.tables.iter() { table } %]
