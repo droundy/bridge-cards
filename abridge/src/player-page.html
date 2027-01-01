@@ -553,7 +553,9 @@
         // opened, so only the one that changed is kept.
         const current = document.cookie.split(/;\s*/).find(value => value.startsWith('preferences='));
         const saved = new URLSearchParams(current?.slice('preferences='.length));
-        saved.set(key, new URLSearchParams(cookie).get(key));
+        // A setting the server leaves out, such as no name, is taken away.
+        const value = new URLSearchParams(cookie).get(key);
+        if (value === null) { saved.delete(key); } else { saved.set(key, value); }
         document.cookie = 'preferences=' + saved + '; SameSite=Strict; Max-Age=22896000; path=/';
     }
     // Notifications need the browser's leave as well as the player's, which
