@@ -389,21 +389,22 @@ async fn a_replaced_robot_is_told_to_stop() {
 #[tokio::test]
 async fn an_idle_table_tells_its_tabs_why_it_closed() {
     let (addr, app) = serve().await;
-    let (mut south, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/ws"))
-        .await
-        .unwrap();
-    south.next().await.unwrap().unwrap();
+    let game = table(&app, "t");
+    let (robot, _) = robot_tab(addr).await;
+    let south = connect(addr, "t/south/ws").await;
+    let before = app.lobby.version();
 
-    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_secs(59 * 60)).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_mins(59));
     assert!(app.tables.get("t").is_some(), "a table closed while in use");
-    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_secs(61 * 60)).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_mins(61));
     assert!(app.tables.get("t").is_none(), "an idle table stayed open");
-    match south.next().await.unwrap().unwrap() {
-        tungstenite::Message::Close(Some(frame)) => {
-            assert_eq!(u16::from(frame.code), DO_NOT_RECONNECT)
-        }
-        m => panic!("expected the table to close, but got {m:?}"),
+    {
+        let g = game.read().await;
+        assert!(g.connections[Seat::South].is_none() && g.ai.is_none());
     }
+    expect_retired(south, "nobody was playing").await;
+    expect_retired(robot, "nobody was playing").await;
+    assert_eq!(app.lobby.version(), before.wrapping_add(1));
 }
 
 type Client =
@@ -502,13 +503,13 @@ async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     let (_, body) = get(addr, "/").await;
     let seen = version(&body);
 
-    close_idle_tables(&app.tables, &app.lobby, left + Duration::from_mins(9)).await;
+    close_idle_tables(&app.tables, &app.lobby, left + Duration::from_mins(9));
     assert!(app.tables.get("t").is_some());
     assert_eq!(app.lobby.version(), seen);
 
     // The table closes before the lobby asks again, which the lobby hears
     // at once.
-    close_idle_tables(&app.tables, &app.lobby, expires).await;
+    close_idle_tables(&app.tables, &app.lobby, expires);
     let since = format!("/index.html?since={seen}");
     let (_, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, &since)).await.unwrap();
     assert!(app.tables.get("t").is_none());
@@ -539,7 +540,7 @@ async fn expiring_several_tables_wakes_the_lobby_once() {
         table(&app, name);
     }
     let before = app.lobby.version();
-    close_idle_tables(&app.tables, &app.lobby, Instant::now() + crate::EMPTY_TABLE).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + crate::EMPTY_TABLE);
     assert_eq!(app.lobby.version(), before.wrapping_add(1));
     let (_, body) = get(addr, "/").await;
     assert!(body.contains("No tables are open") && body.contains("New table"));

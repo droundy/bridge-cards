@@ -65,34 +65,35 @@ async fn clean_tables(tables: TableMap, lobby: Lobby) {
     let mut sweeps = tokio::time::interval(SWEEP);
     loop {
         sweeps.tick().await;
-        close_idle_tables(&tables, &lobby, Instant::now()).await;
+        close_idle_tables(&tables, &lobby, Instant::now());
     }
 }
 
 /// Close expired tables and wake the lobby once for the whole batch.
-async fn close_idle_tables(tables: &TableMap, lobby: &Lobby, now: Instant) {
-    let mut expired = Vec::new();
-    // Check and remove in one pass. Never wait for a game's lock inside
-    // the map. If a writer is busy, check that table on the next sweep.
+fn close_idle_tables(tables: &TableMap, lobby: &Lobby, now: Instant) {
+    let mut expired = false;
+    let mut closing = Vec::new();
+    // Never wait for a game's lock inside the map. Check busy tables next time.
     tables.0.retain(|_, game| {
-        let Ok(g) = game.try_read() else { return true };
+        let Ok(mut g) = game.try_write() else { return true };
         let empty = g.connections.iter().all(Option::is_none);
         let timeout = if empty { EMPTY_TABLE } else { IDLE_TABLE };
         if g.last_action.unwrap_or(now) + timeout > now {
-            true
-        } else {
-            expired.push(Arc::clone(game));
-            false
+            return true;
         }
+        // Vacate every seat first, so disconnects can't update a closed table.
+        expired = true;
+        for seat in Seat::ALL {
+            closing.extend(g.connections[seat].take());
+        }
+        closing.extend(g.ai.take());
+        false
     });
-    if !expired.is_empty() {
+    if expired {
         lobby.changed();
-        for game in expired {
-            let g = game.read().await;
-            for c in g.connections.iter().chain([&g.ai]).flatten() {
-                c.close("This table closed because nobody was playing.");
-            }
-        }
+    }
+    for c in closing {
+        c.close("This table closed because nobody was playing.");
     }
 }
 
