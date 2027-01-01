@@ -430,6 +430,25 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
     expect_retired(robot, "nobody was playing").await;
 }
 
+#[tokio::test]
+async fn a_silent_tab_cannot_keep_an_expired_table_alive() {
+    let (addr, app) = serve().await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let game = Arc::downgrade(&app.tables.get("t").unwrap());
+
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + crate::IDLE_TABLE);
+    assert!(recv(&mut south).await.is_close());
+
+    // Read the TCP stream directly so the websocket never sends its reply.
+    let mut byte = [0];
+    let n = tokio::time::timeout(Duration::from_secs(5), south.get_mut().read(&mut byte))
+        .await
+        .expect("the server waited for the tab forever")
+        .unwrap();
+    assert_eq!(n, 0);
+    assert!(game.upgrade().is_none());
+}
+
 type Client =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 

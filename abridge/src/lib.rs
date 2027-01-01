@@ -1,7 +1,6 @@
-use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use dashmap::DashMap;
 use display_as::{with_template, DisplayAs, HTML};
-use futures::{SinkExt, StreamExt};
 use preferences::{Cookie, Preference, Preferences};
 use relay::Relay;
 use bridge_game::TableView;
@@ -9,7 +8,7 @@ use bridge_game::{Action, Bid, GameState, PlayerName, Seat, Seated};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, RwLock};
 
 mod axum_server;
 mod preferences;
@@ -161,8 +160,10 @@ fn random_name() -> String {
 }
 
 /// How the server reaches a connected tab, and what goes with that connection.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct WsSender {
+    /// Closing must be able to interrupt even a blocked write to a slow tab.
+    close_tx: oneshot::Sender<CloseFrame>,
     tx: mpsc::UnboundedSender<Message>,
     chat_tx: mpsc::Sender<Message>,
     /// Set while a player's tab is in the video call.
@@ -184,11 +185,11 @@ struct WsSender {
 }
 
 impl WsSender {
-    fn close(&self, reason: &'static str) {
-        self.send(Message::Close(Some(CloseFrame {
+    fn close(self, reason: &'static str) {
+        self.close_tx.send(CloseFrame {
             code: DO_NOT_RECONNECT,
             reason: reason.into(),
-        }))).ok();
+        }).ok();
     }
 
     fn keep_preferences(&self, key: &str) {
@@ -299,21 +300,55 @@ fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: &str) -> bool {
     true
 }
 
+/// Deliver queued updates while waiting for the next action from this tab.
+async fn next_text(
+    ws: &mut WebSocket,
+    updates: &mut mpsc::UnboundedReceiver<Message>,
+    chat: &mut mpsc::Receiver<Message>,
+) -> Result<Option<Utf8Bytes>, axum::Error> {
+    loop {
+        let outgoing = tokio::select! {
+            biased;
+            Some(message) = updates.recv() => message,
+            Some(message) = chat.recv() => message,
+            incoming = ws.recv() => match incoming.transpose()? {
+                Some(Message::Text(text)) => return Ok(Some(text)),
+                Some(Message::Close(_)) | None => return Ok(None),
+                _ => continue, // Axum answers pings itself.
+            }
+        };
+        ws.send(outgoing).await?;
+    }
+}
+
+/// Give the tab time to acknowledge the close, even if it had a message in
+/// flight. Bound the whole handshake in case the tab stopped reading too.
+async fn close_socket(ws: &mut WebSocket, frame: CloseFrame) {
+    let handshake = async {
+        ws.send(Message::Close(Some(frame))).await?;
+        while let Some(message) = ws.recv().await {
+            if matches!(message?, Message::Close(_)) {
+                break;
+            }
+        }
+        Ok::<_, axum::Error>(())
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), handshake).await;
+}
+
 async fn ws_connected(
     myseat: Option<Seat>,
     preferences: Preferences,
     cast: Option<u64>,
-    ws: WebSocket,
+    mut ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
     lobby: Lobby,
     relay: Option<Arc<Relay>>,
 ) {
     let relay = relay.as_deref();
-    // Split the socket into a sender and receive of messages.
-    let (mut user_ws_tx, mut user_ws_rx) = ws.split();
-
     // Game and video updates use the regular channel. Chat has its own
     // bounded queue so a slow tab cannot accumulate unlimited chat messages.
+    let (close_tx, mut close_rx) = oneshot::channel();
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (chat_tx, mut chat_rx) = mpsc::channel(CHAT_QUEUE_SIZE);
     {
@@ -321,6 +356,7 @@ async fn ws_connected(
         let mut g = game.write().await;
         let name = preferences.name.clone();
         let connection = WsSender {
+            close_tx,
             tx: tx.clone(),
             chat_tx,
             video: None,
@@ -363,20 +399,6 @@ async fn ws_connected(
         video::ask_for_photos(&g);
         lobby.changed();
     }
-    tokio::task::spawn(async move {
-        loop {
-            let next = tokio::select! {
-                biased;
-                message = rx.recv() => message,
-                Some(chat) = chat_rx.recv() => Some(chat),
-            };
-            let Some(x) = next else { break };
-            if let Err(e) = user_ws_tx.send(x).await {
-                println!("Got a ws send error: {e}");
-            }
-        }
-    });
-
     // How many signals for video this connection may still send.
     let mut allowance = video::Allowance::new();
     // Whether this connection still holds its seat, which a newer one may have taken.
@@ -387,22 +409,24 @@ async fn ws_connected(
 
     // Ignore stale actions before touching the table or asking the robot
     // to reconsider a position that hasn't changed.
-    while let Some(result) = user_ws_rx.next().await {
-        let msg = match result {
-            Ok(msg) => msg,
-            Err(e) => {
-                eprintln!("websocket error: {}", e);
-                break;
+    loop {
+        let text = tokio::select! {
+            biased;
+            frame = &mut close_rx => {
+                // Cleanup or a replacement has already taken us out of the game.
+                if let Ok(frame) = frame {
+                    close_socket(&mut ws, frame).await;
+                }
+                return;
             }
-        };
-        let text = match msg {
-            Message::Close(_) => {
-                println!("got a close");
-                break;
+            incoming = next_text(&mut ws, &mut rx, &mut chat_rx) => match incoming {
+                Ok(Some(text)) => text,
+                Ok(None) => break,
+                Err(e) => {
+                    eprintln!("websocket error: {e}");
+                    break;
+                }
             }
-            Message::Text(text) => text,
-            // Pings, which axum answers itself, and whatever else.
-            _ => continue,
         };
         // Preferences and video use the same socket as game actions, but
         // neither needs a new answer from the robot.
