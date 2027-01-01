@@ -33,7 +33,7 @@ function connect() {
     };
     socket.onclose = function (event) {
         if (event.code === 4000) {
-            // The table closed for inactivity, so the robot's job is done.
+            // The table closed or another tab took over the robots.
             postMessage({ ended: event.reason });
         } else {
             setTimeout(connect, RETRY);
