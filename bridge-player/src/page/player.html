@@ -91,6 +91,8 @@
     let slams = 8usize.saturating_sub(lowest.max(6));
     let slam_row = if below_slam >= 4 { "0.6fr" } else { "1fr" };
     let rows = [vec!["1fr"; below_slam], vec![slam_row; slams], vec!["1fr"]].concat().join(" ");
+    // The hint, which the page shows beside the table for as long as the
+    // auction lasts.
     let advice = self.game.bidding_advice(self.seat);
     let has_hint = advice.is_some();
     if let Some(advice) = advice { %]<template id="table-advice">[% advice %]</template>[% }
@@ -111,6 +113,7 @@
         %]</button>[%
         } %]
     </div>[%
+} else if self.game.bidder().is_some() { %]<template id="table-advice">Hint is available on your turn.</template>[%
 } else if (self.preferences.count_for_me && self.game.lead.is_some()) || self.game.hand_done {
     // Every trick has a column from the start, with a row for each seat from
     // the player's left round to the player (turned on its side where it is

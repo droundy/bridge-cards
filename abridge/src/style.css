@@ -2061,8 +2061,6 @@ body:not(:has(.board)) #chat-button {
     font-size: 16px;
 }
 
-#hint-advice > .advice > summary { display: none; }
-
 /* My hand and partner's have their tile beside their cards. */
 .play > #top,
 .play > #bottom {

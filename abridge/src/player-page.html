@@ -35,14 +35,12 @@
         const button = document.getElementById('hint-button');
         if (button) { button.setAttribute('aria-expanded', document.getElementById('hint').open); }
     }
+    // The table draws the hint, during the auction, in a template, which
+    // moves beside the table, into a panel that redraws leave open.
     function update_hint() {
-        const hint = document.getElementById('hint');
-        const bidding = !!document.querySelector('.phone-auction');
-        if (!bidding && hint.hidden) { return; }
-        const advice = document.getElementById('table-advice')?.content.querySelector('details');
-        if (advice) { advice.open = true; }
-        hint.hidden = !bidding;
-        document.getElementById('hint-advice').replaceChildren(advice || 'Hint is available on your turn.');
+        const advice = document.getElementById('table-advice');
+        document.getElementById('hint').hidden = !advice;
+        if (advice) { document.getElementById('hint-advice').replaceChildren(advice.content); }
         update_hint_button();
     }
     document.addEventListener('toggle', function (event) {

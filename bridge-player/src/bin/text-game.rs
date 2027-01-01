@@ -490,10 +490,10 @@ fn show_bidding(game: &GameState<()>, me: Seat, advice: Advice) {
     if let Some(text) = game.bidding_advice(me) {
         let text = html(text);
         match advice {
-            Advice::Full => println!("Advice:\n{}", plain_lines(&text).trim_start_matches("Bidding advice").trim_start()),
-            Advice::Html => println!("<div class=\"advice\">{text}</div>"),
+            Advice::Full => println!("Advice:\n{}", plain_lines(&text).trim_start()),
+            Advice::Html => println!("{text}"),
             // What comes before the table of every bid.
-            Advice::Short => println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text)).trim_start_matches("Bidding advice ")),
+            Advice::Short => println!("Advice: {}", plain(text.split("<table").next().unwrap_or(&text))),
             Advice::Hover | Advice::None => {}
         }
     }
