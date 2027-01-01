@@ -96,12 +96,6 @@ impl TablePage {
         Seat::ALL.into_iter().any(|seat| seat != self.seat && !self.game.names[seat].not_human())
     }
 
-    /// Whether the player is declarer, playing, and may claim the rest.
-    fn may_claim(&self) -> bool {
-        let declarer = self.game.dummy().map(|dummy| dummy + 2);
-        Some(self.seat) == declarer && self.game.lead.is_some() && !self.game.hand_done && !self.game.claimed
-    }
-
     /// The label and the exact request for the button on this board.
     fn robot_button(&self) -> Option<(&'static str, String)> {
         let task = self.game.robot_task(self.seat)?;

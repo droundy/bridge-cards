@@ -690,6 +690,11 @@ impl<C> GameState<C> {
         }
     }
 
+    /// Declarer may claim once during play.
+    pub fn may_claim(&self, seat: Seat) -> bool {
+        !self.claimed && !self.hand_done && self.lead.is_some() && self.dummy() == Some(seat + 2)
+    }
+
     pub fn hand_visible_to(&self, hand: Seat, who: Seat) -> bool {
         let dummy = self.dummy();
         hand == who
