@@ -56,11 +56,11 @@
     }
 }
 
-:root:has(.board[data-scheme="light"]) {
+:root[data-scheme="light"] {
     color-scheme: light;
 }
 
-:root:has(.board[data-scheme="dark"]) {
+:root[data-scheme="dark"] {
     color-scheme: dark;
 }
 

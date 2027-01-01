@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html data-scheme="[% self.scheme.slug() %]">
 
 <head>
     <title> [% format!("{:?}", self.seat) %] </title>
@@ -159,6 +159,10 @@
         const scroll_top = previous?.scrollTop || 0;
         const at_end = !previous || previous.scrollHeight - previous.clientHeight - scroll_top < 4;
         document.getElementById('table-state').replaceChildren(content);
+        // The page is in the colours the player chose, which the table is
+        // drawn with.
+        const board = document.querySelector('#table-state .board');
+        if (board) { document.documentElement.dataset.scheme = board.dataset.scheme; }
         if (chat_in_sight()) { mark_chat_read(); }
         const auction = visible_auction();
         if (auction) { auction.scrollTop = at_end ? auction.scrollHeight : scroll_top; }

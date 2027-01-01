@@ -415,7 +415,7 @@ async fn room(app: &AppState) -> Room {
     room
 }
 
-async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
+async fn index(State(app): State<AppState>, jar: CookieJar, RawQuery(query): RawQuery) -> Response {
     // The lobby asks for the list after the version it has.  Any other
     // query, as on a shared link, is the whole page.
     let seen = match query.as_deref() {
@@ -425,7 +425,8 @@ async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Respon
         query => query.and_then(|q| q.strip_prefix("since=")?.parse().ok()),
     };
     let Some(seen) = seen else {
-        return Page(Index { room: room(&app).await }).into_response();
+        let scheme = Preferences::from_cookies(&jar).scheme;
+        return Page(Index { scheme, room: room(&app).await }).into_response();
     };
     app.lobby.changed_since(seen).await;
     Page(room(&app).await).into_response()
@@ -433,9 +434,10 @@ async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Respon
 
 /// The page is just a shell. Only a connected websocket takes a seat,
 /// so fetching a link cannot rename a player or fill an empty place.
-async fn table_seat(Path((_, seat)): Path<(String, String)>) -> Result<Response, NotFound> {
+async fn table_seat(Path((_, seat)): Path<(String, String)>, jar: CookieJar) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
-    Ok(Page(PlayerPage { seat }).into_response())
+    let scheme = Preferences::from_cookies(&jar).scheme;
+    Ok(Page(PlayerPage { seat, scheme }).into_response())
 }
 
 async fn new_table(State(app): State<AppState>) -> Response {

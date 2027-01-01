@@ -125,6 +125,11 @@ async fn serves_the_pages() {
     assert!(body.contains("<html lang=\"en\">"), "{path}");
     let (_, body) = get_with(addr, &path, "Cookie: preferences=scheme=Dark\r\n").await;
     assert!(body.contains("<html lang=\"en\" data-scheme=\"dark\">"), "{path}");
+    // So are the lobby and a table's page, before the table is drawn.
+    for path in ["/", "/t/south"] {
+        let (_, body) = get_with(addr, path, "Cookie: preferences=scheme=Dark\r\n").await;
+        assert!(body.contains("<html data-scheme=\"dark\">"), "{path}: {body}");
+    }
     let (head, _) = get(addr, "/booklet/no-such-system").await;
     assert!(head.starts_with("HTTP/1.1 404"), "{head}");
 

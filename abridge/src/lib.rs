@@ -4,7 +4,7 @@ use display_as::{with_template, DisplayAs, HTML};
 use preferences::{Cookie, Preference, Preferences};
 use relay::Relay;
 use bridge_game::TableView;
-use bridge_game::{Action, Bid, GameState, PlayerName, RobotTask, Seat, Seated};
+use bridge_game::{Action, Bid, GameState, PlayerName, RobotTask, Scheme, Seat, Seated};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -708,6 +708,8 @@ fn ask_robot(g: &mut GameState<WsSender>) {
 }
 
 struct Index {
+    /// The colours the player chose, from their cookie.
+    scheme: Scheme,
     room: Room,
 }
 #[with_template("[%" "%]" "index.html")]
@@ -725,6 +727,9 @@ impl<'a> DisplayAs<HTML> for Room {}
 /// websocket opens and the server sends it.
 struct PlayerPage {
     seat: Seat,
+    /// The colours the player chose, from their cookie, until the table
+    /// is drawn with them.
+    scheme: Scheme,
 }
 #[with_template("[%" "%]" "player-page.html")]
 impl DisplayAs<HTML> for PlayerPage {}
