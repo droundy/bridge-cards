@@ -4,7 +4,7 @@ use display_as::{with_template, DisplayAs, HTML};
 use preferences::{Cookie, Preference, Preferences};
 use relay::Relay;
 use bridge_game::TableView;
-use bridge_game::{Action, Bid, GameState, PlayerName, Seat, Seated};
+use bridge_game::{Action, Bid, GameState, PlayerName, RobotTask, Seat, Seated};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -176,9 +176,10 @@ struct WsSender {
     /// says which persona sits in each seat that it plays
     /// (`bridge_game::Persona::cast`).
     cast: Option<u64>,
-    /// Whether the robot acts for this player, until the auction or the
-    /// play is over (`Action::ActForMe`).
-    act_for_me: bool,
+    /// The task that this player asked the robot to do for them
+    /// (`Action::ActForMe`), which it does only while it is the table's:
+    /// until the auction or the play is over.
+    act_for_me: Option<RobotTask>,
     /// The player's personal settings from their cookie (the robot tab's are
     /// the defaults).
     preferences: Preferences,
@@ -362,7 +363,7 @@ async fn ws_connected(
             video: None,
             has_photo: false,
             cast,
-            act_for_me: false,
+            act_for_me: None,
             preferences,
         };
         // Taking a seat may drop whoever was there from the call, and a
@@ -511,10 +512,11 @@ async fn ws_connected(
                             continue;
                         }
                         let Some(connection) = &mut g.connections[seat] else { continue };
-                        if connection.act_for_me == on {
+                        let asked = on.then_some(task);
+                        if connection.act_for_me == asked {
                             continue;
                         }
-                        connection.act_for_me = on;
+                        connection.act_for_me = asked;
                         g.touch();
                         // Only this seat's button changes. Leave a robot
                         // already thinking for a different seat alone.
@@ -532,8 +534,6 @@ async fn ws_connected(
                     }
                     Action::Redeal => {
                         g.redeal();
-                        // Bid for me and Play for me were for the last hand.
-                        stop_acting_for_players(&mut g);
                         lobby.changed();
                     }
                     Action::Bid(seat, b) => {
@@ -543,7 +543,6 @@ async fn ws_connected(
                         g.bids.push(b);
                         if g.bidder().is_none() {
                             g.start_play();
-                            stop_acting_for_players(&mut g);
                         }
                         lobby.changed();
                     }
@@ -617,7 +616,11 @@ async fn ws_connected(
         println!("An ai closed!");
         g.ai = None;
         // Give players their turn back, including the bell and notices.
-        stop_acting_for_players(&mut g);
+        for seat in Seat::ALL {
+            if let Some(connection) = g.connections[seat].as_mut() {
+                connection.act_for_me = None;
+            }
+        }
         for s in Seat::ALL {
             if g.connections[s].is_none() {
                 g.names[s] = PlayerName::None;
@@ -644,19 +647,17 @@ fn may_act_for(g: &GameState<WsSender>, myseat: Option<Seat>, seat: Seat) -> boo
     }
 }
 
-/// Ends every `Action::ActForMe`, once the auction or the hand is over.
-fn stop_acting_for_players(g: &mut GameState<WsSender>) {
-    for seat in Seat::ALL {
-        if let Some(connection) = g.connections[seat].as_mut() {
-            connection.act_for_me = false;
-        }
-    }
-}
-
 /// Whether the robot acts for `seat`: nobody is at it, or its player has
 /// asked the robot to act for them.
 fn robot_plays(g: &GameState<WsSender>, seat: Seat) -> bool {
-    g.connections[seat].as_ref().is_none_or(|c| c.act_for_me)
+    g.connections[seat].is_none() || acting_for(g, seat)
+}
+
+/// Whether the player at `seat` has asked the robot to do what the table
+/// is doing now (Bid for me or Play for me, which end with the auction or
+/// the play).
+fn acting_for(g: &GameState<WsSender>, seat: Seat) -> bool {
+    g.connections[seat].as_ref().is_some_and(|c| c.act_for_me.is_some() && c.act_for_me == g.robot_task(seat))
 }
 
 /// Sends each player their page.
@@ -674,7 +675,7 @@ fn table_view(g: &GameState<WsSender>, seat: Seat, preferences: &Preferences) ->
         game: g.seen_by(seat),
         preferences: preferences.clone(),
         robots: g.ai.is_some(),
-        acting_for_me: g.connections[seat].as_ref().is_some_and(|c| c.act_for_me),
+        acting_for_me: acting_for(g, seat),
         in_call: Seat::ALL.map(|s| video::in_call(g, s)).into(),
         counting: Seat::ALL.map(|s| g.connections[s].as_ref().is_some_and(|c| c.preferences.count_for_me)).into(),
     }
@@ -692,10 +693,6 @@ pub(crate) fn send_player_page(g: &GameState<WsSender>, seat: Seat) {
 /// Sends each player their page, and when a seat nobody is at is to act,
 /// asks the robot what to do, as a new question.
 fn send_player_updates(g: &mut GameState<WsSender>) {
-    // The robot plays for a player only until the hand is over.
-    if g.hand_done {
-        stop_acting_for_players(g);
-    }
     send_player_pages(g);
     if g.turn().is_some_and(|seat| robot_plays(g, seat)) {
         ask_robot(g);

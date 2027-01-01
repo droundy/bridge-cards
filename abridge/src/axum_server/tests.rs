@@ -1537,7 +1537,7 @@ async fn the_robot_bids_for_a_player_who_asks_until_the_auction_is_over() {
     // The auction is over, and South plays the cards.
     assert!(eventually(&game, |g| g.bids.len() == 4).await);
     let g = game.read().await;
-    assert!(!g.connections[Seat::South].as_ref().unwrap().act_for_me);
+    assert!(!crate::acting_for(&g, Seat::South));
     assert_eq!(g.bids[0], Bid::NT(1));
 }
 
@@ -1575,7 +1575,7 @@ async fn a_robot_only_acts_for_the_task_the_player_saw() {
     assert_eq!(game.read().await.robot_asked, asked);
     drop(robot);
     page_with(&mut south, r#"data-act-for-me="Play for me""#).await;
-    assert!(!game.read().await.connections[Seat::South].as_ref().unwrap().act_for_me);
+    assert!(game.read().await.connections[Seat::South].as_ref().unwrap().act_for_me.is_none());
 }
 
 #[tokio::test]
