@@ -223,7 +223,7 @@ fn high_low(position: &Position) -> f64 {
 }
 
 /// The number of deals that the robot samples to choose a play with this many
-/// tricks left, as `robot/src/ai.rs` does.
+/// tricks left, as `bridge-player/src/ai.rs` does.
 fn robot_samples(tricks_left: usize) -> usize {
     match tricks_left {
         0..=4 => 16,

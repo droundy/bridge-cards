@@ -5,7 +5,7 @@
 // query, and plays until the page ends it.  The only thing it says is
 // {ended: reason}, when it cannot go on: the robot could not be loaded, or
 // the table has closed.
-import init, { choose_play } from '/robot.js';
+import init, { choose_play } from '/bridge_player.js';
 
 // Each play takes at least this many ms, so that those at the table can
 // follow what the robots do.
@@ -33,7 +33,7 @@ function connect() {
     };
     socket.onclose = function (event) {
         if (event.code === 4000) {
-            // The table closed for inactivity, so the robot's job is done.
+            // The table closed or another tab took over the robots.
             postMessage({ ended: event.reason });
         } else {
             setTimeout(connect, RETRY);

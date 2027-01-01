@@ -1,0 +1,102 @@
+//! What one seat knows during the auction ([`Knowledge`]): its own hand,
+//! and what the calls so far show of the other three; who of the four might
+//! declare ([`Declarer`]); and what a contract scores ([`score`], [`imps`]).
+//! The points formula ([`super::points_formula`]) and the competitive
+//! judgement ([`super::compete`]) count from these, and the formula's own
+//! tests fit and score it on the double-dummy data that `bid-data` writes
+//! ([`super::datagen`]).
+
+#[cfg(test)]
+use super::opening_lead::Unseen;
+use super::Convention;
+use crate::{Bid, Seat};
+use bridge_deck::{Cards, HandValuation, Suit};
+#[cfg(test)]
+use rand::Rng;
+
+/// What a seat knows when it is about to call: its hand, and what the calls
+/// so far show of the other three hands, by its system's table.
+#[derive(Clone, Debug)]
+pub struct Knowledge {
+    /// The seat's own hand.
+    pub hand: Cards,
+    /// The least and the most that the calls so far show of partner's hand,
+    /// of the opponent on the left's and of the opponent on the right's.
+    pub partner: (HandValuation, HandValuation),
+    pub left: (HandValuation, HandValuation),
+    pub right: (HandValuation, HandValuation),
+}
+
+impl Knowledge {
+    /// What `seat`, with `hand`, knows after the calls `history` from
+    /// `dealer`, by what `table` says that they show.
+    pub fn new(table: &Convention, dealer: Seat, history: &[Bid], seat: Seat, hand: Cards) -> Knowledge {
+        let shown = |who: Seat| {
+            let first = (who as usize + 4 - dealer as usize) % 4;
+            table.shown_bounds(history, (history.len() + 4 - first) % 4)
+        };
+        Knowledge { hand, partner: shown(seat + 2), left: shown(seat + 1), right: shown(seat + 3) }
+    }
+
+    /// The seat's `hand`, and partner's hand counted exactly (`partner`'s
+    /// values as both bounds), as the points formula is fitted and its sheet
+    /// printed; nothing of the opponents.
+    pub fn exact(hand: Cards, partner: Cards) -> Knowledge {
+        let partner = partner.values();
+        Knowledge { hand, partner: (partner, partner), left: (HandValuation::MIN, HandValuation::MAX), right: (HandValuation::MIN, HandValuation::MAX) }
+    }
+
+    /// The declaring side's trumps in `strain` (`None` at notrump) when
+    /// `declarer` declares: the seat's and the fewest that partner has shown,
+    /// or the rest of the thirteen when the opponents declare.
+    pub fn trumps(&self, strain: Option<Suit>, declarer: Declarer) -> Option<usize> {
+        strain.map(|trumps| {
+            let ours = self.hand.in_suit(trumps).len() + usize::from(self.partner.0.length[trumps]);
+            if declarer.ours() { ours } else { 13usize.saturating_sub(ours) }
+        })
+    }
+
+    /// `count` deals of the three hands that the seat cannot see, at random,
+    /// each fitting what the calls so far have shown of it, as the four
+    /// hands from the seat: its own, the one on its left, partner's and the
+    /// one on its right.  When many tries give no deal that fits, one that
+    /// does not is taken, as for the opening lead.
+    #[cfg(test)]
+    pub fn deals(&self, rng: &mut impl Rng, count: usize) -> Vec<[Cards; 4]> {
+        Unseen::within(self.hand, [self.left, self.partner, self.right]).ensemble(rng, self.hand, count, None)
+    }
+}
+
+/// Who declares a contract, from the seat that asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declarer {
+    Me,
+    Partner,
+    Left,
+    Right,
+}
+
+impl Declarer {
+    /// All four, in order.
+    pub const ALL: [Declarer; 4] = [Declarer::Me, Declarer::Partner, Declarer::Left, Declarer::Right];
+
+    /// The declarer's seat when `seat` asks.
+    pub fn seat(self, seat: Seat) -> Seat {
+        match self {
+            Declarer::Me => seat,
+            Declarer::Partner => seat + 2,
+            Declarer::Left => seat + 1,
+            Declarer::Right => seat + 3,
+        }
+    }
+
+    /// Whether the asking seat's side declares.
+    pub fn ours(self) -> bool {
+        matches!(self, Declarer::Me | Declarer::Partner)
+    }
+}
+
+pub use bridge_game::score::{imps, score, score_times};
+
+#[cfg(test)]
+mod tests;

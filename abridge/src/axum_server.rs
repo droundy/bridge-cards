@@ -2,9 +2,9 @@
 //! `--domain` obtained and renewed by `rustls-acme`.
 
 use super::relay::{self, Relay, RelayConfig};
-use crate::preferences::Preferences;
+use crate::preferences::{Cookie, Preferences};
 use super::{
-    clean_tables, random_name, ws_connected, Index, Player, PlayerPage, Room, TableMap,
+    clean_tables, random_name, ws_connected, Index, Lobby, PlayerPage, Room, TableMap,
     TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
@@ -14,16 +14,15 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use axum_extra::extract::CookieJar;
-use display_as::{display, format_as, DisplayAs, HTML};
+use display_as::{display, DisplayAs, HTML};
 use futures::StreamExt;
-use robot::{PlayerName, Seat};
+use bridge_game::Seat;
 use rustls_acme::caches::DirCache;
 use rustls_acme::AcmeConfig;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use tokio::sync::broadcast::Sender;
 
 /// The configuration for running the server
 #[derive(clap::Parser)]
@@ -111,7 +110,7 @@ mod tests;
 #[derive(Clone)]
 struct AppState {
     tables: TableMap,
-    table_updates: Sender<()>,
+    lobby: Lobby,
     relay: Option<Arc<Relay>>,
 }
 
@@ -190,13 +189,15 @@ fn router(app: AppState) -> Router {
         .route("/index.html", get(index))
         .route("/style.css", get(style_css))
         .route("/your-play.mp3", get(audio))
-        .route("/robot.js", get(robot_js))
-        .route("/robot_bg.wasm", get(robot_bg_wasm))
+        .route("/bridge_player.js", get(bridge_player_js))
+        .route("/bridge_player_bg.wasm", get(bridge_player_bg_wasm))
         .route("/compare-worker.js", get(compare_worker_js))
+        .route("/table-worker.js", get(table_worker_js))
         .route("/video.js", get(video_js))
         .route("/robot-worker.js", get(robot_worker_js))
         .route("/avatars/{theme}/{file}", get(avatar))
         .route("/booklet/{system}", get(booklet))
+        .route("/new", get(new_table))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
         .route("/{table}/{seat}", get(table_seat))
@@ -214,24 +215,24 @@ async fn style_css() -> impl IntoResponse {
     )
 }
 
-/// The booklet on the bidding system that `system` names.  It is written from
-/// the system's table the first time someone asks for it, and kept.  Writing
-/// it takes about a second, so that is done off the threads that serve pages.
-async fn booklet(Path(system): Path<String>) -> Result<Html<&'static str>, NotFound> {
-    const SYSTEMS: [robot::BiddingSystem; robot::BiddingSystem::ALL.len()] =
-        robot::BiddingSystem::ALL;
-    static PAGES: [OnceLock<String>; SYSTEMS.len()] = [const { OnceLock::new() }; SYSTEMS.len()];
-    let which = SYSTEMS
-        .iter()
-        .position(|s| s.slug() == system)
-        .ok_or(NotFound)?;
-    let write = move || {
-        PAGES[which]
-            .get_or_init(|| format_as!(HTML, robot::Booklet::new(SYSTEMS[which])).into_string())
-            .as_str()
-    };
-    let page = tokio::task::spawn_blocking(write).await;
-    Ok(Html(page.expect("the booklet could not be written")))
+/// Each system's booklet by its slug, written by the build script
+/// (`build.rs`), in the order of `BiddingSystem::ALL`.
+static BOOKLETS: [(&str, &str); bridge_game::BiddingSystem::ALL.len()] =
+    include!(concat!(env!("OUT_DIR"), "/booklets.rs"));
+
+/// The booklet on the bidding system that `system` names, in the colours the
+/// player chose, light or dark, if they chose.
+async fn booklet(
+    Path(system): Path<String>,
+    jar: CookieJar,
+) -> Result<Html<std::borrow::Cow<'static, str>>, NotFound> {
+    let (_, page) = BOOKLETS.iter().find(|(slug, _)| *slug == system).ok_or(NotFound)?;
+    let scheme = Preferences::from_cookies(&jar).scheme;
+    if scheme == bridge_game::Scheme::System {
+        return Ok(Html((*page).into()));
+    }
+    let marked = format!(r#"<html lang="en" data-scheme="{}">"#, scheme.slug());
+    Ok(Html(page.replacen(r#"<html lang="en">"#, &marked, 1).into()))
 }
 
 async fn audio() -> impl IntoResponse {
@@ -272,15 +273,15 @@ fn built_in(
     }
 }
 
-async fn robot_js(request: HeaderMap) -> Response {
+async fn bridge_player_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
-    let file = include_bytes!("../../robot/pkg/robot.js");
+    let file = include_bytes!("../../bridge-player/pkg/bridge_player.js");
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-async fn robot_bg_wasm(request: HeaderMap) -> Response {
+async fn bridge_player_bg_wasm(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
-    let file = include_bytes!("../../robot/pkg/robot_bg.wasm");
+    let file = include_bytes!("../../bridge-player/pkg/bridge_player_bg.wasm");
     built_in(&request, "application/wasm", file, &TAG)
 }
 
@@ -290,33 +291,30 @@ async fn compare_worker_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
+async fn table_worker_js(request: HeaderMap) -> Response {
+    static TAG: OnceLock<String> = OnceLock::new();
+    let file = include_bytes!("table-worker.js");
+    built_in(&request, "text/javascript", file, &TAG)
+}
+
 async fn video_js(request: HeaderMap) -> Response {
     static TAG: OnceLock<String> = OnceLock::new();
     let file = include_bytes!("video.js");
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-/// A set of pictures of the personas, one of which each player chooses for
-/// how the robots look to them.
+/// The pictures of a set of the personas (`bridge_game::THEMES`), one of
+/// which each player chooses for how the robots look to them.
 pub(crate) struct AvatarTheme {
     /// What its folder and its addresses call it.
     pub(crate) slug: &'static str,
-    /// What the player chooses it by.
-    pub(crate) name: &'static str,
     /// The picture of each persona, by its file name
-    /// (`robot::Persona::file_name`).
+    /// (`bridge_game::Persona::file_name`).
     pub(crate) avatars: [(&'static str, &'static [u8]); PERSONAS],
 }
 
 /// How many personas there are, each with a picture in every theme.
 const PERSONAS: usize = 13;
-
-impl AvatarTheme {
-    /// The theme that `slug` names, if there is one.
-    pub(crate) fn named(slug: &str) -> Option<&'static AvatarTheme> {
-        AVATAR_THEMES.iter().find(|t| t.slug == slug)
-    }
-}
 
 /// The pictures of every persona in the folder `avatars/{theme}`.
 macro_rules! avatars {
@@ -344,42 +342,34 @@ macro_rules! avatars {
 pub(crate) static AVATAR_THEMES: [AvatarTheme; 8] = [
     AvatarTheme {
         slug: "people",
-        name: "People",
         avatars: avatars!("people"),
     },
     AvatarTheme {
         slug: "cats",
-        name: "Cats",
         avatars: avatars!("cats"),
     },
     AvatarTheme {
         slug: "chibi",
-        name: "Chibi cats",
         avatars: avatars!("chibi"),
     },
     AvatarTheme {
         slug: "beasts",
-        name: "Fabulous beasts",
         avatars: avatars!("beasts"),
     },
     AvatarTheme {
         slug: "fairies",
-        name: "Fairies",
         avatars: avatars!("fairies"),
     },
     AvatarTheme {
         slug: "merfolk",
-        name: "Merfolk",
         avatars: avatars!("merfolk"),
     },
     AvatarTheme {
         slug: "elves",
-        name: "Elves",
         avatars: avatars!("elves"),
     },
     AvatarTheme {
         slug: "dragons",
-        name: "Dragons",
         avatars: avatars!("dragons"),
     },
 ];
@@ -406,15 +396,18 @@ async fn robot_worker_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-/// The tables that are open right now.
-async fn room(tables: &TableMap) -> Room {
+/// The tables that are open right now, with the lobby's version, read first, so that a
+/// change made while the list is being made brings the next list at once.
+async fn room(app: &AppState) -> Room {
+    let version = app.lobby.version();
     // Don't hold the map's lock while waiting for the tables'.
-    let games = tables
+    let games = app
+        .tables
         .0
         .iter()
         .map(|t| (t.key().clone(), Arc::clone(t.value())))
         .collect::<Vec<_>>();
-    let mut room = Room { tables: Vec::new() };
+    let mut room = Room { version, tables: Vec::new() };
     for (name, game) in games {
         room.tables
             .push(TableToJoin::new(name, &*game.read().await));
@@ -422,39 +415,39 @@ async fn room(tables: &TableMap) -> Room {
     room
 }
 
-async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    if query.as_deref().is_none_or(str::is_empty) {
-        Page(Index {
-            room: room(&app.tables).await,
-        })
-        .into_response()
-    } else {
-        // The page asks for this to learn about the next change to a table.
-        println!("Someone is long polling");
-        app.table_updates.subscribe().recv().await.ok();
-        println!("Got a change.");
-        Page(room(&app.tables).await).into_response()
-    }
+async fn index(State(app): State<AppState>, jar: CookieJar, RawQuery(query): RawQuery) -> Response {
+    // The lobby asks for the list after the version it has.  Any other
+    // query, as on a shared link, is the whole page.
+    let seen = match query.as_deref() {
+        // A lobby from before versions, should one still be polling, waits
+        // for the next change rather than asking again at once.
+        Some("update=true") => Some(app.lobby.version()),
+        query => query.and_then(|q| q.strip_prefix("since=")?.parse().ok()),
+    };
+    let Some(seen) = seen else {
+        let scheme = Preferences::from_cookies(&jar).scheme;
+        return Page(Index { scheme, room: room(&app).await }).into_response();
+    };
+    app.lobby.changed_since(seen).await;
+    Page(room(&app).await).into_response()
 }
 
-async fn table_seat(
-    State(app): State<AppState>,
-    Path((table, seat)): Path<(String, String)>,
-    jar: CookieJar,
-) -> Result<Response, NotFound> {
+/// The page is just a shell. Only a connected websocket takes a seat,
+/// so fetching a link cannot rename a player or fill an empty place.
+async fn table_seat(Path((_, seat)): Path<(String, String)>, jar: CookieJar) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
-    let mut g = game.write().await;
-    g.touch();
-    let preferences = Preferences::from_cookies(&jar);
-    g.names[seat] = PlayerName::Human(preferences.name.clone().unwrap_or_else(random_name));
-    // Render while `g` is held, since the page borrows from it.
-    let page = PlayerPage(Player {
-        seat,
-        game: &g,
-        preferences: &preferences,
-    });
-    Ok(Page(page).into_response())
+    let scheme = Preferences::from_cookies(&jar).scheme;
+    Ok(Page(PlayerPage { seat, scheme }).into_response())
+}
+
+async fn new_table(State(app): State<AppState>) -> Response {
+    loop {
+        let name = random_name();
+        if app.tables.get(&name).is_none() {
+            let seat = Seat::from(rand::random::<usize>());
+            return redirect_to(&[&name, seat.long_name()]);
+        }
+    }
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {
@@ -469,13 +462,17 @@ async fn random_seat(State(app): State<AppState>) -> Response {
             return redirect_to(&[&name, seat.long_name()]);
         }
     }
-    redirect_to(&[&random_name(), "random"])
+    new_table(State(app)).await
 }
 
 async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String>) -> Response {
-    println!("random sitting in {table}");
-    let game = Arc::clone(&app.tables.entry(table.clone()));
-    let seat = game.read().await.randomseat();
+    // Following a link does not deal a board. Until the first socket
+    // takes a seat, all four are available.
+    let game = app.tables.get(&table).map(|g| Arc::clone(&g));
+    let seat = match game {
+        Some(game) => game.read().await.randomseat(),
+        None => Some(Seat::from(rand::random::<usize>())),
+    };
     match seat {
         Some(seat) => redirect_to(&[&table, seat.long_name()]),
         None => redirect_to(&[]),
@@ -489,10 +486,10 @@ async fn table_sock(
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
     let preferences = Preferences::from_cookies(&jar);
-    Ok(ws.on_upgrade(move |socket| {
-        ws_connected(Some(seat), preferences, None, socket, game, app.table_updates, app.relay)
+    Ok(ws.on_upgrade(move |socket| async move {
+        let game = app.tables.join(&table).await;
+        ws_connected(Some(seat), preferences, None, socket, game, app.lobby, app.relay).await
     }))
 }
 
@@ -506,10 +503,10 @@ async fn table_robot_sock(
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
     let cast = query.as_deref().and_then(|query| query.strip_prefix("cast=")?.parse().ok()).unwrap_or_else(rand::random);
-    Ok(ws.on_upgrade(move |socket| {
-        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.table_updates, app.relay)
+    Ok(ws.on_upgrade(move |socket| async move {
+        let game = app.tables.join(&table).await;
+        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.lobby, app.relay).await
     }))
 }
 
@@ -530,12 +527,12 @@ async fn redirect_to_https(domain: String, bind: IpAddr) {
 }
 
 pub async fn serve_abridge(config: Config) {
-    let (table_updates, _) = tokio::sync::broadcast::channel::<()>(1);
+    let lobby = Lobby::default();
     let tables = TableMap::default();
-    tokio::spawn(clean_tables(tables.clone()));
+    tokio::spawn(clean_tables(tables.clone(), lobby.clone()));
     let app = router(AppState {
         tables,
-        table_updates,
+        lobby,
         relay: start_relay(&config).await,
     });
 

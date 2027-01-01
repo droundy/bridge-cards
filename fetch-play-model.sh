@@ -1,6 +1,6 @@
 #!/bin/bash
-# Puts the weights of the play model that robot/play-model.txt names in
-# robot/src/ai/play_model.bin, where the robot's build includes them.  They are
+# Puts the weights of the play model that bridge-player/play-model.txt names in
+# bridge-player/src/ai/play_model.bin, where the robot's build includes them.  They are
 # not kept in git but as an asset of the GitHub release play-models, and are
 # checked against the manifest's SHA-256.
 #
@@ -10,8 +10,8 @@
 
 set -e
 cd "$(dirname "$0")"
-manifest=robot/play-model.txt
-file=robot/src/ai/play_model.bin
+manifest=bridge-player/play-model.txt
+file=bridge-player/src/ai/play_model.bin
 if [ ! -f "$manifest" ]; then
     echo "No play model is named yet ($manifest), so the robot is built without one." >&2
     exit 0

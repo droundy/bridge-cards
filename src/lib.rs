@@ -1218,6 +1218,23 @@ impl DoubleEndedIterator for Cards {
     }
 }
 
+/// Whether `card`, played to a trick that `winning` is winning so far, beats
+/// it, when `trump` is the trump suit: by being higher in its suit, or a
+/// trump.
+pub fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
+    if card.suit() == winning.suit() {
+        card.rank() > winning.rank()
+    } else {
+        Some(card.suit()) == trump
+    }
+}
+
+/// Which of the `plays` made so far to a trick, counting from the leader, is
+/// winning it.
+pub fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
+    (1..plays.len()).fold(0, |winner, i| if beats(plays[i], plays[winner], trump) { i } else { winner })
+}
+
 #[cfg(feature = "display-as")]
 mod display;
 

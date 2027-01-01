@@ -9,7 +9,9 @@ edition = "2021"
 [dependencies]
 
 bridge-deck = { version = "0.1.1", path = "..", features = ["display-as"] }
-robot = { version = "0.1.0", path = "../robot" }
+# Only the game itself: what the robots and the page make of it is worked
+# out in the browser, and the server cannot call it.
+bridge-game = { version = "0.1.0", path = "../bridge-game" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -32,5 +34,17 @@ util = { version = "0.17", package = "webrtc-util", default-features = false, fe
 async-trait = "0.1"
 sha2 = "0.10"
 
+# musl's own allocator makes the server's work, such as saying what each
+# call would mean, about a sixth slower.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1"
+
+# The build script writes the bidding booklets, which the server includes.
+# A build dependency cannot be called by the server's own code.
+[build-dependencies]
+bridge-player = { version = "0.1.0", path = "../bridge-player" }
+
 [dev-dependencies]
 tokio-tungstenite = "0.21.0"
+# The tests draw what the server sends as the page's worker draws it.
+bridge-player = { version = "0.1.0", path = "../bridge-player" }

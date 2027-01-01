@@ -10,7 +10,7 @@
 use crate::relay::Relay;
 use crate::WsSender;
 use axum::extract::ws::Message;
-use robot::{GameState, Seat};
+use bridge_game::{GameState, Seat};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

@@ -1,15 +1,14 @@
-use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use bridge_deck::Suit;
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use dashmap::DashMap;
-use display_as::{format_as, with_template, DisplayAs, HTML};
-use futures::{SinkExt, StreamExt};
-use preferences::{Preference, Preferences};
+use display_as::{with_template, DisplayAs, HTML};
+use preferences::{Cookie, Preference, Preferences};
 use relay::Relay;
-use robot::{Action, Bid, GameState, PlayerName, Seat, Seated};
+use bridge_game::TableView;
+use bridge_game::{Action, Bid, GameState, PlayerName, RobotTask, Scheme, Seat, Seated};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast::Sender;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, RwLock};
 
 mod axum_server;
 mod preferences;
@@ -27,14 +26,24 @@ impl TableMap {
     ) -> Option<dashmap::mapref::one::Ref<'_, String, Arc<RwLock<GameState<WsSender>>>>> {
         self.0.get(table)
     }
-    fn entry(
-        &self,
-        table: String,
-    ) -> dashmap::mapref::one::RefMut<'_, String, Arc<RwLock<GameState<WsSender>>>> {
-        self.0.entry(table).or_default()
+    /// The table called `name`, opened if there is none.  It is handed
+    /// back without the map's lock, which nobody should wait with.
+    fn entry(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+        Arc::clone(&self.0.entry(name.to_owned()).or_default())
     }
-    fn remove(&self, table: &str) {
-        self.0.remove(table);
+
+    /// A connection arriving during cleanup must join the live table. Never
+    /// wait for a game's lock while holding the map's lock.
+    async fn join(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+        loop {
+            let game = self.entry(name);
+            let mut g = game.write().await;
+            if self.get(name).is_some_and(|current| Arc::ptr_eq(&current, &game)) {
+                g.touch();
+                drop(g);
+                return game;
+            }
+        }
     }
 }
 
@@ -44,47 +53,76 @@ const IDLE_TABLE: Duration = Duration::from_hours(1);
 /// A table that nobody is sitting at is closed once nothing has happened for
 /// this long, which gives a player whose connection dropped time to come back.
 const EMPTY_TABLE: Duration = Duration::from_mins(10);
-/// The websocket close code that tells a page its table was closed for
-/// inactivity, so that it shouldn't reconnect.
-const CLOSED_FOR_INACTIVITY: u16 = 4000;
+/// The page or robot should not reconnect automatically after this close.
+const DO_NOT_RECONNECT: u16 = 4000;
 
-async fn clean_tables(tables: TableMap) {
+/// How often the tables are swept for those where nobody is playing, so that
+/// one is closed, and leaves the lobby, at most this long after its time.
+const SWEEP: Duration = Duration::from_mins(1);
+
+async fn clean_tables(tables: TableMap, lobby: Lobby) {
+    let mut sweeps = tokio::time::interval(SWEEP);
     loop {
-        tokio::time::sleep(EMPTY_TABLE).await;
-        close_idle_tables(&tables, Instant::now()).await;
+        sweeps.tick().await;
+        close_idle_tables(&tables, &lobby, Instant::now());
     }
 }
 
-/// Closes the tables where nobody is playing at `now`, and tells any tabs
-/// still connected to them that their table is gone.
-async fn close_idle_tables(tables: &TableMap, now: Instant) {
-    let keys = tables.0.iter().map(|r| r.key().clone()).collect::<Vec<_>>();
-    for k in keys {
-        // Don't hold the map's lock while waiting for the table's.
-        let Some(game) = tables.get(&k).map(|g| Arc::clone(&g)) else {
-            continue;
-        };
-        let idle = {
-            let g = game.read().await;
-            let idle = g
-                .last_action
-                .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
-            let empty = g.connections.iter().all(Option::is_none);
-            idle > IDLE_TABLE || (empty && idle > EMPTY_TABLE)
-        };
-        if idle {
-            println!("Closing table {k}, where nobody is playing.");
-            // Remove it first, so that nobody new can join it.
-            tables.remove(&k);
-            let g = game.read().await;
-            let closed = Message::Close(Some(CloseFrame {
-                code: CLOSED_FOR_INACTIVITY,
-                reason: "This table closed because nobody was playing.".into(),
-            }));
-            for c in g.connections.iter().chain([&g.ai]).flatten() {
-                c.send(closed.clone()).ok();
-            }
+/// Close expired tables and wake the lobby once for the whole batch.
+fn close_idle_tables(tables: &TableMap, lobby: &Lobby, now: Instant) {
+    let mut expired = false;
+    let mut closing = Vec::new();
+    // Never wait for a game's lock inside the map. Check busy tables next time.
+    tables.0.retain(|_, game| {
+        let Ok(mut g) = game.try_write() else { return true };
+        let empty = g.connections.iter().all(Option::is_none);
+        let timeout = if empty { EMPTY_TABLE } else { IDLE_TABLE };
+        if g.last_action.unwrap_or(now) + timeout > now {
+            return true;
         }
+        // Vacate every seat first, so disconnects can't update a closed table.
+        expired = true;
+        for seat in Seat::ALL {
+            closing.extend(g.connections[seat].take());
+        }
+        closing.extend(g.ai.take());
+        false
+    });
+    if expired {
+        lobby.changed();
+    }
+    for c in closing {
+        c.close("This table closed because nobody was playing.");
+    }
+}
+
+/// The version of the lobby's list of tables, which goes up whenever a
+/// table opens or closes or someone sits down or leaves.  A lobby asks for
+/// the list after the version it has, so that it misses no change, whether
+/// it came while no request of the lobby's was waiting or while the network
+/// was down.
+#[derive(Clone)]
+struct Lobby(watch::Sender<u64>);
+
+impl Default for Lobby {
+    /// A server starts at a random version, so that a lobby that was open
+    /// before a restart is given the list at once.
+    fn default() -> Self {
+        Lobby(watch::Sender::new(rand::random()))
+    }
+}
+
+impl Lobby {
+    /// The list of tables has changed.
+    fn changed(&self) {
+        self.0.send_modify(|version| *version = version.wrapping_add(1));
+    }
+    fn version(&self) -> u64 {
+        *self.0.borrow()
+    }
+    /// Wait until the version is no longer `seen`.
+    async fn changed_since(&self, seen: u64) {
+        self.0.subscribe().wait_for(|&v| v != seen).await.ok();
     }
 }
 
@@ -94,13 +132,15 @@ const MAX_NAME: usize = 24;
 /// A name as a player may have it: without control characters or spaces at
 /// its ends, and no longer than `MAX_NAME`, or `None` if nothing is left.
 fn clean_name(name: &str) -> Option<String> {
-    let name: String = name
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_NAME)
-        .collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_string())
+    clean_text(name, MAX_NAME)
+}
+
+/// Text that a player typed, without control characters or spaces at its
+/// ends, and no longer than `most` characters, or `None` if nothing is left.
+fn clean_text(text: &str, most: usize) -> Option<String> {
+    let text: String = text.trim().chars().filter(|c| !c.is_control()).take(most).collect();
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 fn random_name() -> String {
@@ -119,59 +159,13 @@ fn random_name() -> String {
     out
 }
 
-static BIDS: &[Bid] = &[
-    Bid::Suit(1, Suit::Clubs),
-    Bid::Suit(1, Suit::Diamonds),
-    Bid::Suit(1, Suit::Hearts),
-    Bid::Suit(1, Suit::Spades),
-    Bid::NT(1),
-    Bid::Suit(2, Suit::Clubs),
-    Bid::Suit(2, Suit::Diamonds),
-    Bid::Suit(2, Suit::Hearts),
-    Bid::Suit(2, Suit::Spades),
-    Bid::NT(2),
-    Bid::Suit(3, Suit::Clubs),
-    Bid::Suit(3, Suit::Diamonds),
-    Bid::Suit(3, Suit::Hearts),
-    Bid::Suit(3, Suit::Spades),
-    Bid::NT(3),
-    Bid::Suit(4, Suit::Clubs),
-    Bid::Suit(4, Suit::Diamonds),
-    Bid::Suit(4, Suit::Hearts),
-    Bid::Suit(4, Suit::Spades),
-    Bid::NT(4),
-    Bid::Suit(5, Suit::Clubs),
-    Bid::Suit(5, Suit::Diamonds),
-    Bid::Suit(5, Suit::Hearts),
-    Bid::Suit(5, Suit::Spades),
-    Bid::NT(5),
-    Bid::Suit(6, Suit::Clubs),
-    Bid::Suit(6, Suit::Diamonds),
-    Bid::Suit(6, Suit::Hearts),
-    Bid::Suit(6, Suit::Spades),
-    Bid::NT(6),
-    Bid::Suit(7, Suit::Clubs),
-    Bid::Suit(7, Suit::Diamonds),
-    Bid::Suit(7, Suit::Hearts),
-    Bid::Suit(7, Suit::Spades),
-    Bid::NT(7),
-    Bid::Pass,
-    Bid::Double,
-    Bid::Redouble,
-];
-
-enum IsMe<T> {
-    Me(T),
-    Other(T, Seat),
-}
-
-#[with_template("[%" "%]" "player-name.html")]
-impl<'a> DisplayAs<HTML> for IsMe<PlayerName> {}
-
 /// How the server reaches a connected tab, and what goes with that connection.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct WsSender {
+    /// Closing must be able to interrupt even a blocked write to a slow tab.
+    close_tx: oneshot::Sender<CloseFrame>,
     tx: mpsc::UnboundedSender<Message>,
+    chat_tx: mpsc::Sender<Message>,
     /// Set while a player's tab is in the video call.
     video: Option<video::Session>,
     /// Whether the player has a picture of themselves, which their page sent
@@ -180,11 +174,74 @@ struct WsSender {
     has_photo: bool,
     /// For a robot tab, the cast that its robots were started with, which
     /// says which persona sits in each seat that it plays
-    /// (`robot::Persona::cast`).
+    /// (`bridge_game::Persona::cast`).
     cast: Option<u64>,
-    /// What the player has chosen for how their page looks and sounds, from
-    /// their cookie (the robot tab's are the defaults).
+    /// The task that this player asked the robot to do for them
+    /// (`Action::ActForMe`), which it does only while it is the table's:
+    /// until the auction or the play is over.
+    act_for_me: Option<RobotTask>,
+    /// The player's personal settings from their cookie (the robot tab's are
+    /// the defaults).
     preferences: Preferences,
+}
+
+impl WsSender {
+    fn close(self, reason: &'static str) {
+        self.close_tx.send(CloseFrame {
+            code: DO_NOT_RECONNECT,
+            reason: reason.into(),
+        }).ok();
+    }
+
+    fn keep_preferences(&self, key: &str) {
+        let keep = self.preferences.keep_message(key);
+        self.send(Message::Text(keep.into())).ok();
+    }
+}
+
+const CHAT_QUEUE_SIZE: usize = 8;
+const CHAT_BURST: usize = 6;
+const CHAT_WINDOW: Duration = Duration::from_secs(6);
+
+/// Sends a line of chat to every page at the table: what the player at
+/// `seat` said, or what the table says of them (`from_table`), as "Dana
+/// claims", which only the server writes and the page shows all in bold.
+/// The seat tells a page its own lines.
+fn send_chat(connections: &Seated<Option<WsSender>>, seat: Seat, name: &str, text: &str, from_table: bool) {
+    let mut chat = serde_json::json!({ "seat": seat.long_name(), "name": name, "text": text });
+    if from_table {
+        chat["table"] = true.into();
+    }
+    let message = serde_json::json!({ "chat": chat }).to_string();
+    for connection in connections.iter().flatten() {
+        connection.chat_tx.try_send(Message::Text(message.clone().into())).ok();
+    }
+}
+
+/// Whether a seat that sent its latest lines of chat at the times in
+/// `recent` may send another `now`: at most `CHAT_BURST` in `CHAT_WINDOW`.
+/// The times are kept with the table, by seat (`GameState::chat_sent`).
+fn allow_chat(recent: &mut VecDeque<Instant>, now: Instant) -> bool {
+    while recent.front().is_some_and(|when| now.duration_since(*when) >= CHAT_WINDOW) {
+        recent.pop_front();
+    }
+    if recent.len() >= CHAT_BURST {
+        return false;
+    }
+    recent.push_back(now);
+    true
+}
+
+#[test]
+fn chat_allowance_recovers_after_the_window() {
+    let mut recent = VecDeque::new();
+    let now = Instant::now();
+    for _ in 0..CHAT_BURST {
+        assert!(allow_chat(&mut recent, now));
+    }
+    assert!(!allow_chat(&mut recent, now + CHAT_WINDOW - Duration::from_millis(1)));
+    assert!(allow_chat(&mut recent, now + CHAT_WINDOW));
+    assert_eq!(recent.len(), 1);
 }
 
 impl std::ops::Deref for WsSender {
@@ -211,69 +268,102 @@ fn read_action(myseat: Option<Seat>, text: &str) -> serde_json::Result<(Option<u
     }
 }
 
-/// Names for their personas the seats the robot plays: every seat nobody is
-/// connected to, while a robot tab is, including one whose page was loaded
-/// but never connected.  The seating that the players chose says who sits in
-/// each, or else the robot tab's cast, so that a seat keeps its persona while
-/// the robots play, and the robots play as the names say
-/// (`robot::choose_play`).  Returns whether any name changed.
-fn name_robot_seats(g: &mut GameState<WsSender>) -> bool {
-    let mut changed = false;
-    if let Some(cast) = g.ai.as_ref().and_then(|ai| ai.cast) {
-        let personas = g.chosen_personas.unwrap_or_else(|| robot::Persona::cast(cast));
-        for seat in Seat::ALL {
-            let name = PlayerName::Robot(personas[seat].name().to_string());
-            if g.connections[seat].is_none() && g.names[seat] != name {
-                g.names[seat] = name;
-                changed = true;
-            }
+/// Only seating changes affect the cast. A bid or card never needs to
+/// shuffle personas or allocate names.
+fn name_robot_seats(g: &mut GameState<WsSender>) {
+    let Some(cast) = g.ai.as_ref().and_then(|ai| ai.cast) else { return };
+    let personas = g.chosen_personas.unwrap_or_else(|| bridge_game::Persona::cast(cast));
+    for seat in Seat::ALL {
+        if g.connections[seat].is_none() {
+            g.names[seat] = PlayerName::Robot(personas[seat].name().to_string());
         }
     }
-    changed
 }
 
 /// Makes the robot at `seat` the persona called `name` from now on, if
 /// there is a persona of that name, in the seating that the players chose,
 /// which starts as the robots' cast.  The seat that had that persona, if one
 /// did, a player's included, takes the one at `seat` in its place, so that
-/// the two change seats and nobody sits twice.
-fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: &str) {
-    let (Ok(chosen), Some(cast)) = (robot::Persona::named(name), g.ai.as_ref().and_then(|ai| ai.cast)) else {
-        return;
+/// the two change seats and nobody sits twice. Returns whether the cast changed.
+fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: &str) -> bool {
+    let (Ok(chosen), Some(cast)) = (bridge_game::Persona::named(name), g.ai.as_ref().and_then(|ai| ai.cast)) else {
+        return false;
     };
-    let mut seating = g.chosen_personas.unwrap_or_else(|| robot::Persona::cast(cast));
+    let seating = g.chosen_personas.get_or_insert_with(|| bridge_game::Persona::cast(cast));
+    if seating[seat] == chosen {
+        return false;
+    }
     if let Some(other) = Seat::ALL.into_iter().find(|&other| seating[other] == chosen) {
         seating[other] = seating[seat];
     }
     seating[seat] = chosen;
-    g.chosen_personas = Some(seating);
+    name_robot_seats(g);
+    true
+}
+
+/// Deliver queued updates while waiting for the next action from this tab.
+async fn next_text(
+    ws: &mut WebSocket,
+    updates: &mut mpsc::UnboundedReceiver<Message>,
+    chat: &mut mpsc::Receiver<Message>,
+) -> Result<Option<Utf8Bytes>, axum::Error> {
+    loop {
+        let outgoing = tokio::select! {
+            biased;
+            Some(message) = updates.recv() => message,
+            Some(message) = chat.recv() => message,
+            incoming = ws.recv() => match incoming.transpose()? {
+                Some(Message::Text(text)) => return Ok(Some(text)),
+                Some(Message::Close(_)) | None => return Ok(None),
+                _ => continue, // Axum answers pings itself.
+            }
+        };
+        ws.send(outgoing).await?;
+    }
+}
+
+/// Give the tab time to acknowledge the close, even if it had a message in
+/// flight. Bound the whole handshake in case the tab stopped reading too.
+async fn close_socket(ws: &mut WebSocket, frame: CloseFrame) {
+    let handshake = async {
+        ws.send(Message::Close(Some(frame))).await?;
+        while let Some(message) = ws.recv().await {
+            if matches!(message?, Message::Close(_)) {
+                break;
+            }
+        }
+        Ok::<_, axum::Error>(())
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), handshake).await;
 }
 
 async fn ws_connected(
     myseat: Option<Seat>,
     preferences: Preferences,
     cast: Option<u64>,
-    ws: WebSocket,
+    mut ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
-    table_updates: Sender<()>,
+    lobby: Lobby,
     relay: Option<Arc<Relay>>,
 ) {
     let relay = relay.as_deref();
-    // Split the socket into a sender and receive of messages.
-    let (mut user_ws_tx, mut user_ws_rx) = ws.split();
-
-    // Use an unbounded channel to handle buffering and flushing of messages
-    // to the websocket...
+    // Game and video updates use the regular channel. Chat has its own
+    // bounded queue so a slow tab cannot accumulate unlimited chat messages.
+    let (close_tx, mut close_rx) = oneshot::channel();
     let (tx, mut rx) = mpsc::unbounded_channel();
+    let (chat_tx, mut chat_rx) = mpsc::channel(CHAT_QUEUE_SIZE);
     {
         // Save the sender in our list of connected users.
         let mut g = game.write().await;
         let name = preferences.name.clone();
         let connection = WsSender {
+            close_tx,
             tx: tx.clone(),
+            chat_tx,
             video: None,
             has_photo: false,
             cast,
+            act_for_me: None,
             preferences,
         };
         // Taking a seat may drop whoever was there from the call, and a
@@ -281,16 +371,19 @@ async fn ws_connected(
         let call_was_on = video::in_use(&g);
         let replaced_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
         if let Some(seat) = myseat {
-            g.connections[seat] = Some(connection);
-            // The seat is taken now, under the name from the cookie, or else
-            // the one its page showed.
+            if let Some(old) = g.connections[seat].replace(connection) {
+                old.close("Someone else took this seat.");
+            }
+            // The seat is taken under the name from the cookie, or else the
+            // name of the player whose connection this one replaces (a
+            // reload, or a socket replaced during a call), or a new one.
             g.names[seat] = PlayerName::Human(match (name, &g.names[seat]) {
                 (Some(name), _) => name,
-                (None, PlayerName::Human(shown)) => shown.clone(),
+                (None, PlayerName::Human(seated)) => seated.clone(),
                 (None, _) => random_name(),
             });
-        } else {
-            g.ai = Some(connection);
+        } else if let Some(old) = g.ai.replace(connection) {
+            old.close("Another tab is running the robots.");
         }
         g.touch();
         name_robot_seats(&mut g);
@@ -304,50 +397,53 @@ async fn ws_connected(
             video::relay_photo(&g, seat, None);
         }
         video::ask_for_photos(&g);
-        println!("sending table update: {:?}", table_updates.send(()).is_ok());
+        lobby.changed();
     }
-    tokio::task::spawn(async move {
-        while let Some(x) = rx.recv().await {
-            if let Err(e) = user_ws_tx.send(x).await {
-                println!("Got a ws send error: {e}");
-            }
-        }
-    });
-
     // How many signals for video this connection may still send.
     let mut allowance = video::Allowance::new();
     // Whether this connection still holds its seat, which a newer one may have taken.
-    let ours = |c: &Option<WsSender>| c.as_ref().is_some_and(|c| c.same_channel(&tx));
+    let still_seated = |g: &GameState<WsSender>| {
+        let current = myseat.map_or(&g.ai, |seat| &g.connections[seat]);
+        current.as_ref().is_some_and(|c| c.same_channel(&tx))
+    };
 
-    // Every time the user sends a message, broadcast it to
-    // all other users...
-    while let Some(result) = user_ws_rx.next().await {
-        let msg = match result {
-            Ok(msg) => msg,
-            Err(e) => {
-                eprintln!("websocket error: {}", e);
-                break;
+    // Ignore stale actions before touching the table or asking the robot
+    // to reconsider a position that hasn't changed.
+    loop {
+        let text = tokio::select! {
+            biased;
+            frame = &mut close_rx => {
+                // Cleanup or a replacement has already taken us out of the game.
+                if let Ok(frame) = frame {
+                    close_socket(&mut ws, frame).await;
+                }
+                return;
+            }
+            incoming = next_text(&mut ws, &mut rx, &mut chat_rx) => match incoming {
+                Ok(Some(text)) => text,
+                Ok(None) => break,
+                Err(e) => {
+                    eprintln!("websocket error: {e}");
+                    break;
+                }
             }
         };
-        let text = match msg {
-            Message::Close(_) => {
-                println!("got a close");
-                break;
-            }
-            Message::Text(text) => text,
-            // Pings, which axum answers itself, and whatever else.
-            _ => continue,
-        };
-        // Video is set up over the same socket, and is none of the game's
-        // business: the robot is asked nothing.
-        // So are the player's preferences, which change only their own page.
+        // Preferences and video use the same socket as game actions, but
+        // neither needs a new answer from the robot.
         if let (Some(seat), Some(change)) = (myseat, Preference::parse(text.as_str())) {
             let mut g = game.write().await;
             if let Some(connection) = g.connections[seat].as_mut().filter(|c| c.same_channel(&tx)) {
+                let key = change.cookie_key();
+                let counted = connection.preferences.count_for_me;
                 connection.preferences.change(change);
-                let keep = connection.preferences.keep_message();
-                connection.send(Message::Text(keep.into())).ok();
-                send_player_page(&g, seat);
+                connection.keep_preferences(key);
+                // The others see who is counting.
+                if connection.preferences.count_for_me != counted {
+                    g.touch();
+                    send_player_pages(&g);
+                } else {
+                    send_player_page(&g, seat);
+                }
             }
             continue;
         }
@@ -357,7 +453,7 @@ async fn ws_connected(
                 video::Request::Signal { to, data } => {
                     if allowance.spend(text.len(), Instant::now()) {
                         let g = game.read().await;
-                        if ours(&g.connections[seat]) {
+                        if still_seated(&g) {
                             video::signal(&g, seat, to, &data);
                         }
                     }
@@ -367,7 +463,7 @@ async fn ws_connected(
                 video::Request::Photo(_) if !allowance.spend(text.len(), Instant::now()) => {}
                 request => {
                     let mut g = game.write().await;
-                    if ours(&g.connections[seat]) {
+                    if still_seated(&g) {
                         video::handle(&mut g, seat, request, relay);
                     }
                 }
@@ -380,6 +476,11 @@ async fn ws_connected(
             }
             Ok((asked, action)) => {
                 let mut g = game.write().await;
+                // A replacement connection owns the seat immediately.
+                // Ignore actions still in flight from the old tab.
+                if !still_seated(&g) {
+                    continue;
+                }
                 // The robot's tab answers every question it is asked, so an
                 // answer to an earlier one is about a position that has
                 // passed, or comes again for the same one.  Played anyway, a
@@ -393,72 +494,105 @@ async fn ws_connected(
                     );
                     continue;
                 }
-                println!("Doing {:?}", action);
                 match action {
-                    Action::ToggleCountForMe => {
-                        if let Some(myseat) = myseat {
-                            g.count_for_me[myseat] = !g.count_for_me[myseat];
-                        }
-                    }
                     Action::SetSystem(system) => {
-                        if g.bids.is_empty() {
-                            g.set_system(system);
-                            println!("sending table update: {:?}", table_updates.send(()).is_ok());
+                        if !g.bids.is_empty() || g.system == system {
+                            continue;
                         }
+                        g.set_system(system);
                     }
                     Action::ChoosePersona(seat, name) => {
-                        if myseat.is_some() && g.names[seat].is_robot() {
-                            choose_persona(&mut g, seat, &name);
+                        if myseat.is_none() || !g.names[seat].is_robot() || !choose_persona(&mut g, seat, &name) {
+                            continue;
                         }
+                    }
+                    Action::ActForMe { task, on } => {
+                        let Some(seat) = myseat else { continue };
+                        if g.ai.is_none() || g.robot_task(seat) != Some(task) {
+                            continue;
+                        }
+                        let Some(connection) = &mut g.connections[seat] else { continue };
+                        let asked = on.then_some(task);
+                        if connection.act_for_me == asked {
+                            continue;
+                        }
+                        connection.act_for_me = asked;
+                        g.touch();
+                        // Only this seat's button changes. Leave a robot
+                        // already thinking for a different seat alone.
+                        send_player_page(&g, seat);
+                        if on && g.turn() == Some(seat) {
+                            ask_robot(&mut g);
+                        }
+                        continue;
+                    }
+                    Action::Claim => {
+                        let Some(seat) = myseat.filter(|&seat| g.may_claim(seat)) else { continue };
+                        g.claimed = true;
+                        let name = g.names[seat].human_name().unwrap_or(seat.name());
+                        send_chat(&g.connections, seat, name, "claims", true);
                     }
                     Action::Redeal => {
                         g.redeal();
-                        println!("sending table update: {:?}", table_updates.send(()).is_ok());
+                        lobby.changed();
                     }
                     Action::Bid(seat, b) => {
-                        if may_act_for(&g, myseat, seat) && g.bid_is_legal(seat, b) {
-                            g.bids.push(b);
-                            if g.bids.len() > 3
-                                && g.bids[g.bids.len() - 3..] == [Bid::Pass, Bid::Pass, Bid::Pass]
-                            {
-                                println!("Bidding is complete");
-                                g.start_play();
-                            }
-                            println!("sending table update: {:?}", table_updates.send(()).is_ok());
-                        } else {
-                            println!("Ignoring a bid of {b:?} for {seat:?} from {myseat:?}");
+                        if !may_act_for(&g, myseat, seat) || !g.bid_is_legal(seat, b) {
+                            continue;
                         }
+                        g.bids.push(b);
+                        if g.bidder().is_none() {
+                            g.start_play();
+                        }
+                        lobby.changed();
                     }
                     Action::Play(seat, card) => {
-                        if let (Some(turn), Some(playing)) = (g.turn(), g.hand_playing()) {
-                            if may_act_for(&g, myseat, turn)
-                                && [turn, playing].contains(&seat)
-                                && g.playable_cards(playing, turn).playable.contains(card)
-                            {
-                                g.play(card);
-                            }
+                        let (Some(turn), Some(playing)) = (g.turn(), g.hand_playing()) else { continue };
+                        if !may_act_for(&g, myseat, turn)
+                            || ![turn, playing].contains(&seat)
+                            || !g.could_be_played().contains(card)
+                        {
+                            continue;
                         }
+                        g.play(card);
+                    }
+                    Action::Chat(text) => {
+                        // The server keeps no chat: it passes each message to
+                        // every page at the table, which keeps it for the tab.
+                        // Nothing at the table changes, so no page is redrawn.
+                        let Some(seat) = myseat else {
+                            continue;
+                        };
+                        let Some(text) = clean_text(&text, bridge_game::CHAT_LENGTH) else {
+                            continue;
+                        };
+                        // The allowance is the seat's, so that connecting
+                        // again does not renew it.
+                        if !allow_chat(&mut g.chat_sent[seat], Instant::now()) {
+                            continue;
+                        }
+                        let name = g.names[seat].human_name().unwrap_or(seat.name());
+                        send_chat(&g.connections, seat, name, &text, false);
+                        g.touch();
+                        continue;
                     }
                     Action::Name(name) => {
-                        if let (Some(myseat), Some(name)) = (myseat, clean_name(&name)) {
-                            g.names[myseat] = PlayerName::Human(name.clone());
-                            // The name is kept with the player's preferences.
-                            if let Some(connection) = g.connections[myseat].as_mut() {
-                                connection.preferences.name = Some(name);
-                                let keep = connection.preferences.keep_message();
-                                connection.send(Message::Text(keep.into())).ok();
-                            }
-                            if video::in_use(&g) {
-                                video::send_peers_to_all(&g, relay);
-                            }
-                            println!("sending table update: {:?}", table_updates.send(()).is_ok());
+                        let (Some(seat), Some(name)) = (myseat, clean_name(&name)) else { continue };
+                        g.names[seat] = PlayerName::Human(name.clone());
+                        if let Some(connection) = g.connections[seat].as_mut() {
+                            connection.preferences.name = Some(name);
+                            connection.keep_preferences("name");
                         }
+                        if video::in_use(&g) {
+                            video::send_peers_to_all(&g, relay);
+                        }
+                        lobby.changed();
+                        g.touch();
+                        send_player_pages(&g);
+                        continue;
                     }
                 }
                 g.touch();
-                if name_robot_seats(&mut g) {
-                    println!("sending table update: {:?}", table_updates.send(()).is_ok());
-                }
                 send_player_updates(&mut g);
             }
         }
@@ -467,30 +601,33 @@ async fn ws_connected(
     // The socket is gone, whether or not it closed cleanly, so give up our
     // place at the table, unless a newer connection has already taken it.
     let mut g = game.write().await;
+    if !still_seated(&g) {
+        return;
+    }
     g.touch();
     let call_was_on = video::in_use(&g);
     let had_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
     if let Some(seat) = myseat {
-        if !ours(&g.connections[seat]) {
-            return;
-        }
         println!("A human closed!");
         g.connections[seat] = None;
         g.names[seat] = PlayerName::None;
         name_robot_seats(&mut g);
     } else {
-        if !ours(&g.ai) {
-            return;
-        }
         println!("An ai closed!");
         g.ai = None;
+        // Give players their turn back, including the bell and notices.
+        for seat in Seat::ALL {
+            if let Some(connection) = g.connections[seat].as_mut() {
+                connection.act_for_me = None;
+            }
+        }
         for s in Seat::ALL {
             if g.connections[s].is_none() {
                 g.names[s] = PlayerName::None;
             }
         }
     }
-    println!("sending table update: {:?}", table_updates.send(()).is_ok());
+    lobby.changed();
     send_player_updates(&mut g);
     if call_was_on {
         video::send_peers_to_all(&g, relay);
@@ -506,8 +643,21 @@ async fn ws_connected(
 fn may_act_for(g: &GameState<WsSender>, myseat: Option<Seat>, seat: Seat) -> bool {
     match myseat {
         Some(me) => me == seat,
-        None => g.connections[seat].is_none(),
+        None => robot_plays(g, seat),
     }
+}
+
+/// Whether the robot acts for `seat`: nobody is at it, or its player has
+/// asked the robot to act for them.
+fn robot_plays(g: &GameState<WsSender>, seat: Seat) -> bool {
+    g.connections[seat].is_none() || acting_for(g, seat)
+}
+
+/// Whether the player at `seat` has asked the robot to do what the table
+/// is doing now (Bid for me or Play for me, which end with the auction or
+/// the play).
+fn acting_for(g: &GameState<WsSender>, seat: Seat) -> bool {
+    g.connections[seat].as_ref().is_some_and(|c| c.act_for_me.is_some() && c.act_for_me == g.robot_task(seat))
 }
 
 /// Sends each player their page.
@@ -517,16 +667,26 @@ fn send_player_pages(g: &GameState<WsSender>) {
     }
 }
 
-/// Sends the player at `seat`, if there is one, their page.
+/// What the player at `seat` sees of the table, which their page's worker
+/// draws.
+fn table_view(g: &GameState<WsSender>, seat: Seat, preferences: &Preferences) -> TableView {
+    TableView {
+        seat,
+        game: g.seen_by(seat),
+        preferences: preferences.clone(),
+        robots: g.ai.is_some(),
+        acting_for_me: acting_for(g, seat),
+        in_call: Seat::ALL.map(|s| video::in_call(g, s)).into(),
+        counting: Seat::ALL.map(|s| g.connections[s].as_ref().is_some_and(|c| c.preferences.count_for_me)).into(),
+    }
+}
+
+/// Sends the player at `seat`, if there is one, what they see of the table,
+/// which their page's worker draws.
 pub(crate) fn send_player_page(g: &GameState<WsSender>, seat: Seat) {
     if let Some(s) = &g.connections[seat] {
-        let pp = Player {
-            seat,
-            game: g,
-            preferences: &s.preferences,
-        };
-        let msg = format_as!(HTML, "" pp);
-        s.send(Message::Text(msg.into_string().into())).ok();
+        let view = table_view(g, seat, &s.preferences);
+        s.send(Message::Text(view.message().into())).ok();
     }
 }
 
@@ -534,153 +694,45 @@ pub(crate) fn send_player_page(g: &GameState<WsSender>, seat: Seat) {
 /// asks the robot what to do, as a new question.
 fn send_player_updates(g: &mut GameState<WsSender>) {
     send_player_pages(g);
-    let robot_turn = g.turn().is_some_and(|seat| g.connections[seat].is_none());
-    if robot_turn && g.ai.is_some() {
+    if g.turn().is_some_and(|seat| robot_plays(g, seat)) {
+        ask_robot(g);
+    }
+}
+
+fn ask_robot(g: &mut GameState<WsSender>) {
+    if let Some(robot) = &g.ai {
         g.robot_asked += 1;
         let question = serde_json::to_string(&*g).unwrap();
-        if let Some(s) = &g.ai {
-            s.send(Message::Text(question.into())).ok();
-        }
+        robot.send(Message::Text(question.into())).ok();
     }
 }
 
 struct Index {
+    /// The colours the player chose, from their cookie.
+    scheme: Scheme,
     room: Room,
 }
 #[with_template("[%" "%]" "index.html")]
 impl<'a> DisplayAs<HTML> for Index {}
 
 struct Room {
+    /// The lobby's version when the list was made.
+    version: u64,
     tables: Vec<TableToJoin>,
 }
 #[with_template("[%" "%]" "room.html")]
 impl<'a> DisplayAs<HTML> for Room {}
 
-impl Room {
-    /// The path that sits at random at a new table.
-    fn new_table(&self) -> String {
-        axum_server::path(&[&random_name(), "random"])
-    }
-}
-
-struct Player<'a> {
+/// A player's page, without the table, which its worker draws when the
+/// websocket opens and the server sends it.
+struct PlayerPage {
     seat: Seat,
-    game: &'a GameState<WsSender>,
-    /// What the player has chosen for how their page looks and sounds.
-    preferences: &'a Preferences,
+    /// The colours the player chose, from their cookie, until the table
+    /// is drawn with them.
+    scheme: Scheme,
 }
-#[with_template("[%" "%]" "player.html")]
-impl<'a> DisplayAs<HTML> for Player<'a> {}
-
-impl<'a> Player<'a> {
-    /// What is at the top of the hand of `seat`: the player's name, on a
-    /// square tile for their picture, which every seat has, in or out of a
-    /// call, so that the table looks the same either way.
-    fn tile(&self, seat: Seat) -> SeatTile {
-        let kind = if seat == self.seat {
-            TileKind::Mine
-        } else if video::in_call(self.game, self.seat) && video::in_call(self.game, seat) {
-            TileKind::Peer
-        } else if self.game.names[seat].is_robot() {
-            TileKind::Robot
-        } else {
-            TileKind::Absent
-        };
-        SeatTile {
-            name: self.get_name(seat),
-            seat,
-            kind,
-            persona: self.game.names[seat].persona(),
-            theme: self.preferences.theme().slug,
-        }
-    }
-
-    /// The persona whose picture stands for each theme in the settings, the
-    /// same one in all of them so that they can be compared, and another
-    /// for each board.  The page picks another each time the settings are
-    /// opened, from [`Player::persona_files`].
-    fn theme_sample(&self) -> String {
-        let personas: Vec<_> = robot::Persona::everyone().collect();
-        personas[self.game.board as usize % personas.len()].file_name()
-    }
-
-    /// The file name of every persona's picture, with spaces between.
-    fn persona_files(&self) -> String {
-        robot::Persona::everyone().map(|p| p.file_name()).collect::<Vec<_>>().join(" ")
-    }
-
-    fn get_name(&self, seat: Seat) -> IsMe<PlayerName> {
-        if self.seat == seat {
-            IsMe::Me(self.game.names[seat].clone())
-        } else {
-            IsMe::Other(self.game.names[seat].clone(), seat)
-        }
-    }
-}
-
-/// What is at a seat, as a tile for a picture shows it.
-#[derive(Clone, Copy)]
-enum TileKind {
-    /// The player's own.
-    Mine,
-    /// Someone in the call.
-    Peer,
-    /// A robot's.
-    Robot,
-    /// Someone who is not in the call, or nobody.
-    Absent,
-}
-
-impl TileKind {
-    /// What the page's styles and script know it by.
-    fn class(self) -> &'static str {
-        match self {
-            TileKind::Mine => "mine",
-            TileKind::Peer => "peer",
-            TileKind::Robot => "robot",
-            TileKind::Absent => "absent",
-        }
-    }
-
-    /// The outline of the icon on a tile that has no picture.
-    fn avatar(self) -> &'static str {
-        match self {
-            // Material Symbols "smart_toy".
-            TileKind::Robot => "M160-360q-50 0-85-35t-35-85q0-50 35-85t85-35v-80q0-33 23.5-56.5T240-760h120q0-50 35-85t85-35q50 0 85 35t35 85h120q33 0 56.5 23.5T800-680v80q50 0 85 35t35 85q0 50-35 85t-85 35v160q0 33-23.5 56.5T720-120H240q-33 0-56.5-23.5T160-200v-160Zm200-80q25 0 42.5-17.5T420-500q0-25-17.5-42.5T360-560q-25 0-42.5 17.5T300-500q0 25 17.5 42.5T360-440Zm240 0q25 0 42.5-17.5T660-500q0-25-17.5-42.5T600-560q-25 0-42.5 17.5T540-500q0 25 17.5 42.5T600-440ZM360-280h240q17 0 28.5-11.5T640-320q0-17-11.5-28.5T600-360H360q-17 0-28.5 11.5T320-320q0 17 11.5 28.5T360-280Zm-120 80h480v-480H240v480Zm240-240Z",
-            // Material Symbols "person".
-            _ => "M480-480q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113t-113 47ZM160-240v-32q0-34 17.5-62.5T224-378q62-31 126-46.5T480-440q66 0 130 15.5T736-378q29 15 46.5 43.5T800-272v32q0 33-23.5 56.5T720-160H240q-33 0-56.5-23.5T160-240Zm80 0h480v-32q0-11-5.5-20T700-306q-54-27-109-40.5T480-360q-56 0-111 13.5T260-306q-9 5-14.5 14t-5.5 20v32Zm240-320q33 0 56.5-23.5T560-640q0-33-23.5-56.5T480-720q-33 0-56.5 23.5T400-640q0 33 23.5 56.5T480-560Zm0-80Zm0 400Z",
-        }
-    }
-}
-
-/// The top of a hand: the name at a seat, on a tile for a picture, and then
-/// the opening of the `cards` that the hand goes on to hold, which the hand
-/// closes.  The page's script puts the
-/// picture and the buttons in the tile, and keeps them across the redrawing
-/// that replaces it.
-struct SeatTile {
-    name: IsMe<PlayerName>,
-    seat: Seat,
-    kind: TileKind,
-    /// The persona that the robot is, whose picture is shown in place of the
-    /// icon, and which the player clicks to choose another.
-    persona: Option<&'static robot::Persona>,
-    /// The theme of the personas' pictures, which the player chose.
-    theme: &'static str,
-}
-
-impl SeatTile {
-    /// Where the picture of `persona` is.
-    fn avatar(&self, persona: &robot::Persona) -> String {
-        format!("/avatars/{}/{}.webp", self.theme, persona.file_name())
-    }
-}
-#[with_template("[%" "%]" "seat-tile.html")]
-impl DisplayAs<HTML> for SeatTile {}
-
-struct PlayerPage<'a>(Player<'a>);
 #[with_template("[%" "%]" "player-page.html")]
-impl<'a> DisplayAs<HTML> for PlayerPage<'a> {}
+impl DisplayAs<HTML> for PlayerPage {}
 
 struct TableToJoin {
     table: String,

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html data-scheme="[% self.scheme.slug() %]">
 
 <head>
     <title> A Bridge Game </title>
@@ -7,42 +7,38 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
 </head>
 
-<script type="text/javascript">
-    async function subscribe() {
-        let response = await fetch("/index.html?update=true");
-
-        if (response.status == 502) {
-            // Status 502 is a connection timeout error,
-            // may happen when the connection was pending for too long,
-            // and the remote server or a proxy closed it
-            // let's reconnect
-            await subscribe();
-        } else if (response.status != 200) {
-            // An error - let's show it
-            console.log('Got an error!', response.statusText);
-            // Reconnect in one second
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            await subscribe();
-        } else {
-            // Get and show the message
-            let message = await response.text();
-            document.getElementById('tables').innerHTML = message;
-            // Call subscribe() again to get the next message
-            await subscribe();
-        }
-    }
-
-    subscribe();
-</script>
 <body>
-    <main>
+    <main class="lobby">
         <header>
-            <h1> A Bridge Game </h1>
+            <h1>A Bridge Game</h1>
         </header>
+        <a class="new-table" href="/new">New table</a>
         <section id="tables">
             [% self.room %]
         </section>
     </main>
+    <script>
+        // Ask for the list of tables after the version the page has, which
+        // the server answers when it changes, or at once if it already has,
+        // so that no change is missed, even while a phone was offline.
+        async function subscribe() {
+            const tables = document.getElementById('tables');
+            for (;;) {
+                const since = document.getElementById('lobby-version').value;
+                try {
+                    const response = await fetch('/index.html?since=' + since, {cache: 'no-store'});
+                    if (response.ok) {
+                        tables.innerHTML = await response.text();
+                        continue;
+                    }
+                } catch {
+                    // Retry network failures just like a proxy timeout.
+                }
+                await new Promise(resolve => setTimeout(resolve, 2000));
+            }
+        }
+        subscribe();
+    </script>
 </body>
 
 </html>

@@ -1,0 +1,17 @@
+[% let cards = self.hand + self.played_already;
+   if !cards.is_empty() {
+     use bridge_deck::Suit;
+     for (i, &suit) in [Suit::Spades, Suit::Hearts, Suit::Diamonds, Suit::Clubs].iter().enumerate() {
+        if i > 0 { %]<br/>[% }
+        %]<span class="[% suit.name() %]" style="--longest: [% self.longest %]"><span class="cardinhand">[% suit.unicode().to_string() as UTF8 %]</span>[%
+        for card in cards.in_suit(suit).rev() {
+            let in_hand = self.hand.contains(card);
+            let playable = self.playable.contains(card);
+            %]<span class="[% if playable { %]playable [% } %]cardinhand[% if !in_hand { %] playedalready[% } %]"[%
+            if in_hand { %] style="--play-transition: played-[% format!("{card:?}") %]"[% }
+            if playable { %] role="button" tabindex="0" aria-label="[% card.rankname() %] of [% suit.name() %]"[% Action::Play(self.seat, card) }
+            %]>[% card.rankname() %]</span>[%
+        }
+        %]</span>[%
+     }
+   } %]

@@ -12,10 +12,10 @@ Three steps, so that any agent harness can do the middle one: `tournament setup`
 Ask the user's permission to run `./fetch-play-model.sh` (it downloads the robots' play model; without it the robots play cards at random and the comparison means little), then:
 
 ```sh
-cargo build --release -p robot --bin text-game --bin tournament
+cargo build --release -p bridge-player --bin text-game --bin tournament
 ```
 
-`setup` stops if the binary has no play model in it all the same, which happens when cargo has not noticed the file: `touch robot/src/ai/play_model.bin` and build again.
+`setup` stops if the binary has no play model in it all the same, which happens when cargo has not noticed the file: `touch bridge-player/src/ai/play_model.bin` and build again.
 
 Keep runs outside the repository, in `~/bridge-tournaments/`, one directory for each run named `YYYYMMDD-label` (such as `20261221-haiku-high`). Every tool that runs a tournament (Claude Code, Codex) uses that directory, so that each finds the others' results: `target/release/tournament list` shows the runs and whether they are scored.
 

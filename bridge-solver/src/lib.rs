@@ -18,27 +18,7 @@ pub struct Starting {
     pub unknown: Cards,
 }
 
-/// Whether `card`, played to a trick that `winning` is winning so far, beats
-/// it.
-pub fn beats(card: Card, winning: Card, trump: Option<Suit>) -> bool {
-    if card.suit() == winning.suit() {
-        card.rank() > winning.rank()
-    } else {
-        Some(card.suit()) == trump
-    }
-}
-
-/// Which of the `plays` made so far to a trick, counting from the leader, is
-/// winning it.
-pub fn winner_so_far(plays: &[Card], trump: Option<Suit>) -> usize {
-    (1..plays.len()).fold(0, |winner, i| {
-        if beats(plays[i], plays[winner], trump) {
-            i
-        } else {
-            winner
-        }
-    })
-}
+pub use bridge_deck::{beats, winner_so_far};
 
 /// A deal of `size` cards to each of the four hands.
 #[cfg(any(test, feature = "benchmarks"))]

@@ -1,0 +1,1 @@
+<span class="words" style="--longest-word: [% self.longest() %]">[% for (i, word) in self.0.split_whitespace().enumerate() { if i > 0 { %] [% } %]<span class="word">[% word %]</span>[% } %]</span>

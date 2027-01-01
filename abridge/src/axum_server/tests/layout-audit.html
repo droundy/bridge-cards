@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Layout audit</title>
+<style>
+    body { font: 14px/1.4 system-ui, sans-serif; margin: 1rem; }
+    #stage { overflow: hidden; border: 1px solid #888; margin: 0.5rem 0; }
+    #frame { border: 0; display: block; transform-origin: 0 0; }
+    #report h2 { margin: 1.2rem 0 0.3rem; font-size: 1.1rem; }
+    #report li { margin: 0.25rem 0; }
+    #report code { background: #eee; padding: 0 0.2em; }
+    #report button { font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Layout audit</h1>
+<p>Each table below is drawn at each window size, with Count for me off and on, and with each panel that
+    the size has opened; then overlapping words and pictures, pages and boxes that scroll, and content that
+    is cut off are listed, with a button to look at each.</p>
+<p>
+    <button id="run">Run the audit</button>
+    <label>Sizes <select id="sizes"><option value="all">all</option><option value="quick">a few</option></select></label>
+    <label>Table <select id="only"><option value="">all</option></select></label>
+    <span id="status"></span>
+</p>
+<div id="stage"><iframe id="frame" title="The table page"></iframe></div>
+<div id="report"></div>
+<script>
+'use strict';
+// Window sizes in CSS pixels, from phones to large screens, with a few on
+// either side of the page's breakpoints (960, 1280 and 2100 wide, 700 high).
+const SIZES = [
+    [320, 568], [360, 640], [375, 667], [375, 812], [390, 844], [412, 915], [430, 932],
+    [568, 320], [667, 375], [740, 360], [844, 390], [915, 412], [932, 430],
+    [600, 960], [700, 500], [768, 1024], [820, 1180], [959, 640],
+    [960, 640], [1024, 768], [1024, 1366], [1180, 820], [1230, 700], [1279, 720],
+    [1280, 650], [1280, 800], [1366, 768], [1440, 900], [1536, 864], [1600, 900],
+    [1920, 1080], [1920, 1200], [2099, 1100], [2100, 1100], [2560, 1440], [3440, 1440], [3840, 2160],
+];
+const QUICK = [[360, 640], [844, 390], [768, 1024], [1230, 700], [1440, 900], [2560, 1440]];
+
+// The page's script reads these media queries when it loads (and keeps the
+// menu open from 960 px), so the frame is loaded again whenever a size
+// changes their answers.
+function script_layout([w, h]) {
+    return `${w >= 960}${h <= 700 && w * 3 >= h * 4}`;
+}
+
+// What a seat's chat might hold, some of it long.
+const CHAT = [
+    {name: 'North', seat: 'north', text: 'Good luck!'},
+    {name: 'West', seat: 'west', text: 'Sorry partner, I should have led the spade: I saw the ruff coming but misread your signal.'},
+    {name: 'Me', seat: 'south', text: 'No worries'},
+    {name: 'East', seat: 'east', text: 'https://abridgegame.com/a/very/long/link/that/has/nowhere/to/break'},
+    {name: 'East', seat: 'east', text: 'claims', table: true},
+    {name: 'North', seat: 'north', text: 'Well played everyone, another?'},
+];
+
+// The panels a player may have open, at the sizes where they can.
+const PANELS = {
+    none: {applies: () => true, open() {}, close() {}},
+    settings: {
+        applies: () => true,
+        open: (win) => win.toggle_settings(true),
+        close: (win) => win.toggle_settings(false),
+    },
+    menu: {
+        applies: (win, doc, [w]) => w < 960 && !!doc.getElementById('menu'),
+        open: (win, doc) => { doc.getElementById('menu').open = true; },
+        close: (win, doc) => { doc.getElementById('menu').open = false; },
+    },
+    chat: {
+        applies: (win, doc, [w]) => w < 960 && !doc.querySelector('.chat-space'),
+        open: (win) => win.show_chat_sheet(true),
+        close: (win) => win.show_chat_sheet(false),
+    },
+    hint: {
+        applies: (win, doc) => !!doc.getElementById('hint-button'),
+        open: (win, doc) => { if (!doc.getElementById('hint').open) { win.toggle_hint(); } },
+        close: (win, doc) => { if (doc.getElementById('hint').open) { win.toggle_hint(); } },
+    },
+    'last trick': {
+        applies: (win, doc, [w]) => w < 960 && !!doc.querySelector('.table[onclick]'),
+        open: (win, doc) => doc.querySelector('.table').classList.add('show-last'),
+        close: (win, doc) => doc.querySelector('.table').classList.remove('show-last'),
+    },
+};
+
+const frame = document.getElementById('frame');
+const stage = document.getElementById('stage');
+const status_line = document.getElementById('status');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let fixtures = [];
+
+// Resolves once the frame's page has had no changes for a while, after
+// its websocket's first page.
+function settled(doc, quiet = 400, most = 6000) {
+    return new Promise((resolve) => {
+        let timer;
+        const done = () => { observer.disconnect(); clearTimeout(timer); clearTimeout(limit); resolve(); };
+        const observer = new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(done, quiet); });
+        observer.observe(doc.documentElement, {subtree: true, childList: true, attributes: true, characterData: true});
+        timer = setTimeout(done, quiet);
+        const limit = setTimeout(done, most);
+    });
+}
+
+function size_frame([w, h]) {
+    frame.style.width = w + 'px';
+    frame.style.height = h + 'px';
+    const scale = Math.min(1, (document.body.clientWidth - 4) / w, 600 / h);
+    frame.style.transform = `scale(${scale})`;
+    stage.style.width = Math.ceil(w * scale) + 'px';
+    stage.style.height = Math.ceil(h * scale) + 'px';
+    // Lay the frame's page out at its new size.
+    frame.contentDocument?.documentElement.getBoundingClientRect();
+}
+
+async function load(fixture, size) {
+    size_frame(size);
+    const loaded = new Promise((resolve) => { frame.onload = resolve; });
+    frame.src = fixture.url;
+    await loaded;
+    const win = frame.contentWindow, doc = frame.contentDocument;
+    // Nothing moves, so that everything is measured where it comes to rest.
+    const still = doc.createElement('style');
+    still.textContent = '*, *::before, *::after { transition: none !important; animation: none !important; }'
+        + ' [data-audit-hit] { outline: 3px solid red !important; outline-offset: -1px; }';
+    doc.head.append(still);
+    // The frame can finish loading long before the worker draws the
+    // first table, especially when it has a long auction to explain.
+    await wait_for(() => doc.querySelector('#table-state .board'), fixture.name);
+    await doc.fonts.ready;
+    await settled(doc);
+    if (win.kept_chat && win.kept_chat().length === 0) {
+        for (const message of CHAT) { win.got_chat(message); }
+    }
+    const toast = doc.getElementById('chat-toast');
+    if (toast) { toast.hidden = true; }
+    win.mark_chat_read?.();
+    return {win, doc};
+}
+
+async function wait_for(ready, what) {
+    for (let i = 0; i < 200; i++) {
+        if (ready()) { return; }
+        await sleep(100);
+    }
+    status_line.textContent = 'Timed out waiting for ' + what;
+    throw new Error(status_line.textContent);
+}
+
+function count_box(doc) {
+    return [...doc.querySelectorAll('#settings input[type=checkbox]')]
+        .find((input) => input.parentNode.textContent.includes('Count for me'));
+}
+
+async function set_count({win, doc}, on) {
+    if (count_box(doc)?.checked === on) { return; }
+    win.send_message(JSON.stringify({Preference: {CountForMe: on}}));
+    await wait_for(() => count_box(doc)?.checked === on, 'Count for me');
+    await settled(doc, 200);
+}
+
+// ---- Measuring ----
+
+function describe(el, doc) {
+    const parts = [];
+    for (let e = el; e && e !== doc.body && e !== doc.documentElement && parts.length < 4; e = e.parentElement) {
+        if (e.id) { parts.unshift('#' + e.id); break; }
+        parts.unshift(e.tagName.toLowerCase() + [...e.classList].slice(0, 2).map((c) => '.' + c).join(''));
+    }
+    return parts.join(' > ');
+}
+
+const intersect = (a, b) => ({
+    left: Math.max(a.left, b.left), top: Math.max(a.top, b.top),
+    right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom),
+});
+const width = (r) => r.right - r.left;
+const height = (r) => r.bottom - r.top;
+const empty = (r) => width(r) <= 0 || height(r) <= 0;
+const plain = (r) => ({left: r.left, top: r.top, right: r.right, bottom: r.bottom});
+const EVERYWHERE = {left: -1e9, top: -1e9, right: 1e9, bottom: 1e9};
+const ATOMS = new Set(['IMG', 'SVG', 'VIDEO', 'CANVAS', 'INPUT', 'SELECT', 'TEXTAREA', 'BUTTON']);
+
+function audit(win, doc) {
+    const W = doc.documentElement.clientWidth, H = doc.documentElement.clientHeight;
+    const findings = [];
+    const add = (kind, el, detail, other) => findings.push({
+        kind, where: describe(el, doc), other: other ? describe(other, doc) : '', detail, els: other ? [el, other] : [el],
+    });
+    const styles = new Map();
+    const style = (e) => { if (!styles.has(e)) { styles.set(e, win.getComputedStyle(e)); } return styles.get(e); };
+    const atoms = [];
+
+    // An open sheet with room only for its padding can scroll but
+    // leaves none of its text visible.
+    const hint = doc.querySelector('#hint[open] .hint-panel');
+    if (hint && hint.clientHeight < 24) {
+        add('cut off', hint, 'less than one line of advice visible');
+    }
+
+    // The page itself.
+    const root = doc.scrollingElement;
+    const root_hides = (axis) => [doc.documentElement, doc.body].some((e) => /hidden|clip/.test(style(e)['overflow' + axis]));
+    const beyond = {X: root.scrollWidth - W, Y: root.scrollHeight - H};
+    const sticking_out = {X: [], Y: []};
+
+    // Every element, with the box that its clipping ancestors leave it.
+    function walk(el, clip, fixed) {
+        for (const child of el.children) {
+            const cs = style(child);
+            if (cs.display === 'none' || child.tagName === 'SCRIPT' || child.tagName === 'TEMPLATE' || child.tagName === 'STYLE') { continue; }
+            const own_fixed = fixed || cs.position === 'fixed';
+            const box = plain(child.getBoundingClientRect());
+            const here = cs.position === 'fixed' ? EVERYWHERE : clip;
+            const shown = intersect(box, here);
+            const visible = !empty(box) && child.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+            const tag = child.tagName.toUpperCase();
+            // What the element leaves of its own text and children.
+            let inner = here;
+            if (!/visible/.test(cs.overflowX)) { inner = intersect(inner, {...EVERYWHERE, left: box.left, right: box.right}); }
+            if (!/visible/.test(cs.overflowY)) { inner = intersect(inner, {...EVERYWHERE, top: box.top, bottom: box.bottom}); }
+            if (visible && !empty(shown)) {
+                if (!own_fixed) {
+                    if (shown.right > W + 1) { sticking_out.X.push([child, shown.right - W]); }
+                    if (shown.bottom > H + 1) { sticking_out.Y.push([child, shown.bottom - H]); }
+                }
+                if (ATOMS.has(tag)) { atoms.push({el: child, rect: shown, box, text: false}); }
+                for (const node of child.childNodes) {
+                    if (node.nodeType !== 3 || !node.data.trim() || ATOMS.has(tag)) { continue; }
+                    const range = doc.createRange();
+                    range.selectNodeContents(node);
+                    for (const line of range.getClientRects()) {
+                        // The ink of a line is about the middle 70% of its box.
+                        const inset = line.height * 0.15;
+                        const r = {left: line.left, right: line.right, top: line.top + inset, bottom: line.bottom - inset};
+                        const seen = intersect(r, inner);
+                        if (!empty(seen)) {
+                            atoms.push({el: child, rect: seen, box: r, text: node.data.trim().slice(0, 30), size: parseFloat(cs.fontSize)});
+                        }
+                    }
+                }
+                // Content that does not fit its box.
+                const clips_x = !/visible/.test(cs.overflowX), clips_y = !/visible/.test(cs.overflowY);
+                if ((clips_x || clips_y) && !ATOMS.has(tag)) {
+                    const over_x = clips_x && child.scrollWidth > child.clientWidth + 1;
+                    const over_y = clips_y && child.scrollHeight > child.clientHeight + 1;
+                    if (over_x || over_y) {
+                        const by = [over_x && `${child.scrollWidth - child.clientWidth}px wide`, over_y && `${child.scrollHeight - child.clientHeight}px high`].filter(Boolean).join(', ');
+                        const scrolls = /auto|scroll/.test(over_y ? cs.overflowY : cs.overflowX);
+                        if (scrolls) {
+                            add('scrolls inside', child, `scrolls by ${by}`);
+                        } else if (cs.textOverflow === 'ellipsis' && over_x && !over_y) {
+                            add('text cut short with …', child, `“${child.textContent.trim().slice(0, 40)}” needs ${by} more`);
+                        } else {
+                            add('cut off', child, `${by} of content hidden`);
+                        }
+                    }
+                }
+            }
+            if (tag === 'SVG' || tag === 'IFRAME') { continue; }
+            walk(child, inner, own_fixed);
+        }
+    }
+    walk(doc.body, EVERYWHERE, false);
+
+    // A page larger than the window, by the deepest things that make it so.
+    for (const [axis, kind_scroll, kind_hidden] of [['X', 'page scrolls sideways', 'page wider than the window, cut off'], ['Y', 'page scrolls down', 'page taller than the window, cut off']]) {
+        if (beyond[axis] <= 1) { continue; }
+        const out = sticking_out[axis];
+        const deepest = out.filter(([e]) => !out.some(([f]) => f !== e && e.contains(f)))
+            .sort((a, b) => b[1] - a[1]).slice(0, 3);
+        const kind = root_hides(axis) ? kind_hidden : kind_scroll;
+        if (deepest.length === 0) { add(kind, doc.body, `by ${beyond[axis]}px`); }
+        for (const [e, by] of deepest) { add(kind, e, `by ${Math.round(by)}px`); }
+    }
+
+    // Overlapping words and pictures.
+    const overlay = new Map();
+    const is_overlay = (e) => {
+        if (!e || e === doc.body) { return false; }
+        if (!overlay.has(e)) {
+            const cs = style(e);
+            // Fixed, a dialog, raised above the rest, or a panel that a
+            // <details> drops down.
+            overlay.set(e, cs.position === 'fixed' || e.matches('dialog[open]')
+                || (/absolute|sticky/.test(cs.position) && (parseInt(cs.zIndex) > 0 || !!e.parentElement?.matches('details[open]')))
+                || is_overlay(e.parentElement));
+        }
+        return overlay.get(e);
+    };
+    const opaque = (e) => {
+        const cs = style(e);
+        const alpha = cs.backgroundColor.match(/[\d.]+/g);
+        return ATOMS.has(e.tagName.toUpperCase()) && e.tagName !== 'BUTTON'
+            || cs.backgroundImage !== 'none' || (alpha && (alpha.length < 4 || +alpha[3] > 0.9) && cs.backgroundColor !== 'rgba(0, 0, 0, 0)');
+    };
+    const depth = (list, atom, other) => {
+        const i = list.findIndex((e) => e === atom.el || atom.el.contains(e));
+        return i >= 0 ? i : list.findIndex((e) => e.contains(atom.el) && !e.contains(other.el));
+    };
+    const reported = new Set();
+    for (let i = 0; i < atoms.length; i++) {
+        const a = atoms[i];
+        for (let j = i + 1; j < atoms.length; j++) {
+            const b = atoms[j];
+            if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) { continue; }
+            const both = intersect(a.rect, b.rect);
+            if (width(both) < 2 || height(both) < 2) { continue; }
+            const x = (both.left + both.right) / 2, y = (both.top + both.bottom) / 2;
+            if (x < 0 || y < 0 || x >= W || y >= H) { continue; }
+            const list = doc.elementsFromPoint(x, y);
+            // What is in a layer of its own is on top, even where clicks pass
+            // through it and the hit test does not see it; else the order
+            // in which the hit test finds them.
+            const da = depth(list, a, b), db = depth(list, b, a);
+            const [top, low] = is_overlay(a.el) !== is_overlay(b.el) ? (is_overlay(a.el) ? [a, b] : [b, a])
+                : da >= 0 && (db < 0 || da <= db) ? [a, b] : [b, a];
+            const low_at = Math.max(depth(list, low, top), 0);
+            const covers = list.slice(0, low_at).filter((e) => !e.contains(low.el) && !low.el.contains(e) && opaque(e));
+            let kind, cover = top.el;
+            if (covers.length === 0) {
+                // Words in a layer of their own on a picture are its caption.
+                if (!low.text && top.text && is_overlay(top.el)) { continue; }
+                kind = top.text && low.text ? 'words on words' : 'overlap';
+            } else {
+                // Something laid over it on purpose, or that hides all of it.
+                cover = covers[covers.length - 1];
+                const hidden = intersect(low.box, plain(cover.getBoundingClientRect()));
+                const all = width(hidden) >= width(low.box) - 1 && height(hidden) >= height(low.box) - 1;
+                if (is_overlay(cover) || all) { continue; }
+                kind = 'partly hidden';
+            }
+            const key = kind + describe(cover, doc) + describe(low.el, doc);
+            if (reported.has(key)) { continue; }
+            reported.add(key);
+            const words = [top.text, low.text].filter(Boolean).map((t) => `“${t}”`).join(' and ');
+            add(kind, cover, `${Math.round(width(both))}×${Math.round(height(both))}px${words ? ' ' + words : ''}`, low.el);
+        }
+    }
+
+    // Things out of reach, and words too small to read or targets to tap.
+    for (const atom of atoms) {
+        const r = atom.box;
+        const fixed = is_overlay(atom.el) && style(atom.el).position !== 'static';
+        if (r.left < -1 || r.top < -1 || (r.right > W + 1 && (fixed || root_hides('X'))) || (r.bottom > H + 1 && (fixed || root_hides('Y')))) {
+            add('out of the window', atom.el, atom.text ? `“${atom.text}”` : '');
+        }
+        if (atom.text && atom.size < 9) { add('words under 9px', atom.el, `${atom.size}px “${atom.text}”`); }
+    }
+    if (W < 960) {
+        for (const el of doc.querySelectorAll('button, a[href], summary, input, select, [onclick]')) {
+            const r = el.getBoundingClientRect();
+            if (!empty(r) && (r.width < 24 || r.height < 24) && el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+                && !el.closest('[inert]')) {
+                add('tap target under 24px', el, `${Math.round(r.width)}×${Math.round(r.height)}px`);
+            }
+        }
+    }
+    // One finding of each kind for each element.
+    const seen = new Set();
+    return findings.filter((f) => { const k = f.kind + f.where + f.other + (f.kind === 'words on words' || f.kind === 'overlap' || f.kind === 'partly hidden' ? '' : f.detail.replace(/\d+/g, '')); return !seen.has(k) && seen.add(k); });
+}
+
+// ---- Sweeping ----
+
+const KINDS = ['words on words', 'overlap', 'partly hidden', 'page wider than the window, cut off', 'page scrolls sideways',
+    'page taller than the window, cut off', 'page scrolls down', 'out of the window', 'cut off', 'scrolls inside',
+    'text cut short with …', 'words under 9px', 'tap target under 24px'];
+let groups = new Map();
+let states = 0;
+
+function record(findings, where) {
+    states++;
+    for (const f of findings) {
+        const key = f.kind + '|' + f.where + '|' + f.other;
+        if (!groups.has(key)) { groups.set(key, {kind: f.kind, where: f.where, other: f.other, cases: []}); }
+        groups.get(key).cases.push({...where, detail: f.detail});
+    }
+}
+
+async function sweep(sizes, chosen) {
+    groups = new Map();
+    states = 0;
+    const by_layout = new Map();
+    for (const size of sizes) {
+        const key = script_layout(size);
+        if (!by_layout.has(key)) { by_layout.set(key, []); }
+        by_layout.get(key).push(size);
+    }
+    const started = performance.now();
+    for (const [n, fixture] of chosen.entries()) {
+        for (const count of [false, true]) {
+            for (const layout_sizes of by_layout.values()) {
+                const page = await load(fixture, layout_sizes[0]);
+                await set_count(page, count);
+                for (const [panel_name, panel] of Object.entries(PANELS)) {
+                    if (!panel.applies(page.win, page.doc, layout_sizes[0])) { continue; }
+                    panel.open(page.win, page.doc);
+                    await sleep(150);
+                    for (const size of layout_sizes) {
+                        size_frame(size);
+                        status_line.textContent = `${n + 1}/${chosen.length} ${fixture.name}, Count for me ${count ? 'on' : 'off'}, ${panel_name}, ${size.join('×')}`;
+                        await sleep(0);
+                        record(audit(page.win, page.doc), {fixture: fixture.name, count, panel: panel_name, size});
+                    }
+                    panel.close(page.win, page.doc);
+                    await sleep(100);
+                }
+            }
+        }
+    }
+    status_line.textContent = `Done: ${states} states in ${Math.round((performance.now() - started) / 1000)} s.`;
+}
+
+// ---- The report ----
+
+function sizes_text(cases) {
+    const sizes = [...new Set(cases.map((c) => c.size.join('×')))];
+    const shown = sizes.slice(0, 6).join(', ');
+    return sizes.length > 6 ? `${shown} and ${sizes.length - 6} more sizes` : shown;
+}
+
+function list_text(values) {
+    return [...new Set(values)].join(', ');
+}
+
+function report_markdown(total_sizes, chosen) {
+    const lines = [`# Layout audit`, ``,
+        `${chosen.length} tables, ${total_sizes} window sizes, Count for me off and on, and the panels that each size can open: ${states} states.`,
+        `Each finding is an element (by its nearest id and classes), the states it was found in, and an example.`];
+    for (const kind of KINDS) {
+        const found = [...groups.values()].filter((g) => g.kind === kind).sort((a, b) => b.cases.length - a.cases.length);
+        if (found.length === 0) { continue; }
+        lines.push(``, `## ${kind} (${found.length})`, ``);
+        for (const g of found) {
+            const c = g.cases[0];
+            lines.push(`- \`${g.where}\`${g.other ? ` with \`${g.other}\`` : ''}: ${g.cases.length} states;`
+                + ` tables ${list_text(g.cases.map((c) => c.fixture))}; panels ${list_text(g.cases.map((c) => c.panel))};`
+                + ` Count for me ${list_text(g.cases.map((c) => c.count ? 'on' : 'off'))}; at ${sizes_text(g.cases)}.`
+                + ` For example ${c.fixture} at ${c.size.join('×')}${c.panel === 'none' ? '' : ' with ' + c.panel}: ${c.detail}`);
+        }
+    }
+    return lines.join('\n') + '\n';
+}
+
+function show_report() {
+    const report = document.getElementById('report');
+    report.replaceChildren();
+    for (const kind of KINDS) {
+        const found = [...groups.values()].filter((g) => g.kind === kind).sort((a, b) => b.cases.length - a.cases.length);
+        if (found.length === 0) { continue; }
+        const h = document.createElement('h2');
+        h.textContent = `${kind} (${found.length})`;
+        const ul = document.createElement('ul');
+        for (const g of found) {
+            const li = document.createElement('li');
+            const c = g.cases[0];
+            li.innerHTML = `<code></code>${g.other ? ' with <code></code>' : ''}: ${g.cases.length} states, at ${sizes_text(g.cases)}; tables ${list_text(g.cases.map((c) => c.fixture))}. `;
+            const codes = li.querySelectorAll('code');
+            codes[0].textContent = g.where;
+            if (g.other) { codes[1].textContent = g.other; }
+            const button = document.createElement('button');
+            button.textContent = `Show ${c.fixture} at ${c.size.join('×')}${c.panel === 'none' ? '' : ', ' + c.panel}${c.count ? ', counting' : ''}`;
+            button.onclick = () => show_case(g, c);
+            li.append(button, ' ', c.detail);
+            ul.append(li);
+        }
+        report.append(h, ul);
+    }
+}
+
+async function show_case(group, c) {
+    const fixture = fixtures.find((f) => f.name === c.fixture);
+    status_line.textContent = 'Loading…';
+    const page = await load(fixture, c.size);
+    await set_count(page, c.count);
+    PANELS[c.panel].open(page.win, page.doc);
+    await sleep(200);
+    size_frame(c.size);
+    for (const f of audit(page.win, page.doc)) {
+        if (f.kind === group.kind && f.where === group.where && f.other === group.other) {
+            for (const el of f.els) { el.setAttribute('data-audit-hit', ''); }
+        }
+    }
+    stage.scrollIntoView({block: 'nearest'});
+    status_line.textContent = `${c.fixture} at ${c.size.join('×')}: ${group.kind}, outlined in red.`;
+}
+
+async function run() {
+    const sizes = document.getElementById('sizes').value === 'quick' ? QUICK : SIZES;
+    const only = document.getElementById('only').value;
+    const chosen = fixtures.filter((f) => !only || f.name === only);
+    document.getElementById('run').disabled = true;
+    try {
+        await sweep(sizes, chosen);
+        const markdown = report_markdown(sizes.length, chosen);
+        show_report();
+        await fetch('/layout-audit/report', {method: 'POST', body: markdown});
+        window.audit_report = markdown;
+    } finally {
+        document.getElementById('run').disabled = false;
+    }
+}
+
+(async () => {
+    fixtures = await (await fetch('/layout-audit/fixtures.json')).json();
+    const only = document.getElementById('only');
+    for (const f of fixtures) { only.append(new Option(`${f.name}: ${f.about}`, f.name)); }
+    document.getElementById('run').onclick = run;
+    const query = new URLSearchParams(location.search);
+    if (query.has('sizes')) { document.getElementById('sizes').value = query.get('sizes'); }
+    if (query.has('only')) { only.value = query.get('only'); }
+    if (query.has('run')) { run(); }
+})();
+</script>
+</body>
+</html>

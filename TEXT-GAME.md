@@ -2,7 +2,7 @@
 
 `text-game` is a bridge game against robots. The advice and the rest (auction, hands, play) are plain text. Your job is to play and report anything wrong in the **bidding advice, bid meanings (tooltips) or the robots' play**: advice that contradicts your hand, a tooltip that contradicts its bid, an illegal move, a crash.
 
-Build: `cargo build --release -p robot --bin text-game` → `target/release/text-game`.
+Build: `cargo build --release -p bridge-player --bin text-game` → `target/release/text-game`.
 
 ## Alone (you are South, or `--seat east` etc.)
 

@@ -12,7 +12,7 @@
 // keeps the newest, so that two hands scored close together both count, and
 // once a hand's tables are all done it sends {game, running} with that hand
 // added, even if another hand is being asked about by then.
-import init, { Comparison } from '/robot.js';
+import init, { Comparison } from '/bridge_player.js';
 
 const ready = init();
 let comparison = null;

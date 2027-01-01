@@ -679,15 +679,19 @@ var video = (function () {
 
     // Shows `url`, if there is one, in place of the icon on a tile.
     function show_photo(figure, url) {
-        figure.classList.toggle('photo', !!url);
-        if (url) { figure.style.setProperty('--photo', 'url("' + url + '")'); }
+        // The strip of tricks has a place for the same picture.
+        const faces = document.querySelectorAll(`.trickstrip .face[data-seat="${figure.dataset.seat}"]`);
+        for (const element of [figure, ...faces]) {
+            element.classList.toggle('photo', !!url);
+            if (url) { element.style.setProperty('--photo', 'url("' + url + '")'); }
+        }
     }
 
     // Puts the parts of a tile that are kept into the tile that the server
     // drew at `seat`, if it drew one.  The caption says what is wrong, or for a
     // tile of words, what they are.
     function show_tile(tile, seat, caption) {
-        const figure = document.querySelector('#' + seat + ' > .seattile');
+        const figure = document.querySelector(`.seattile[data-seat="${seat}"]`);
         tile.figure = figure;
         if (!figure) { return; }
         figure.classList.toggle('panel', tile.panel);
@@ -816,21 +820,20 @@ var video = (function () {
     function show_photo_settings() {
         const box = photo_box;
         stop_preview();
-        const shown = document.createElement('div');
-        shown.className = 'my-photo';
+        box.replaceChildren();
         if (photo) {
+            const shown = document.createElement('div');
+            shown.className = 'my-photo thumbnail';
             const picture = document.createElement('img');
             picture.src = photo;
-            picture.alt = 'My picture';
+            picture.alt = 'Your profile photo';
             shown.append(picture);
-        } else {
-            shown.textContent = 'None';
+            box.append(shown);
         }
-        box.replaceChildren(shown);
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            box.append(button(photo ? 'Take a new one' : 'Take one', preview_photo));
+            box.append(button('Take photo', preview_photo));
         }
-        box.append(button('Upload one', upload_photo));
+        box.append(button('Upload photo', upload_photo));
         if (photo) {
             box.append(button('Remove', () => set_photo(null)));
         }
@@ -1059,7 +1062,5 @@ var video = (function () {
         // The settings are closed, which turns off the camera if it was opened
         // for a new picture of me.
         close_photo_settings: show_photo_settings,
-        // An icon by name, as an SVG, for the page of tiles in css-test.
-        icon: icon,
     };
 })();

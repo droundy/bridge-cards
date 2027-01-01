@@ -1,13 +1,13 @@
 //! Trains the play model further by self-play and publishes the result.
 //!
-//! It takes the play model file that `robot/play-model.txt` names (fetching it
+//! It takes the play model file that `bridge-player/play-model.txt` names (fetching it
 //! if need be; see `fetch-play-model.sh`), plays more rounds of self-play from
-//! it (see `self_play` in `robot/src/ai/fitted_play.rs`), as a population of
+//! it (see `self_play` in `bridge-player/src/ai/fitted_play.rs`), as a population of
 //! learners in a round robin of mixed partnerships on fresh deals, and then
 //! plays the new best model against the old one in a two-table match of 2000
 //! deals.  If the new model is no worse there, or with `--force`, it uploads
 //! the new play model file to the GitHub release `play-models` and points
-//! `robot/play-model.txt` at it, for you to commit.  Uploading publishes the
+//! `bridge-player/play-model.txt` at it, for you to commit.  Uploading publishes the
 //! file: the repository is public.
 //!
 //! ```text
@@ -96,7 +96,7 @@ fn main() {
     std::env::set_current_dir(&root).unwrap();
     let dir = root.join("target/train-play-model");
     std::fs::create_dir_all(&dir).unwrap();
-    let installed = root.join("robot/src/ai/play_model.bin");
+    let installed = root.join("bridge-player/src/ai/play_model.bin");
 
     run(Command::new("./fetch-play-model.sh").arg("--exact"));
     let old = dir.join("old.bin");
@@ -165,7 +165,7 @@ fn main() {
 
     let bytes = std::fs::read(&new).unwrap();
     // The round is the first number after the 8 bytes of the magic (see
-    // robot/src/ai/fitted_play/model_file.rs).
+    // bridge-player/src/ai/fitted_play/model_file.rs).
     let round = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
     let name = format!("play_model-round-{round:06}.bin");
     let published: PathBuf = dir.join(&name);
@@ -173,7 +173,7 @@ fn main() {
     run(Command::new("gh").args(["release", "upload", "play-models"]).arg(&published));
     let sum: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
     std::fs::write(
-        root.join("robot/play-model.txt"),
+        root.join("bridge-player/play-model.txt"),
         format!(
             "# The play model file that the robot's build includes, kept as an asset of the\n\
              # GitHub release play-models rather than in git: fetch-play-model.sh fetches it\n\
@@ -184,7 +184,7 @@ fn main() {
     )
     .unwrap();
     std::fs::copy(&published, &installed).unwrap();
-    println!("Published {name}; commit robot/play-model.txt to use it.");
+    println!("Published {name}; commit bridge-player/play-model.txt to use it.");
 }
 
 /// The ignored robot test `name`, built for release, to be run.

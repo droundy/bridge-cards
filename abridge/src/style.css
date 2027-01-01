@@ -1,9 +1,15 @@
 :root {
-    --background: white;
-    --text: black;
-    --alert: darkorange;
-    --dummy-background: #d3d3d3;
-    --table: lightgreen;
+    /* Light or dark, as the device is set, unless the player chose one
+       (data-scheme on the board, from their preferences).  Each colour
+       gives its light and its dark value. */
+    color-scheme: light dark;
+
+    /* System colors also follow color-scheme on browsers without light-dark(). */
+    --background: Canvas;
+    --text: CanvasText;
+    --alert: #aa741e;
+    --dummy-background: ButtonFace;
+    --table: ButtonFace;
 
     /* The call's and the dialog's buttons: what ends or turns something off,
        and what goes ahead. */
@@ -13,47 +19,49 @@
     /* What is chosen or turned on: a setting, or the robots. */
     --chosen: #3a6b3a;
 
-    --spades: black;
-    --hearts: red;
+    --spades: CanvasText;
+    --hearts: #dd2525;
     --diamonds: #dd8800;
-    --clubs: green;
+    --clubs: #198027;
 
-    --playable1: white;
+    --playable1: Canvas;
     --playable2: gold;
-    --playable3: red;
+    --playable3: CanvasText;
 
     --hover1: gold;
     --hover2: orange;
-    --hover3: darkred;
+    --hover3: CanvasText;
 
     --turn1: lightskyblue;
     --turn2: yellow;
 }
 
-@media (prefers-color-scheme: dark) {
+@supports (color: light-dark(white, black)) {
     :root {
-    --background: #1A120B;
-    --text: #eec;
-    --alert: #d5cea3;
-    --dummy-background: #3C2A21;
-    --table: #3C2A21;
-
-    --spades: #eeeeee;
-    --hearts: #ee3333;
-    --diamonds: #dd8800;
-    --clubs: lightgreen;
-
-    --playable1: #666;
-    --playable2: #aaa;
-    --playable3: #ddd;
-
-    --hover1: gold;
-    --hover2: yellow;
-    --hover3: white;
-
-    --turn1: green;
-    --turn2: blue;
+        --background: light-dark(white, #1A120B);
+        --text: light-dark(black, #eec);
+        --alert: light-dark(#b45309, #d5cea3);
+        --dummy-background: light-dark(#d3d3d3, #3C2A21);
+        --table: light-dark(lightgreen, #3C2A21);
+        --spades: light-dark(black, #eeeeee);
+        --hearts: light-dark(red, #ee3333);
+        --clubs: light-dark(green, lightgreen);
+        --playable1: light-dark(white, #666);
+        --playable2: light-dark(gold, #aaa);
+        --playable3: light-dark(red, #ddd);
+        --hover2: light-dark(orange, yellow);
+        --hover3: light-dark(darkred, white);
+        --turn1: light-dark(lightskyblue, green);
+        --turn2: light-dark(yellow, blue);
     }
+}
+
+:root[data-scheme="light"] {
+    color-scheme: light;
+}
+
+:root[data-scheme="dark"] {
+    color-scheme: dark;
 }
 
 .hand.turn {
@@ -68,14 +76,14 @@ body {
     color: var(--text);
 }
 
-#north,
-#south,
+#top,
+#bottom,
 .replay .north,
 .replay .south {
     margin: auto;
 }
 
-#south {
+#bottom {
     clear: both;
 }
 
@@ -88,6 +96,30 @@ body {
     clear: right;
     float: right;
 } */
+
+.lobby {
+    max-width: 30rem;
+    padding: 1rem;
+    margin: auto;
+}
+
+.lobby header, .lobby #tables > p {
+    text-align: center;
+    font-size: 1.125rem;
+    line-height: 1.4;
+}
+
+.lobby .new-table {
+    display: block;
+    width: fit-content;
+    padding: 0.75rem 1.5rem;
+    margin: 1rem auto;
+    font-size: 1.125rem;
+    background: var(--chosen);
+    color: white;
+    border-radius: 0.5rem;
+    text-decoration: none;
+}
 
 .tabletosit {
     max-width: 20em;
@@ -102,6 +134,10 @@ body {
     margin: 0;
     margin-left: 1em;
     font-size: 16pt;
+}
+
+.tabletosit .name {
+    overflow-wrap: anywhere;
 }
 
 .tabletosit .seat {
@@ -134,21 +170,6 @@ a.button {
     font-size: small;
 }
 
-/* My own name, which opens the dialog to change it. */
-.name.me {
-    cursor: pointer;
-}
-
-.name.me::after {
-    content: ' \270e';
-    opacity: 0.55;
-}
-
-.name.me:hover::after,
-.name.me:focus-visible::after {
-    opacity: 1;
-}
-
 #name-dialog {
     box-sizing: border-box;
     width: min(22rem, calc(100vw - 2rem));
@@ -176,6 +197,8 @@ a.button {
     margin-top: 0.3rem;
     padding: 0.4rem 0.5rem;
     font: inherit;
+    /* Smaller text makes a phone zoom in to it. */
+    font-size: max(16px, 1em);
     color: inherit;
     background: transparent;
     border: 1px solid color-mix(in srgb, var(--text) 40%, transparent);
@@ -187,10 +210,19 @@ a.button {
     outline-offset: 1px;
 }
 
-/* The settings, Redeal and Robots, at the top on the right. */
+/* The bar along the top: the board's line (drawn in #main, so that the
+   server keeps it up to date), and the menu on the right, whose first item
+   is the settings. */
 .top-buttons {
-    float: right;
     display: flex;
+    flex: none;
+    height: var(--bar);
+    box-sizing: border-box;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    padding: 0 0.5rem;
+    border-bottom: 1px solid var(--dummy-background);
 }
 
 /* The button for the settings, beside Redeal: an icon, in the page's own
@@ -216,7 +248,7 @@ a.button {
    draws it in the page, and the page keeps it open while it is redrawn. */
 .settings {
     position: absolute;
-    top: 1.9rem;
+    top: 0.3rem;
     right: 0.3rem;
     z-index: 20;
 }
@@ -240,10 +272,26 @@ a.button {
     box-shadow: 0 0.5rem 2rem rgba(0, 0, 0, 0.5);
 }
 
+.settings > .panel {
+    display: flex;
+    flex-direction: column;
+    max-height: max(0px, 100dvh - var(--bar) - var(--video-space, 0px) - 0.6rem);
+    overflow: hidden;
+    padding: 0;
+}
+
+.settings-body {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0.4rem 1.2rem 0.8rem;
+}
+
 .settings .done {
     display: flex;
     justify-content: flex-end;
-    margin-top: 0.8rem;
+    flex: none;
+    padding: 0.4rem 1.2rem 0.8rem;
 }
 
 .settings h3 {
@@ -253,14 +301,13 @@ a.button {
 
 /* Everything in the settings is the same size. */
 .settings .panel label,
-.settings .panel button,
-.settings .panel .systems a {
+.settings .panel button {
     font-size: inherit;
 }
 
 /* Of the choices, the one that is chosen: a system, which cannot be chosen
    again, the look of the robots, or who a robot is. */
-.settings .panel button:disabled,
+.auction-system button:disabled,
 .settings .panel button[aria-pressed="true"],
 .persona-picker .choices button[aria-pressed="true"] {
     opacity: 1;
@@ -292,55 +339,47 @@ a.button {
 }
 
 /* Links that can be read on the dark background too. */
-@media (prefers-color-scheme: dark) {
-    .systems a {
-        color: #8ab4f8;
-    }
+.systems a {
+    color: LinkText;
+    color: light-dark(LinkText, #8ab4f8);
 }
 
 .settings .setting,
-.settings .check,
-.settings .systems {
+.settings .check {
     display: block;
     margin: 0.5rem 0;
 }
 
-.settings .my-photo {
-    display: inline-flex;
+.settings .setting-row,
+.settings .setting-row > .choices,
+.settings #photo-settings > div {
+    display: flex;
     align-items: center;
-    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.5rem;
+}
+
+.settings .setting-row button {
+    margin: 0;
+}
+
+.settings .my-photo {
     overflow: hidden;
     width: 5rem;
     aspect-ratio: 1;
-    margin: 0.3rem 0.5rem 0.3rem 0;
-    vertical-align: middle;
     border-radius: 0.4rem;
-    background: #3c4043;
-    color: #9aa0a6;
+}
+
+.settings .my-photo.thumbnail {
+    width: 3rem;
 }
 
 .settings .my-photo img,
 .settings .my-photo video {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
-}
-
-.settings #photo-settings button,
-.settings #photo-settings input {
-    margin-right: 0.3rem;
-    vertical-align: middle;
-}
-
-/* The bidding system's name, which is the way to its booklet. */
-.systems a.system {
-    font-size: inherit;
-}
-
-/* The way to the settings from the bidding system's name. */
-.systems .change {
-    padding: 0 0.3rem;
-    font-size: smaller;
 }
 
 #name-dialog .buttons {
@@ -359,12 +398,6 @@ a.button {
     background: var(--primary);
     color: white;
     border-color: var(--primary);
-}
-
-.alert {
-    font-size: 9px;
-    display: block;
-    color: var(--alert);
 }
 
 .hand {
@@ -435,42 +468,46 @@ a.button {
    grid of their own (`.bidboard`), and the buttons of the video call are
    round. */
 button {
+    /* The light buttons fade from the background down to the dummy's, with
+       a darker bottom edge; the dark ones are flat, a little lighter than
+       the dummy's background.  Under the pointer, the dark fill is lighter
+       and the light edges darker. */
+    --button-fill: color-mix(in srgb, var(--dummy-background) 90%, var(--text));
+    --button-edge: var(--dummy-background);
+    --button-bottom: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    --button-dark-edge: color-mix(in srgb, var(--dummy-background) 80%, var(--background));
     white-space: nowrap;
     color: var(--text);
     background-image: linear-gradient(var(--background), var(--dummy-background));
     border-style: solid;
-    border-color:
-        var(--dummy-background)
-        var(--dummy-background)
-        color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    border-color: var(--button-edge);
     border-width: 1px;
     border-radius: 3px;
-    /* box-shadow: rgba(255,255,255,.6) 0 1px 0 inset; */
     box-sizing: border-box;
     margin: 0.25em;
     margin-bottom: 0;
     margin-top: 0;
     display: inline-block;
 }
+
+@supports (color: light-dark(white, black)) {
+    button {
+        background-image: linear-gradient(light-dark(var(--background), var(--button-fill)), light-dark(var(--dummy-background), var(--button-fill)));
+        border-color:
+            light-dark(var(--button-edge), var(--button-dark-edge))
+            light-dark(var(--button-edge), var(--button-dark-edge))
+            light-dark(var(--button-bottom), var(--button-dark-edge));
+    }
+}
 button:hover {
-    border-color:
-        color-mix(in srgb, var(--dummy-background) 80%, var(--text))
-        color-mix(in srgb, var(--dummy-background) 80%, var(--text))
-        color-mix(in srgb, var(--dummy-background) 60%, var(--text));
+    --button-fill: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    --button-edge: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
+    --button-bottom: color-mix(in srgb, var(--dummy-background) 60%, var(--text));
 }
 
-@media (prefers-color-scheme: dark) {
-    button {
-        border-color:
-            color-mix(in srgb, var(--dummy-background) 80%, var(--background));
-        background-color: color-mix(in srgb, var(--dummy-background) 90%, var(--text));
-        background-image: none;
-    }
-    button:hover {
-        border-color:
-            color-mix(in srgb, var(--dummy-background) 80%, var(--background));
-        background-color: color-mix(in srgb, var(--dummy-background) 80%, var(--text));
-    }
+/* Whatever is hidden stays hidden, whatever its display. */
+[hidden] {
+    display: none !important;
 }
 
 /* details {
@@ -485,22 +522,8 @@ button:hover {
     font-size: small;
 } */
 
-/* Five bids to a row, and a pass as wide as the row. */
-.bidboard button {
-    width: 3em;
-}
-
-.bidboard button.pass {
-    width: 10em;
-}
-
 button:disabled {
     opacity: 0.3;
-}
-
-.bidboard {
-    width: 10em;
-    margin: auto;
 }
 
 .advice {
@@ -528,56 +551,6 @@ button:disabled {
 .advice th {
     vertical-align: top;
     padding-right: 0.5em;
-}
-
-/* The board holds the auction (side), the hands and bid buttons (play) and
-   the advice.  The advice comes last in the page, so while the window is
-   narrow the three parts take no box of their own and the page flows as one
-   column, with the advice under the bid buttons. */
-.board,
-.side,
-.play {
-    display: contents;
-}
-
-/* In a wide window the auction goes on the left with the advice under it, so
-   that the advice has the whole of that side to itself and the hands and bid
-   buttons stay in the middle. */
-@media (min-width: 70em) {
-    .board {
-        display: grid;
-        grid-template-columns: 1fr max-content 1fr;
-        grid-template-rows: auto 1fr;
-        grid-template-areas:
-            "side play ."
-            "advice play .";
-        align-items: start;
-    }
-
-    .side {
-        display: flow-root;
-        grid-area: side;
-    }
-
-    .play {
-        display: block;
-        grid-area: play;
-    }
-
-    /* Floats would make the board narrower, and so push the middle off the
-       middle of the window. */
-    .top-buttons {
-        float: none;
-        position: absolute;
-        top: 0;
-        right: 0;
-    }
-
-    .advice {
-        grid-area: advice;
-        max-width: 40em;
-        margin: 0.5em 0.5em 0.5em 0.25rem;
-    }
 }
 
 .leave {
@@ -722,15 +695,14 @@ table {
     margin: 0;
 }
 
-#west:has(> .seattile),
-#east:has(> .seattile) {
+#left:has(> .seattile),
+#right:has(> .seattile) {
     flex-direction: column;
     align-items: center;
 }
 
 .seattile {
     margin: 0.15rem 0;
-    width: clamp(3.5rem, 18vw, 6.5rem);
     font-size: 11px;
     text-align: center;
 }
@@ -754,7 +726,6 @@ table {
     transform: scale(var(--zoom, 1));
 }
 
-.seattile video[hidden],
 .pictures-hidden .seattile video {
     display: none;
 }
@@ -778,7 +749,9 @@ table {
     inset: 0;
 }
 
-.seattile .avatar img {
+.seattile .avatar img,
+.trickstrip .face img {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -833,10 +806,15 @@ table {
     border-radius: 0.4rem;
 }
 
+/* Cancel stays in sight however far the choices scroll. */
 .persona-picker .buttons {
+    position: sticky;
+    bottom: -0.8rem;
     display: flex;
     justify-content: flex-end;
     margin-top: 1rem;
+    padding-block: 0.4rem;
+    background: var(--background);
 }
 
 .seattile video:not([hidden]) ~ .avatar {
@@ -853,7 +831,8 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
     display: flex;
 }
 
-.seattile.photo .avatar {
+.seattile.photo .avatar,
+.trickstrip .face.photo {
     inset: 0;
     background: var(--photo) center / cover;
 }
@@ -880,18 +859,41 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
     bottom: 0;
     padding: 0.5rem 0.3rem 0.1rem;
     max-height: 100%;
-    overflow: hidden;
-    overflow-wrap: break-word;
+    display: flex;
+    align-items: flex-end;
     line-height: 1.15;
-    /* A very long name is cut off after three lines. */
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
+    font-size: 13px;
     text-align: left;
     color: white;
     background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
     /* Over the picture, which comes after it. */
     z-index: 1;
+}
+
+.seattile:not(.panel) .shot {
+    container-type: inline-size;
+}
+
+/* A name breaks only between its words, and is smaller in a small tile or
+   with a long word, so that its longest word fits (a letter is about 0.6em
+   wide), down to 8px; a word still too long ends in an ellipsis, a very
+   long name is cut off after three lines. */
+.seattile .shot .name .words {
+    font-size: clamp(8px, (100cqi - 0.6rem) / (0.6 * var(--longest-word, 6)), 13px);
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.25em;
+    min-width: 0;
+    max-height: calc(3 * 1.15em);
+    overflow: hidden;
+}
+
+.seattile .shot .name .word {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .seattile .shot .name .emoji {
@@ -937,10 +939,16 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 .pictures-hidden .seattile .shot .name,
 .seattile.panel .shot .name {
     position: static;
+    justify-content: center;
     padding: 0;
     color: inherit;
     background: none;
     text-align: center;
+}
+
+.pictures-hidden .seattile .shot .name .words,
+.seattile.panel .shot .name .words {
+    justify-content: center;
 }
 
 /* A seat that nobody is in the call from is dimmer than one that is. */
@@ -1001,13 +1009,13 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 
 #video-bar {
     position: fixed;
-    bottom: 0.5rem;
+    bottom: min(0.5rem, 2dvh);
     left: 50%;
     transform: translateX(-50%);
     z-index: 10;
     display: flex;
     gap: 0.6rem;
-    padding: 0.4rem 0.7rem;
+    padding: min(0.4rem, 1.75dvh) 0.7rem;
     border-radius: 2rem;
     background: rgba(32, 33, 36, 0.92);
     box-shadow: 0 0.1rem 0.5rem rgba(0, 0, 0, 0.4);
@@ -1018,7 +1026,8 @@ body:not(.pictures-hidden) .seattile.off video ~ .avatar {
 }
 
 body:has(#video-bar button) {
-    padding-bottom: 4.5rem;
+    --video-space: min(4.5rem, 18dvh);
+    padding-bottom: var(--video-space);
 }
 
 /* The call's buttons, round, in a tile and in the bar; not those of a
@@ -1042,7 +1051,7 @@ body:has(#video-bar button) {
 
 #video-bar button {
     width: 2.6rem;
-    height: 2.6rem;
+    height: min(2.6rem, 11dvh);
 }
 
 #video-bar input[type="range"] {
@@ -1052,7 +1061,7 @@ body:has(#video-bar button) {
 
 #video-bar svg {
     width: 24px;
-    height: 24px;
+    height: min(24px, 8dvh);
 }
 
 .seattile button:not(.persona-picker *):hover,
@@ -1139,13 +1148,6 @@ body:has(#video-bar button) {
     font-weight: bold;
 }
 
-/* What the robots made of the last hand, under the board. */
-#compare {
-    clear: both;
-    text-align: center;
-    font-size: small;
-}
-
 .results {
     border-collapse: collapse;
 }
@@ -1191,6 +1193,1455 @@ body:has(#video-bar button) {
     line-height: 1.1em;
 }
 
+/* A replay of another table's play shrinks with the width it has, as in
+   a wide window's side column, so that all four hands fit; its buttons
+   come first, so that they stay in view as it steps. */
+.replay {
+    container-type: inline-size;
+}
+
 .replay .hand {
+    font-size: min(18px, 5.2cqi);
+}
+
+.replay .cardinhand {
+    font-size: inherit;
+}
+
+.replay .table {
+    width: min(5rem, 22cqi);
+    height: min(5rem, 22cqi);
+    font-size: inherit;
+}
+
+.replay > table {
+    margin: auto;
+    border-collapse: collapse;
+}
+
+.replay > table td {
+    padding: 0 0.2em;
+}
+
+/* ---- The phone layout ----
+   The buttons are in a bar along the top.  Under it are partner's row,
+   the middle row (the opponents at the sides of a square table), my hand,
+   and the calls or tricks. The sizes shrink on short screens so the
+   whole table stays in view. The home page scrolls as usual. */
+html:has(#main), body:has(#main) {
+    height: 100%;
+}
+
+body:has(#main) {
+    /* A design pixel at full height, or a fraction of one when there is
+       less vertical space, including space taken by the video bar. */
+    --board-unit: min(1px, (100dvh - var(--video-space, 0px)) / 620);
+    --bar: calc(44 * var(--board-unit));
+    --calls: calc(250 * var(--board-unit));
+    --tile: calc(68 * var(--board-unit));
+    --card-size: calc(24 * var(--board-unit));
+    --chat-bar: max(28px, var(--bar));
+    --chat-height: var(--calls);
+    box-sizing: border-box;
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
     font-size: 18px;
+}
+
+#main {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+}
+
+#table-state {
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+}
+
+/* Until the page's worker has drawn the table. */
+.dealing {
+    margin: 2em;
+    text-align: center;
+    color: var(--label);
+}
+
+/* The board is one row, the play: its line is in the bar. */
+.board {
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+
+/* In the bar, left of the menu, in one or two small lines: who is
+   vulnerable, the contract and the tricks, and once the auction is over,
+   the auction behind a tap.  The system is in the settings. */
+.board > .side {
+    position: fixed;
+    top: 0;
+    left: 0.5rem;
+    /* Clear of the chat's button and the menu. */
+    right: 100px;
+    height: var(--bar);
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    align-content: center;
+    gap: 0 1em;
+    font-size: max(10px, 13 * var(--board-unit));
+}
+
+.side .vulnerability {
+    margin: 0.2em 0;
+}
+
+/* Centred in the bar without a transform, which would hold the fixed
+   explanation of a call inside the sheet's scrolling box. */
+.side details.auction > .auction-sheet {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    width: fit-content;
+    margin-inline: auto;
+    z-index: 10;
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - var(--bar) - var(--video-space, 0px) - 0.5rem);
+    box-sizing: border-box;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--background);
+    border-radius: 0.5em;
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+    padding: 0.3em;
+}
+
+.auction-sheet .bidhistory {
+    float: none;
+    margin: 0;
+}
+
+.board > .play {
+    --footer-size: var(--calls);
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto var(--footer-size);
+    padding: 0 0.3rem;
+}
+
+/* The strip of tricks takes only the four lines it needs, leaving the rest
+   to the table and the hands at its sides, which hold all thirteen cards
+   once the hand is done. */
+.board > .play:has(> .trickstrip) {
+    --footer-size: auto;
+}
+
+/* Once the calls are gone, give the trick and dummy more room on short
+   screens. Chat still has room for its input and the newest messages. */
+@media (max-height: 620px) {
+    body:has(#main) {
+        --chat-height: min(var(--calls), max(var(--chat-bar), 18dvh));
+    }
+}
+
+.board > .play:has(> .chat-space) { --footer-size: var(--chat-height); }
+
+/* After a claim both side hands show their cards, which need more of the
+   middle row than a dummy alone, so the chat under the table keeps only
+   room for its input and the newest messages, as on a short screen. */
+@media not ((max-height: 700px) and (min-aspect-ratio: 4/3)) {
+    body:has(.play > .chat-space):has(.middle > #left .cardinhand):has(.middle > #right .cardinhand) {
+        --chat-height: min(var(--calls), max(var(--chat-bar), 18dvh));
+    }
+}
+
+.play > #top {
+    justify-self: center;
+}
+
+/* The table keeps its square whatever it holds: the auction, or only the
+   four cards of a trick, which are placed on it and take no room.  It is
+   the largest square that leaves room for a tile on each side. */
+.play > .middle {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.3rem;
+    height: 100%;
+    min-height: 0;
+    container-type: size;
+}
+
+.middle > .table {
+    position: relative;
+    box-sizing: border-box;
+    width: min(100cqh, 100cqw - 2 * var(--tile) - 24px);
+    height: auto;
+    min-width: 0;
+    aspect-ratio: 1;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0;
+    justify-self: center;
+    z-index: auto;
+    font-size: min(var(--card-size), 25cqh);
+}
+
+.middle > .table > span:nth-of-type(n) {
+    width: auto;
+    height: auto;
+    line-height: normal;
+    transform: translate(-50%, -50%);
+    right: auto;
+    bottom: auto;
+}
+
+/* A finished hand's result, and what comes next, in the middle of the
+   empty table. */
+.middle > .table > .table-result {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6em;
+    padding: 0.5em;
+    text-align: center;
+    font-size: max(13px, 16 * var(--board-unit));
+}
+
+.table-result > p {
+    margin: 0;
+    font-size: 1.2em;
+}
+
+/* A small table, as on a phone on its side, has room only for the
+   buttons; the result is in the bar too. */
+@container (max-height: 180px) {
+    .middle > .table > .table-result {
+        gap: 0.4em;
+        font-size: 13px;
+    }
+
+    .table-result > p {
+        display: none;
+    }
+}
+
+.table-result > button {
+    margin: 0;
+    max-width: 100%;
+    min-height: 2.4em;
+    padding: 0.2em 0.8em;
+    font-size: inherit;
+    white-space: normal;
+}
+
+.middle > .table > span:nth-of-type(1) { top: 20%; left: 50%; }
+.middle > .table > span:nth-of-type(2) { top: 50%; left: 20%; }
+.middle > .table > span:nth-of-type(3) { top: 50%; left: 80%; }
+.middle > .table > span:nth-of-type(4) { top: 80%; left: 50%; }
+
+/* A pass is quieter than a bid, so that a bid stands out. */
+.middle > .table > .latest-call.pass {
+    font-size: 0.6em;
+    opacity: 0.7;
+}
+
+@media (width < 960px) {
+    .middle > .table > .latest-call {
+        display: none;
+    }
+}
+
+.phone-auction {
+    position: absolute;
+    inset: 0.3em;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.auction-system {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.6rem;
+    margin-bottom: 0.35rem;
+    font-size: 0.875rem;
+}
+
+.auction-system summary { cursor: pointer; }
+
+.auction-system a {
+    font-size: inherit;
+    margin-inline: 0;
+}
+
+.system-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding-block: 0.2rem;
+}
+
+.system-options button { font: inherit; margin: 0; }
+
+.phone-auction .auction-system {
+    font-size: max(11px, 14 * var(--board-unit));
+}
+
+.phone-auction .bidhistory {
+    width: 100%;
+    margin: 0;
+    float: none;
+    table-layout: fixed;
+    border-spacing: calc(2 * var(--board-unit));
+    font-size: max(8px, 15 * var(--board-unit));
+    line-height: 1;
+}
+
+/* Every tile the same size, my own included, so that the video is the
+   same for everyone. */
+.play .seattile {
+    width: var(--tile);
+}
+
+/* The browser matches these names across the table redraw. A hidden hand's
+   next card starts at an invisible point behind its avatar. */
+.play .cardinhand,
+.play .flight-card,
+.play-card-origin {
+    view-transition-name: var(--play-transition, none);
+}
+
+.trickstrip .flight-card {
+    display: inline-block;
+}
+
+/* A card from a hand that I can see flies as the table shows it, with its
+   suit, from the first frame: in the hand it is only its rank, so its
+   picture there is left out, and the table's picture keeps its own shape
+   rather than being squeezed into the rank's box. */
+.play .flight-card.from-hand {
+    view-transition-class: from-hand;
+}
+
+::view-transition-old(*.from-hand) {
+    display: none;
+}
+
+::view-transition-new(*.from-hand) {
+    animation: none;
+    inline-size: auto;
+    block-size: 100%;
+    inset-inline-start: 50%;
+    translate: -50% 0;
+}
+
+.play-card-origin {
+    position: absolute;
+    top: min(50%, var(--tile) / 2);
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: calc(13 * var(--board-unit));
+    height: calc(17 * var(--board-unit));
+    pointer-events: none;
+}
+
+/* Snapshot the named cards only, so the live controls and video stay put. */
+:root:has(#table-state) { view-transition-name: none; }
+::view-transition { pointer-events: none; }
+::view-transition-group(*) {
+    animation-duration: 1s;
+    animation-timing-function: ease-in-out;
+}
+
+.play .hand {
+    min-height: 0;
+    padding: calc(3.2 * var(--board-unit));
+}
+
+.play .seattile .controls button:not(:has(svg)) {
+    min-height: 0;
+    padding: calc(2 * var(--board-unit));
+    font-size: max(8px, 11 * var(--board-unit));
+}
+
+.play > #bottom {
+    justify-self: stretch;
+    width: auto;
+}
+
+/* The calls, five to a row, with Pass, X and XX last.  The buttons fill
+   the rows that the template gives the calls (the slams' lower while there
+   are many), up to a comfortable height each when only a few calls are
+   left. */
+.play > .bidboard {
+    --call-text: clamp(12 * var(--board-unit), var(--calls) / var(--rows) * 0.5, 20 * var(--board-unit));
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: calc(3 * var(--board-unit));
+    height: min(100%, var(--rows) * 48 * var(--board-unit));
+}
+
+.play > .bidboard button {
+    margin: 0;
+    padding: 0;
+    min-height: 0;
+    font-size: var(--call-text);
+}
+
+.play > .bidboard button.pass {
+    grid-column: span 3;
+}
+
+.menu {
+    position: relative;
+}
+
+/* The chat's button, on a phone, where a dot says that a message has
+   come. */
+#chat-button {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 0 0.3em;
+    height: var(--bar);
+    font-size: max(14px, var(--card-size));
+    color: inherit;
+    border: none;
+    background: none;
+}
+
+#chat-button svg {
+    width: 1.1em;
+    height: 1.1em;
+}
+
+#chat-button.unread::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 0.65em);
+    right: 0.15em;
+    width: 0.5em;
+    height: 0.5em;
+    border-radius: 50%;
+    background: #e53935;
+    box-shadow: 0 0 0 2px var(--background);
+}
+
+body:not(:has(.board)) #chat-button {
+    display: none;
+}
+
+.menu > summary {
+    list-style: none;
+    cursor: pointer;
+    font-size: max(14px, var(--card-size));
+    line-height: var(--bar);
+    padding: 0 0.3em;
+}
+
+.menu > summary::-webkit-details-marker {
+    display: none;
+}
+
+.menu > .panel {
+    position: absolute;
+    right: 0;
+    top: 100%;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: min(0.4em, 1dvh);
+    padding: 0.5em;
+    font-size: 16px;
+    background: var(--background);
+    border: 1px solid var(--dummy-background);
+    border-radius: 0.6em;
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+}
+
+/* With all actions available on a short phone, scroll the menu. */
+@media (width < 960px) {
+    .menu > .panel {
+        box-sizing: border-box;
+        max-height: calc(100dvh - var(--bar));
+        overflow-y: auto;
+    }
+}
+
+.menu > .panel > button {
+    min-height: 2.5rem;
+}
+
+.menu .settings-button {
+    display: flex;
+    align-items: center;
+    gap: 0.4em;
+    line-height: normal;
+    padding: 1px 0.6em;
+}
+
+.menu .settings-button svg {
+    width: 1.1em;
+    height: 1.1em;
+}
+
+@media (min-width: 960px) {
+    /* The chat is beside the table. */
+    #chat-button {
+        display: none;
+    }
+
+    /* The menu's items are buttons along the bar, one click away, and
+       the page keeps the menu open. */
+    .menu > summary {
+        display: none;
+    }
+
+    .menu > .panel {
+        position: static;
+        flex-direction: row;
+        gap: 0;
+        align-items: center;
+        padding: 0;
+        font-size: 15px;
+        background: none;
+        border: none;
+        box-shadow: none;
+    }
+
+    .menu > .panel > button {
+        min-height: 2rem;
+    }
+
+    /* The bar's own line, on its left, clear of them. */
+    .board > .side {
+        right: auto;
+        max-width: calc(100vw - 43rem);
+        justify-content: flex-start;
+    }
+}
+
+/* A call's meaning, over the table: on a mouse's hover, or after pressing
+   and holding it, since a phone has no hover. */
+.hastooltip {
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+
+.hastooltip .tooltip {
+    position: fixed;
+    left: 0.5rem;
+    right: 0.5rem;
+    top: 30%;
+    width: auto;
+    padding: 0.6em;
+    /* A call's button keeps its label on one line, but not what it means. */
+    white-space: normal;
+    font-size: 15px;
+    line-height: 1.3;
+    z-index: 30;
+}
+
+.hastooltip:hover .tooltip {
+    left: 0.5rem;
+}
+
+@media (hover: none) {
+    .hastooltip:hover .tooltip {
+        visibility: hidden;
+    }
+}
+
+.hastooltip:is(:focus-visible, .held) .tooltip {
+    visibility: visible;
+}
+
+/* With a mouse or the keyboard, the meaning is beside the call, where the
+   page's script puts it (place_tooltip). */
+.hastooltip .tooltip.near {
+    right: auto;
+    width: max-content;
+    max-width: min(24rem, 100vw - 1rem);
+    margin: 0;
+    pointer-events: none;
+}
+
+/* A hand at a side, an opponent's dummy or the cards an opponent has
+   played, is a column for each suit under its tile, headed by its sign,
+   which is as narrow as the tile and never taller than the longest suit.
+   Its width doesn't depend on how the suits would wrap, which Firefox gets
+   wrong (its bug 995020). */
+.middle > .hand > .cards {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    column-gap: 0.2em;
+    align-items: start;
+    font-size: min(15 * var(--board-unit), var(--tile) / 5.2);
+    line-height: 1.2;
+}
+
+.middle > .hand > .cards > br {
+    display: none;
+}
+
+.middle > .hand > .cards > span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.middle > .hand > .cards > span > .cardinhand {
+    font-size: inherit;
+    padding: 0;
+    margin: 0;
+}
+
+/* My hand and partner's, in four rows beside the tile, always keep each
+   suit on one line, even all thirteen cards of a suit: the cards shrink
+   with the width they have, and more the longer the longest suit dealt. */
+.play > #top,
+.play > #bottom {
+    width: 100%;
+    box-sizing: border-box;
+    justify-self: stretch;
+    justify-content: center;
+}
+
+#top > .cards,
+#bottom > .cards {
+    flex: 1 1 0;
+    min-width: 0;
+    container-type: inline-size;
+    font-size: calc(18 * var(--board-unit));
+    line-height: 1.15;
+}
+
+#top > .cards > span,
+#bottom > .cards > span {
+    white-space: nowrap;
+}
+
+#top > .cards .cardinhand,
+#bottom > .cards .cardinhand {
+    /* Every card of a hand is as wide as the row allows for the longest
+       suit it was dealt, so that a suit's width is its length and the cards
+       stay the same size as they are played, and no wider than a finger
+       needs; the glyph is no bigger than it was. */
+    --card-width: min(36 * var(--board-unit), 100cqi / (var(--longest, 13) + 1.2));
+    width: var(--card-width);
+    font-size: min(var(--card-size), var(--card-width) / 1.1);
+}
+
+/* The suit's sign keeps its glyph's width, next to its first card. */
+#top > .cards .cardinhand:first-child,
+#bottom > .cards .cardinhand:first-child {
+    width: 1.1em;
+}
+
+/* The auction's columns share the table equally, each headed by the first
+   word of a name, cut short where it is too long. */
+.phone-auction .bidhistory :is(th, td) {
+    padding: 0 var(--board-unit);
+}
+
+.phone-auction .bidhistory th {
+    position: sticky;
+    top: 0;
+    background: var(--table);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: max(8px, 12 * var(--board-unit));
+}
+
+/* The chat, in the space of the calls, newest at the bottom, just above
+   the box to type in, which is fixed along the bottom of the screen.  When
+   the keyboard comes up the whole page shrinks to fit above it. */
+.chat-dock > .messages {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column-reverse;
+    font-size: 14px;
+}
+
+.chat-dock > .messages p {
+    margin: 0.15em 0;
+    overflow-wrap: anywhere;
+}
+
+#chat-form {
+    display: none;
+}
+
+@media (width < 960px) {
+    :is(#main:has(.chat-space), .chat-open #main) .chat-dock > .messages {
+        display: flex;
+        position: fixed;
+        left: 0.3rem;
+        right: 0.3rem;
+        bottom: calc(var(--video-space, 0px) + var(--chat-bar));
+        height: max(0px, var(--chat-height) - var(--chat-bar));
+    }
+
+    /* Opened over the calls or the strip of tricks, it covers them. */
+    .chat-open #main:not(:has(.chat-space)) .chat-dock > .messages {
+        left: 0;
+        right: 0;
+        min-height: 4rem;
+        padding: 0.3rem 0.6rem;
+        background: var(--background);
+        border-top: 1px solid var(--dummy-background);
+        box-shadow: 0 -0.3em 1em rgba(0, 0, 0, 0.4);
+        z-index: 15;
+    }
+
+    :is(#main:has(.chat-space), .chat-open #main) #chat-form {
+        display: flex;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: var(--video-space, 0px);
+        height: var(--chat-bar);
+        box-sizing: border-box;
+        gap: 0.3rem;
+        padding: calc(4.8 * var(--board-unit));
+        background: var(--background);
+        z-index: 15;
+    }
+}
+
+#chat-form input {
+    flex: 1;
+    min-width: 0;
+    font-size: 16px;
+}
+
+/* The strip of tricks, under the hand while Count for me is on: a column
+   for each trick, a row for each seat, the leader's card underlined and
+   the winner's framed in yellow. */
+.play > .trickstrip {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    align-self: start;
+    font-size: 12px;
+    text-align: center;
+}
+
+.trickstrip td {
+    padding: 2px 0;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.trickstrip td.led {
+    text-decoration: underline;
+}
+
+.trickstrip td.won {
+    box-shadow: inset 0 0 0 1.5px #e0c040;
+    border-radius: 3px;
+}
+
+/* On a phone, each tile says who is vulnerable, by a red frame, and whose
+   turn it is, by a glow, in place of a glow round the whole hand, which
+   moved the eye about as hands came and went. */
+.play .hand.turn {
+    box-shadow: none;
+}
+
+.play .hand.vulnerable > .seattile .shot {
+    outline: 2px solid #d33;
+    outline-offset: 1px;
+    border-radius: 0.3rem;
+}
+
+.play .hand.turn > .seattile .shot {
+    box-shadow: 0 0 0 3px var(--turn1), 0 0 12px 4px var(--turn2);
+    border-radius: 0.3rem;
+}
+
+/* The last trick, over the table while it has been tapped: its label
+   along the top, and its cards in the space below it, as small as they
+   must be for their three rows to fit there. */
+.table > .last-trick {
+    --label: 16px;
+    display: none;
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background-color: var(--table);
+    container-type: size;
+}
+
+.table.show-last > .last-trick {
+    display: block;
+}
+
+.last-trick > small {
+    position: absolute;
+    top: 0.3em;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.last-trick > span {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0 0.15em;
+    font-size: min(1em, (100cqh - var(--label)) * 0.3 / 1.2);
+}
+
+.last-trick > span.won {
+    box-shadow: inset 0 0 0 1.5px #e0c040;
+    border-radius: 3px;
+}
+
+.last-trick > span:nth-of-type(1) { top: calc(var(--label) + (100% - var(--label)) * 0.2); left: 50%; }
+.last-trick > span:nth-of-type(2) { top: calc(var(--label) + (100% - var(--label)) * 0.5); left: 20%; }
+.last-trick > span:nth-of-type(3) { top: calc(var(--label) + (100% - var(--label)) * 0.5); left: 80%; }
+.last-trick > span:nth-of-type(4) { top: calc(var(--label) + (100% - var(--label)) * 0.8); left: 50%; }
+
+/* A message that arrives while the chat's space holds the calls. */
+#chat-toast {
+    position: fixed;
+    top: 50px;
+    left: 0.5rem;
+    right: 0.5rem;
+    z-index: 25;
+    padding: 0.5em 0.8em;
+    font-size: 15px;
+    border-radius: 0.6em;
+    background: var(--background);
+    border: 1px solid var(--dummy-background);
+    box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+    overflow-wrap: anywhere;
+}
+
+/* Each part of the play has its own row of the grid, and the strip of
+   tricks starts at the top of its space (tables are centred by default). */
+.play > #top { grid-row: 1; }
+.play > .middle { grid-row: 2; }
+.play > #bottom { grid-row: 3; }
+.play > .bidboard,
+.play > .chat-space,
+.play > .trickstrip { grid-row: 4; }
+
+.play > .trickstrip {
+    margin: 0;
+}
+
+#hint-advice > .advice {
+    margin: 0;
+    max-width: none;
+}
+
+.hint-panel > .close {
+    position: sticky;
+    float: right;
+    top: 0;
+    margin-right: -1.8em;
+    padding: 0.1em 0.5em;
+    font-size: 16px;
+}
+
+/* My hand and partner's have their tile beside their cards. */
+.play > #top,
+.play > #bottom {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 0.4rem;
+    align-items: start;
+}
+
+.play > #top:not(:has(> .cards *)),
+.play > #bottom:not(:has(> .cards *)) {
+    grid-template-columns: auto;
+    justify-content: center;
+}
+
+#top > .seattile,
+#bottom > .seattile {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+#top > .cards,
+#bottom > .cards {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+/* A hand's points, and whether its player is counting, are over the top
+   of its tile's picture, as its name is along the bottom; where the tile
+   has words in place of a picture, they follow the words. */
+.seattile > .counts {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0.1rem 0.2rem 0.35rem;
+    border-radius: 0.4rem 0.4rem 0 0;
+    font-size: max(8px, 10 * var(--board-unit));
+    line-height: 1.1;
+    white-space: nowrap;
+    color: white;
+    text-shadow: 0 0 2px black, 0 0 2px black;
+    background: linear-gradient(rgba(0, 0, 0, 0.75) 65%, transparent);
+    pointer-events: none;
+}
+
+:is(.pictures-hidden .seattile, .seattile.panel) > .counts {
+    position: static;
+    align-items: center;
+    padding: 0.15rem 0 0;
+    color: inherit;
+    text-shadow: none;
+    background: none;
+}
+
+/* The comparison with other tables, which the menu offers once a hand has
+   finished, is a sheet under the top bar, so that it takes no room from
+   the table. */
+#compare {
+    position: fixed;
+    top: var(--bar);
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 14;
+    overflow: auto;
+    padding: 0.5em;
+    background: var(--background);
+    box-shadow: 0 -0.3em 1em rgba(0, 0, 0, 0.4);
+    text-align: center;
+    font-size: small;
+}
+
+#compare:empty {
+    display: none;
+}
+
+#compare p {
+    margin: 0.3em 0;
+}
+
+/* The hint is a light bulb at the start of the calls' last row, before
+   Pass (two columns wide), X and XX.  Its advice opens over partner and
+   the table, ending above my hand, so that the hand and the calls stay in
+   sight; ✕ or the bulb closes it. */
+.play > .bidboard > #hint-button {
+    cursor: pointer;
+    background: #fff7d6;
+    color: black;
+}
+
+.play > .bidboard:has(> #hint-button) button.pass {
+    grid-column: span 2;
+}
+
+@media (width < 960px) {
+    #hint,
+    #hint > summary { display: none; }
+
+    #main:has(#hint-button) #hint[open] { display: block; }
+
+    #hint > .hint-panel {
+        position: fixed;
+        top: calc(var(--bar) + 4px);
+        /* Above the calls and my hand's row. */
+        bottom: calc(var(--calls) + 180 * var(--board-unit) + var(--video-space, 0px));
+        left: 0.3rem;
+        right: 0.3rem;
+        overflow: auto;
+        padding: 0.5em 2.2em 0.5em 0.6em;
+        background: var(--background);
+        border-radius: 0.6em;
+        box-shadow: 0 0.3em 1em rgba(0, 0, 0, 0.4);
+        z-index: 12;
+        font-size: small;
+    }
+}
+
+/* Each row of the strip of tricks is labelled with its player. */
+.trickstrip th {
+    width: 3.4em;
+    text-align: left;
+    font-weight: normal;
+    font-size: 11px;
+    opacity: 0.8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* The dummy's row of the strip has the dummy's background. */
+.trickstrip tr.dummy {
+    background-color: var(--dummy-background);
+}
+
+/* The players' pictures head the strip only where it has room for them. */
+.trickstrip .face {
+    display: none;
+}
+
+/* On a phone the tools use the calls' space or open over the table. */
+.table-tools,
+.chat-dock {
+    display: contents;
+}
+
+.table-history,
+.chat-dock > :is(h2, .messages),
+#main:not(:has(.board)) .table-tools {
+    display: none;
+}
+
+@media (min-width: 960px) {
+    /* A window taller than a laptop's has room for a bigger table: the
+       design pixel grows from 1 px at 800 px tall to 1.5 px at 1080 px
+       and no further, and the side columns' text grows half as fast.  It
+       grows no wider than leaves the side columns their narrowest, which
+       in these windows is so many ems of text at 9 px + 9 units, with the
+       gaps: 15em and 2.5rem here. */
+    body:has(#main) {
+        --widest-unit: calc((100vw - 15 * 9px - 2.5rem) / (640 + 15 * 9));
+        --board-unit: min(var(--widest-unit),
+                          max(min(1px, (100dvh - var(--video-space, 0px)) / 620),
+                              min(1.5px, 1px + (100dvh - var(--video-space, 0px) - 800px) / 560)));
+    }
+
+    #main:has(.board) {
+        font-size: max(18px, 9px + 9 * var(--board-unit));
+    }
+
+    .board {
+        /* Share extra height among the partner, middle and player rows. */
+        --tile: min(max(120px, 100 * var(--board-unit)), 9vw, 68 * var(--board-unit) + max(0px, (100dvh - var(--video-space, 0px) - 620px) / 3));
+    }
+
+    #main:has(.board) {
+        display: grid;
+        /* The table takes its whole width before the side column grows. */
+        grid-template-columns: minmax(15em, 19.5em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit)));
+        grid-template-rows: fit-content(50%) minmax(0, 1fr);
+        grid-template-areas: 'history table' 'tools table';
+        justify-content: center;
+        gap: 0.75rem 1rem;
+        padding-inline: 0.75rem;
+    }
+
+    #table-state { display: contents; }
+    #table-state > .board { grid-area: table; min-width: 0; min-height: 0; }
+    .table-history { grid-area: history; }
+    .table-tools { grid-area: tools; }
+
+    .table-history,
+    .table-tools {
+        display: block;
+        min-height: 0;
+        min-width: 0;
+        overflow: auto;
+        padding: 0.75rem;
+        border: 1px solid var(--dummy-background);
+        border-radius: 0.6rem;
+        font-size: 0.78em; /* 14 px in a window up to 800 px tall */
+        overflow-wrap: anywhere;
+    }
+
+    :is(.table-history, .table-tools) h2 {
+        margin: 0 0 0.3rem;
+        font-size: 1em;
+    }
+
+    #history-auction {
+        max-height: min(13rem, 24dvh);
+        overflow: auto;
+        margin-bottom: 0.75rem;
+    }
+
+    #history-auction .bidhistory {
+        float: none;
+        width: 100%;
+        margin: 0;
+        border-collapse: collapse;
+        line-height: 1.35;
+        table-layout: fixed;
+    }
+
+    #history-auction th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--background);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .hastooltip .tooltip {
+        box-sizing: border-box;
+        width: min(26rem, 100vw - 1rem);
+        margin-inline: auto;
+        pointer-events: none;
+    }
+
+    .history-trick {
+        display: grid;
+        grid-template-columns: repeat(3, 2.5em);
+        justify-content: center;
+        justify-items: center;
+        align-items: center;
+        gap: 0.15em;
+        padding: 0.25em;
+        background: var(--table);
+        border-radius: 0.6rem;
+        font-size: 1.15em;
+    }
+
+    .history-trick > small { grid-column: 1 / -1; }
+    .history-trick > span:nth-of-type(1) { grid-area: 2 / 2; }
+    .history-trick > span:nth-of-type(2) { grid-area: 3 / 1; }
+    .history-trick > span:nth-of-type(3) { grid-area: 3 / 3; }
+    .history-trick > span:nth-of-type(4) { grid-area: 4 / 2; }
+    .history-trick > .won {
+        padding-inline: 0.15em;
+        border-radius: 0.2em;
+        box-shadow: inset 0 0 0 1.5px #e0c040;
+    }
+
+    #hint {
+        display: block;
+        margin-bottom: 0.75rem;
+    }
+
+    #hint > summary { cursor: pointer; font-weight: bold; }
+    #hint .close { display: none; }
+
+    #hint-advice {
+        max-height: min(17rem, 36dvh);
+        overflow: auto;
+        margin-block: 0.35rem;
+    }
+
+    #hint-advice p { margin: 0.35em 0; }
+
+    /* The chat takes whatever height the column has left. */
+    .table-tools {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .chat-dock {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 0;
+        min-height: 10rem;
+        gap: 0.25rem;
+    }
+
+    /* An open comparison comes first and takes the column's height,
+       scrolling by itself, and the chat keeps its newest lines and its
+       box to type in under it. */
+    #compare:not(:empty) {
+        order: -1;
+        flex: 1 1 0;
+        min-height: 0;
+    }
+
+    /* Where the chat shares a column with the comparison, it keeps only
+       its newest lines. */
+    @media (width < 2100px), (max-height: 700px) {
+        .table-tools:has(> #compare:not(:empty)) > .chat-dock {
+            flex: none;
+            min-height: 0;
+        }
+
+        .table-tools:has(> #compare:not(:empty)) > .chat-dock > .messages {
+            flex: none;
+            height: 3rem;
+            min-height: 0;
+        }
+    }
+
+    .chat-dock > h2 { display: block; }
+
+    .chat-dock > .messages {
+        display: flex;
+        flex: 1 1 0;
+        min-height: 3rem;
+        padding-inline: 0.35rem;
+        border: 1px solid var(--dummy-background);
+    }
+
+    #chat-form { display: flex; gap: 0.3rem; }
+
+    #compare {
+        position: static;
+        margin-bottom: 0.5rem;
+        font-size: 0.93em;
+        padding: 0;
+        box-shadow: none;
+        /* Cards such as the 10 and calls such as Pass stay whole. */
+        overflow-wrap: normal;
+        /* Keep a wide replay or score table inside the comparison panel. */
+        overflow-x: auto;
+    }
+
+    .side > .auction,
+    .phone-auction,
+    .table.show-last > .last-trick,
+    .play > .chat-space,
+    .play > .bidboard > #hint-button,
+    #chat-toast { display: none; }
+
+    .play > .bidboard:has(> #hint-button) button.pass { grid-column: span 3; }
+
+    /* A trick that leaves the table flies to the last trick beside it,
+       not to the strip of tricks. */
+    .history-trick > span {
+        view-transition-name: var(--play-transition, none);
+    }
+
+    .play .trickstrip .flight-card {
+        view-transition-name: none;
+    }
+
+    .board > .play:not(:has(> .bidboard, > .trickstrip)) { --footer-size: 0px; }
+}
+
+@media (min-width: 1280px) {
+    /* Two side columns, 13.5em and 16em, and a gap more. */
+    body:has(#main) {
+        --widest-unit: calc((100vw - 29.5 * 9px - 3.5rem) / (640 + 29.5 * 9));
+    }
+
+    #main:has(.board) {
+        grid-template-columns: minmax(13.5em, 18em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit))) minmax(16em, 20.5em);
+        grid-template-rows: minmax(0, 1fr);
+        grid-template-areas: 'history table tools';
+    }
+}
+
+/* ---- A short, wide window ----
+   A phone on its side, or a laptop's browser that is short or zoomed in:
+   the calls, the strip of tricks or the chat go in a column beside the
+   hands instead of under them, and everything is sized for the height
+   that leaves (the 620 design pixels of the tall layout less the calls'
+   250). */
+/* A very wide window has room for a fourth column: the hint while bidding
+   and the comparison after the hand get one of their own, beside a whole
+   column of chat.  It is empty during the play.  The table keeps its
+   whole width, which at 1080 px tall leaves room for it from 2100 px. */
+@media (min-width: 2100px) and (min-height: 701px) {
+    /* Three side columns, 13.5em, 16em and 16em, and another gap. */
+    body:has(#main) {
+        --widest-unit: calc((100vw - 45.5 * 9px - 4.5rem) / (640 + 45.5 * 9));
+    }
+
+    #main:has(.board) {
+        grid-template-columns: minmax(13.5em, 18em) minmax(min(640 * var(--board-unit), 100%), calc(640 * var(--board-unit))) minmax(16em, 20.5em) minmax(16em, 20.5em);
+        grid-template-areas: 'history table tools tools';
+    }
+
+    .table-tools {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto minmax(0, 1fr);
+        gap: 0.75rem 1rem;
+        padding: 0;
+        border: none;
+        overflow: hidden;
+    }
+
+    .table-tools > :is(#hint, #compare:not(:empty), .chat-dock) {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0.75rem;
+        border: 1px solid var(--dummy-background);
+        border-radius: 0.6rem;
+    }
+
+    #hint { grid-area: 1 / 1; }
+    #compare { grid-area: 2 / 1; overflow: auto; }
+    #main:has(#hint[hidden]) #compare { grid-row: 1 / -1; }
+
+    .table-tools > .chat-dock {
+        grid-area: 1 / 2 / -1 / 3;
+        min-height: 0;
+    }
+}
+
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) {
+    body:has(#main) {
+        --board-unit: min(1px, (100dvh - var(--video-space, 0px)) / 380);
+        --calls-width: calc(260 * var(--board-unit));
+        --calls: calc(100dvh - var(--bar) - var(--video-space, 0px) - 0.6rem);
+        --chat-height: var(--calls);
+    }
+
+    .board > .play {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr) auto;
+        column-gap: 0.5rem;
+    }
+
+    .board > .play > :is(#top, .middle, #bottom) {
+        grid-column: 1;
+    }
+
+    .board > .play > :is(.bidboard, .trickstrip, .chat-space) {
+        grid-column: 2;
+        grid-row: 1 / -1;
+        width: var(--calls-width);
+    }
+
+    .board > .play > .bidboard {
+        align-self: center;
+    }
+
+    /* In the column beside the table the strip is on its side, a row for
+       each trick and a column for each player, so that the thirteen tricks
+       have room; the dummy's column has the dummy's background. */
+    .board > .play > .trickstrip {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-rows: repeat(14, auto);
+        grid-auto-flow: column;
+        align-content: start;
+        align-self: start;
+        font-size: 14px;
+    }
+
+    .trickstrip > tbody,
+    .trickstrip tr {
+        display: contents;
+    }
+
+    .trickstrip th {
+        width: auto;
+        padding: 0 0 2px;
+        text-align: center;
+    }
+
+    .trickstrip tr.dummy > * {
+        background-color: var(--dummy-background);
+    }
+
+    @media (min-height: 520px) {
+        .trickstrip .face {
+            display: block;
+            width: 2.4rem;
+            height: 2.4rem;
+            margin: 0 auto 2px;
+            border-radius: 0.4rem;
+            overflow: hidden;
+        }
+
+        /* A person with no photo has an empty place, so the names line up. */
+        .trickstrip .face:not(.photo, :has(img)) {
+            visibility: hidden;
+        }
+    }
+
+    /* On a phone on its side the middle row is too short for a side
+       hand's suits to run down under its tile, so its cards are beside the
+       tile, a suit to a line as partner's and mine are, each card as wide
+       as the others.  They are as big as leaves the table 80 px across
+       with the longest suit the hand was dealt, but no smaller than 9 px
+       and no bigger than they were. */
+    @media (width < 960px) {
+        /* The bidding box is beside the hands here. Leave its column and
+           the bottom hand clear when the player opens the hint. */
+        #hint > .hint-panel {
+            right: calc(var(--calls-width) + 0.8rem);
+            bottom: calc(130 * var(--board-unit) + var(--video-space, 0px));
+        }
+
+        .middle > #left:has(> .cards .cardinhand),
+        .middle > #right:has(> .cards .cardinhand) {
+            flex-direction: row;
+            align-items: center;
+        }
+
+        .middle > #right:has(> .cards .cardinhand) {
+            flex-direction: row-reverse;
+        }
+
+        .middle > .hand > .cards {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+        }
+
+        .middle > .hand > .cards > span {
+            flex-direction: row;
+            white-space: nowrap;
+            font-size: clamp(9px,
+                             min((100cqw - 2 * var(--tile) - 80px - 2rem) / 2 / (1.1 * var(--longest, 13) + 1.1),
+                                 (100cqh - 0.5rem) / 4.8),
+                             15 * var(--board-unit));
+        }
+    }
+
+    /* The phone's chat, in that column; from 960 px wide the chat is
+       beside the table instead. */
+    @media (width < 960px) {
+        :is(#main:has(.chat-space), .chat-open #main) .chat-dock > .messages {
+            left: auto;
+            right: 0.3rem;
+            width: var(--calls-width);
+            height: auto;
+            top: calc(var(--bar) + 0.3rem);
+        }
+
+        :is(#main:has(.chat-space), .chat-open #main) #chat-form {
+            left: auto;
+            width: calc(var(--calls-width) + 0.6rem);
+        }
+
+        /* Opened over the calls, it covers their column only. */
+        .chat-open #main:not(:has(.chat-space)) .chat-dock > .messages {
+            top: var(--bar);
+            left: auto;
+            right: 0;
+            width: calc(var(--calls-width) + 0.6rem);
+            box-sizing: border-box;
+            border-top: none;
+            border-left: 1px solid var(--dummy-background);
+        }
+    }
+}
+
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) and (min-width: 960px) {
+    /* The table's column is wide enough for the calls beside the hands. */
+    #main:has(.board) {
+        grid-template-columns: 17rem minmax(0, 60rem);
+    }
+}
+
+@media (max-height: 700px) and (min-aspect-ratio: 4/3) and (min-width: 1280px) {
+    #main:has(.board) {
+        grid-template-columns: 15rem minmax(0, 60rem) 18rem;
+    }
 }

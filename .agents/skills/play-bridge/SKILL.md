@@ -5,13 +5,13 @@ description: Run one or more bridge hands with separate North and South agents u
 
 # Play bridge
 
-Use the repository's `robot` `text-game` binary to run real bridge hands. By default, assign one playing agent to North and another to South; the binary controls East and West. The two player agents must make the calls and card plays themselves through the CLI.
+Use the repository's `bridge-player` `text-game` binary to run real bridge hands. By default, assign one playing agent to North and another to South; the binary controls East and West. The two player agents must make the calls and card plays themselves through the CLI.
 
 ## Locate and build the binary
 
-1. Read `TEXT-GAME.md` at the repository root; it is the guide to the binary (`robot/src/bin/text-game.rs`).
-2. Ask the user for permission to fetch the play model first: `./fetch-play-model.sh` downloads its weights (a GitHub release asset, checked against `robot/play-model.txt`) into `robot/src/ai/play_model.bin`, which is not in git. Without it the robots play their cards at random (`RandomPlay`), and a game against them says little about their play. If the user declines, say so in the report. Fetch it before building, since the build includes the weights.
-3. If the binary has not been built in this checkout (or was built before the model was fetched), build it with `cargo build --release -p robot --bin text-game`, and use its `target/release/text-game`. A debug `cargo run -p robot --bin text-game -- ...` is also fine for a short session. If dependencies cannot be fetched in the sandbox, request the required command escalation.
+1. Read `TEXT-GAME.md` at the repository root; it is the guide to the binary (`bridge-player/src/bin/text-game.rs`).
+2. Ask the user for permission to fetch the play model first: `./fetch-play-model.sh` downloads its weights (a GitHub release asset, checked against `bridge-player/play-model.txt`) into `bridge-player/src/ai/play_model.bin`, which is not in git. Without it the robots play their cards at random (`RandomPlay`), and a game against them says little about their play. If the user declines, say so in the report. Fetch it before building, since the build includes the weights.
+3. If the binary has not been built in this checkout (or was built before the model was fetched), build it with `cargo build --release -p bridge-player --bin text-game`, and use its `target/release/text-game`. A debug `cargo run -p bridge-player --bin text-game -- ...` is also fine for a short session. If dependencies cannot be fetched in the sandbox, request the required command escalation.
 4. Make a task-specific temporary directory with `mktemp -d` and keep the game files there, outside the repository (`act` leaves a `.lock` file beside each). Use a separate table file per hand so finished games remain reproducible and hands cannot overwrite each other's state.
 
 ## Start hands
