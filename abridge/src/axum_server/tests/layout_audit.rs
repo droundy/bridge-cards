@@ -218,7 +218,7 @@ async fn layout_audit() {
     )
     .to_string();
     for f in fixtures {
-        *app.tables.entry(format!("audit-{}", f.name)).try_write().unwrap() = f.game;
+        *app.tables.entry(&format!("audit-{}", f.name)).try_write().unwrap() = f.game;
     }
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/layout-audit");
     std::fs::create_dir_all(&out).unwrap();

@@ -30,7 +30,7 @@ async fn serve() -> (SocketAddr, AppState) {
 /// whatever board a new table starts at.  A table that players have already
 /// reached is not new: look it up with `app.tables.entry` instead.
 fn table(app: &AppState, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
-    let game = Arc::clone(&app.tables.entry(name.to_string()));
+    let game = app.tables.entry(name);
     *game.try_write().unwrap() = GameState::on_board(3);
     game
 }
@@ -502,8 +502,7 @@ async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     let _active = connect(addr, "other/north/ws").await;
     let mut changes = app.table_updates.subscribe();
 
-    let next = close_idle_tables(&app.tables, &app.table_updates, left + Duration::from_mins(9)).await;
-    assert_eq!(next, expires);
+    close_idle_tables(&app.tables, &app.table_updates, left + Duration::from_mins(9)).await;
     assert!(app.tables.get("t").is_some());
     assert!(changes.try_recv().is_err());
 

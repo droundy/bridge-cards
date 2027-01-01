@@ -28,18 +28,17 @@ impl TableMap {
     ) -> Option<dashmap::mapref::one::Ref<'_, String, Arc<RwLock<GameState<WsSender>>>>> {
         self.0.get(table)
     }
-    fn entry(
-        &self,
-        table: String,
-    ) -> dashmap::mapref::one::RefMut<'_, String, Arc<RwLock<GameState<WsSender>>>> {
-        self.0.entry(table).or_default()
+    /// The table called `name`, opened if there is none.  It is handed
+    /// back without the map's lock, which nobody should wait with.
+    fn entry(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+        Arc::clone(&self.0.entry(name.to_owned()).or_default())
     }
 
     /// A connection arriving during cleanup must join the live table. Never
     /// wait for a game's lock while holding the map's lock.
     async fn join(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
         loop {
-            let game = Arc::clone(&self.entry(name.to_owned()));
+            let game = self.entry(name);
             let mut g = game.write().await;
             if self.get(name).is_some_and(|current| Arc::ptr_eq(&current, &game)) {
                 g.touch();
@@ -59,19 +58,20 @@ const EMPTY_TABLE: Duration = Duration::from_mins(10);
 /// The page or robot should not reconnect automatically after this close.
 const DO_NOT_RECONNECT: u16 = 4000;
 
+/// How often the tables are swept for those where nobody is playing, so that
+/// one is closed, and leaves the lobby, at most this long after its time.
+const SWEEP: Duration = Duration::from_mins(1);
+
 async fn clean_tables(tables: TableMap, updates: Sender<()>) {
-    let mut next = Instant::now() + EMPTY_TABLE;
+    let mut sweeps = tokio::time::interval(SWEEP);
     loop {
-        tokio::time::sleep_until(next.into()).await;
-        next = close_idle_tables(&tables, &updates, Instant::now()).await;
+        sweeps.tick().await;
+        close_idle_tables(&tables, &updates, Instant::now()).await;
     }
 }
 
 /// Close expired tables and wake the lobby once for the whole batch.
-/// A table can become empty just after a sweep, so never sleep longer
-/// than the grace period, even if the next known deadline is later.
-async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant) -> Instant {
-    let mut next = now + EMPTY_TABLE;
+async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant) {
     let mut expired = Vec::new();
     // Check and remove in one pass. Never wait for a game's lock inside
     // the map. If a writer is busy, check that table on the next sweep.
@@ -79,9 +79,7 @@ async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant
         let Ok(g) = game.try_read() else { return true };
         let empty = g.connections.iter().all(Option::is_none);
         let timeout = if empty { EMPTY_TABLE } else { IDLE_TABLE };
-        let deadline = g.last_action.unwrap_or(now) + timeout;
-        if deadline > now {
-            next = next.min(deadline);
+        if g.last_action.unwrap_or(now) + timeout > now {
             true
         } else {
             expired.push(Arc::clone(game));
@@ -97,7 +95,6 @@ async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant
             }
         }
     }
-    next
 }
 
 /// The most characters a player's name may have.

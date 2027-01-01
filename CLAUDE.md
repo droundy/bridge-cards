@@ -251,7 +251,6 @@ The test `the_formula_is_the_fit_of_the_published_data` (`points_formula/fit.rs`
 - HTML templates use `display-as` with `[% ... %]` delimiters, for example `#[with_template("[%" "%]" "player.html")]`.
   The template files sit next to the Rust source that names them, and the code inside the delimiters is Rust.
   Templates and `style.css` are compiled into the binary, so you must rebuild to see changes.
-- `clean_tables` wakes at the next expiry or in 10 minutes, whichever comes first.
-  It wakes waiting lobbies once per batch of expired tables.
+- `clean_tables` sweeps the tables every minute, and wakes waiting lobbies once for each sweep that closes any.
   It closes a table once nothing has happened there for an hour, or for 10 minutes when nobody is sitting at it, and tells any tabs still connected (close code 4000) not to reconnect.
   Anything a player or the robot does, and every connect or disconnect, counts as activity (`GameState::touch`).
