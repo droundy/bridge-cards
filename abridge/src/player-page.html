@@ -17,6 +17,9 @@
     var ws;
     // Whether the socket is a replacement for one that was lost during a call.
     var reconnecting = false;
+    // Whether the table has stopped here for good, so that a reconnect or
+    // reload already waiting does not take the seat again.
+    var stopped = false;
     // Which sections the player last left open, by id, so that they stay
     // that way when the page is replaced.
     var open_sections = {};
@@ -81,6 +84,7 @@
     // The table can no longer be played. Drop any outstanding draws,
     // including a card flight waiting for its snapshot.
     function stop_table(reason) {
+        stopped = true;
         // A failed renderer must give up the seat too.
         ws.onclose = null;
         ws.close();
@@ -350,6 +354,7 @@
     // soon as it wakes, before its network is back, shows the browser's own
     // "connection timed out" page instead of the table.
     function reload_when_reachable() {
+        if (stopped) { return; }
         if (document.hidden) {
             document.addEventListener('visibilitychange', reload_when_reachable, { once: true });
             return;
@@ -360,7 +365,7 @@
             .then(function (response) {
                 clearTimeout(timer);
                 if (!response.ok) { throw response.status; }
-                location.reload();
+                if (!stopped) { location.reload(); }
             })
             .catch(function () {
                 clearTimeout(timer);
@@ -368,6 +373,7 @@
             });
     }
     function connect() {
+        if (stopped) { return; }
         ws = new WebSocket(ws_protocol + location.host + location.pathname + '/ws');
         ws.onopen = function () {
             console.log('connected');
