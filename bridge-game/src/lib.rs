@@ -563,17 +563,15 @@ impl<C> GameState<C> {
         self.system = system;
     }
 
+    /// Choose uniformly among seats without a human, including robot seats.
     pub fn randomseat(&self) -> Option<Seat> {
-        use rand::Rng;
-        let mut rng = rand::thread_rng();
-        for _ in 0..30 {
-            let seat: Seat = rng.gen::<usize>().into();
-            if self.connections[seat].is_none() {
-                return Some(seat);
-            }
-        }
-        None
+        use rand::seq::IteratorRandom;
+        Seat::ALL
+            .into_iter()
+            .filter(|&seat| self.connections[seat].is_none())
+            .choose(&mut rand::thread_rng())
     }
+
     /// Notes that something just happened at this table.
     pub fn touch(&mut self) {
         self.last_action = Some(std::time::Instant::now());
@@ -688,6 +686,11 @@ impl<C> GameState<C> {
         } else {
             Some(RobotTask::Play(self.board))
         }
+    }
+
+    /// Declarer may claim once during play.
+    pub fn may_claim(&self, seat: Seat) -> bool {
+        !self.claimed && !self.hand_done && self.lead.is_some() && self.dummy() == Some(seat + 2)
     }
 
     pub fn hand_visible_to(&self, hand: Seat, who: Seat) -> bool {

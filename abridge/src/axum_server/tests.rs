@@ -1,6 +1,6 @@
 use super::*;
 use bridge_game::PlayerName;
-use crate::{clean_name, close_idle_tables, WsSender, CLOSED_FOR_INACTIVITY};
+use crate::{clean_name, close_idle_tables, WsSender, DO_NOT_RECONNECT};
 use bridge_deck::{Card, Cards, Suit};
 use futures::{SinkExt, StreamExt};
 use bridge_game::{Action, Bid, GameState, RobotTask};
@@ -171,20 +171,20 @@ async fn a_player_changes_their_name_but_not_to_nothing() {
     );
     let mut north = connect(addr, "t/north/ws").await;
     send(&mut north, &Action::Name("  Ada  ".to_string())).await;
-    recv(&mut north).await;
+    handled(&mut north).await;
     assert_eq!(
         game.read().await.names[Seat::North],
         PlayerName::Human("Ada".to_string())
     );
     // A blank name is not taken, and a long one is cut.
     send(&mut north, &Action::Name("   ".to_string())).await;
-    recv(&mut north).await;
+    handled(&mut north).await;
     assert_eq!(
         game.read().await.names[Seat::North],
         PlayerName::Human("Ada".to_string())
     );
     send(&mut north, &Action::Name("x".repeat(100))).await;
-    recv(&mut north).await;
+    handled(&mut north).await;
     assert_eq!(
         game.read().await.names[Seat::North],
         PlayerName::Human("x".repeat(crate::MAX_NAME))
@@ -193,7 +193,7 @@ async fn a_player_changes_their_name_but_not_to_nothing() {
 
 #[tokio::test]
 async fn random_seats_redirect_to_a_free_seat() {
-    let (addr, _) = serve().await;
+    let (addr, app) = serve().await;
     // A table with a funny name, which has to survive the round trip.
     let (head, _) = get(addr, "/caf%C3%A9%20%2B%20x/random").await;
     assert!(head.starts_with("HTTP/1.1 307"), "{head}");
@@ -205,8 +205,13 @@ async fn random_seats_redirect_to_a_free_seat() {
     let (head, _) = get(addr, location).await;
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
 
-    // Now that there is a table with room, /random finds it.
+    assert!(app.tables.0.is_empty(), "a link created a table");
+
+    // Once someone actually sits down, /random finds the table.
+    let path = format!("{}/ws", location.trim_start_matches('/'));
+    let _player = connect(addr, &path).await;
     let (head, _) = get(addr, "/random").await;
+    assert_ne!(header(&head, "location"), Some(location));
     assert!(head.starts_with("HTTP/1.1 307"), "{head}");
     assert!(header(&head, "location")
         .unwrap()
@@ -280,9 +285,13 @@ async fn the_home_page_links_to_every_table_whatever_its_name() {
 async fn a_full_table_sends_a_random_sitter_home() {
     let (addr, _app) = serve().await;
     let mut players = Vec::new();
-    for seat in ["south", "west", "north", "east"] {
+    for seat in ["south", "west", "north"] {
         players.push(connect(addr, &format!("t/{seat}/ws")).await);
     }
+    let (head, _) = get(addr, "/t/random").await;
+    assert_eq!(Some("/t/east"), header(&head, "location"));
+
+    players.push(connect(addr, "t/east/ws").await);
     let (head, _) = get(addr, "/t/random").await;
     assert!(head.starts_with("HTTP/1.1 307"), "{head}");
     assert_eq!(Some("/"), header(&head, "location"));
@@ -343,43 +352,39 @@ async fn a_websocket_sits_and_gives_up_its_seat() {
     );
 }
 
+async fn expect_retired(mut old: Client, reason: &str) {
+    let message = recv(&mut old).await;
+    let tungstenite::Message::Close(Some(frame)) = message else {
+        panic!("expected the old tab to close, got {message:?}");
+    };
+    assert_eq!(u16::from(frame.code), DO_NOT_RECONNECT);
+    assert!(frame.reason.contains(reason));
+    old.flush().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_replaced_connection_cannot_act_for_the_new_player() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     let mut old = connect(addr, "t/south/ws").await;
-    let _new = connect(addr, "t/south/ws").await;
-    send(&mut old, &Action::Bid(Seat::South, Bid::Pass)).await;
-    // The pong follows the bid on the same connection.
-    old.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
-    assert!(recv(&mut old).await.is_pong());
-    assert!(game.read().await.bids.is_empty());
+    let mut new = connect(addr, "t/south/ws").await;
+    // A bid still in flight from the old tab cannot take South's turn.
+    send(&mut old, &Action::Bid(Seat::South, Bid::NT(1))).await;
+    expect_retired(old, "seat").await;
+    send(&mut new, &Action::Bid(Seat::South, Bid::Pass)).await;
+    recv(&mut new).await;
+    assert_eq!(game.read().await.bids, [Bid::Pass]);
 }
 
 #[tokio::test]
-async fn closing_an_old_connection_keeps_the_new_one() {
+async fn a_replaced_robot_is_told_to_stop() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
-    for path in ["t/south/ws", "t/south/robot/ws"] {
-        let (mut old, _) = tokio_tungstenite::connect_async(ws_url(addr, path))
-            .await
-            .unwrap();
-        old.next().await.unwrap().unwrap();
-        let (mut new, _) = tokio_tungstenite::connect_async(ws_url(addr, path))
-            .await
-            .unwrap();
-        new.next().await.unwrap().unwrap();
-        old.close(None).await.unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let g = game.read().await;
-        if path.contains("robot") {
-            assert!(g.ai.is_some(), "the robot lost its seat");
-        } else {
-            assert!(g.connections[Seat::South].is_some(), "South lost its seat");
-        }
-        drop(g);
-        drop(new);
-    }
+    let (old, _) = robot_tab(addr).await;
+    let (mut new, asked) = robot_tab(addr).await;
+    expect_retired(old, "robots").await;
+    answer(&mut new, asked, &Action::Bid(Seat::South, Bid::Pass)).await;
+    assert!(eventually(&game, |g| g.bids == [Bid::Pass]).await);
 }
 
 #[tokio::test]
@@ -396,7 +401,7 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
     assert!(app.tables.get("t").is_none(), "an idle table stayed open");
     match south.next().await.unwrap().unwrap() {
         tungstenite::Message::Close(Some(frame)) => {
-            assert_eq!(u16::from(frame.code), CLOSED_FOR_INACTIVITY)
+            assert_eq!(u16::from(frame.code), DO_NOT_RECONNECT)
         }
         m => panic!("expected the table to close, but got {m:?}"),
     }
@@ -436,8 +441,11 @@ async fn send_text(client: &mut Client, text: &str) {
     client.send(tungstenite::Message::text(text.to_string())).await.unwrap();
 }
 
-// In the tests below, every action sends South an update once the server has
-// handled it, so South's `recv` waits for that.
+// A pong follows whatever was sent before it on the same connection.
+async fn handled(client: &mut Client) {
+    client.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
+    while !recv(client).await.is_pong() {}
+}
 
 #[tokio::test]
 async fn connecting_again_does_not_renew_a_seats_chat_allowance() {
@@ -445,11 +453,6 @@ async fn connecting_again_does_not_renew_a_seats_chat_allowance() {
     let _game = table(&app, "t");
     let mut north = connect(addr, "t/north/ws").await;
     let mut south = connect(addr, "t/south/ws").await;
-    // A pong follows whatever was sent before it on the same connection.
-    async fn handled(client: &mut Client) {
-        client.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
-        while !recv(client).await.is_pong() {}
-    }
     for i in 0..crate::CHAT_BURST {
         send(&mut south, &Action::Chat(format!("line {i}"))).await;
     }
@@ -570,7 +573,7 @@ async fn players_act_only_for_their_own_seat() {
         &Action::Bid(Seat::West, Bid::Suit(1, Suit::Clubs)),
     )
     .await;
-    recv(&mut south).await;
+    handled(&mut south).await;
     assert_eq!(vec![Bid::Pass], game.read().await.bids);
 
     // South declares 1NT, so West leads, and South can't lead for West.
@@ -581,7 +584,7 @@ async fn players_act_only_for_their_own_seat() {
         g.hands[Seat::West].min().unwrap()
     };
     send(&mut south, &Action::Play(Seat::West, west_card)).await;
-    recv(&mut south).await;
+    handled(&mut south).await;
     assert!(game.read().await.played.is_empty());
 
     // Once West has led, South plays dummy's cards.
@@ -608,13 +611,13 @@ async fn only_legal_bids_count() {
     // South opens the bidding, so there is nothing to redouble, and there is
     // no eighth level.
     send(&mut south, &Action::Bid(Seat::South, Bid::Redouble)).await;
-    recv(&mut south).await;
+    handled(&mut south).await;
     send(
         &mut south,
         &Action::Bid(Seat::South, Bid::Suit(8, Suit::Clubs)),
     )
     .await;
-    recv(&mut south).await;
+    handled(&mut south).await;
     assert!(game.read().await.bids.is_empty());
 
     // East declares 1NT, and South, on lead, can't reopen the bidding.
@@ -625,7 +628,7 @@ async fn only_legal_bids_count() {
         g.lead = Some(Seat::South);
     }
     send(&mut south, &Action::Bid(Seat::South, Bid::NT(7))).await;
-    recv(&mut south).await;
+    handled(&mut south).await;
     assert_eq!(4, game.read().await.bids.len());
 }
 
@@ -667,13 +670,21 @@ async fn the_robot_acts_only_for_seats_nobody_is_at() {
 
     // South is here, so the robot can't bid for South.
     answer(&mut robot, asked, &Action::Bid(Seat::South, Bid::Pass)).await;
-    recv(&mut south).await;
+    handled(&mut robot).await;
     assert!(game.read().await.bids.is_empty());
 
     // Nobody is at West, so the robot bids for West.
     send(&mut south, &Action::Bid(Seat::South, Bid::Pass)).await;
     recv(&mut south).await;
     let asked = question(recv(&mut robot).await);
+    // A second tap on Pass arrives while West is thinking. It should
+    // neither redraw the table nor invalidate West's pending answer.
+    let last = game.read().await.last_action;
+    send(&mut south, &Action::Bid(Seat::South, Bid::Pass)).await;
+    south.send(tungstenite::Message::Ping(vec![1])).await.unwrap();
+    assert!(recv(&mut south).await.is_pong());
+    assert_eq!(game.read().await.last_action, last);
+    assert_eq!(game.read().await.robot_asked, asked);
     answer(&mut robot, asked, &Action::Bid(Seat::West, Bid::Pass)).await;
     recv(&mut south).await;
     assert_eq!(vec![Bid::Pass, Bid::Pass], game.read().await.bids);
@@ -697,14 +708,12 @@ async fn the_robot_answers_only_the_latest_question() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     let (mut robot, _) = robot_tab(addr).await;
-    let mut south = connect(addr, "t/south/ws").await;
     west_to_play_last(&game).await;
 
-    // South does something twice while it is West's turn, and each time the
-    // robot is asked again what West plays.
-    send(&mut south, &Action::ToggleCountForMe).await;
+    // Each new player changes the seating while West is thinking.
+    let _south = connect(addr, "t/south/ws").await;
     let first = question(recv(&mut robot).await);
-    send(&mut south, &Action::ToggleCountForMe).await;
+    let _north = connect(addr, "t/north/ws").await;
     let second = question(recv(&mut robot).await);
     // Its tab answers each question, with one winning spade and then the
     // other.  Only the answer to the latest question is West's play.
@@ -841,7 +850,7 @@ async fn a_player_chooses_who_the_robots_are() {
     // that is no persona's.
     send(&mut south, &choose(Seat::South, outsider)).await;
     send_text(&mut south, r#"{"ChoosePersona":["East","Nobody At All"]}"#).await;
-    recv(&mut south).await;
+    handled(&mut south).await;
     // The seating outlasts the robots, and a new cast.
     drop(robot);
     assert!(eventually(&game, |g| !g.names[Seat::West].is_robot()).await);
@@ -852,7 +861,7 @@ async fn a_player_chooses_who_the_robots_are() {
     // The robot tab chooses nothing.
     let asked = game.read().await.robot_asked;
     send_text(&mut robot, &format!(r#"{{"asked":{asked},"action":{}}}"#, serde_json::to_string(&choose(Seat::East, cast[Seat::South])).unwrap())).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    handled(&mut robot).await;
     assert_eq!(game.read().await.names[Seat::East], name(outsider));
     // A seat that a player has taken since keeps its persona in the seating,
     // so choosing it for another seat changes the two over, and it does not
@@ -1456,11 +1465,12 @@ async fn the_robot_bids_for_a_player_who_asks_until_the_auction_is_over() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
     let (mut robot, asked) = robot_tab(addr).await;
-    let mut south = connect(addr, "t/south/ws").await;
+    let mut south = tokio_tungstenite::connect_async(ws_url(addr, "t/south/ws")).await.unwrap().0;
+    assert!(page_with(&mut south, r#"data-act-for-me="Bid for me""#).await.contains("data-my-turn"));
 
     // South is here, so the robot can't bid for South until South asks it to.
     answer(&mut robot, asked, &Action::Bid(Seat::South, Bid::Pass)).await;
-    assert!(page_with(&mut south, r#"data-act-for-me="Bid for me""#).await.contains("data-my-turn"));
+    handled(&mut robot).await;
     assert!(game.read().await.bids.is_empty());
     send(&mut south, &Action::ActForMe { task: RobotTask::Bid(3), on: true }).await;
     // While the robot bids for South, South's page doesn't ring for its turn.
@@ -1519,20 +1529,25 @@ async fn a_robot_only_acts_for_the_task_the_player_saw() {
 async fn declarer_claims_and_the_defenders_see_every_hand() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
-    let mut south = connect(addr, "t/south/ws").await;
-    let mut west = connect(addr, "t/west/ws").await;
     west_to_play_last(&game).await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let mut west = tokio_tungstenite::connect_async(ws_url(addr, "t/west/ws")).await.unwrap().0;
     let south_hand = game.read().await.hands[Seat::South];
     assert!(game.read().await.playable_cards(Seat::South, Seat::West).hand.is_empty());
 
     // A defender may not claim, and South, declarer, may.
-    send(&mut west, &Action::Claim).await;
     assert!(!page_with(&mut west, "Us 0").await.contains("data-may-claim"));
+    send(&mut west, &Action::Claim).await;
+    handled(&mut west).await;
     assert!(!game.read().await.claimed);
     assert!(page_with(&mut south, "Us 0").await.contains("data-may-claim"));
     send(&mut south, &Action::Claim).await;
     page_with(&mut west, "Claimed").await;
     assert!(!page_with(&mut south, "Claimed").await.contains("data-may-claim"));
+    let last = game.read().await.last_action;
+    send(&mut south, &Action::Claim).await;
+    handled(&mut south).await;
+    assert_eq!(game.read().await.last_action, last);
     // The defenders see every hand, and declarer and dummy still see only
     // their own.
     let g = game.read().await;
