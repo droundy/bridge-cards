@@ -14,10 +14,9 @@ mod layout_audit;
 
 /// Serves the site on a free port.
 async fn serve() -> (SocketAddr, AppState) {
-    let (table_updates, _) = tokio::sync::broadcast::channel(1);
     let app = AppState {
         tables: TableMap::default(),
-        table_updates,
+        lobby: Lobby::default(),
         relay: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -395,9 +394,9 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
         .unwrap();
     south.next().await.unwrap().unwrap();
 
-    close_idle_tables(&app.tables, &app.table_updates, Instant::now() + Duration::from_secs(59 * 60)).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_secs(59 * 60)).await;
     assert!(app.tables.get("t").is_some(), "a table closed while in use");
-    close_idle_tables(&app.tables, &app.table_updates, Instant::now() + Duration::from_secs(61 * 60)).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_secs(61 * 60)).await;
     assert!(app.tables.get("t").is_none(), "an idle table stayed open");
     match south.next().await.unwrap().unwrap() {
         tungstenite::Message::Close(Some(frame)) => {
@@ -500,29 +499,37 @@ async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     let left = game.read().await.last_action.unwrap();
     let expires = left + crate::EMPTY_TABLE;
     let _active = connect(addr, "other/north/ws").await;
-    let mut changes = app.table_updates.subscribe();
+    let (_, body) = get(addr, "/").await;
+    let seen = version(&body);
 
-    close_idle_tables(&app.tables, &app.table_updates, left + Duration::from_mins(9)).await;
+    close_idle_tables(&app.tables, &app.lobby, left + Duration::from_mins(9)).await;
     assert!(app.tables.get("t").is_some());
-    assert!(changes.try_recv().is_err());
+    assert_eq!(app.lobby.version(), seen);
 
-    let poll = tokio::spawn(async move { get(addr, "/index.html?update=true").await });
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while app.table_updates.receiver_count() < 2 {
-            tokio::task::yield_now().await;
-        }
-    }).await.unwrap();
-    close_idle_tables(&app.tables, &app.table_updates, expires).await;
-    let (_, body) = tokio::time::timeout(Duration::from_secs(3), poll).await.unwrap().unwrap();
+    // The table closes before the lobby asks again, which the lobby hears
+    // at once.
+    close_idle_tables(&app.tables, &app.lobby, expires).await;
+    let since = format!("/index.html?since={seen}");
+    let (_, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, &since)).await.unwrap();
     assert!(app.tables.get("t").is_none());
     assert!(!links(&body).contains(&"/t/south".to_string()));
     assert!(links(&body).contains(&"/other/south".to_string()));
     assert!(!body.contains("No tables are open"));
 
-    // A lobby that missed the notification gets the current list at once.
-    let (_, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, "/index.html?refresh")).await.unwrap();
-    assert!(!links(&body).contains(&"/t/south".to_string()));
-    assert!(links(&body).contains(&"/other/south".to_string()));
+    // A lobby that has the latest list waits for the next change.
+    let since = format!("/index.html?since={}", version(&body));
+    let poll = tokio::spawn(async move { get(addr, &since).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!poll.is_finished());
+    let _third = connect(addr, "third/north/ws").await;
+    let (_, body) = tokio::time::timeout(Duration::from_secs(3), poll).await.unwrap().unwrap();
+    assert!(links(&body).contains(&"/third/south".to_string()));
+}
+
+/// The lobby's version in a page of the lobby.
+fn version(body: &str) -> u64 {
+    let (_, rest) = body.split_once(r#"id="lobby-version" value=""#).unwrap();
+    rest.split('"').next().unwrap().parse().unwrap()
 }
 
 #[tokio::test]
@@ -531,10 +538,9 @@ async fn expiring_several_tables_wakes_the_lobby_once() {
     for name in ["one", "two", "three"] {
         table(&app, name);
     }
-    let mut changes = app.table_updates.subscribe();
-    close_idle_tables(&app.tables, &app.table_updates, Instant::now() + crate::EMPTY_TABLE).await;
-    changes.try_recv().unwrap();
-    assert!(changes.try_recv().is_err());
+    let before = app.lobby.version();
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + crate::EMPTY_TABLE).await;
+    assert_eq!(app.lobby.version(), before.wrapping_add(1));
     let (_, body) = get(addr, "/").await;
     assert!(body.contains("No tables are open") && body.contains("New table"));
 }

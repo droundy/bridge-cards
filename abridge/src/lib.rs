@@ -9,8 +9,7 @@ use bridge_game::{Action, Bid, GameState, PlayerName, Seat, Seated};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast::Sender;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, watch, RwLock};
 
 mod axum_server;
 mod preferences;
@@ -62,16 +61,16 @@ const DO_NOT_RECONNECT: u16 = 4000;
 /// one is closed, and leaves the lobby, at most this long after its time.
 const SWEEP: Duration = Duration::from_mins(1);
 
-async fn clean_tables(tables: TableMap, updates: Sender<()>) {
+async fn clean_tables(tables: TableMap, lobby: Lobby) {
     let mut sweeps = tokio::time::interval(SWEEP);
     loop {
         sweeps.tick().await;
-        close_idle_tables(&tables, &updates, Instant::now()).await;
+        close_idle_tables(&tables, &lobby, Instant::now()).await;
     }
 }
 
 /// Close expired tables and wake the lobby once for the whole batch.
-async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant) {
+async fn close_idle_tables(tables: &TableMap, lobby: &Lobby, now: Instant) {
     let mut expired = Vec::new();
     // Check and remove in one pass. Never wait for a game's lock inside
     // the map. If a writer is busy, check that table on the next sweep.
@@ -87,13 +86,49 @@ async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant
         }
     });
     if !expired.is_empty() {
-        updates.send(()).ok();
+        lobby.changed();
         for game in expired {
             let g = game.read().await;
             for c in g.connections.iter().chain([&g.ai]).flatten() {
                 c.close("This table closed because nobody was playing.");
             }
         }
+    }
+}
+
+/// The version of the lobby's list of tables, which goes up whenever a
+/// table opens or closes or someone sits down or leaves.  A lobby asks for
+/// the list after the version it has, so that it misses no change, whether
+/// it came while no request of the lobby's was waiting or while the network
+/// was down.
+#[derive(Clone)]
+struct Lobby(Arc<watch::Sender<u64>>);
+
+impl Default for Lobby {
+    /// A server starts at a random version, so that a lobby that was open
+    /// before a restart is given the list at once.
+    fn default() -> Self {
+        Lobby(Arc::new(watch::Sender::new(rand::random())))
+    }
+}
+
+impl Lobby {
+    /// The list of tables has changed.
+    fn changed(&self) {
+        self.0.send_modify(|version| *version = version.wrapping_add(1));
+    }
+    fn version(&self) -> u64 {
+        *self.0.borrow()
+    }
+    /// Wait until the version is no longer `seen`, or, for a page from
+    /// before the lobby had versions, for the next change.
+    async fn changed_since(&self, seen: Option<u64>) {
+        let mut version = self.0.subscribe();
+        match seen {
+            Some(seen) => version.wait_for(|&v| v != seen).await.map(drop),
+            None => version.changed().await,
+        }
+        .ok();
     }
 }
 
@@ -275,7 +310,7 @@ async fn ws_connected(
     cast: Option<u64>,
     ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
-    table_updates: Sender<()>,
+    lobby: Lobby,
     relay: Option<Arc<Relay>>,
 ) {
     let relay = relay.as_deref();
@@ -331,7 +366,7 @@ async fn ws_connected(
             video::relay_photo(&g, seat, None);
         }
         video::ask_for_photos(&g);
-        table_updates.send(()).ok();
+        lobby.changed();
     }
     tokio::task::spawn(async move {
         loop {
@@ -492,7 +527,7 @@ async fn ws_connected(
                         g.redeal();
                         // Bid for me and Play for me were for the last hand.
                         stop_acting_for_players(&mut g);
-                        table_updates.send(()).ok();
+                        lobby.changed();
                     }
                     Action::Bid(seat, b) => {
                         if !may_act_for(&g, myseat, seat) || !g.bid_is_legal(seat, b) {
@@ -503,7 +538,7 @@ async fn ws_connected(
                             g.start_play();
                             stop_acting_for_players(&mut g);
                         }
-                        table_updates.send(()).ok();
+                        lobby.changed();
                     }
                     Action::Play(seat, card) => {
                         let (Some(turn), Some(playing)) = (g.turn(), g.hand_playing()) else { continue };
@@ -545,7 +580,7 @@ async fn ws_connected(
                         if video::in_use(&g) {
                             video::send_peers_to_all(&g, relay);
                         }
-                        table_updates.send(()).ok();
+                        lobby.changed();
                         g.touch();
                         send_player_pages(&g);
                         continue;
@@ -583,7 +618,7 @@ async fn ws_connected(
             }
         }
     }
-    table_updates.send(()).ok();
+    lobby.changed();
     send_player_updates(&mut g);
     if call_was_on {
         video::send_peers_to_all(&g, relay);
@@ -675,6 +710,8 @@ struct Index {
 impl<'a> DisplayAs<HTML> for Index {}
 
 struct Room {
+    /// The lobby's version when the list was made.
+    version: u64,
     tables: Vec<TableToJoin>,
 }
 #[with_template("[%" "%]" "room.html")]

@@ -203,10 +203,9 @@ fn fixtures() -> Vec<Fixture> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "serves the layout audit to a browser until it is stopped"]
 async fn layout_audit() {
-    let (table_updates, _) = tokio::sync::broadcast::channel(1);
     let app = AppState {
         tables: TableMap::default(),
-        table_updates,
+        lobby: Lobby::default(),
         relay: None,
     };
     let fixtures = fixtures();

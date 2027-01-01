@@ -17,22 +17,22 @@
         </section>
     </main>
     <script>
-        // A phone may lose its connection while the lobby is open.
+        // Ask for the list of tables after the version the page has, which
+        // the server answers when it changes, or at once if it already has,
+        // so that no change is missed, even while a phone was offline.
         async function subscribe() {
             const tables = document.getElementById('tables');
-            let query = 'update=true';
             for (;;) {
+                const since = document.getElementById('lobby-version').value;
                 try {
-                    const response = await fetch('/index.html?' + query, {cache: 'no-store'});
+                    const response = await fetch('/index.html?since=' + since, {cache: 'no-store'});
                     if (response.ok) {
                         tables.innerHTML = await response.text();
-                        query = 'update=true';
                         continue;
                     }
                 } catch {
                     // Retry network failures just like a proxy timeout.
                 }
-                query = 'refresh';
                 await new Promise(resolve => setTimeout(resolve, 2000));
             }
         }
