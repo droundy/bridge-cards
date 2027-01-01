@@ -359,14 +359,9 @@ async fn a_websocket_sits_and_gives_up_its_seat() {
         .send(tungstenite::Message::text("not json"))
         .await
         .unwrap();
-    // The connection survives, and a real action still works.
-    south
-        .send(tungstenite::Message::text(
-            serde_json::to_string(&Action::ToggleCountForMe).unwrap(),
-        ))
-        .await
-        .unwrap();
-    assert!(eventually(&game, |g| g.count_for_me[Seat::South]).await);
+    // The connection survives, and a real message still works.
+    count_for_me(&mut south).await;
+    assert!(eventually(&game, |g| counting(g, Seat::South)).await);
 
     // Hang up without the closing handshake, as when a connection drops.
     drop(south);
@@ -468,6 +463,16 @@ async fn recv(client: &mut Client) -> tungstenite::Message {
         .expect("the server sent nothing")
         .expect("the connection closed")
         .unwrap()
+}
+
+/// Turns on Count for me, which also redraws the player's page.
+async fn count_for_me(client: &mut Client) {
+    send_text(client, r#"{"Preference":{"CountForMe":true}}"#).await;
+}
+
+/// Whether the player at `seat` counts the points.
+fn counting(g: &GameState<WsSender>, seat: Seat) -> bool {
+    g.connections[seat].as_ref().is_some_and(|c| c.preferences.count_for_me)
 }
 
 async fn send(client: &mut Client, action: &Action) {
@@ -600,9 +605,9 @@ async fn playing_after_a_long_pause_keeps_the_table() {
     };
     game.write().await.last_action = Some(long_ago);
 
-    send(&mut south, &Action::ToggleCountForMe).await;
+    count_for_me(&mut south).await;
     assert!(
-        eventually(&game, |g| g.count_for_me[Seat::South]).await,
+        eventually(&game, |g| counting(g, Seat::South)).await,
         "the table was reset"
     );
     assert!(game.read().await.connections[Seat::South].is_some());
@@ -809,7 +814,7 @@ async fn a_seat_whose_page_never_connected_is_shown_as_a_robot() {
     assert_eq!(game.read().await.names[Seat::West], PlayerName::None);
     let _robot = connect(addr, "t/south/robot/ws").await;
     let mut south = connect(addr, "t/south/ws").await;
-    send(&mut south, &Action::ToggleCountForMe).await;
+    count_for_me(&mut south).await;
     recv(&mut south).await;
     // The robot plays West, so West is named as a robot.
     let g = game.read().await;
@@ -829,7 +834,7 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     let game = table(&app, "t");
     let _robot = connect(addr, "t/south/robot/ws?cast=7").await;
     let mut south = connect(addr, "t/south/ws").await;
-    send(&mut south, &Action::ToggleCountForMe).await;
+    count_for_me(&mut south).await;
     let cast = bridge_game::Persona::cast(7);
     // Each robot's tile shows its persona's picture, once the robot tab has
     // named the seats, which it may do after South's first page.  (The page
@@ -841,7 +846,7 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
         if pictures.iter().all(|picture| page.contains(picture)) {
             break;
         }
-        send(&mut south, &Action::ToggleCountForMe).await;
+        count_for_me(&mut south).await;
     }
     assert!(pictures.iter().all(|picture| page.contains(picture)), "not all of {pictures:?} in {page}");
     let persona = |seat: Seat| PlayerName::Robot(cast[seat].name().to_string());
@@ -856,7 +861,7 @@ async fn robot_seats_are_named_for_the_personas_of_the_cast() {
     let mut north = connect(addr, "t/north/ws").await;
     // South's seat is the robot's again once its websocket has closed.
     for _ in 0..50 {
-        send(&mut north, &Action::ToggleCountForMe).await;
+        count_for_me(&mut north).await;
         recv(&mut north).await;
         if game.read().await.names[Seat::South] == persona(Seat::South) {
             return;
@@ -880,7 +885,7 @@ async fn a_player_chooses_who_the_robots_are() {
     let name = |persona: &bridge_game::Persona| PlayerName::Robot(persona.name().to_string());
     assert!(eventually(&game, |g| g.names[Seat::West] == name(cast[Seat::West])).await);
     // Each robot's tile, picture and name, opens a choice of every persona.
-    send(&mut south, &Action::ToggleCountForMe).await;
+    count_for_me(&mut south).await;
     let page = page_with(&mut south, "class=\"board\"").await;
     assert_eq!(3, page.matches("<details id=\"persona-").count(), "{page}");
     assert_eq!(3 * bridge_game::Persona::everyone().count(), page.matches("&quot;ChoosePersona&quot;").count(), "{page}");
@@ -1026,7 +1031,6 @@ async fn a_finished_hand_is_in_the_page() {
     {
         let mut g = game.write().await;
         g.names[Seat::East] = bridge_game::PlayerName::Human("Eve".into());
-        g.count_for_me[Seat::South] = true;
     }
     let body = first_table(addr, "/t/south", "").await;
     let again = body.split_once("data-game=\"").expect("data-game").1;
@@ -1243,7 +1247,7 @@ async fn setting_up_video_is_not_a_move_in_the_game() {
     assert_eq!("signal", video_message(&mut south).await["video"]);
     // The robot was asked nothing for any of that.
     assert_eq!(asked, game.read().await.robot_asked);
-    send(&mut south, &Action::ToggleCountForMe).await;
+    count_for_me(&mut south).await;
     page_with(&mut south, "class=\"board\"").await;
     drop(robot.close(None).await);
 }
@@ -1379,11 +1383,11 @@ async fn counting_follows_the_player_to_another_table() {
     page_with(&mut east, ">Counting</span>").await;
 
     let _replacement = connect(addr, "t/south/ws").await;
-    assert!(!game.read().await.count_for_me[Seat::South]);
+    assert!(eventually(&game, |g| g.connections[Seat::South].as_ref().is_some_and(|c| !c.preferences.count_for_me)).await);
     drop(south);
     drop(east);
     let next = table(&app, "new");
-    assert!(eventually(&next, |g| g.connections[Seat::East].is_none() && !g.count_for_me[Seat::East]).await);
+    assert!(eventually(&next, |g| g.connections[Seat::East].is_none()).await);
 }
 
 /// The page says, for the script that tells the player, whether it is their

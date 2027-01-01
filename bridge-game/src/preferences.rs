@@ -125,6 +125,11 @@ struct Message {
 impl Preference {
     /// The change that `text` from a websocket asks for, if it is one.
     pub fn parse(text: &str) -> Option<Self> {
+        // Pages send it as it is written in their settings, so this skips
+        // the parse of every other message, such as a long video signal.
+        if !text.starts_with(r#"{"Preference":"#) {
+            return None;
+        }
         serde_json::from_str::<Message>(text).ok().map(|m| m.preference)
     }
 

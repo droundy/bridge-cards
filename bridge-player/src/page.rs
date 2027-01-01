@@ -368,8 +368,8 @@ impl Hand<'_> {
             return Some(points());
         }
         let count_for_me = self.player.preferences.count_for_me;
-        let counting = if seat == self.player.seat { count_for_me } else { game.count_for_me[seat] };
-        let shown = count_for_me && !game.playable_cards(seat, self.player.seat).hand.is_empty();
+        let counting = self.player.counting[seat];
+        let shown = count_for_me && game.hand_visible_to(seat, self.player.seat);
         (counting || shown).then(|| format_as!(HTML,
             if counting { "<span>Counting</span>" } if shown { points() }))
     }
@@ -385,12 +385,15 @@ fn a_page_needs_no_hand_that_its_player_cannot_see() {
     use bridge_deck::Suit;
     let draw = |seat: Seat, game: GameState<()>, counting: bool| {
         let preferences = Preferences { count_for_me: counting, ..Preferences::default() };
-        let view = TablePage(TableView { seat, game, preferences, robots: false, acting_for_me: false, in_call: Seated::default() });
+        // The dealer's left-hand opponent counts, and the viewer when
+        // `counting`.
+        let mut others: Seated<bool> = Seat::ALL.map(|s| s == game.dealer.next()).into();
+        others[seat] = counting;
+        let view = TablePage(TableView { seat, game, preferences, robots: false, acting_for_me: false, in_call: Seated::default(), counting: others });
         format_as!(HTML, view).into_string()
     };
     for board in 1..=4 {
         let mut g = GameState::<()>::on_board(board);
-        g.count_for_me[g.dealer.next()] = true;
         for call in [Bid::Suit(1, Suit::Spades), Bid::Pass, Bid::Suit(2, Suit::Spades), Bid::Pass, Bid::Pass, Bid::Pass] {
             g.bids.push(call);
         }

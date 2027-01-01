@@ -36,7 +36,6 @@ pub enum Action {
     Bid(Seat, Bid),
     Play(Seat, Card),
     Name(String),
-    ToggleCountForMe,
     /// Choose the bidding system, before the first bid.
     SetSystem(BiddingSystem),
     /// Choose which persona the robot at a seat is, by name.  The page writes
@@ -339,8 +338,6 @@ pub struct GameState<C> {
     pub hands: Seated<Cards>,
     pub original_hands: Seated<Cards>,
 
-    pub count_for_me: Seated<bool>,
-
     pub hand_done: bool,
     /// Whether declarer has claimed the rest of the tricks, which shows
     /// every hand to the defenders while the play goes on.
@@ -460,7 +457,6 @@ impl<C> GameState<C> {
             .into(),
             hands: [south, west, north, east].into(),
             original_hands: [south, west, north, east].into(),
-            count_for_me: [false, false, false, false].into(),
             hand_done: false,
             claimed: false,
             board,
@@ -517,7 +513,6 @@ impl<C> GameState<C> {
             ai: None,
             hands: self.hands,
             original_hands: self.original_hands,
-            count_for_me: Default::default(),
             hand_done: self.hand_done,
             claimed: self.claimed,
             board: self.board,
@@ -582,7 +577,6 @@ impl<C> GameState<C> {
         let names = self.names.clone();
         let ai = std::mem::take(&mut self.ai);
         let connections = std::mem::take(&mut self.connections);
-        let count_for_me = self.count_for_me;
         let system = self.system;
         let chosen_personas = self.chosen_personas;
         let chat_sent = std::mem::take(&mut self.chat_sent);
@@ -595,7 +589,6 @@ impl<C> GameState<C> {
             dealer: dealer_of_board(board),
             connections,
             ai,
-            count_for_me,
             system,
             robot_asked,
             chosen_personas,
@@ -710,7 +703,6 @@ impl<C> GameState<C> {
     pub fn seen_by(&self, viewer: Seat) -> GameState<()> {
         let mut seen = self.without_connections();
         seen.names = self.names.clone();
-        seen.count_for_me = self.count_for_me;
         for seat in Seat::ALL {
             if !self.hand_done && !self.hand_visible_to(seat, viewer) {
                 seen.hands[seat] = Cards::EMPTY;
@@ -726,17 +718,12 @@ impl<C> GameState<C> {
 
     pub fn playable_cards(&self, seat: Seat, player: Seat) -> PlayableHand {
         let hand = self.hands[seat];
-        let played_already = if self.count_for_me[player] {
-            self.original_hands[seat] - hand
-        } else {
-            Cards::EMPTY
-        };
         if !self.hand_visible_to(seat, player) {
             return PlayableHand {
                 seat,
                 hand: Cards::EMPTY,
                 playable: Cards::EMPTY,
-                played_already,
+                played_already: Cards::EMPTY,
                 longest: 0,
             };
         }
@@ -746,7 +733,7 @@ impl<C> GameState<C> {
         } else {
             Cards::EMPTY
         };
-        PlayableHand { seat, hand, playable, played_already, longest }
+        PlayableHand { seat, hand, playable, played_already: Cards::EMPTY, longest }
     }
 
     /// The legal cards for the next play, whoever controls that hand.
@@ -902,21 +889,9 @@ pub fn longest_suit(cards: Cards) -> usize {
 }
 
 impl PlayableHand {
-    /// The hand without the cards already played, for a page that shows
-    /// those elsewhere; its counts are still of the cards it was dealt.
-    pub fn without_played(self) -> PlayableHand {
-        PlayableHand { played_already: Cards::EMPTY, ..self }
-    }
-
     /// The cards the hand was dealt, as far as the viewer counts them.
     pub fn cards(&self) -> Cards {
         self.hand + self.played_already
-    }
-    pub fn hcp(&self) -> usize {
-        self.cards().high_card_points()
-    }
-    pub fn lhcp(&self) -> usize {
-        self.cards().high_card_points() + self.cards().long_card_points()
     }
 }
 

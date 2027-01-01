@@ -20,6 +20,8 @@ pub struct TableView {
     pub acting_for_me: bool,
     /// Who is in the video call.
     pub in_call: Seated<bool>,
+    /// Who is counting the points (Count for me), which the others see.
+    pub counting: Seated<bool>,
 }
 
 impl TableView {

@@ -703,7 +703,6 @@ table {
 
 .seattile {
     margin: 0.15rem 0;
-    width: clamp(3.5rem, 18vw, 6.5rem);
     font-size: 11px;
     text-align: center;
 }

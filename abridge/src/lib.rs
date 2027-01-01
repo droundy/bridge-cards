@@ -370,7 +370,6 @@ async fn ws_connected(
         let call_was_on = video::in_use(&g);
         let replaced_photo = myseat.filter(|&seat| video::has_photo(&g, seat));
         if let Some(seat) = myseat {
-            g.count_for_me[seat] = connection.preferences.count_for_me;
             if let Some(old) = g.connections[seat].replace(connection) {
                 old.close("Someone else took this seat.");
             }
@@ -434,11 +433,11 @@ async fn ws_connected(
             let mut g = game.write().await;
             if let Some(connection) = g.connections[seat].as_mut().filter(|c| c.same_channel(&tx)) {
                 let key = change.cookie_key();
+                let counted = connection.preferences.count_for_me;
                 connection.preferences.change(change);
                 connection.keep_preferences(key);
-                let count_for_me = connection.preferences.count_for_me;
-                if g.count_for_me[seat] != count_for_me {
-                    g.count_for_me[seat] = count_for_me;
+                // The others see who is counting.
+                if connection.preferences.count_for_me != counted {
                     g.touch();
                     send_player_pages(&g);
                 } else {
@@ -495,17 +494,6 @@ async fn ws_connected(
                     continue;
                 }
                 match action {
-                    Action::ToggleCountForMe => {
-                        // Compatibility with pages from before counting was a preference.
-                        let Some(seat) = myseat else { continue };
-                        let Some(connection) = &mut g.connections[seat] else { continue };
-                        connection.preferences.count_for_me = !connection.preferences.count_for_me;
-                        connection.keep_preferences("count_for_me");
-                        g.count_for_me[seat] = connection.preferences.count_for_me;
-                        g.touch();
-                        send_player_pages(&g);
-                        continue;
-                    }
                     Action::SetSystem(system) => {
                         if !g.bids.is_empty() || g.system == system {
                             continue;
@@ -624,7 +612,6 @@ async fn ws_connected(
         println!("A human closed!");
         g.connections[seat] = None;
         g.names[seat] = PlayerName::None;
-        g.count_for_me[seat] = false;
         name_robot_seats(&mut g);
     } else {
         println!("An ai closed!");
@@ -689,6 +676,7 @@ fn table_view(g: &GameState<WsSender>, seat: Seat, preferences: &Preferences) ->
         robots: g.ai.is_some(),
         acting_for_me: g.connections[seat].as_ref().is_some_and(|c| c.act_for_me),
         in_call: Seat::ALL.map(|s| video::in_call(g, s)).into(),
+        counting: Seat::ALL.map(|s| g.connections[s].as_ref().is_some_and(|c| c.preferences.count_for_me)).into(),
     }
 }
 

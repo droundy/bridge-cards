@@ -414,18 +414,15 @@
         finished = { game: done.dataset.game, seat: done.dataset.seat };
         sessionStorage.setItem(kept, JSON.stringify(finished));
         offer_robots();
-        score_finished();
+        // Scores the finished hand against the other tables as soon as it
+        // is done, for the running score; the robot counts no hand twice.
+        show_robots();
     }
     // The running score over the hands of the table, a blob that only the
     // robot reads, kept for the tab.  The other tables' results show it, and
     // nothing else does, since a table of friends may not want a score on
     // show.
     const running_key = 'running ' + location.pathname;
-    // Scores the finished hand against the other tables as soon as it is
-    // done, for the running score; the robot counts no hand twice.
-    function score_finished() {
-        if (finished) { show_robots(); }
-    }
     // The comparison with other tables is offered in the menu, once a hand
     // has finished, and shows as a sheet over the page, which has a button
     // of its own to close it.
@@ -552,14 +549,12 @@
     // Keeps the player's preferences, as the server wrote them, in the
     // cookie that it reads them from.
     function keep_preferences(cookie, key) {
-        // Other tabs may have saved a different setting since this socket opened.
-        if (key) {
-            const current = document.cookie.split(/;\s*/).find(value => value.startsWith('preferences='));
-            const saved = new URLSearchParams(current?.slice('preferences='.length));
-            saved.set(key, new URLSearchParams(cookie).get(key));
-            cookie = saved.toString();
-        }
-        document.cookie = 'preferences=' + cookie + '; SameSite=Strict; Max-Age=22896000; path=/';
+        // Other tabs may have saved a different setting since this socket
+        // opened, so only the one that changed is kept.
+        const current = document.cookie.split(/;\s*/).find(value => value.startsWith('preferences='));
+        const saved = new URLSearchParams(current?.slice('preferences='.length));
+        saved.set(key, new URLSearchParams(cookie).get(key));
+        document.cookie = 'preferences=' + saved + '; SameSite=Strict; Max-Age=22896000; path=/';
     }
     // Notifications need the browser's leave as well as the player's, which
     // is asked for as they turn them on, while the click lets it ask.
@@ -812,10 +807,9 @@
             const auction = visible_auction();
             if (auction) { auction.scrollTop = auction.scrollHeight; }
         });
-        if (finished) { offer_robots(); }
         // A hand that was finished before the page was reloaded may not have
         // been scored yet.
-        score_finished();
+        if (finished) { offer_robots(); show_robots(); }
         // The worker draws the first table too. Start it once the page
         // can show a failure, before the websocket sends the first view.
         const table_worker = new Worker('/table-worker.js', { type: 'module' });
