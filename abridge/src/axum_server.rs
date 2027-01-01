@@ -419,10 +419,11 @@ async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Respon
         })
         .into_response()
     } else {
-        // The page asks for this to learn about the next change to a table.
-        println!("Someone is long polling");
-        app.table_updates.subscribe().recv().await.ok();
-        println!("Got a change.");
+        // After a network interruption the lobby may have missed a change.
+        // Give it the current list immediately before it resumes waiting.
+        if query.as_deref() != Some("refresh") {
+            app.table_updates.subscribe().recv().await.ok();
+        }
         Page(room(&app.tables).await).into_response()
     }
 }

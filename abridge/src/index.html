@@ -8,9 +8,9 @@
 </head>
 
 <body>
-    <main>
+    <main class="lobby">
         <header>
-            <h1> A Bridge Game </h1>
+            <h1>A Bridge Game</h1>
         </header>
         <section id="tables">
             [% self.room %]
@@ -20,16 +20,19 @@
         // A phone may lose its connection while the lobby is open.
         async function subscribe() {
             const tables = document.getElementById('tables');
+            let query = 'update=true';
             for (;;) {
                 try {
-                    const response = await fetch('/index.html?update=true');
+                    const response = await fetch('/index.html?' + query, {cache: 'no-store'});
                     if (response.ok) {
                         tables.innerHTML = await response.text();
+                        query = 'update=true';
                         continue;
                     }
                 } catch {
                     // Retry network failures just like a proxy timeout.
                 }
+                query = 'refresh';
                 await new Promise(resolve => setTimeout(resolve, 2000));
             }
         }

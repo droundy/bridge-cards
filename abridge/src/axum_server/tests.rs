@@ -515,6 +515,26 @@ async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     assert!(app.tables.get("t").is_none());
     assert!(!links(&body).contains(&"/t/south".to_string()));
     assert!(links(&body).contains(&"/other/south".to_string()));
+    assert!(!body.contains("No tables are open"));
+
+    // A lobby that missed the notification gets the current list at once.
+    let (_, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, "/index.html?refresh")).await.unwrap();
+    assert!(!links(&body).contains(&"/t/south".to_string()));
+    assert!(links(&body).contains(&"/other/south".to_string()));
+}
+
+#[tokio::test]
+async fn expiring_several_tables_wakes_the_lobby_once() {
+    let (addr, app) = serve().await;
+    for name in ["one", "two", "three"] {
+        table(&app, name);
+    }
+    let mut changes = app.table_updates.subscribe();
+    close_idle_tables(&app.tables, &app.table_updates, Instant::now() + crate::EMPTY_TABLE).await;
+    changes.try_recv().unwrap();
+    assert!(changes.try_recv().is_err());
+    let (_, body) = get(addr, "/").await;
+    assert!(body.contains("No tables are open") && body.contains("New table"));
 }
 
 #[tokio::test]

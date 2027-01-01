@@ -97,6 +97,30 @@ body {
     float: right;
 } */
 
+.lobby {
+    max-width: 30rem;
+    padding: 1rem;
+    margin: auto;
+}
+
+.lobby header, .lobby #tables > p {
+    text-align: center;
+    font-size: 1.125rem;
+    line-height: 1.4;
+}
+
+.lobby .new-table {
+    display: block;
+    width: fit-content;
+    padding: 0.75rem 1.5rem;
+    margin: 1rem auto;
+    font-size: 1.125rem;
+    background: var(--chosen);
+    color: white;
+    border-radius: 0.5rem;
+    text-decoration: none;
+}
+
 .tabletosit {
     max-width: 20em;
     margin: 0.25em;
