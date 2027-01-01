@@ -193,7 +193,7 @@ async fn a_player_changes_their_name_but_not_to_nothing() {
 
 #[tokio::test]
 async fn random_seats_redirect_to_a_free_seat() {
-    let (addr, _) = serve().await;
+    let (addr, app) = serve().await;
     // A table with a funny name, which has to survive the round trip.
     let (head, _) = get(addr, "/caf%C3%A9%20%2B%20x/random").await;
     assert!(head.starts_with("HTTP/1.1 307"), "{head}");
@@ -205,8 +205,13 @@ async fn random_seats_redirect_to_a_free_seat() {
     let (head, _) = get(addr, location).await;
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
 
-    // Now that there is a table with room, /random finds it.
+    assert!(app.tables.0.is_empty(), "a link created a table");
+
+    // Once someone actually sits down, /random finds the table.
+    let path = format!("{}/ws", location.trim_start_matches('/'));
+    let _player = connect(addr, &path).await;
     let (head, _) = get(addr, "/random").await;
+    assert_ne!(header(&head, "location"), Some(location));
     assert!(head.starts_with("HTTP/1.1 307"), "{head}");
     assert!(header(&head, "location")
         .unwrap()
@@ -280,9 +285,13 @@ async fn the_home_page_links_to_every_table_whatever_its_name() {
 async fn a_full_table_sends_a_random_sitter_home() {
     let (addr, _app) = serve().await;
     let mut players = Vec::new();
-    for seat in ["south", "west", "north", "east"] {
+    for seat in ["south", "west", "north"] {
         players.push(connect(addr, &format!("t/{seat}/ws")).await);
     }
+    let (head, _) = get(addr, "/t/random").await;
+    assert_eq!(Some("/t/east"), header(&head, "location"));
+
+    players.push(connect(addr, "t/east/ws").await);
     let (head, _) = get(addr, "/t/random").await;
     assert!(head.starts_with("HTTP/1.1 307"), "{head}");
     assert_eq!(Some("/"), header(&head, "location"));
