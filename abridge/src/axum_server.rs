@@ -466,10 +466,10 @@ async fn table_sock(
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
     let preferences = Preferences::from_cookies(&jar);
-    Ok(ws.on_upgrade(move |socket| {
-        ws_connected(Some(seat), preferences, None, socket, game, app.table_updates, app.relay)
+    Ok(ws.on_upgrade(move |socket| async move {
+        let game = app.tables.join(&table).await;
+        ws_connected(Some(seat), preferences, None, socket, game, app.table_updates, app.relay).await
     }))
 }
 
@@ -483,10 +483,10 @@ async fn table_robot_sock(
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
     let cast = query.as_deref().and_then(|query| query.strip_prefix("cast=")?.parse().ok()).unwrap_or_else(rand::random);
-    Ok(ws.on_upgrade(move |socket| {
-        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.table_updates, app.relay)
+    Ok(ws.on_upgrade(move |socket| async move {
+        let game = app.tables.join(&table).await;
+        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.table_updates, app.relay).await
     }))
 }
 
@@ -509,7 +509,7 @@ async fn redirect_to_https(domain: String, bind: IpAddr) {
 pub async fn serve_abridge(config: Config) {
     let (table_updates, _) = tokio::sync::broadcast::channel::<()>(1);
     let tables = TableMap::default();
-    tokio::spawn(clean_tables(tables.clone()));
+    tokio::spawn(clean_tables(tables.clone(), table_updates.clone()));
     let app = router(AppState {
         tables,
         table_updates,

@@ -34,8 +34,19 @@ impl TableMap {
     ) -> dashmap::mapref::one::RefMut<'_, String, Arc<RwLock<GameState<WsSender>>>> {
         self.0.entry(table).or_default()
     }
-    fn remove(&self, table: &str) {
-        self.0.remove(table);
+
+    /// A connection arriving during cleanup must join the live table. Never
+    /// wait for a game's lock while holding the map's lock.
+    async fn join(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+        loop {
+            let game = Arc::clone(&self.entry(name.to_owned()));
+            let mut g = game.write().await;
+            if self.get(name).is_some_and(|current| Arc::ptr_eq(&current, &game)) {
+                g.touch();
+                drop(g);
+                return game;
+            }
+        }
     }
 }
 
@@ -49,35 +60,34 @@ const EMPTY_TABLE: Duration = Duration::from_mins(10);
 /// inactivity, so that it shouldn't reconnect.
 const CLOSED_FOR_INACTIVITY: u16 = 4000;
 
-async fn clean_tables(tables: TableMap) {
+async fn clean_tables(tables: TableMap, updates: Sender<()>) {
+    let mut next = Instant::now() + EMPTY_TABLE;
     loop {
-        tokio::time::sleep(EMPTY_TABLE).await;
-        close_idle_tables(&tables, Instant::now()).await;
+        tokio::time::sleep_until(next.into()).await;
+        next = close_idle_tables(&tables, &updates, Instant::now()).await;
     }
 }
 
-/// Closes the tables where nobody is playing at `now`, and tells any tabs
-/// still connected to them that their table is gone.
-async fn close_idle_tables(tables: &TableMap, now: Instant) {
+/// Close expired tables and wake the lobby once for the whole batch.
+/// A table can become empty just after a sweep, so never sleep longer
+/// than the grace period, even if the next known deadline is later.
+async fn close_idle_tables(tables: &TableMap, updates: &Sender<()>, now: Instant) -> Instant {
+    let mut next = now + EMPTY_TABLE;
+    let mut removed = false;
     let keys = tables.0.iter().map(|r| r.key().clone()).collect::<Vec<_>>();
     for k in keys {
-        // Don't hold the map's lock while waiting for the table's.
         let Some(game) = tables.get(&k).map(|g| Arc::clone(&g)) else {
             continue;
         };
-        let idle = {
-            let g = game.read().await;
-            let idle = g
-                .last_action
-                .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
-            let empty = g.connections.iter().all(Option::is_none);
-            idle > IDLE_TABLE || (empty && idle > EMPTY_TABLE)
-        };
-        if idle {
-            println!("Closing table {k}, where nobody is playing.");
-            // Remove it first, so that nobody new can join it.
-            tables.remove(&k);
-            let g = game.read().await;
+        // Hold the read lock through removal so nobody can touch the
+        // game between the expiry check and removing it from the map.
+        let g = game.read().await;
+        let empty = g.connections.iter().all(Option::is_none);
+        let deadline = g.last_action.unwrap_or(now) + if empty { EMPTY_TABLE } else { IDLE_TABLE };
+        if deadline > now {
+            next = next.min(deadline);
+        } else if tables.0.remove_if(&k, |_, current| Arc::ptr_eq(current, &game)).is_some() {
+            removed = true;
             let closed = Message::Close(Some(CloseFrame {
                 code: CLOSED_FOR_INACTIVITY,
                 reason: "This table closed because nobody was playing.".into(),
@@ -87,6 +97,10 @@ async fn close_idle_tables(tables: &TableMap, now: Instant) {
             }
         }
     }
+    if removed {
+        updates.send(()).ok();
+    }
+    next
 }
 
 /// The most characters a player's name may have.

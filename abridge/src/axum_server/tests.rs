@@ -390,9 +390,9 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
         .unwrap();
     south.next().await.unwrap().unwrap();
 
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_secs(59 * 60)).await;
+    close_idle_tables(&app.tables, &app.table_updates, Instant::now() + Duration::from_secs(59 * 60)).await;
     assert!(app.tables.get("t").is_some(), "a table closed while in use");
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_secs(61 * 60)).await;
+    close_idle_tables(&app.tables, &app.table_updates, Instant::now() + Duration::from_secs(61 * 60)).await;
     assert!(app.tables.get("t").is_none(), "an idle table stayed open");
     match south.next().await.unwrap().unwrap() {
         tungstenite::Message::Close(Some(frame)) => {
@@ -488,20 +488,33 @@ async fn standing_up_opens_the_seat_and_keeps_the_hand() {
 }
 
 #[tokio::test]
-async fn an_empty_table_waits_for_its_players_to_come_back() {
+async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     let (addr, app) = serve().await;
-    let game = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
+    let game = Arc::clone(&app.tables.get("t").unwrap());
     south.close(None).await.unwrap();
     assert!(eventually(&game, |g| g.connections[Seat::South].is_none()).await);
+    let left = game.read().await.last_action.unwrap();
+    let expires = left + crate::EMPTY_TABLE;
+    let _active = connect(addr, "other/north/ws").await;
+    let mut changes = app.table_updates.subscribe();
 
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_mins(9)).await;
-    assert!(
-        app.tables.get("t").is_some(),
-        "an empty table closed too soon"
-    );
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_mins(11)).await;
-    assert!(app.tables.get("t").is_none(), "an empty table stayed open");
+    let next = close_idle_tables(&app.tables, &app.table_updates, left + Duration::from_mins(9)).await;
+    assert_eq!(next, expires);
+    assert!(app.tables.get("t").is_some());
+    assert!(changes.try_recv().is_err());
+
+    let poll = tokio::spawn(async move { get(addr, "/index.html?update=true").await });
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while app.table_updates.receiver_count() < 2 {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    close_idle_tables(&app.tables, &app.table_updates, expires).await;
+    let (_, body) = tokio::time::timeout(Duration::from_secs(3), poll).await.unwrap().unwrap();
+    assert!(app.tables.get("t").is_none());
+    assert!(!links(&body).contains(&"/t/south".to_string()));
+    assert!(links(&body).contains(&"/other/south".to_string()));
 }
 
 #[tokio::test]
