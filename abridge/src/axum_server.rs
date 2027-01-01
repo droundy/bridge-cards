@@ -4,7 +4,7 @@
 use super::relay::{self, Relay, RelayConfig};
 use crate::preferences::{Cookie, Preferences};
 use super::{
-    clean_tables, random_name, ws_connected, Index, PlayerPage, Room, TableMap,
+    clean_tables, random_name, ws_connected, Index, Lobby, PlayerPage, Room, TableMap,
     TableToJoin,
 };
 use axum::extract::ws::WebSocketUpgrade;
@@ -23,7 +23,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use tokio::sync::broadcast::Sender;
 
 /// The configuration for running the server
 #[derive(clap::Parser)]
@@ -111,7 +110,7 @@ mod tests;
 #[derive(Clone)]
 struct AppState {
     tables: TableMap,
-    table_updates: Sender<()>,
+    lobby: Lobby,
     relay: Option<Arc<Relay>>,
 }
 
@@ -198,6 +197,7 @@ fn router(app: AppState) -> Router {
         .route("/robot-worker.js", get(robot_worker_js))
         .route("/avatars/{theme}/{file}", get(avatar))
         .route("/booklet/{system}", get(booklet))
+        .route("/new", get(new_table))
         .route("/random", get(random_seat))
         .route("/{table}/random", get(table_random_seat))
         .route("/{table}/{seat}", get(table_seat))
@@ -396,15 +396,18 @@ async fn robot_worker_js(request: HeaderMap) -> Response {
     built_in(&request, "text/javascript", file, &TAG)
 }
 
-/// The tables that are open right now.
-async fn room(tables: &TableMap) -> Room {
+/// The tables that are open right now, with the lobby's version, read first, so that a
+/// change made while the list is being made brings the next list at once.
+async fn room(app: &AppState) -> Room {
+    let version = app.lobby.version();
     // Don't hold the map's lock while waiting for the tables'.
-    let games = tables
+    let games = app
+        .tables
         .0
         .iter()
         .map(|t| (t.key().clone(), Arc::clone(t.value())))
         .collect::<Vec<_>>();
-    let mut room = Room { tables: Vec::new() };
+    let mut room = Room { version, tables: Vec::new() };
     for (name, game) in games {
         room.tables
             .push(TableToJoin::new(name, &*game.read().await));
@@ -413,18 +416,19 @@ async fn room(tables: &TableMap) -> Room {
 }
 
 async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    if query.as_deref().is_none_or(str::is_empty) {
-        Page(Index {
-            room: room(&app.tables).await,
-        })
-        .into_response()
-    } else {
-        // The page asks for this to learn about the next change to a table.
-        println!("Someone is long polling");
-        app.table_updates.subscribe().recv().await.ok();
-        println!("Got a change.");
-        Page(room(&app.tables).await).into_response()
-    }
+    // The lobby asks for the list after the version it has.  Any other
+    // query, as on a shared link, is the whole page.
+    let seen = match query.as_deref() {
+        // A lobby from before versions, should one still be polling, waits
+        // for the next change rather than asking again at once.
+        Some("update=true") => Some(app.lobby.version()),
+        query => query.and_then(|q| q.strip_prefix("since=")?.parse().ok()),
+    };
+    let Some(seen) = seen else {
+        return Page(Index { room: room(&app).await }).into_response();
+    };
+    app.lobby.changed_since(seen).await;
+    Page(room(&app).await).into_response()
 }
 
 /// The page is just a shell. Only a connected websocket takes a seat,
@@ -432,6 +436,16 @@ async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Respon
 async fn table_seat(Path((_, seat)): Path<(String, String)>) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
     Ok(Page(PlayerPage { seat }).into_response())
+}
+
+async fn new_table(State(app): State<AppState>) -> Response {
+    loop {
+        let name = random_name();
+        if app.tables.get(&name).is_none() {
+            let seat = Seat::from(rand::random::<usize>());
+            return redirect_to(&[&name, seat.long_name()]);
+        }
+    }
 }
 
 async fn random_seat(State(app): State<AppState>) -> Response {
@@ -446,7 +460,7 @@ async fn random_seat(State(app): State<AppState>) -> Response {
             return redirect_to(&[&name, seat.long_name()]);
         }
     }
-    redirect_to(&[&random_name(), "random"])
+    new_table(State(app)).await
 }
 
 async fn table_random_seat(State(app): State<AppState>, Path(table): Path<String>) -> Response {
@@ -470,10 +484,10 @@ async fn table_sock(
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     let seat = parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
     let preferences = Preferences::from_cookies(&jar);
-    Ok(ws.on_upgrade(move |socket| {
-        ws_connected(Some(seat), preferences, None, socket, game, app.table_updates, app.relay)
+    Ok(ws.on_upgrade(move |socket| async move {
+        let game = app.tables.join(&table).await;
+        ws_connected(Some(seat), preferences, None, socket, game, app.lobby, app.relay).await
     }))
 }
 
@@ -487,10 +501,10 @@ async fn table_robot_sock(
     ws: WebSocketUpgrade,
 ) -> Result<Response, NotFound> {
     parse_seat(&seat)?;
-    let game = Arc::clone(&app.tables.entry(table));
     let cast = query.as_deref().and_then(|query| query.strip_prefix("cast=")?.parse().ok()).unwrap_or_else(rand::random);
-    Ok(ws.on_upgrade(move |socket| {
-        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.table_updates, app.relay)
+    Ok(ws.on_upgrade(move |socket| async move {
+        let game = app.tables.join(&table).await;
+        ws_connected(None, Preferences::default(), Some(cast), socket, game, app.lobby, app.relay).await
     }))
 }
 
@@ -511,12 +525,12 @@ async fn redirect_to_https(domain: String, bind: IpAddr) {
 }
 
 pub async fn serve_abridge(config: Config) {
-    let (table_updates, _) = tokio::sync::broadcast::channel::<()>(1);
+    let lobby = Lobby::default();
     let tables = TableMap::default();
-    tokio::spawn(clean_tables(tables.clone()));
+    tokio::spawn(clean_tables(tables.clone(), lobby.clone()));
     let app = router(AppState {
         tables,
-        table_updates,
+        lobby,
         relay: start_relay(&config).await,
     });
 

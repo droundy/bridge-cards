@@ -1,7 +1,6 @@
-use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
 use dashmap::DashMap;
 use display_as::{with_template, DisplayAs, HTML};
-use futures::{SinkExt, StreamExt};
 use preferences::{Cookie, Preference, Preferences};
 use relay::Relay;
 use bridge_game::TableView;
@@ -9,8 +8,7 @@ use bridge_game::{Action, Bid, GameState, PlayerName, Seat, Seated};
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::broadcast::Sender;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, oneshot, watch, RwLock};
 
 mod axum_server;
 mod preferences;
@@ -28,14 +26,24 @@ impl TableMap {
     ) -> Option<dashmap::mapref::one::Ref<'_, String, Arc<RwLock<GameState<WsSender>>>>> {
         self.0.get(table)
     }
-    fn entry(
-        &self,
-        table: String,
-    ) -> dashmap::mapref::one::RefMut<'_, String, Arc<RwLock<GameState<WsSender>>>> {
-        self.0.entry(table).or_default()
+    /// The table called `name`, opened if there is none.  It is handed
+    /// back without the map's lock, which nobody should wait with.
+    fn entry(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+        Arc::clone(&self.0.entry(name.to_owned()).or_default())
     }
-    fn remove(&self, table: &str) {
-        self.0.remove(table);
+
+    /// A connection arriving during cleanup must join the live table. Never
+    /// wait for a game's lock while holding the map's lock.
+    async fn join(&self, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
+        loop {
+            let game = self.entry(name);
+            let mut g = game.write().await;
+            if self.get(name).is_some_and(|current| Arc::ptr_eq(&current, &game)) {
+                g.touch();
+                drop(g);
+                return game;
+            }
+        }
     }
 }
 
@@ -48,39 +56,73 @@ const EMPTY_TABLE: Duration = Duration::from_mins(10);
 /// The page or robot should not reconnect automatically after this close.
 const DO_NOT_RECONNECT: u16 = 4000;
 
-async fn clean_tables(tables: TableMap) {
+/// How often the tables are swept for those where nobody is playing, so that
+/// one is closed, and leaves the lobby, at most this long after its time.
+const SWEEP: Duration = Duration::from_mins(1);
+
+async fn clean_tables(tables: TableMap, lobby: Lobby) {
+    let mut sweeps = tokio::time::interval(SWEEP);
     loop {
-        tokio::time::sleep(EMPTY_TABLE).await;
-        close_idle_tables(&tables, Instant::now()).await;
+        sweeps.tick().await;
+        close_idle_tables(&tables, &lobby, Instant::now());
     }
 }
 
-/// Closes the tables where nobody is playing at `now`, and tells any tabs
-/// still connected to them that their table is gone.
-async fn close_idle_tables(tables: &TableMap, now: Instant) {
-    let keys = tables.0.iter().map(|r| r.key().clone()).collect::<Vec<_>>();
-    for k in keys {
-        // Don't hold the map's lock while waiting for the table's.
-        let Some(game) = tables.get(&k).map(|g| Arc::clone(&g)) else {
-            continue;
-        };
-        let idle = {
-            let g = game.read().await;
-            let idle = g
-                .last_action
-                .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
-            let empty = g.connections.iter().all(Option::is_none);
-            idle > IDLE_TABLE || (empty && idle > EMPTY_TABLE)
-        };
-        if idle {
-            println!("Closing table {k}, where nobody is playing.");
-            // Remove it first, so that nobody new can join it.
-            tables.remove(&k);
-            let g = game.read().await;
-            for c in g.connections.iter().chain([&g.ai]).flatten() {
-                c.close("This table closed because nobody was playing.");
-            }
+/// Close expired tables and wake the lobby once for the whole batch.
+fn close_idle_tables(tables: &TableMap, lobby: &Lobby, now: Instant) {
+    let mut expired = false;
+    let mut closing = Vec::new();
+    // Never wait for a game's lock inside the map. Check busy tables next time.
+    tables.0.retain(|_, game| {
+        let Ok(mut g) = game.try_write() else { return true };
+        let empty = g.connections.iter().all(Option::is_none);
+        let timeout = if empty { EMPTY_TABLE } else { IDLE_TABLE };
+        if g.last_action.unwrap_or(now) + timeout > now {
+            return true;
         }
+        // Vacate every seat first, so disconnects can't update a closed table.
+        expired = true;
+        for seat in Seat::ALL {
+            closing.extend(g.connections[seat].take());
+        }
+        closing.extend(g.ai.take());
+        false
+    });
+    if expired {
+        lobby.changed();
+    }
+    for c in closing {
+        c.close("This table closed because nobody was playing.");
+    }
+}
+
+/// The version of the lobby's list of tables, which goes up whenever a
+/// table opens or closes or someone sits down or leaves.  A lobby asks for
+/// the list after the version it has, so that it misses no change, whether
+/// it came while no request of the lobby's was waiting or while the network
+/// was down.
+#[derive(Clone)]
+struct Lobby(watch::Sender<u64>);
+
+impl Default for Lobby {
+    /// A server starts at a random version, so that a lobby that was open
+    /// before a restart is given the list at once.
+    fn default() -> Self {
+        Lobby(watch::Sender::new(rand::random()))
+    }
+}
+
+impl Lobby {
+    /// The list of tables has changed.
+    fn changed(&self) {
+        self.0.send_modify(|version| *version = version.wrapping_add(1));
+    }
+    fn version(&self) -> u64 {
+        *self.0.borrow()
+    }
+    /// Wait until the version is no longer `seen`.
+    async fn changed_since(&self, seen: u64) {
+        self.0.subscribe().wait_for(|&v| v != seen).await.ok();
     }
 }
 
@@ -118,8 +160,10 @@ fn random_name() -> String {
 }
 
 /// How the server reaches a connected tab, and what goes with that connection.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct WsSender {
+    /// Closing must be able to interrupt even a blocked write to a slow tab.
+    close_tx: oneshot::Sender<CloseFrame>,
     tx: mpsc::UnboundedSender<Message>,
     chat_tx: mpsc::Sender<Message>,
     /// Set while a player's tab is in the video call.
@@ -141,11 +185,11 @@ struct WsSender {
 }
 
 impl WsSender {
-    fn close(&self, reason: &'static str) {
-        self.send(Message::Close(Some(CloseFrame {
+    fn close(self, reason: &'static str) {
+        self.close_tx.send(CloseFrame {
             code: DO_NOT_RECONNECT,
             reason: reason.into(),
-        }))).ok();
+        }).ok();
     }
 
     fn keep_preferences(&self, key: &str) {
@@ -256,21 +300,55 @@ fn choose_persona(g: &mut GameState<WsSender>, seat: Seat, name: &str) -> bool {
     true
 }
 
+/// Deliver queued updates while waiting for the next action from this tab.
+async fn next_text(
+    ws: &mut WebSocket,
+    updates: &mut mpsc::UnboundedReceiver<Message>,
+    chat: &mut mpsc::Receiver<Message>,
+) -> Result<Option<Utf8Bytes>, axum::Error> {
+    loop {
+        let outgoing = tokio::select! {
+            biased;
+            Some(message) = updates.recv() => message,
+            Some(message) = chat.recv() => message,
+            incoming = ws.recv() => match incoming.transpose()? {
+                Some(Message::Text(text)) => return Ok(Some(text)),
+                Some(Message::Close(_)) | None => return Ok(None),
+                _ => continue, // Axum answers pings itself.
+            }
+        };
+        ws.send(outgoing).await?;
+    }
+}
+
+/// Give the tab time to acknowledge the close, even if it had a message in
+/// flight. Bound the whole handshake in case the tab stopped reading too.
+async fn close_socket(ws: &mut WebSocket, frame: CloseFrame) {
+    let handshake = async {
+        ws.send(Message::Close(Some(frame))).await?;
+        while let Some(message) = ws.recv().await {
+            if matches!(message?, Message::Close(_)) {
+                break;
+            }
+        }
+        Ok::<_, axum::Error>(())
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(2), handshake).await;
+}
+
 async fn ws_connected(
     myseat: Option<Seat>,
     preferences: Preferences,
     cast: Option<u64>,
-    ws: WebSocket,
+    mut ws: WebSocket,
     game: Arc<RwLock<GameState<WsSender>>>,
-    table_updates: Sender<()>,
+    lobby: Lobby,
     relay: Option<Arc<Relay>>,
 ) {
     let relay = relay.as_deref();
-    // Split the socket into a sender and receive of messages.
-    let (mut user_ws_tx, mut user_ws_rx) = ws.split();
-
     // Game and video updates use the regular channel. Chat has its own
     // bounded queue so a slow tab cannot accumulate unlimited chat messages.
+    let (close_tx, mut close_rx) = oneshot::channel();
     let (tx, mut rx) = mpsc::unbounded_channel();
     let (chat_tx, mut chat_rx) = mpsc::channel(CHAT_QUEUE_SIZE);
     {
@@ -278,6 +356,7 @@ async fn ws_connected(
         let mut g = game.write().await;
         let name = preferences.name.clone();
         let connection = WsSender {
+            close_tx,
             tx: tx.clone(),
             chat_tx,
             video: None,
@@ -318,22 +397,8 @@ async fn ws_connected(
             video::relay_photo(&g, seat, None);
         }
         video::ask_for_photos(&g);
-        table_updates.send(()).ok();
+        lobby.changed();
     }
-    tokio::task::spawn(async move {
-        loop {
-            let next = tokio::select! {
-                biased;
-                message = rx.recv() => message,
-                Some(chat) = chat_rx.recv() => Some(chat),
-            };
-            let Some(x) = next else { break };
-            if let Err(e) = user_ws_tx.send(x).await {
-                println!("Got a ws send error: {e}");
-            }
-        }
-    });
-
     // How many signals for video this connection may still send.
     let mut allowance = video::Allowance::new();
     // Whether this connection still holds its seat, which a newer one may have taken.
@@ -344,22 +409,24 @@ async fn ws_connected(
 
     // Ignore stale actions before touching the table or asking the robot
     // to reconsider a position that hasn't changed.
-    while let Some(result) = user_ws_rx.next().await {
-        let msg = match result {
-            Ok(msg) => msg,
-            Err(e) => {
-                eprintln!("websocket error: {}", e);
-                break;
+    loop {
+        let text = tokio::select! {
+            biased;
+            frame = &mut close_rx => {
+                // Cleanup or a replacement has already taken us out of the game.
+                if let Ok(frame) = frame {
+                    close_socket(&mut ws, frame).await;
+                }
+                return;
             }
-        };
-        let text = match msg {
-            Message::Close(_) => {
-                println!("got a close");
-                break;
+            incoming = next_text(&mut ws, &mut rx, &mut chat_rx) => match incoming {
+                Ok(Some(text)) => text,
+                Ok(None) => break,
+                Err(e) => {
+                    eprintln!("websocket error: {e}");
+                    break;
+                }
             }
-            Message::Text(text) => text,
-            // Pings, which axum answers itself, and whatever else.
-            _ => continue,
         };
         // Preferences and video use the same socket as game actions, but
         // neither needs a new answer from the robot.
@@ -479,7 +546,7 @@ async fn ws_connected(
                         g.redeal();
                         // Bid for me and Play for me were for the last hand.
                         stop_acting_for_players(&mut g);
-                        table_updates.send(()).ok();
+                        lobby.changed();
                     }
                     Action::Bid(seat, b) => {
                         if !may_act_for(&g, myseat, seat) || !g.bid_is_legal(seat, b) {
@@ -490,7 +557,7 @@ async fn ws_connected(
                             g.start_play();
                             stop_acting_for_players(&mut g);
                         }
-                        table_updates.send(()).ok();
+                        lobby.changed();
                     }
                     Action::Play(seat, card) => {
                         let (Some(turn), Some(playing)) = (g.turn(), g.hand_playing()) else { continue };
@@ -532,7 +599,7 @@ async fn ws_connected(
                         if video::in_use(&g) {
                             video::send_peers_to_all(&g, relay);
                         }
-                        table_updates.send(()).ok();
+                        lobby.changed();
                         g.touch();
                         send_player_pages(&g);
                         continue;
@@ -570,7 +637,7 @@ async fn ws_connected(
             }
         }
     }
-    table_updates.send(()).ok();
+    lobby.changed();
     send_player_updates(&mut g);
     if call_was_on {
         video::send_peers_to_all(&g, relay);
@@ -662,17 +729,12 @@ struct Index {
 impl<'a> DisplayAs<HTML> for Index {}
 
 struct Room {
+    /// The lobby's version when the list was made.
+    version: u64,
     tables: Vec<TableToJoin>,
 }
 #[with_template("[%" "%]" "room.html")]
 impl<'a> DisplayAs<HTML> for Room {}
-
-impl Room {
-    /// The path that sits at random at a new table.
-    fn new_table(&self) -> String {
-        axum_server::path(&[&random_name(), "random"])
-    }
-}
 
 /// A player's page, without the table, which its worker draws when the
 /// websocket opens and the server sends it.

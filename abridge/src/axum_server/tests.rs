@@ -14,10 +14,9 @@ mod layout_audit;
 
 /// Serves the site on a free port.
 async fn serve() -> (SocketAddr, AppState) {
-    let (table_updates, _) = tokio::sync::broadcast::channel(1);
     let app = AppState {
         tables: TableMap::default(),
-        table_updates,
+        lobby: Lobby::default(),
         relay: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -30,7 +29,7 @@ async fn serve() -> (SocketAddr, AppState) {
 /// whatever board a new table starts at.  A table that players have already
 /// reached is not new: look it up with `app.tables.entry` instead.
 fn table(app: &AppState, name: &str) -> Arc<RwLock<GameState<WsSender>>> {
-    let game = Arc::clone(&app.tables.entry(name.to_string()));
+    let game = app.tables.entry(name);
     *game.try_write().unwrap() = GameState::on_board(3);
     game
 }
@@ -83,10 +82,19 @@ fn ws_url(addr: SocketAddr, path: &str) -> String {
 #[tokio::test]
 async fn serves_the_pages() {
     let (addr, app) = serve().await;
-    for path in ["/", "/index.html", "/anything/else/at/all"] {
-        let (head, body) = get(addr, path).await;
+    for path in [
+        "/",
+        "/index.html",
+        "/anything/else/at/all",
+        "/?utm_source=club",
+        "/index.html?since=oops",
+    ] {
+        let (head, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, path))
+            .await
+            .expect("a lobby link waited for a change");
         assert!(head.starts_with("HTTP/1.1 200"), "{path}: {head}");
-        assert!(body.contains("New table"), "{path} is not the index");
+        assert!(body.contains("<script>"), "{path} is not the index");
+        assert!(body.contains(r#"href="/new""#));
     }
     let (head, _) = get(addr, "/").await;
     assert!(
@@ -189,6 +197,23 @@ async fn a_player_changes_their_name_but_not_to_nothing() {
         game.read().await.names[Seat::North],
         PlayerName::Human("x".repeat(crate::MAX_NAME))
     );
+}
+
+#[tokio::test]
+async fn new_table_skips_open_seats_and_waits_for_a_player() {
+    let (addr, app) = serve().await;
+    let _north = connect(addr, "t/north/ws").await;
+    let (head, _) = get(addr, "/new").await;
+    assert!(head.starts_with("HTTP/1.1 307"), "{head}");
+    let location = header(&head, "location").unwrap();
+    let (name, seat) = location.strip_prefix('/').unwrap().split_once('/').unwrap();
+    assert!(!name.is_empty() && name != "t");
+    assert!(parse_seat(seat).is_ok());
+    let (head, _) = get(addr, location).await;
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert_eq!(app.tables.0.len(), 1);
+    let _player = connect(addr, &format!("{name}/{seat}/ws")).await;
+    assert_eq!(app.tables.0.len(), 2);
 }
 
 #[tokio::test]
@@ -298,21 +323,20 @@ async fn a_full_table_sends_a_random_sitter_home() {
 }
 
 #[tokio::test]
-async fn the_index_long_poll_waits_for_a_change() {
+async fn a_lobby_from_before_versions_waits_for_a_change() {
     let (addr, _app) = serve().await;
     let poll = tokio::spawn(async move { get(addr, "/index.html?update=true").await });
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!poll.is_finished(), "the long poll returned immediately");
     // Sitting down changes the tables.
-    let (mut south, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/ws"))
-        .await
-        .unwrap();
-    south.next().await.unwrap().unwrap();
-    let (head, _) = tokio::time::timeout(Duration::from_secs(5), poll)
+    let _south = connect(addr, "t/south/ws").await;
+    let (head, body) = tokio::time::timeout(Duration::from_secs(5), poll)
         .await
         .expect("the long poll never returned")
         .unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(links(&body).contains(&"/t/random".to_string()));
+    assert!(!body.contains("<script>"));
 }
 
 #[tokio::test]
@@ -390,21 +414,39 @@ async fn a_replaced_robot_is_told_to_stop() {
 #[tokio::test]
 async fn an_idle_table_tells_its_tabs_why_it_closed() {
     let (addr, app) = serve().await;
-    let (mut south, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/ws"))
-        .await
-        .unwrap();
-    south.next().await.unwrap().unwrap();
+    let game = table(&app, "t");
+    let (robot, _) = robot_tab(addr).await;
+    let south = connect(addr, "t/south/ws").await;
 
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_secs(59 * 60)).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_mins(59));
     assert!(app.tables.get("t").is_some(), "a table closed while in use");
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_secs(61 * 60)).await;
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_mins(61));
     assert!(app.tables.get("t").is_none(), "an idle table stayed open");
-    match south.next().await.unwrap().unwrap() {
-        tungstenite::Message::Close(Some(frame)) => {
-            assert_eq!(u16::from(frame.code), DO_NOT_RECONNECT)
-        }
-        m => panic!("expected the table to close, but got {m:?}"),
+    {
+        let g = game.read().await;
+        assert!(g.connections[Seat::South].is_none() && g.ai.is_none());
     }
+    expect_retired(south, "nobody was playing").await;
+    expect_retired(robot, "nobody was playing").await;
+}
+
+#[tokio::test]
+async fn a_silent_tab_cannot_keep_an_expired_table_alive() {
+    let (addr, app) = serve().await;
+    let mut south = connect(addr, "t/south/ws").await;
+    let game = Arc::downgrade(&app.tables.get("t").unwrap());
+
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + crate::IDLE_TABLE);
+    assert!(recv(&mut south).await.is_close());
+
+    // Read the TCP stream directly so the websocket never sends its reply.
+    let mut byte = [0];
+    let n = tokio::time::timeout(Duration::from_secs(5), south.get_mut().read(&mut byte))
+        .await
+        .expect("the server waited for the tab forever")
+        .unwrap();
+    assert_eq!(n, 0);
+    assert!(game.upgrade().is_none());
 }
 
 type Client =
@@ -491,20 +533,60 @@ async fn standing_up_opens_the_seat_and_keeps_the_hand() {
 }
 
 #[tokio::test]
-async fn an_empty_table_waits_for_its_players_to_come_back() {
+async fn the_lobby_drops_empty_tables_after_the_rejoin_period() {
     let (addr, app) = serve().await;
-    let game = table(&app, "t");
     let mut south = connect(addr, "t/south/ws").await;
+    let game = Arc::clone(&app.tables.get("t").unwrap());
     south.close(None).await.unwrap();
     assert!(eventually(&game, |g| g.connections[Seat::South].is_none()).await);
+    let left = game.read().await.last_action.unwrap();
+    let expires = left + crate::EMPTY_TABLE;
+    let _active = connect(addr, "other/north/ws").await;
+    let (_, body) = get(addr, "/").await;
+    let seen = version(&body);
 
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_mins(9)).await;
-    assert!(
-        app.tables.get("t").is_some(),
-        "an empty table closed too soon"
-    );
-    close_idle_tables(&app.tables, Instant::now() + Duration::from_mins(11)).await;
-    assert!(app.tables.get("t").is_none(), "an empty table stayed open");
+    close_idle_tables(&app.tables, &app.lobby, left + Duration::from_mins(9));
+    assert!(app.tables.get("t").is_some());
+    assert_eq!(app.lobby.version(), seen);
+
+    // The table closes before the lobby asks again, which the lobby hears
+    // at once.
+    close_idle_tables(&app.tables, &app.lobby, expires);
+    let since = format!("/index.html?since={seen}");
+    let (_, body) = tokio::time::timeout(Duration::from_secs(3), get(addr, &since)).await.unwrap();
+    assert!(app.tables.get("t").is_none());
+    assert!(!links(&body).contains(&"/t/south".to_string()));
+    assert!(links(&body).contains(&"/other/south".to_string()));
+    assert!(!body.contains("No tables are open"));
+    assert!(!links(&body).contains(&"/new".to_string()));
+
+    // A lobby that has the latest list waits for the next change.
+    let since = format!("/index.html?since={}", version(&body));
+    let poll = tokio::spawn(async move { get(addr, &since).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!poll.is_finished());
+    let _third = connect(addr, "third/north/ws").await;
+    let (_, body) = tokio::time::timeout(Duration::from_secs(3), poll).await.unwrap().unwrap();
+    assert!(links(&body).contains(&"/third/south".to_string()));
+}
+
+/// The lobby's version in a page of the lobby.
+fn version(body: &str) -> u64 {
+    let (_, rest) = body.split_once(r#"id="lobby-version" value=""#).unwrap();
+    rest.split('"').next().unwrap().parse().unwrap()
+}
+
+#[tokio::test]
+async fn expiring_several_tables_wakes_the_lobby_once() {
+    let (addr, app) = serve().await;
+    for name in ["one", "two", "three"] {
+        table(&app, name);
+    }
+    let before = app.lobby.version();
+    close_idle_tables(&app.tables, &app.lobby, Instant::now() + crate::EMPTY_TABLE);
+    assert_eq!(app.lobby.version(), before.wrapping_add(1));
+    let (_, body) = get(addr, "/").await;
+    assert!(body.contains("No tables are open") && body.contains("New table"));
 }
 
 #[tokio::test]

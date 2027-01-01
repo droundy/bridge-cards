@@ -203,10 +203,9 @@ fn fixtures() -> Vec<Fixture> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "serves the layout audit to a browser until it is stopped"]
 async fn layout_audit() {
-    let (table_updates, _) = tokio::sync::broadcast::channel(1);
     let app = AppState {
         tables: TableMap::default(),
-        table_updates,
+        lobby: Lobby::default(),
         relay: None,
     };
     let fixtures = fixtures();
@@ -218,7 +217,7 @@ async fn layout_audit() {
     )
     .to_string();
     for f in fixtures {
-        *app.tables.entry(format!("audit-{}", f.name)).try_write().unwrap() = f.game;
+        *app.tables.entry(&format!("audit-{}", f.name)).try_write().unwrap() = f.game;
     }
     let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/layout-audit");
     std::fs::create_dir_all(&out).unwrap();
