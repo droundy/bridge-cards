@@ -416,18 +416,13 @@ async fn room(app: &AppState) -> Room {
 }
 
 async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
-    let query = query.as_deref().unwrap_or_default();
-    if query == "update=true" {
-        // Older pages replace the New table link along with the list.
-        app.lobby.changed_since(None).await;
-        let room = room(&app).await;
-        let list = display_as::format_as!(HTML, room r#"<a href="/new">New table</a>"#);
-        return Page(list).into_response();
-    }
-    let Some(seen) = query.strip_prefix("since=").and_then(|v| v.parse().ok()) else {
+    // The lobby asks for the list after the version it has.  Any other
+    // query, as on a shared link, is the whole page.
+    let seen = query.as_deref().and_then(|q| q.strip_prefix("since=")?.parse().ok());
+    let Some(seen) = seen else {
         return Page(Index { room: room(&app).await }).into_response();
     };
-    app.lobby.changed_since(Some(seen)).await;
+    app.lobby.changed_since(seen).await;
     Page(room(&app).await).into_response()
 }
 

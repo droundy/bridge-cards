@@ -121,15 +121,9 @@ impl Lobby {
     fn version(&self) -> u64 {
         *self.0.borrow()
     }
-    /// Wait until the version is no longer `seen`, or, for a page from
-    /// before the lobby had versions, for the next change.
-    async fn changed_since(&self, seen: Option<u64>) {
-        let mut version = self.0.subscribe();
-        match seen {
-            Some(seen) => version.wait_for(|&v| v != seen).await.map(drop),
-            None => version.changed().await,
-        }
-        .ok();
+    /// Wait until the version is no longer `seen`.
+    async fn changed_since(&self, seen: u64) {
+        self.0.subscribe().wait_for(|&v| v != seen).await.ok();
     }
 }
 

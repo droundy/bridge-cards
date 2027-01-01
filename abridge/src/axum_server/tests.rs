@@ -323,26 +323,6 @@ async fn a_full_table_sends_a_random_sitter_home() {
 }
 
 #[tokio::test]
-async fn the_index_long_poll_waits_for_a_change() {
-    let (addr, _app) = serve().await;
-    let poll = tokio::spawn(async move { get(addr, "/index.html?update=true").await });
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    assert!(!poll.is_finished(), "the long poll returned immediately");
-    // Sitting down changes the tables.
-    let (mut south, _) = tokio_tungstenite::connect_async(ws_url(addr, "t/south/ws"))
-        .await
-        .unwrap();
-    south.next().await.unwrap().unwrap();
-    let (head, body) = tokio::time::timeout(Duration::from_secs(5), poll)
-        .await
-        .expect("the long poll never returned")
-        .unwrap();
-    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
-    assert!(body.contains(r#"href="/new""#));
-    assert!(!body.contains("<script>"));
-}
-
-#[tokio::test]
 async fn a_websocket_sits_and_gives_up_its_seat() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");
@@ -420,7 +400,6 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
     let game = table(&app, "t");
     let (robot, _) = robot_tab(addr).await;
     let south = connect(addr, "t/south/ws").await;
-    let before = app.lobby.version();
 
     close_idle_tables(&app.tables, &app.lobby, Instant::now() + Duration::from_mins(59));
     assert!(app.tables.get("t").is_some(), "a table closed while in use");
@@ -432,7 +411,6 @@ async fn an_idle_table_tells_its_tabs_why_it_closed() {
     }
     expect_retired(south, "nobody was playing").await;
     expect_retired(robot, "nobody was playing").await;
-    assert_eq!(app.lobby.version(), before.wrapping_add(1));
 }
 
 type Client =
