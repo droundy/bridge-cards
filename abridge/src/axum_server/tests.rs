@@ -323,6 +323,23 @@ async fn a_full_table_sends_a_random_sitter_home() {
 }
 
 #[tokio::test]
+async fn a_lobby_from_before_versions_waits_for_a_change() {
+    let (addr, _app) = serve().await;
+    let poll = tokio::spawn(async move { get(addr, "/index.html?update=true").await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!poll.is_finished(), "the long poll returned immediately");
+    // Sitting down changes the tables.
+    let _south = connect(addr, "t/south/ws").await;
+    let (head, body) = tokio::time::timeout(Duration::from_secs(5), poll)
+        .await
+        .expect("the long poll never returned")
+        .unwrap();
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(links(&body).contains(&"/t/random".to_string()));
+    assert!(!body.contains("<script>"));
+}
+
+#[tokio::test]
 async fn a_websocket_sits_and_gives_up_its_seat() {
     let (addr, app) = serve().await;
     let game = table(&app, "t");

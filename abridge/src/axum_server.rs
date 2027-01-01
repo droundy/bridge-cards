@@ -418,7 +418,12 @@ async fn room(app: &AppState) -> Room {
 async fn index(State(app): State<AppState>, RawQuery(query): RawQuery) -> Response {
     // The lobby asks for the list after the version it has.  Any other
     // query, as on a shared link, is the whole page.
-    let seen = query.as_deref().and_then(|q| q.strip_prefix("since=")?.parse().ok());
+    let seen = match query.as_deref() {
+        // A lobby from before versions, should one still be polling, waits
+        // for the next change rather than asking again at once.
+        Some("update=true") => Some(app.lobby.version()),
+        query => query.and_then(|q| q.strip_prefix("since=")?.parse().ok()),
+    };
     let Some(seen) = seen else {
         return Page(Index { room: room(&app).await }).into_response();
     };
