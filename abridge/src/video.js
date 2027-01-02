@@ -848,9 +848,15 @@ var video = (function () {
             photo_dialog.append(photo_sheet);
             // Closing it, by Escape too, turns off a camera opened in it.
             photo_dialog.addEventListener('close', stop_preview);
-            // A click outside the sheet, on the backdrop, closes it.
+            // A click outside the sheet, on the backdrop, closes it, but not
+            // the end of a drag that began in the sheet, such as on the zoom
+            // slider, which the browser also sends to the dialog as a click.
+            let pressed_outside = false;
+            photo_dialog.addEventListener('pointerdown', e => {
+                pressed_outside = e.target === photo_dialog;
+            });
             photo_dialog.addEventListener('click', e => {
-                if (e.target === photo_dialog) { photo_dialog.close(); }
+                if (e.target === photo_dialog && pressed_outside) { photo_dialog.close(); }
             });
             document.body.append(photo_dialog);
         }
