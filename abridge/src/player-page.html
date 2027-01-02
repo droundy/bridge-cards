@@ -56,8 +56,6 @@
         if (event.target.id === 'settings') {
             if (opened) { pick_sample(); }
             document.getElementById('settings-button').setAttribute('aria-expanded', event.target.open);
-            // A camera opened for a new picture of me is closed with them.
-            if (!event.target.open) { video.close_photo_settings(); }
         }
     }, true);
     // The persona whose picture stands for each look of the robots in the
