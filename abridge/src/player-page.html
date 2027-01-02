@@ -101,6 +101,7 @@
         // The server sends the table as JSON for the worker to draw, and
         // what it has to say about chat, preferences and video as JSON.
         if (event.data.startsWith('{"table":')) {
+            table_sent = true;
             table_worker.postMessage(event.data);
             return;
         }
@@ -817,18 +818,42 @@
         // The worker draws the first table too. Start it once the page
         // can show a failure, before the websocket sends the first view.
         const table_worker = new Worker('/table-worker.js', { type: 'module' });
-        let table_drawn = false;
+        let table_sent = false, worker_ready = false, table_drawn = false;
         const draw_failed = () => stop_table('Could not draw the table.');
         table_worker.onerror = draw_failed;
         table_worker.onmessage = function ({data}) {
+            if (data && data.ready) { worker_ready = true; return; }
             if (!data) { return draw_failed(); }
             redraw_table(data);
             if (!table_drawn) {
                 table_drawn = true;
+                sessionStorage.removeItem(stalled_key);
                 start_remembered_robots();
             }
         };
         connect();
+        // A phone that wakes a tab may leave its socket or the worker's
+        // download waiting on a network that is not back, and the page at
+        // "Dealing…" for minutes.  A page that is still waiting for either
+        // after a while is loaded again, once, and after that it says what
+        // it waited for and offers to try again.  Drawing a table, which can
+        // take a while on a slow phone, is not cut short.
+        const stalled_key = 'stalled ' + location.pathname;
+        setTimeout(function () {
+            if (table_drawn || stopped || (table_sent && worker_ready)) { return; }
+            const waited = ws.readyState !== WebSocket.OPEN ? 'the connection to the server'
+                : !table_sent ? 'the table from the server' : 'the page to load';
+            console.log('waited too long for ' + waited);
+            if (sessionStorage.getItem(stalled_key)) {
+                sessionStorage.removeItem(stalled_key);
+                stop_table('Waited too long for ' + waited + '.');
+            } else {
+                sessionStorage.setItem(stalled_key, waited);
+                ws.onclose = null;
+                ws.close();
+                reload_when_reachable();
+            }
+        }, 20000);
     
 // On a screen with no hover, pressing and holding a call (in the bid
 // buttons or the auction) shows what it means, until the next touch, and
