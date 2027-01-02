@@ -431,6 +431,11 @@ a.button {
     border-radius: 50%;
 }
 
+.settings .profile-name svg {
+    width: 100%;
+    height: 100%;
+}
+
 .my-photo img,
 .my-photo video {
     display: block;
