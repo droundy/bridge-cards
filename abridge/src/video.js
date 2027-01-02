@@ -624,6 +624,11 @@ var video = (function () {
         mic_off: 'M672-377q-14-8-18-24.5t4-30.5q7-11 11.5-23.5T676-481q4-17 15.5-28t28.5-11q17 0 28 12t9 29q-3 23-10.5 45T727-392q-8 14-24.5 18.5T672-377ZM480-594Zm0-286q50 0 85 35t35 85v190q0 20-12.5 30T560-530q-15 0-27.5-10.5T520-571v-189q0-17-11.5-28.5T480-800q-17 0-28.5 11.5T440-760v30q0 20-12.5 30T400-690q-15 0-27.5-10.5T360-731v-29q0-50 35-85t85-35Zm-40 720v-83q-92-12-157.5-77.5T203-479q-2-17 9-29t28-12q17 0 29 11.5t15 28.5q14 71 69 115.5T480-320q34 0 64.5-10.5T600-360l57 57q-29 23-63.5 39T520-243v83q0 17-11.5 28.5T480-120q-17 0-28.5-11.5T440-160Zm324 76L84-764q-11-11-11-28t11-28q11-11 28-11t28 11l680 680q11 11 11 28t-11 28q-11 11-28 11t-28-11Z',
         videocam: 'M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h480q33 0 56.5 23.5T720-720v180l126-126q10-10 22-5t12 19v344q0 14-12 19t-22-5L720-420v180q0 33-23.5 56.5T640-160H160Zm0-80h480v-480H160v480Zm0 0v-480 480Z',
         videocam_off: 'm720-540 126-126q10-10 22-5t12 19v344q0 14-12 19t-22-5L720-420q0 17-11.5 28.5T680-380q-17 0-28.5-11.5T640-420v-300H360q-20 0-30-12.5T320-760q0-15 10-27.5t30-12.5h280q33 0 56.5 23.5T720-720v180Zm74 486L54-794q-11-11-11-28t11-28q11-11 28-11t28 11l740 740q11 11 11 28t-11 28q-11 11-28 11t-28-11ZM498-575ZM382-464ZM160-800l80 80h-80v480h480v-80l80 80q0 33-23.5 56.5T640-160H160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800Z',
+        // Material Symbols "person", "image", "delete" and "close".
+        person: 'M480-480q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 66-47 113t-113 47ZM160-240v-32q0-34 17.5-62.5T224-378q62-31 126-46.5T480-440q66 0 130 15.5T736-378q29 15 46.5 43.5T800-272v32q0 33-23.5 56.5T720-160H240q-33 0-56.5-23.5T160-240Zm80 0h480v-32q0-11-5.5-20T700-306q-54-27-109-40.5T480-360q-56 0-111 13.5T260-306q-9 5-14.5 14t-5.5 20v32Zm240-320q33 0 56.5-23.5T560-640q0-33-23.5-56.5T480-720q-33 0-56.5 23.5T400-640q0 33 23.5 56.5T480-560Zm0-80Zm0 400Z',
+        image: 'M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560Zm40-80h480L570-480 450-320l-90-120-120 160Zm-40 80v-560 560Z',
+        delete: 'M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360ZM280-720v520-520Z',
+        close: 'm256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z',
         photo_camera: 'M480-260q75 0 127.5-52.5T660-440q0-75-52.5-127.5T480-620q-75 0-127.5 52.5T300-440q0 75 52.5 127.5T480-260Zm0-80q-42 0-71-29t-29-71q0-42 29-71t71-29q42 0 71 29t29 71q0 42-29 71t-71 29ZM160-120q-33 0-56.5-23.5T80-200v-480q0-33 23.5-56.5T160-760h126l50-54q11-12 26.5-19t32.5-7h170q17 0 32.5 7t26.5 19l50 54h126q33 0 56.5 23.5T880-680v480q0 33-23.5 56.5T800-120H160Zm0-80h640v-480H638l-73-80H395l-73 80H160v480Zm320-240Z',
         call_end: 'm136-304-92-90q-12-12-12-28t12-28q88-95 203-142.5T480-640q118 0 232.5 47.5T916-450q12 12 12 28t-12 28l-92 90q-11 11-25.5 12t-26.5-8l-116-88q-8-6-12-14t-4-18v-114q-38-12-78-19t-82-7q-42 0-82 7t-78 19v114q0 10-4 18t-12 14l-116 88q-12 9-26.5 8T136-304Zm104-198q-29 15-56 34.5T128-424l40 40 72-56v-62Zm480 2v60l72 56 40-38q-29-26-56-45t-56-33Zm-480-2Zm480 2Z',
         volume_up: 'M760-481q0-83-44-151.5T598-735q-15-7-22-21.5t-2-29.5q6-16 21.5-23t31.5 0q97 43 155 131.5T840-481q0 108-58 196.5T627-153q-16 7-31.5 0T574-176q-5-15 2-29.5t22-21.5q74-34 118-102.5T760-481ZM280-360H160q-17 0-28.5-11.5T120-400v-160q0-17 11.5-28.5T160-600h120l132-132q19-19 43.5-8.5T480-703v446q0 27-24.5 37.5T412-228L280-360Zm380-120q0 42-19 79.5T591-339q-10 6-20.5.5T560-356v-250q0-12 10.5-17.5t20.5.5q31 25 50 63t19 80ZM400-606l-86 86H200v80h114l86 86v-252ZM300-480Z',
@@ -768,7 +773,7 @@ var video = (function () {
             localStorage.removeItem('video photo');
         }
         tell({ Photo: p });
-        if (!preview) { show_photo_settings(); }
+        show_photo_settings();
         render();
     }
 
@@ -786,10 +791,10 @@ var video = (function () {
     }
 
     // The camera, opened only to show what a new picture of me would be, in
-    // the settings, and closed again as soon as one is kept or not.
+    // the photo's dialog, and closed again as soon as one is kept or not.
     let preview = null;
     // How many times the camera has been asked for or closed, so that a
-    // camera that opens after the settings were closed, or after it was asked
+    // camera that opens after the dialog was closed, or after it was asked
     // for again, is closed at once.
     let preview_asked = 0;
 
@@ -801,47 +806,100 @@ var video = (function () {
         }
     }
 
-    // The settings for the picture of me, kept here and put in each page the
-    // server draws, where it leaves room for them, so that a preview of the
-    // camera carries on while the page is redrawn.
+    // The picture of me that is kept, in the settings, where the page leaves
+    // room for it: kept here and put in each page the server draws.
     const photo_box = document.createElement('div');
+    photo_box.className = 'my-photo';
     show_photo_settings();
 
     function place_photo_settings() {
         const place = document.getElementById('photo-settings');
         if (!place || place.contains(photo_box)) { return; }
         place.append(photo_box);
-        // A video stops when it is taken out of the page.
-        for (const video of photo_box.querySelectorAll('video')) { video.play().catch(() => {}); }
     }
 
-    // Shows in the settings the picture of me that is kept, if there is one,
-    // and buttons to take a new one, to upload one or to drop it.
+    // Shows in the settings the picture of me that is kept, or an icon if
+    // there is none.
     function show_photo_settings() {
-        const box = photo_box;
-        stop_preview();
-        box.replaceChildren();
         if (photo) {
-            const shown = document.createElement('div');
-            shown.className = 'my-photo thumbnail';
             const picture = document.createElement('img');
             picture.src = photo;
-            picture.alt = 'Your profile photo';
-            shown.append(picture);
-            box.append(shown);
-        }
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            box.append(button('Take photo', preview_photo));
-        }
-        box.append(button('Upload photo', upload_photo));
-        if (photo) {
-            box.append(button('Remove', () => set_photo(null)));
+            picture.alt = 'My profile photo';
+            photo_box.replaceChildren(picture);
+        } else {
+            photo_box.innerHTML = icon('person');
         }
     }
 
-    // Shows in the settings what the camera sees, to zoom in on and keep.
+    // The dialog in which I change the picture of me: a menu of the ways to,
+    // and then the new picture, to zoom in on and keep.  It is outside the
+    // page that the server draws, so that a redraw leaves it alone, and it is
+    // made the first time it is wanted, since this script runs before the
+    // page's body is read.
+    let photo_dialog = null;
+    let photo_sheet = null;
+
+    function show_in_photo_dialog(...children) {
+        if (!photo_dialog) {
+            photo_dialog = document.createElement('dialog');
+            photo_dialog.id = 'photo-dialog';
+            photo_dialog.setAttribute('aria-label', 'Profile photo');
+            photo_sheet = document.createElement('div');
+            photo_dialog.append(photo_sheet);
+            // Closing it, by Escape too, turns off a camera opened in it.
+            photo_dialog.addEventListener('close', stop_preview);
+            // A click outside the sheet, on the backdrop, closes it.
+            photo_dialog.addEventListener('click', e => {
+                if (e.target === photo_dialog) { photo_dialog.close(); }
+            });
+            document.body.append(photo_dialog);
+        }
+        photo_sheet.replaceChildren(...children);
+        if (!photo_dialog.open) { photo_dialog.showModal(); }
+    }
+
+    // A line of the menu, with an icon.
+    function menu_item(name, text, onclick) {
+        const b = button('', onclick);
+        b.className = 'item';
+        b.innerHTML = icon(name);
+        b.append(text);
+        return b;
+    }
+
+    // The menu of the ways to change the picture of me, with `note`, if
+    // given, to say why the last one did not work.
+    function edit_photo(note) {
+        stop_preview();
+        const title = document.createElement('h3');
+        title.textContent = 'Profile photo';
+        const items = [title];
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            items.push(menu_item('photo_camera', 'Take a photo', preview_photo));
+        }
+        items.push(menu_item('image', 'Upload a photo', upload_photo));
+        if (photo) {
+            const remove = menu_item('delete', 'Remove photo', () => {
+                set_photo(null);
+                photo_dialog.close();
+            });
+            remove.classList.add('remove');
+            items.push(remove);
+        }
+        if (typeof note === 'string') {
+            const p = document.createElement('p');
+            p.className = 'note';
+            p.textContent = note;
+            items.push(p);
+        }
+        const cancel = menu_item('close', 'Cancel', () => photo_dialog.close());
+        cancel.classList.add('cancel');
+        items.push(cancel);
+        show_in_photo_dialog(...items);
+    }
+
+    // Shows what the camera sees, to zoom in on and keep.
     async function preview_photo() {
-        const box = photo_box;
         stop_preview();
         const asked = preview_asked;
         let opened;
@@ -850,9 +908,7 @@ var video = (function () {
                 video: { width: { ideal: SIDE }, height: { ideal: SIDE }, aspectRatio: { ideal: 1 } },
             });
         } catch (e) {
-            if (asked !== preview_asked) { return; }
-            show_photo_settings();
-            box.append(document.createTextNode(' The camera could not be opened.'));
+            if (asked === preview_asked) { edit_photo('The camera could not be opened.'); }
             return;
         }
         if (asked !== preview_asked) {
@@ -868,8 +924,8 @@ var video = (function () {
         zoom_to_keep(video);
     }
 
-    // Asks for a picture from this device, and shows it in the settings to
-    // zoom in on and keep, as one from the camera is.
+    // Asks for a picture from this device, and shows it to zoom in on and
+    // keep, as one from the camera is.
     function upload_photo() {
         stop_preview();
         const asked = preview_asked;
@@ -888,9 +944,7 @@ var video = (function () {
             };
             picture.onerror = () => {
                 URL.revokeObjectURL(url);
-                if (asked !== preview_asked) { return; }
-                show_photo_settings();
-                photo_box.append(document.createTextNode(' That is not a picture that can be shown.'));
+                if (asked === preview_asked) { edit_photo('That is not a picture that can be shown.'); }
             };
             picture.src = url;
         };
@@ -898,7 +952,7 @@ var video = (function () {
     }
 
     // Shows `source`, the camera's video or an uploaded picture, in the
-    // settings with a slider to zoom in on its middle, and buttons to keep
+    // dialog with a slider to zoom in on its middle, and buttons to keep
     // what it shows as the picture of me or not.
     function zoom_to_keep(source) {
         let z = zoom;
@@ -912,13 +966,16 @@ var video = (function () {
             z = clamp_zoom(slider.value);
             source.style.transform = 'scale(' + z + ')';
         };
-        photo_box.replaceChildren(frame, slider,
-            button('Keep', () => {
-                const p = capture(source, z);
-                if (p) { set_photo(p); }
-                show_photo_settings();
-            }),
-            button('Cancel', show_photo_settings));
+        const keep = button('Keep', () => {
+            const p = capture(source, z);
+            if (p) { set_photo(p); }
+            photo_dialog.close();
+        });
+        keep.className = 'keep';
+        const buttons = document.createElement('div');
+        buttons.className = 'buttons';
+        buttons.append(button('Cancel', () => photo_dialog.close()), keep);
+        show_in_photo_dialog(frame, slider, buttons);
     }
 
     // How far in to zoom on my picture, for the others and for me.
@@ -1058,9 +1115,8 @@ var video = (function () {
         disconnected: () => { me = null; peers = []; render(); },
         // The table is gone: the call ends, and the camera opened for a new
         // picture of me is closed.
-        stop: () => { stop(); show_photo_settings(); },
-        // The settings are closed, which turns off the camera if it was opened
-        // for a new picture of me.
-        close_photo_settings: show_photo_settings,
+        stop: () => { stop(); if (photo_dialog) { photo_dialog.close(); } },
+        // Opens the menu of the ways to change the picture of me.
+        edit_photo: () => edit_photo(),
     };
 })();
